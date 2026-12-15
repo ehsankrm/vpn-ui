@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the verified assets to v1.0.0
+        description: Publish the verified assets to v1.1.0
         required: true
         default: true
         type: boolean
@@ -68,9 +68,9 @@ jobs:
         run: |
           mkdir -p dist
           CGO_ENABLED=1 go build -tags netgo,osusergo -trimpath -ldflags='-s -w -linkmode external -extldflags "-static"' -o dist/vpn-ui-${{ matrix.arch }} .
-          test "$(dist/vpn-ui-${{ matrix.arch }} -v)" = "1.0.0"
+          test "$(dist/vpn-ui-${{ matrix.arch }} -v)" = "1.1.0"
           CGO_ENABLED=1 go build -tags netgo,osusergo -trimpath -ldflags='-s -w -linkmode external -extldflags "-static"' -o dist/vpn-ui-node-${{ matrix.arch }} ./cmd/vpn-ui-node
-          test "$(dist/vpn-ui-node-${{ matrix.arch }} -v)" = "1.0.0"
+          test "$(dist/vpn-ui-node-${{ matrix.arch }} -v)" = "1.1.0"
           file dist/vpn-ui-${{ matrix.arch }} dist/vpn-ui-node-${{ matrix.arch }}
           go test ./corebundle -run TestExtractXray -count=1
       - name: Package migration and checksums
@@ -124,7 +124,7 @@ jobs:
           test "$PORT_BEFORE" = "$(sudo env VPNUI_OFFLINE=1 /opt/vpn-ui/vpn-ui-amd64 info --get port)"
           sudo systemctl is-active --quiet vpn-ui
           mkdir -p /tmp/offline-rollback-test
-          printf '#!/usr/bin/env bash\nif [[ ${1:-} == -v ]]; then echo 1.0.0; exit 0; fi\nexit 19\n' > /tmp/offline-rollback-test/vpn-ui-amd64
+          printf '#!/usr/bin/env bash\nif [[ ${1:-} == -v ]]; then echo 1.1.0; exit 0; fi\nexit 19\n' > /tmp/offline-rollback-test/vpn-ui-amd64
           chmod +x /tmp/offline-rollback-test/vpn-ui-amd64
           BINARY_BEFORE=$(sudo sha256sum /opt/vpn-ui/vpn-ui-amd64 | cut -d ' ' -f 1)
           if sudo unshare --net bash install-offline.sh --lang en /tmp/offline-rollback-test/vpn-ui-amd64 > /tmp/offline-rollback.log 2>&1; then
@@ -331,7 +331,7 @@ jobs:
       actions: read
       contents: write
     concurrency:
-      group: vpn-ui-v1.0.0-publish
+      group: vpn-ui-v1.1.0-publish
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     steps:
@@ -364,4 +364,4 @@ jobs:
         run: |
           cd dist
           sha256sum vpn-ui-amd64 vpn-ui-arm64 vpn-ui-node-amd64 vpn-ui-node-arm64 vpn-ui-auto-migration.zip install-offline.sh install-node.sh > SHA256SUMS
-          gh release upload v1.0.0 vpn-ui-amd64 vpn-ui-arm64 vpn-ui-node-amd64 vpn-ui-node-arm64 vpn-ui-auto-migration.zip install-offline.sh install-node.sh SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload v1.1.0 vpn-ui-amd64 vpn-ui-arm64 vpn-ui-node-amd64 vpn-ui-node-arm64 vpn-ui-auto-migration.zip install-offline.sh install-node.sh SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
