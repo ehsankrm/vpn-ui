@@ -432,13 +432,13 @@
           </div>
           <template v-if="clientMembershipModal.fairUse.enabled">
             <a-row :gutter="12">
-              <a-col :xs="24" :sm="8">
+              <a-col :xs="24" :sm="12" :md="8">
                 <a-form-item label='{{ i18n "fairUse.threshold" }} (GB)'>
                   <a-input-number v-model="clientMembershipModal.fairUse.threshold"
                     :min="0" :style="{width: '100%'}"></a-input-number>
                 </a-form-item>
               </a-col>
-              <a-col :xs="24" :sm="8">
+              <a-col :xs="24" :sm="12" :md="8">
                 <a-form-item label='{{ i18n "fairUse.download" }}'>
                   <a-input-group compact :style="{display: 'flex', width: '100%'}">
                     <a-input-number v-model="clientMembershipModal.fairUse.down" :min="0"
@@ -453,7 +453,7 @@
                   </a-input-group>
                 </a-form-item>
               </a-col>
-              <a-col :xs="24" :sm="8">
+              <a-col :xs="24" :sm="12" :md="8">
                 <a-form-item label='{{ i18n "fairUse.upload" }}'>
                   <a-input-group compact :style="{display: 'flex', width: '100%'}">
                     <a-input-number v-model="clientMembershipModal.fairUse.up" :min="0"
