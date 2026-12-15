@@ -137,12 +137,12 @@ func trustedDeviceExpiry(c *gin.Context) int64 {
 		return 0
 	}
 	var row model.TrustedDevice
-	if err := database.GetDB().Select("expires_at", "revoked").
+	if err := database.GetDB().Select("expires_at", "revoked", "pin_hash").
 		Where("id = ? AND user_id = ?", id, userID).Take(&row).Error; err != nil {
 		return 0
 	}
 	now := time.Now().Unix()
-	if row.Revoked || row.ExpiresAt <= now {
+	if row.Revoked || row.ExpiresAt <= now || len(row.PINHash) == 0 {
 		return 0
 	}
 	policy, err := TrustedPolicy(database.GetDB())
