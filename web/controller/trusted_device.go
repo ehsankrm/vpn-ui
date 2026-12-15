@@ -274,7 +274,7 @@ func updateTrustedDevice(c *gin.Context, u *model.User, f trustedDeviceForm) err
 			if err := tx.Create(&row).Error; err != nil {
 				return err
 			}
-			return session.BindBrowserDevice(c, u.Id, nextID, token)
+			return session.BindBrowserDevice(c, u.Id, nextID, token, row.ExpiresAt)
 		})
 		if err == nil {
 			logger.Info(fmt.Sprintf("Trusted device enrolled for account %d", u.Id))
