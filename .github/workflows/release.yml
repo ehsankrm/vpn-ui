@@ -28,6 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
           submodules: recursive
       - uses: actions/setup-go@v5
         with:
@@ -156,6 +157,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
           submodules: recursive
       - uses: actions/setup-go@v5
         with:
@@ -200,6 +202,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
           submodules: recursive
       - uses: actions/setup-go@v5
         with:
@@ -289,6 +292,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
           submodules: recursive
       - uses: actions/setup-go@v5
         with:
