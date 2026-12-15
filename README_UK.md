@@ -68,7 +68,7 @@ IPsec можна вибрати під час встановлення ядра,
 ## Встановити або оновити онлайн
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/deploy.sh -o deploy.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/deploy.sh -o deploy.sh
 sudo bash deploy.sh
 ```
 
@@ -77,7 +77,7 @@ sudo bash deploy.sh
 Для існуючого парного вузла завантажте та запустіть його інсталятор; виберіть у меню «Установити/оновити». Існуючі пари та лічильники зберігаються:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/install-node.sh -o install-node.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/install-node.sh -o install-node.sh
 sudo bash install-node.sh
 ```
 
@@ -102,7 +102,7 @@ sudo bash install-offline.sh ./vpn-ui-amd64
 Спочатку встановіть сумісну цільову панель. Його облікові записи VPN і вхідні канали мають бути порожніми; існуючі веб-налаштування панелі/TLS збережено. запустити:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/migration/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/migration/install.sh)
 ```
 
 Виберіть перську або англійську та вкажіть абсолютний резервний шлях ZIP. Пакет міграції містить сценарії та конфігурацію, а не інший двійковий файл панелі. Потрібні Python 3 і розпакувати. Для перетворення в режимі офлайн перенесіть і розпакуйте `vpn-ui-auto-migration.zip`, а потім запустіть його `migrate.sh` безпосередньо за допомогою резервного шляху.
@@ -135,7 +135,7 @@ journalctl -u vpn-ui -n 100 --no-pager
 ## Збірка, тестування та документація
 
 ```bash
-git clone --recurse-submodules https://github.com/admin6501/vpn-ui.git
+git clone --recurse-submodules https://github.com/ehsankrm/vpn-ui.git
 cd vpn-ui
 ./build.sh --help
 ./build.sh
@@ -157,5 +157,5 @@ cd vpn-ui
 Окремий бот продажів використовує перську мову та підтримує кілька панелей, категорії, продовження зі збереженням залишку й перенесення. [API](docs/REPRESENTATIVE-BOT-API.fa.md), [перенесення](docs/BOT-LOCATION-MIGRATION.fa.md).
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
 ```
