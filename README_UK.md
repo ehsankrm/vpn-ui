@@ -85,7 +85,7 @@ sudo bash install-node.sh
 
 ## Автономна установка та оновлення
 
-Завантажте двійковий файл із відповідністю архітектури `install-offline.sh` та `SHA256SUMS` зі [стабільної версії](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.0). Перенесіть їх разом і перевірте наявність файлів перед встановленням:
+Завантажте двійковий файл із відповідністю архітектури `install-offline.sh` та `SHA256SUMS` зі [стабільної версії](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.1). Перенесіть їх разом і перевірте наявність файлів перед встановленням:
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
