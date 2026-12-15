@@ -1,10 +1,15 @@
-# Documentation / مستندات v1.0.0
+# Documentation / مستندات v1.1.0
 
 **First stable release of this fork / اولین نسخهٔ پایدار این فورک.**
 
 ## Installation in thirteen languages
 
 [English](../README.md) | [فارسی](../README_FA.md) | [العربية](../README_AR.md) | [Español](../README_ES.md) | [Bahasa Indonesia](../README_ID.md) | [日本語](../README_JA.md) | [Português (Brasil)](../README_PT_BR.md) | [Русский](../README_RU.md) | [Türkçe](../README_TR.md) | [Українська](../README_UK.md) | [Tiếng Việt](../README_VI.md) | [简体中文](../README_ZH.md) | [繁體中文](../README_ZH_TW.md)
+
+## Installation chooser
+
+- [Choose an installation method (English)](INSTALLATION.md)
+- [انتخاب روش نصب (فارسی)](INSTALLATION.fa.md)
 
 ## Current operating guides
 
@@ -14,6 +19,7 @@
 | Manual panel renewal and reset permissions | [Client renewal](CLIENT-RENEWAL.md) |
 | Sales bot installation, additive renewal and migration | [Sales bot guide](../telegram-bot/README-SALES-BOT.md), [راهنمای فارسی](../telegram-bot/README-SALES-BOT-FA.md), [انتقال سرویس](BOT-LOCATION-MIGRATION.fa.md) |
 | Dedicated locations, core/runtime controls and installer menu | [Nodes](NODES.md), [نودها](NODES.fa.md) |
+| Installation method selection | [English](INSTALLATION.md), [فارسی](INSTALLATION.fa.md) |
 | Local panel/agent files, checksums and optional apt step | [Offline installation](OFFLINE-INSTALL.md) |
 | PasarGuard conversion | [Migration](../migration/INSTALL-MIGRATION.fa.md) |
 | Management menus and recovery | [CLI](../management-cli-plan.md) |
