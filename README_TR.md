@@ -68,7 +68,7 @@ Standart kurulum dizini `/opt/vpn-ui`'dir. Yüklenen yürütülebilir dosya, her
 ## Çevrimiçi yükleyin veya güncelleyin
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/deploy.sh -o deploy.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/deploy.sh -o deploy.sh
 sudo bash deploy.sh
 ```
 
@@ -77,7 +77,7 @@ Aynı komut, veritabanını ve oturum açma ayarlarını korurken mevcut bir sta
 Mevcut eşleştirilmiş bir düğüm için yükleyicisini indirin ve çalıştırın; menüden yükle/güncelle'yi seçin. Mevcut eşleştirme ve sayaçlar korunur:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/install-node.sh -o install-node.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/install-node.sh -o install-node.sh
 sudo bash install-node.sh
 ```
 
@@ -102,7 +102,7 @@ Yükleyici `VPNUI_OFFLINE=1` kayıtlarını yaparak otomatik paket indirmeleri, 
 Önce uyumlu bir hedef panel yükleyin. VPN hesapları ve gelenleri boş olmalıdır; mevcut panel web/TLS ayarları korunur. Çalıştır:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/migration/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/migration/install.sh)
 ```
 
 Farsça veya İngilizce'yi seçin ve mutlak yedek ZIP yolunu sağlayın. Geçiş paketi, başka bir panel ikili dosyasını değil, komut dosyalarını ve yapılandırmayı içerir. Python 3 ve unzip gereklidir. Çevrimdışı dönüştürme için `vpn-ui-auto-migration.zip`'yi aktarın ve çıkarın, ardından `migrate.sh`'yi doğrudan yedekleme yoluyla çalıştırın.
@@ -135,7 +135,7 @@ Erişimi kurtarmak için yazdırılan özel oturum açma ayrıntılarını veya 
 ## Oluşturma, test etme ve belgeleme
 
 ```bash
-git clone --recurse-submodules https://github.com/admin6501/vpn-ui.git
+git clone --recurse-submodules https://github.com/ehsankrm/vpn-ui.git
 cd vpn-ui
 ./build.sh --help
 ./build.sh
@@ -157,5 +157,5 @@ VPN-UI için cüzdanlı isteğe bağlı Telegram satış ve servis yönetimi bot
 Bağımsız satış botu Farsça kullanır; birden çok panel, kategori, kalan hakkı koruyan yenileme ve isteğe bağlı taşıma sunar. [API](docs/REPRESENTATIVE-BOT-API.fa.md) ve [taşıma](docs/BOT-LOCATION-MIGRATION.fa.md).
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
 ```
