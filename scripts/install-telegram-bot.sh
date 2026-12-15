@@ -6,7 +6,7 @@ command -v curl >/dev/null || { echo 'curl is required: apt-get update && apt-ge
 command -v tar >/dev/null || { echo 'tar is required.' >&2; exit 1; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-curl --fail --location --silent --show-error --retry 2 https://codeload.github.com/admin6501/vpn-ui/tar.gz/refs/heads/main -o "$tmp/repo.tar.gz"
+curl --fail --location --silent --show-error --retry 2 https://codeload.github.com/ehsankrm/vpn-ui/tar.gz/refs/heads/main -o "$tmp/repo.tar.gz"
 tar -xzf "$tmp/repo.tar.gz" -C "$tmp" --wildcards 'vpn-ui-main/telegram-bot/*'
 cd "$tmp/vpn-ui-main/telegram-bot"
 bash ./manage-server.sh

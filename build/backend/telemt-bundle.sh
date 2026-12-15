@@ -5,7 +5,7 @@
 #
 # Runs INSIDE a rust:alpine (musl) container with the submodule mounted at /src.
 # This mirrors build/core/build.sh (the patched Xray-core): the fork
-# github.com/Sir-MmD/telemt pins upstream telemt 3.4.23 and carries our patch on
+# github.com/ehsankrm/vpn-ui-telemt pins upstream telemt 3.4.23 and carries our patch on
 # top, so WHAT is built is recorded as a submodule commit in git rather than as a
 # tarball URL plus a pile of local .patch files that could silently stop applying.
 #
@@ -71,7 +71,7 @@ grep -m1 '^version' Cargo.toml
 patch_present() {   # <name> <needle> <file>
     if ! grep -q "$2" "$3"; then
         echo "FATAL: third_party/telemt lacks the $1 patch (no '$2' in $3)." >&2
-        echo "       The submodule is not at the expected Sir-MmD/telemt commit." >&2
+        echo "       The submodule is not at the expected ehsankrm/vpn-ui-telemt commit." >&2
         echo "       If you just bumped it, commit third_party/telemt in the parent:" >&2
         echo "       an uncommitted bump is REVERTED by build.sh's submodule sync." >&2
         exit 1
