@@ -419,11 +419,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="v1.1.1"
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $tag already exists; refusing to overwrite it."
-            exit 1
-          fi
-
           if existing_ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" 2>/dev/null)"; then
             tag_sha="$(jq -r '.object.sha' <<< "$existing_ref")"
             tag_type="$(jq -r '.object.type' <<< "$existing_ref")"
@@ -439,7 +434,11 @@ jobs:
               -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA"
           fi
 
-          gh release create "$tag" --verify-tag --title "vpn-ui $tag" --generate-notes --repo "$GITHUB_REPOSITORY"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists; verified tag matches, resuming asset upload."
+          else
+            gh release create "$tag" --verify-tag --title "vpn-ui $tag" --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi
       - name: Upload both architectures with combined checksums
         env:
           GH_TOKEN: ${{ github.token }}
