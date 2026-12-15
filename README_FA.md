@@ -1,6 +1,29 @@
 # VPN-UI — پنل مدیریت چندپروتکلی VPN
 
-[English](README.md) | [فارسی](README_FA.md) | [العربية](README_AR.md) | [Español](README_ES.md) | [Bahasa Indonesia](README_ID.md) | [日本語](README_JA.md) | [Português (Brasil)](README_PT_BR.md) | [Русский](README_RU.md) | [Türkçe](README_TR.md) | [Українська](README_UK.md) | [Tiếng Việt](README_VI.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH_TW.md)
+<div dir="rtl" align="right">
+
+<details>
+<summary>🌐 انتخاب زبان</summary>
+
+- [English](README.md)
+- [فارسی](README_FA.md)
+- [العربية](README_AR.md)
+- [Español](README_ES.md)
+- [Bahasa Indonesia](README_ID.md)
+- [日本語](README_JA.md)
+- [Português (Brasil)](README_PT_BR.md)
+- [Русский](README_RU.md)
+- [Türkçe](README_TR.md)
+- [Українська](README_UK.md)
+- [Tiếng Việt](README_VI.md)
+- [简体中文](README_ZH.md)
+- [繁體中文](README_ZH_TW.md)
+
+</details>
+
+**راهنمای نصب:** [انتخاب روش نصب](docs/INSTALLATION.fa.md) · [فهرست همه مستندات](docs/INDEX.md)
+
+</div>
 
 VPN-UI یک پنل مدیریتی VPN چند پروتکلی است. **v1.1.0 نسخه فعلی این فورک است.** منبع، نصب‌کننده‌ها و به‌روزرسانی‌ها از [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui)، بر اساس [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) و [3X-UI](https://github.com/MHSanaei/3x-ui) آمده است.
 
