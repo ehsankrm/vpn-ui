@@ -620,7 +620,7 @@ const { chromium } = require('playwright');
         const inherited = page.waitForResponse(response => response.url().endsWith('/autoRenewClient/low-client'));
         await editClient.getByRole('button', { name: 'Save · Automatic renewal' }).click();
         await inherited;
-        assert.deepEqual(renewalPlan, { enabled: 'true', limit: '0', setPlan: 'true' });
+        assert.deepEqual(renewalPlan, { enabled: 'true', limit: '0', resetCount: 'false', setPlan: 'true' });
         await editClient.getByRole('button', { name: 'Close', exact: true }).last().click();
         await editClient.waitFor({ state: 'hidden' });
         lowValidityUnread = true;
