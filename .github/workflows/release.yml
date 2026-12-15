@@ -372,8 +372,7 @@ jobs:
             exit 1
           fi
 
-          existing_ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" 2>/dev/null || true)"
-          if [[ -n "$existing_ref" ]]; then
+          if existing_ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" 2>/dev/null)"; then
             tag_sha="$(jq -r '.object.sha' <<< "$existing_ref")"
             tag_type="$(jq -r '.object.type' <<< "$existing_ref")"
             if [[ "$tag_type" == "tag" ]]; then
