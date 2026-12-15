@@ -5,7 +5,7 @@ on:
       publish:
         description: Publish the verified assets to v1.1.1
         required: true
-        default: true
+        default: false
         type: boolean
       verified_run:
         description: Successful release run ID to publish without building again
