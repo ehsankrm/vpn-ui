@@ -607,6 +607,11 @@ const { chromium } = require('playwright');
         await editClient.getByRole('button', { name: 'Save · Automatic renewal' }).click();
         await renewed;
         assert.deepEqual(renewalPlan, { enabled: 'true', limit: '0', resetCount: 'false', setPlan: 'true', quota: String(1.5 * 2 ** 30), duration: String(8 * 86400000) });
+        // Saving can leave a responsive inbound pane above the client table; dismiss it before reopening the editor.
+        if (await openInboundPane.count()) {
+            await page.keyboard.press('Escape');
+            await openInboundPane.first().waitFor({ state: 'hidden' });
+        }
         await page.getByRole('row', { name: /low-client/ }).getByRole('button', { name: 'Edit' }).click();
         await editClient.waitFor({ state: 'visible' });
         await editClient.getByRole('switch', { name: 'Automatic renewal' }).click();
