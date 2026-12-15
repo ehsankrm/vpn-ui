@@ -385,7 +385,10 @@ jobs:
             (cd "$dir" && sha256sum -c SHA256SUMS)
           done
 
-          cmp dist/amd64/vpn-ui-auto-migration.zip dist/arm64/vpn-ui-auto-migration.zip
+          mkdir -p /tmp/migration-amd64 /tmp/migration-arm64
+          unzip -q dist/amd64/vpn-ui-auto-migration.zip -d /tmp/migration-amd64
+          unzip -q dist/arm64/vpn-ui-auto-migration.zip -d /tmp/migration-arm64
+          diff -qr /tmp/migration-amd64 /tmp/migration-arm64
           cmp dist/amd64/install-offline.sh dist/arm64/install-offline.sh
           cmp dist/amd64/install-node.sh dist/arm64/install-node.sh
 
