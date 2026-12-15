@@ -202,6 +202,20 @@ func expireCurrentSession(c *gin.Context, cookiePath string) {
 	_ = s.Save()
 }
 
+func setTrustedSessionCookieMaxAge(c *gin.Context, maxAge int) {
+	if maxAge <= 0 {
+		return
+	}
+	path := c.GetString("base_path")
+	if path == "" {
+		path = "/"
+	}
+	sessions.Default(c).Options(sessions.Options{
+		Path: path, MaxAge: maxAge, HttpOnly: true,
+		Secure: middleware.IsSecureRequest(c.Request), SameSite: http.SameSiteLaxMode,
+	})
+}
+
 func TrustedPolicy(db *gorm.DB) (model.TrustedDevicePolicy, error) {
 	value := model.TrustedDevicePolicy{ID: 1, Days: 7, AllowNoIdle: true, MinSeconds: 15, MaxSeconds: 3600}
 	err := db.Where("id = 1").Take(&value).Error
