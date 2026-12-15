@@ -87,8 +87,8 @@ install_node() {
         cp -- "$binary" "$stage/vpn-ui-node"
     else
         say 'Downloading the agent; no VPN core will be activated.'
-        curl -fL --retry 2 https://github.com/admin6501/vpn-ui/releases/latest/download/vpn-ui-node-"$arch" -o "$stage/vpn-ui-node"
-        curl -fsSL --retry 2 https://github.com/admin6501/vpn-ui/releases/latest/download/SHA256SUMS -o "$stage/SHA256SUMS"
+        curl -fL --retry 2 https://github.com/ehsankrm/vpn-ui/releases/latest/download/vpn-ui-node-"$arch" -o "$stage/vpn-ui-node"
+        curl -fsSL --retry 2 https://github.com/ehsankrm/vpn-ui/releases/latest/download/SHA256SUMS -o "$stage/SHA256SUMS"
         local expected actual
         expected=$(awk -v name="vpn-ui-node-$arch" '$2==name {print $1}' "$stage/SHA256SUMS")
         [[ $expected =~ ^[[:xdigit:]]{64}$ ]] || die 'Binary checksum missing from release.'
@@ -220,8 +220,8 @@ uninstall_node() {
             printf -v cleanup_cmd 'rm -rf -- %q' "$stage"
             trap "$cleanup_cmd" EXIT
             say 'Downloading the cleanup-capable agent for this older installation.'
-            curl -fL --retry 2 "https://github.com/admin6501/vpn-ui/releases/latest/download/vpn-ui-node-$arch" -o "$stage/vpn-ui-node"
-            curl -fsSL --retry 2 https://github.com/admin6501/vpn-ui/releases/latest/download/SHA256SUMS -o "$stage/SHA256SUMS"
+            curl -fL --retry 2 "https://github.com/ehsankrm/vpn-ui/releases/latest/download/vpn-ui-node-$arch" -o "$stage/vpn-ui-node"
+            curl -fsSL --retry 2 https://github.com/ehsankrm/vpn-ui/releases/latest/download/SHA256SUMS -o "$stage/SHA256SUMS"
             expected=$(awk -v name="vpn-ui-node-$arch" '$2==name {print $1}' "$stage/SHA256SUMS")
             actual=$(sha256sum "$stage/vpn-ui-node" | awk '{print $1}')
             [[ $expected =~ ^[[:xdigit:]]{64}$ && $actual == "$expected" ]] || die 'Cleanup binary checksum mismatch.'
