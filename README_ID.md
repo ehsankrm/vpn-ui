@@ -85,7 +85,7 @@ Node baru harus menggunakan perintah pemasangan yang dihasilkan di panel pusat. 
 
 ## Instalasi dan pembaruan offline
 
-Unduh biner yang cocok dengan arsitektur, `install-offline.sh` dan `SHA256SUMS` dari [rilis stabil](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.0). Transfer bersama-sama dan verifikasi file yang tersedia sebelum instalasi:
+Unduh biner yang cocok dengan arsitektur, `install-offline.sh` dan `SHA256SUMS` dari [rilis stabil](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.1). Transfer bersama-sama dan verifikasi file yang tersedia sebelum instalasi:
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
