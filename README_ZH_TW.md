@@ -1,8 +1,8 @@
-# VPN-UI v1.1.0 — 第一款穩定版本
+# VPN-UI v1.1.2 — 第一款穩定版本
 
 [English](README.md) | [فارسی](README_FA.md) | [العربية](README_AR.md) | [Español](README_ES.md) | [Bahasa Indonesia](README_ID.md) | [日本語](README_JA.md) | [Português (Brasil)](README_PT_BR.md) | [Русский](README_RU.md) | [Türkçe](README_TR.md) | [Українська](README_UK.md) | [Tiếng Việt](README_VI.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH_TW.md)
 
-VPN-UI 是一個多協定 VPN 管理面板。 **v1.1.0 是該分支的第一個穩定版本。 ** 來源、安裝程式和更新來自 [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui)，基於 [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) 和 [3X-UI](https://github.com/MHSanaei/3x-ui)。
+VPN-UI 是一個多協定 VPN 管理面板。 **v1.1.2 是該分支的第一個穩定版本。 ** 來源、安裝程式和更新來自 [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui)，基於 [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) 和 [3X-UI](https://github.com/MHSanaei/3x-ui)。
 
 ## 十三種語言
 
@@ -85,7 +85,7 @@ sudo bash install-node.sh
 
 ## 離線安裝和更新
 
-從[穩定版本](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.1)下載架構匹配的二進位檔案`install-offline.sh`和`SHA256SUMS`。將它們一起傳輸並在安裝前驗證可用檔案：
+從[穩定版本](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.2)下載架構匹配的二進位檔案`install-offline.sh`和`SHA256SUMS`。將它們一起傳輸並在安裝前驗證可用檔案：
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS

@@ -1,8 +1,8 @@
-# VPN-UI v1.1.0 — İlk kararlı sürüm
+# VPN-UI v1.1.2 — İlk kararlı sürüm
 
 [English](README.md) | [فارسی](README_FA.md) | [العربية](README_AR.md) | [Español](README_ES.md) | [Bahasa Indonesia](README_ID.md) | [日本語](README_JA.md) | [Português (Brasil)](README_PT_BR.md) | [Русский](README_RU.md) | [Türkçe](README_TR.md) | [Українська](README_UK.md) | [Tiếng Việt](README_VI.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH_TW.md)
 
-VPN-UI, çok protokollü bir VPN yönetim panelidir. **v1.1.0, bu çatalın ilk kararlı sürümüdür.** Kaynak, yükleyiciler ve güncellemeler, [Sir-MmD/vpn-ui](https://github.com/ehsankrm/vpn-ui) ve [3X-UI](https://github.com/Sir-MmD/vpn-ui) temel alınarak [ehsankrm/vpn-ui](https://github.com/MHSanaei/3x-ui) adresinden gelir.
+VPN-UI, çok protokollü bir VPN yönetim panelidir. **v1.1.2, bu çatalın ilk kararlı sürümüdür.** Kaynak, yükleyiciler ve güncellemeler, [Sir-MmD/vpn-ui](https://github.com/ehsankrm/vpn-ui) ve [3X-UI](https://github.com/Sir-MmD/vpn-ui) temel alınarak [ehsankrm/vpn-ui](https://github.com/MHSanaei/3x-ui) adresinden gelir.
 
 ## On üç dil
 
@@ -85,7 +85,7 @@ Yeni bir düğüm, merkezi panelde oluşturulan eşleştirme komutunu kullanmal�
 
 ## Çevrimdışı kurulum ve güncelleme
 
-Mimariyle eşleşen `install-offline.sh` ve `SHA256SUMS` ikili dosyasını [kararlı sürümden](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.1) indirin. Bunları birlikte aktarın ve kurulumdan önce mevcut dosyaları doğrulayın:
+Mimariyle eşleşen `install-offline.sh` ve `SHA256SUMS` ikili dosyasını [kararlı sürümden](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.2) indirin. Bunları birlikte aktarın ve kurulumdan önce mevcut dosyaları doğrulayın:
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
