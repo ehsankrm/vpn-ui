@@ -19,7 +19,7 @@
 | Manual panel renewal and reset permissions | [Client renewal](CLIENT-RENEWAL.md) |
 | Sales bot installation, additive renewal and migration | [Sales bot guide](../telegram-bot/README-SALES-BOT.md), [راهنمای فارسی](../telegram-bot/README-SALES-BOT-FA.md), [انتقال سرویس](BOT-LOCATION-MIGRATION.fa.md) |
 | Dedicated locations, core/runtime controls and installer menu | [Nodes](NODES.md), [نودها](NODES.fa.md) |
-| Installation method selection | [English](INSTALLATION.md), [فارسی](INSTALLATION.fa.md) |
+
 | Local panel/agent files, checksums and optional apt step | [Offline installation](OFFLINE-INSTALL.md) |
 | PasarGuard conversion | [Migration](../migration/INSTALL-MIGRATION.fa.md) |
 | Management menus and recovery | [CLI](../management-cli-plan.md) |
@@ -29,7 +29,7 @@
 | Connection lifetimes | [Timeout reference](connection-lifetimes.fa.md) |
 | Groups | [گروه‌ها](groups-fa.md) |
 | Thirteen-language behavior and checks | [Translations](TRANSLATIONS.md) |
-| Release scope and development history | [Stable notes](RELEASE-NOTES-v1.0.0.md), [تاریخچه](history-fa.md) |
+| Release scope and development history | [Stable notes](RELEASE-NOTES-v1.1.0.md), [تاریخچه](history-fa.md) |
 | Host requirements and separate live VM matrix | [Targets](../table.md), [tests](../test_unit/README.md) |
 | Certificates and security | [ACME](../build/acme/README.md), [CA pinning](TLS-CA-PIN-SECURITY.md), [security](../SECURITY.md), [dated audit](../SECURITY-AUDIT-FIXES.md) |
 
