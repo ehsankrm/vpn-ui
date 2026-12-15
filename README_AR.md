@@ -68,7 +68,7 @@ VPN-UI عبارة عن لوحة إدارة VPN متعددة البروتوكول
 ## التثبيت أو التحديث عبر الإنترنت
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/deploy.sh -o deploy.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/deploy.sh -o deploy.sh
 sudo bash deploy.sh
 ```
 
@@ -77,7 +77,7 @@ sudo bash deploy.sh
 بالنسبة للعقدة المقترنة الموجودة، قم بتنزيل برنامج التثبيت الخاص بها وتشغيله؛ اختر تثبيت/تحديث من القائمة. يتم الحفاظ على الاقتران والعدادات الموجودة:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/install-node.sh -o install-node.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/install-node.sh -o install-node.sh
 sudo bash install-node.sh
 ```
 
@@ -102,7 +102,7 @@ sudo bash install-offline.sh ./vpn-ui-amd64
 قم بتثبيت لوحة وجهة متوافقة أولاً. يجب أن تكون حسابات VPN والواردات الخاصة به فارغة؛ يتم الاحتفاظ بإعدادات الويب/TLS الموجودة باللوحة. تشغيل:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/migration/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/migration/install.sh)
 ```
 
 اختر الفارسية أو الإنجليزية وقم بتوفير مسار ZIP الاحتياطي المطلق. تحتوي حزمة الترحيل على نصوص برمجية وتكوينات، وليس على لوحة ثنائية أخرى. مطلوب Python 3 وفك الضغط. للتحويل دون الاتصال بالإنترنت، قم بنقل واستخراج `vpn-ui-auto-migration.zip`، ثم تشغيل `migrate.sh` مباشرة باستخدام مسار النسخ الاحتياطي.
@@ -135,7 +135,7 @@ journalctl -u vpn-ui -n 100 --no-pager
 ## البناء والاختبار والتوثيق
 
 ```bash
-git clone --recurse-submodules https://github.com/admin6501/vpn-ui.git
+git clone --recurse-submodules https://github.com/ehsankrm/vpn-ui.git
 cd vpn-ui
 ./build.sh --help
 ./build.sh
@@ -157,5 +157,5 @@ cd vpn-ui
 واجهة بوت المبيعات المستقل بالفارسية، ويدعم عدة لوحات وتصنيفات وتجديداً تراكمياً ونقلاً اختيارياً. [واجهة API](docs/REPRESENTATIVE-BOT-API.fa.md) و[دليل النقل](docs/BOT-LOCATION-MIGRATION.fa.md).
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
 ```
