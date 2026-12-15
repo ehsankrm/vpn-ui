@@ -2,7 +2,7 @@
 # MmD
 set -euo pipefail
 
-REPO="admin6501/vpn-ui"
+REPO="ehsankrm/vpn-ui"
 ASSET="vpn-ui-amd64"
 DEST_DIR="/opt/vpn-ui"
 DEST="$DEST_DIR/$ASSET"
