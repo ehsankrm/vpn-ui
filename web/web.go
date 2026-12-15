@@ -27,6 +27,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/web/middleware"
 	"github.com/mhsanaei/3x-ui/v2/web/network"
 	"github.com/mhsanaei/3x-ui/v2/web/service"
+	"github.com/mhsanaei/3x-ui/v2/web/session"
 	"github.com/mhsanaei/3x-ui/v2/web/websocket"
 
 	"github.com/gin-contrib/gzip"
@@ -289,6 +290,7 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	engine.Use(func(c *gin.Context) {
 		options := sessionOptions
 		options.Secure = middleware.IsSecureRequest(c.Request)
+		options = session.TrustedSessionOptions(c, options)
 		sessions.Default(c).Options(options)
 		c.Next()
 	})
