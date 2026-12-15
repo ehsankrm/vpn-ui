@@ -22,7 +22,7 @@
 **Installation:** [Choose an installation method](docs/INSTALLATION.md) · [All documentation](docs/INDEX.md)
 
 
-VPN-UI is a multi-protocol VPN management panel. **v1.1.0 is the current release of this fork.** Source, installers and updates come from [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui), based on [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) and [3X-UI](https://github.com/MHSanaei/3x-ui).
+VPN-UI is a multi-protocol VPN management panel. **v1.1.1 is the current release of this fork.** Source, installers and updates come from [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui), based on [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) and [3X-UI](https://github.com/MHSanaei/3x-ui).
 
 ## Thirteen languages
 
@@ -105,7 +105,7 @@ A new node must use the pairing command generated in the central panel. The node
 
 ## Offline installation and update
 
-Download the architecture-matching binary, `install-offline.sh` and `SHA256SUMS` from the [stable release](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.0). Transfer them together and verify the available files before installation:
+Download the architecture-matching binary, `install-offline.sh` and `SHA256SUMS` from the [stable release](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.1). Transfer them together and verify the available files before installation:
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
