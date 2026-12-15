@@ -68,7 +68,7 @@ Linux amd64 (x86-64) または arm64 (aarch64)、root アクセス、Bash、お�
 ## オンラインでインストールまたはアップデートする
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/deploy.sh -o deploy.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/deploy.sh -o deploy.sh
 sudo bash deploy.sh
 ```
 
@@ -77,7 +77,7 @@ sudo bash deploy.sh
 既存のペアリングされたノードの場合は、そのインストーラーをダウンロードして実行します。メニューからインストール/アップデートを選択します。既存のペアリングとカウンターは保持されます。
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/install-node.sh -o install-node.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/install-node.sh -o install-node.sh
 sudo bash install-node.sh
 ```
 
@@ -102,7 +102,7 @@ sudo bash install-offline.sh ./vpn-ui-amd64
 まず互換性のある行先パネルを取り付けてください。 VPN アカウントと受信は空である必要があります。既存のパネルの Web/TLS 設定は保持されます。実行:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/migration/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/migration/install.sh)
 ```
 
 ペルシア語または英語を選択し、絶対バックアップ ZIP パスを指定します。移行パッケージには、別のパネル バイナリではなく、スクリプトと構成が含まれています。 Python 3 と解凍が必要です。オフライン変換の場合は、`vpn-ui-auto-migration.zip` を転送して抽出し、その `migrate.sh` をバックアップ パスで直接実行します。
@@ -135,7 +135,7 @@ journalctl -u vpn-ui -n 100 --no-pager
 ## ビルド、テスト、ドキュメント化
 
 ```bash
-git clone --recurse-submodules https://github.com/admin6501/vpn-ui.git
+git clone --recurse-submodules https://github.com/ehsankrm/vpn-ui.git
 cd vpn-ui
 ./build.sh --help
 ./build.sh
@@ -157,5 +157,5 @@ Ubuntu または Debian 向けに、ウォレット付きの VPN-UI 販売・サ
 独立した販売ボットの表示言語はペルシア語です。複数パネル、カテゴリ、残量を引き継ぐ更新、任意の移行をサポートします。[API](docs/REPRESENTATIVE-BOT-API.fa.md)・[移行ガイド](docs/BOT-LOCATION-MIGRATION.fa.md)。
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
 ```
