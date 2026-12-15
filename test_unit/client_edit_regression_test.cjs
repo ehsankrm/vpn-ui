@@ -85,6 +85,8 @@ assert.equal(fairUnitState.postedFairUseRate(8, 'Mbps'), oneMBpsStored,
   '1 MB/s must be exactly 8 Mbps');
 assert.equal(fairUnitState.fairUseFromStored(oneMBpsStored, 'MB/s'), 1,
   'saved MB/s value must reopen in the same unit');
+assert.equal(fairUnitState.fairUseFromStored(4 * 1000000 / 8192, 'Mbps'), 4,
+  'legacy Fair Usage records without unit metadata default to Mbps');
 fairUnitState.setFairUseUnit('down', 'Mbps');
 assert.equal(fairUnitState.fairUse.down, 8,
   'changing display unit must preserve the actual rate');
@@ -111,3 +113,11 @@ assert.equal(fairUse.downUnit, 'MB/s');
 assert.equal(fairUse.upUnit, 'Mbps');
 assert.equal(fairUse.showOnSub, true);
 console.log('Fair-use unit conversion, independent rates, persistence metadata and legacy Mbps defaults passed');
+const fairUseMarkup = source.slice(source.indexOf('fairUse.enabled">'), source.indexOf('fairUse.showOnSub'));
+assert.ok((fairUseMarkup.match(/:xs="24"/g) || []).length >= 3, 'Fair Usage controls must stack on narrow screens');
+assert.ok(fairUseMarkup.includes("setFairUseUnit('down', unit)") && fairUseMarkup.includes("setFairUseUnit('up', unit)"),
+  'download and upload need independent unit selectors');
+assert.ok(fairUseMarkup.includes('value="MB/s"') && fairUseMarkup.includes('value="Mbps"'));
+const trusted = fs.readFileSync('web/html/component/trusted_devices.html', 'utf8');
+assert.ok(trusted.includes("color: 'var(--text)'") && trusted.includes("color: 'var(--text-2)'"),
+  'trusted-device text must use semantic theme tokens');
