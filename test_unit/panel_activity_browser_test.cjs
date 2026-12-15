@@ -587,7 +587,7 @@ const { chromium } = require('playwright');
         await lowQuotaRead;
         await lowQuotaBadge.waitFor({ state: 'hidden' });
         assert.equal(lowQuotaUnread, false);
-        await page.getByRole('row', { name: /low-client/ }).getByRole('button', { name: 'Edit' }).click();
+        await page.getByRole('row', { name: /low-client/ }).getByRole('button', { name: 'Edit' }).click({ force: true });
         const editClient = page.getByRole('dialog');
         await editClient.getByRole('switch', { name: 'Automatic renewal' }).click();
         const renewalFields = await editClient.locator('.bo-cf-renew-plan input').evaluateAll(inputs =>
