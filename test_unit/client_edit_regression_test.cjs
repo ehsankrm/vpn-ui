@@ -81,6 +81,10 @@ const fairUnitState = {
 };
 const oneMBpsStored = fairUnitState.postedFairUseRate(1, 'MB/s');
 assert.equal(oneMBpsStored, 8 * 1000000 / 8192);
+assert.equal(oneMBpsStored * 1024, 1000000,
+  '1 MB/s must be applied as exactly 1,000,000 bytes per second');
+assert.equal(fairUnitState.postedFairUseRate(5, 'MB/s') * 1024, 5000000);
+assert.equal(fairUnitState.postedFairUseRate(12.5, 'MB/s') * 1024, 12500000);
 assert.equal(fairUnitState.postedFairUseRate(8, 'Mbps'), oneMBpsStored,
   '1 MB/s must be exactly 8 Mbps');
 assert.equal(fairUnitState.fairUseFromStored(oneMBpsStored, 'MB/s'), 1,
