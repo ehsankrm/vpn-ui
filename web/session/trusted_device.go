@@ -199,9 +199,7 @@ func expireCurrentSession(c *gin.Context, cookiePath string) {
 		Path: cookiePath, MaxAge: -1, HttpOnly: true,
 		Secure: middleware.IsSecureRequest(c.Request), SameSite: http.SameSiteLaxMode,
 	})
-	if err := s.Save(); err != nil {
-		// The missing session data still makes the current request unauthenticated.
-	}
+	_ = s.Save()
 }
 
 func TrustedPolicy(db *gorm.DB) (model.TrustedDevicePolicy, error) {
