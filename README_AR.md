@@ -85,7 +85,7 @@ sudo bash install-node.sh
 
 ## التثبيت والتحديث دون اتصال
 
-قم بتنزيل الثنائي المطابق للهندسة المعمارية، `install-offline.sh` و`SHA256SUMS` من [الإصدار المستقر](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.0). انقلها معًا وتحقق من الملفات المتاحة قبل التثبيت:
+قم بتنزيل الثنائي المطابق للهندسة المعمارية، `install-offline.sh` و`SHA256SUMS` من [الإصدار المستقر](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.1). انقلها معًا وتحقق من الملفات المتاحة قبل التثبيت:
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
