@@ -299,6 +299,9 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 		options = session.TrustedSessionOptions(c, options)
 		sessions.Default(c).Options(options)
 		session.EnforceSessionAge(c, sessionOptions.MaxAge, basePath)
+		// Expiring an old cookie must not leave MaxAge=-1 on a fresh login
+		// submitted by the same request.
+		sessions.Default(c).Options(options)
 		c.Next()
 	})
 	engine.Use(func(c *gin.Context) {
