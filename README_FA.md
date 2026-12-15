@@ -1,7 +1,5 @@
 # VPN-UI — پنل مدیریت چندپروتکلی VPN
 
-<div dir="rtl" align="right">
-
 <details>
 <summary>🌐 انتخاب زبان</summary>
 
@@ -22,8 +20,6 @@
 </details>
 
 **راهنمای نصب:** [انتخاب روش نصب](docs/INSTALLATION.fa.md) · [فهرست همه مستندات](docs/INDEX.md)
-
-</div>
 
 VPN-UI یک پنل مدیریتی VPN چند پروتکلی است. **v1.1.0 نسخه فعلی این فورک است.** منبع، نصب‌کننده‌ها و به‌روزرسانی‌ها از [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui)، بر اساس [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) و [3X-UI](https://github.com/MHSanaei/3x-ui) آمده است.
 
@@ -182,3 +178,5 @@ cd vpn-ui
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
 ```
+
+</div>
