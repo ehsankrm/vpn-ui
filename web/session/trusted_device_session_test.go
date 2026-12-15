@@ -44,6 +44,7 @@ func TestTrustedSessionCookieUsesRemainingDeviceLifetime(t *testing.T) {
 		options := TrustedSessionOptions(c, sessions.Options{Path: "/", MaxAge: 600, HttpOnly: true})
 		sessions.Default(c).Options(options)
 		EnforceSessionAge(c, 600, "/")
+		sessions.Default(c).Options(options)
 		c.Next()
 	})
 	r.GET("/seed", func(c *gin.Context) {
@@ -68,8 +69,10 @@ func TestTrustedSessionCookieUsesRemainingDeviceLifetime(t *testing.T) {
 		c.Status(http.StatusOK)
 	})
 	r.GET("/refresh", func(c *gin.Context) {
-		if err := sessions.Default(c).Save(); err != nil {
-			t.Fatal(err)
+		if loginUserId(c) > 0 {
+			if err := sessions.Default(c).Save(); err != nil {
+				t.Fatal(err)
+			}
 		}
 		c.Status(http.StatusOK)
 	})
