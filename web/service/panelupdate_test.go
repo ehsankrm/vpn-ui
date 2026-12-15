@@ -9,6 +9,21 @@ import (
 	"time"
 )
 
+// TestPanelUpdateUsesOwnedRepository prevents the panel and CLI updaters from
+// silently drifting back to a previous maintainer's release repository.
+func TestPanelUpdateUsesOwnedRepository(t *testing.T) {
+	const wantRepo = "ehsankrm/vpn-ui"
+	if panelRepo != wantRepo {
+		t.Fatalf("panelRepo = %q; want %q", panelRepo, wantRepo)
+	}
+	if want := "https://api.github.com/repos/" + wantRepo + "/releases/latest"; panelLatestAPI != want {
+		t.Errorf("panelLatestAPI = %q; want %q", panelLatestAPI, want)
+	}
+	if want := "https://github.com/" + wantRepo + "/releases/latest/download/" + PanelAsset; PanelDownloadURL != want {
+		t.Errorf("PanelDownloadURL = %q; want %q", PanelDownloadURL, want)
+	}
+}
+
 // resetUpdateStateForTest clears the package-level update state between cases.
 func resetUpdateStateForTest() {
 	panelUpdateInFlight.Store(false)
