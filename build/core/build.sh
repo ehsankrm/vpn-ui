@@ -4,7 +4,7 @@
 # that get embedded into the panel binary (go:embed) and extracted at runtime by
 # the `corebundle` package.
 #
-# The panel ships a SPECIFIC patched Xray-core fork (Sir-MmD/Xray-core) whose
+# The panel ships a SPECIFIC patched Xray-core fork (ehsankrm/vpn-ui-xray-core) whose
 # Shadowsocks per-user `method` fallback the product depends on. This script
 # produces that exact core, statically linked (CGO_ENABLED=0) so it runs on any
 # Linux distro, and drops it, plus every geo file the routing editor can name,
@@ -24,7 +24,7 @@
 #
 # Env:
 #   XRAY_SRC   path to a local Xray-core checkout (overrides the submodule)
-#   XRAY_REPO  fork git URL for the fallback clone (default: Sir-MmD/Xray-core)
+#   XRAY_REPO  fork git URL for the fallback clone (default: ehsankrm/vpn-ui-xray-core)
 #   XRAY_REF   git ref for the fallback clone       (default: default branch)
 #   GEO_ONLY=1 only refresh geo files, skip the core build
 #   GEO_LEAN=1 embed ONLY geoip.dat + geosite.dat, dropping the ~118MB of country
@@ -39,7 +39,7 @@ OUT_ROOT="$REPO_ROOT/corebundle/core"
 # shellcheck source=../lib/log.sh
 source "$REPO_ROOT/build/lib/log.sh" 2>/dev/null || { step(){ echo "==> $*"; }; ok(){ echo "  - $*"; }; info(){ echo "  $*"; }; warn(){ echo "  ! $*" >&2; }; err(){ echo "  x $*" >&2; }; hr(){ :; }; }
 
-XRAY_REPO="${XRAY_REPO:-https://github.com/Sir-MmD/Xray-core}"
+XRAY_REPO="${XRAY_REPO:-https://github.com/ehsankrm/vpn-ui-xray-core}"
 XRAY_REF="${XRAY_REF:-}"
 ARCHES=("${@:-amd64}")
 
