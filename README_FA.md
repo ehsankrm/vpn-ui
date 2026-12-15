@@ -23,7 +23,7 @@
 
 **راهنمای نصب:** [انتخاب روش نصب](docs/INSTALLATION.fa.md) · [فهرست همه مستندات](docs/INDEX.md)
 
-VPN-UI یک پنل مدیریتی VPN چند پروتکلی است. **v1.1.0 نسخه فعلی این فورک است.** منبع، نصب‌کننده‌ها و به‌روزرسانی‌ها از [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui)، بر اساس [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) و [3X-UI](https://github.com/MHSanaei/3x-ui) آمده است.
+VPN-UI یک پنل مدیریتی VPN چندپروتکلی است. نسخهٔ پایدار فعلی **v1.1.0** است. کد و فایل‌های انتشار در [مخزن GitHub](https://github.com/ehsankrm/vpn-ui) در دسترس هستند.
 
 ## سیزده زبان
 
@@ -39,12 +39,19 @@ VPN-UI یک پنل مدیریتی VPN چند پروتکلی است. **v1.1.0 ن�
 
 ## پروتکل‌ها و هسته‌ها
 
-| پیاده‌سازی | پروتکل‌ها و قابلیت‌ها |
-| :---: | :---: |
-| Xray همراه | VLESS, VMess, Trojan, Shadowsocks, Hysteria2, AnyTLS, TUIC, NaiveProxy, WireGuard |
-| سرویس‌های VPN قابل حمل | OpenVPN (TCP/UDP)، OpenConnect (ocserv)، L2TP، PPTP، SSTP و IKEv2 |
-| تونل‌های کرنلی | WireGuard (`wg-c`)، AmneziaWG (`awg`) و GRE، با IPsec یا FOU اختیاری در صورت پشتیبانی |
-| رله‌های داخلی | پروکسی MTProto و SSH با احراز هویت هر حساب |
+<div align="center" dir="ltr">
+
+<table>
+  <thead><tr><th align="center">پیاده‌سازی</th><th align="center">پروتکل‌ها و قابلیت‌ها</th></tr></thead>
+  <tbody>
+    <tr><td align="center">Xray همراه</td><td align="center">VLESS, VMess, Trojan, Shadowsocks, Hysteria2, AnyTLS, TUIC, NaiveProxy, WireGuard</td></tr>
+    <tr><td align="center">سرویس‌های VPN قابل حمل</td><td align="center">OpenVPN (TCP/UDP)، OpenConnect (ocserv)، L2TP، PPTP، SSTP و IKEv2</td></tr>
+    <tr><td align="center">تونل‌های کرنلی</td><td align="center">WireGuard (<code>wg-c</code>)، AmneziaWG (<code>awg</code>) و GRE، با IPsec یا FOU اختیاری در صورت پشتیبانی</td></tr>
+    <tr><td align="center">رله‌های داخلی</td><td align="center">پروکسی MTProto و SSH با احراز هویت هر حساب</td></tr>
+  </tbody>
+</table>
+
+</div>
 
 IPsec در نصب هسته‌ها انتخاب مستقل دارد و وابستگی مشترک L2TP/IKEv2 هم هست. تا وقتی هستهٔ دیگری به وابستگی مشترک نیاز داشته باشد، حذف نمی‌شود. WireGuard کرنلی و WireGuard بومی Xray دو پیاده‌سازی جدا هستند. قابلیت SSH داخلی برای عبور ترافیک VPN است و شِل روت نمی‌دهد.
 
@@ -94,19 +101,27 @@ Linux amd64 (x86-64) یا arm64 (aarch64)، دسترسی root، Bash و systemd 
 
 ## نصب یا به روز رسانی آنلاین
 
+<div dir="ltr" align="left">
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/deploy.sh -o deploy.sh
 sudo bash deploy.sh
 ```
 
+</div>
+
 همین فرمان، نصب استاندارد موجود را با حفظ دیتابیس و تنظیمات ورود آپدیت می‌کند. ابتدا بکاپ بگیرید. نصب تازه، رمز تصادفی، پورت و مسیر وب را چاپ می‌کند. آدرس را با HTTP/HTTPS چاپ‌شده باز کنید؛ به‌جای آدرس شنود مثل `0.0.0.0`، آدرس قابل دسترس سرور را بگذارید. نصب تازه تا تنظیم TLS با HTTP است.
 
 برای آپدیت نود متصل، نصب‌کننده را دانلود و اجرا و از منو نصب/آپدیت را انتخاب کنید. اطلاعات اتصال و شمارنده‌ها حفظ می‌شوند:
+
+<div dir="ltr" align="left">
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/install-node.sh -o install-node.sh
 sudo bash install-node.sh
 ```
+
+</div>
 
 نود تازه باید از فرمان اتصال تولیدشدهٔ پنل مرکزی استفاده کند. منوی نود وضعیت، شروع، توقف، ری‌استارت، لاگ و حذف با تأیید دارد. `--install` مسیر مستقیم آپدیت بدون منو را حفظ می‌کند. [راهنمای منوی مدیریت](management-cli-plan.md).
 
@@ -114,11 +129,15 @@ sudo bash install-node.sh
 
 باینری مناسب معماری، `install-offline.sh` و `SHA256SUMS` را از [ریلیز پایدار](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.0) دانلود و کنار هم منتقل کنید. پیش از نصب فایل‌های موجود را بررسی کنید:
 
+<div dir="ltr" align="left">
+
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
 sudo bash install-offline.sh ./vpn-ui-amd64
 # ARM64: sudo bash install-offline.sh ./vpn-ui-arm64
 ```
+
+</div>
 
 پاسخ پیش‌فرض سؤال اختیاری apt، حتی در EOF، **No** است. No نصب را محلی نگه می‌دارد؛ Yes به مخازن apt نیاز دارد. خطای apt گزارش می‌شود و نصب محلی ادامه دارد. بسته‌ها و ماژول‌های لازم میزبان را جدا نصب یا منتقل کنید. آپدیت دیتابیس، رمزها و TLS را نگه می‌دارد و بکاپ بازگشت خصوصی می‌سازد.
 
@@ -128,9 +147,13 @@ sudo bash install-offline.sh ./vpn-ui-amd64
 
 اول پنل مقصد سازگار را نصب کنید. حساب‌های VPN و اینباندهای آن باید خالی باشند؛ تنظیمات وب/TLS موجود حفظ می‌شوند. اجرا کنید:
 
+<div dir="ltr" align="left">
+
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/migration/install.sh)
 ```
+
+</div>
 
 فارسی یا انگلیسی را انتخاب و مسیر مطلق بکاپ ZIP را وارد کنید. بستهٔ مهاجرت، اسکریپت و تنظیمات دارد، نه باینری پنل جدا. Python 3 و unzip لازم است. برای تبدیل آفلاین `vpn-ui-auto-migration.zip` را منتقل و استخراج و `migrate.sh` را با مسیر بکاپ اجرا کنید.
 
@@ -138,28 +161,41 @@ bash <(curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/migrati
 
 ## عملیات، پشتیبان گیری و بازیابی
 
+<div dir="ltr" align="left">
+
 ```bash
 sudo vpn-ui
 systemctl status vpn-ui --no-pager
 journalctl -u vpn-ui -n 100 --no-pager
 ```
 
+</div>
+
 برای بازیابی ورود از اطلاعات خصوصی چاپ‌شده یا منوی مدیریت استفاده کنید. قبل از کپی SQLite سرویس را متوقف و فایل‌های WAL/SHM را حفظ کنید یا بکاپ سازگار SQLite بگیرید. گواهی، تنظیمات سرویس و دیتابیس نود محرمانه‌اند. ریست ترافیک و تمدید، ریستور دیتابیس نیستند. حذف نصب داده‌ها را پاک می‌کند؛ متن تأیید را بخوانید. [ارتقا](accounts-upgrade-guide.md) و [امنیت](SECURITY.md).
 
 ## فایل‌های قابل دانلود نسخه
 
-| فایل | هدف |
-| :---: | :---: |
-| `vpn-ui-amd64` | پنل مرکزی کامل برای لینوکس x86-64 |
-| `vpn-ui-arm64` | پنل مرکزی کامل برای لینوکس aarch64 |
-| `vpn-ui-node-amd64` | عامل موقعیت مکانی اختصاصی برای لینوکس x86-64 |
-| `vpn-ui-node-arm64` | عامل موقعیت مکانی اختصاصی برای لینوکس aarch64 |
-| `install-offline.sh` | نصب کننده/به روز رسانی پانل محلی با پشتیبانی برگشتی |
-| `install-node.sh` | منوی نصب، آپدیت و مدیریت گره |
-| `vpn-ui-auto-migration.zip` | اسکریپت ها و پیکربندی تبدیل پاسارگارد |
-| `SHA256SUMS` | مجموع هش SHA-256 برای هفت فایل دانلودی بالا |
+<div align="center" dir="ltr">
+
+<table>
+  <thead><tr><th align="center">فایل</th><th align="center">هدف</th></tr></thead>
+  <tbody>
+    <tr><td align="center"><code>vpn-ui-amd64</code></td><td align="center">پنل مرکزی کامل برای لینوکس x86-64</td></tr>
+    <tr><td align="center"><code>vpn-ui-arm64</code></td><td align="center">پنل مرکزی کامل برای لینوکس aarch64</td></tr>
+    <tr><td align="center"><code>vpn-ui-node-amd64</code></td><td align="center">عامل موقعیت مکانی اختصاصی برای لینوکس x86-64</td></tr>
+    <tr><td align="center"><code>vpn-ui-node-arm64</code></td><td align="center">عامل موقعیت مکانی اختصاصی برای لینوکس aarch64</td></tr>
+    <tr><td align="center"><code>install-offline.sh</code></td><td align="center">نصب‌کننده و به‌روزرسانی محلی با پشتیبانی بازگشت</td></tr>
+    <tr><td align="center"><code>install-node.sh</code></td><td align="center">منوی نصب، آپدیت و مدیریت گره</td></tr>
+    <tr><td align="center"><code>vpn-ui-auto-migration.zip</code></td><td align="center">اسکریپت‌ها و پیکربندی تبدیل پاسارگارد</td></tr>
+    <tr><td align="center"><code>SHA256SUMS</code></td><td align="center">مجموع هش SHA-256 برای هفت فایل دانلودی بالا</td></tr>
+  </tbody>
+</table>
+
+</div>
 
 ## ساخت، آزمایش و مستندسازی
+
+<div dir="ltr" align="left">
 
 ```bash
 git clone --recurse-submodules https://github.com/ehsankrm/vpn-ui.git
@@ -168,13 +204,15 @@ cd vpn-ui
 ./build.sh
 ```
 
+</div>
+
 از نسخهٔ Go در `go.mod` و ساب‌ماژول‌ها/اصلاحات امنیتی قفل‌شده استفاده کنید. ریلیز کامل باید هسته‌ها، سرویس‌ها و همهٔ geodata را بسازد؛ حذف بسته‌ها باینری توسعه تولید می‌کند. ساخت به وابستگی آنلاین، ابزار C و ابزار سرویس‌ها از جمله Docker در موارد لازم نیاز دارد. ACME با وجود ابزار همراه باز هم اینترنت می‌خواهد.
 
 فرایند ریلیز هر دو معماری بومی، حسابداری و مجوز، مسیر واقعی Xray/نود، نصب/آپدیت آفلاین و رفتار مرورگر در زبان‌های پشتیبانی‌شده را بررسی می‌کند. ماتریس جداگانهٔ Incus به میزبان VM آماده و دسترسی ویژه و اینترنت نیاز دارد؛ وجودش به معنی اجرای دوبارهٔ همهٔ ردیف‌ها نیست. [آزمون‌ها](test_unit/README.md)، [فهرست راهنماها](docs/INDEX.md)، [API](api-reference.md) و [فرایند انتشار](.github/workflows/release.yml).
 
 ## مجوز
 
-[GPL-3.0](LICENSE). نام و حقوق پروژهٔ اصلی و مؤلفه‌های ثالث حفظ می‌شوند. READMEهای ساب‌ماژول‌ها برای خود آن مؤلفه‌اند؛ راهنمای نصب پنل، مستندات همین فورک است.
+[GPL-3.0](LICENSE). نام و حقوق پروژهٔ اصلی و مؤلفه‌های ثالث حفظ می‌شوند. READMEهای ساب‌ماژول‌ها مربوط به همان مؤلفه‌ها هستند؛ راهنمای نصب پنل در مستندات همین مخزن قرار دارد.
 
 
 ## ربات فروش تلگرام
@@ -183,8 +221,12 @@ cd vpn-ui
 
 رابط ربات فروش مستقل فارسی است و از چند پنل، دسته‌بندی، تمدید افزایشی و انتقال اختیاری پشتیبانی می‌کند. [API ادمین و نماینده](docs/REPRESENTATIVE-BOT-API.fa.md) و [راهنمای انتقال](docs/BOT-LOCATION-MIGRATION.fa.md).
 
+<div dir="ltr" align="left">
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
 ```
+
+</div>
 
 </div>
