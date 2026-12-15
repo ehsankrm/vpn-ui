@@ -85,7 +85,7 @@ Um novo nó deve utilizar o comando de emparelhamento gerado no painel central. 
 
 ## Instalação e atualização offline
 
-Baixe o binário de correspondência de arquitetura, `install-offline.sh` e `SHA256SUMS` da [versão estável](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.0). Transfira-os juntos e verifique os arquivos disponíveis antes da instalação:
+Baixe o binário de correspondência de arquitetura, `install-offline.sh` e `SHA256SUMS` da [versão estável](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.1). Transfira-os juntos e verifique os arquivos disponíveis antes da instalação:
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
