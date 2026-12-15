@@ -587,7 +587,14 @@ const { chromium } = require('playwright');
         await lowQuotaRead;
         await lowQuotaBadge.waitFor({ state: 'hidden' });
         assert.equal(lowQuotaUnread, false);
-        await page.getByRole('row', { name: /low-client/ }).getByRole('button', { name: 'Edit' }).click({ force: true });
+        // A previous section can leave its inbound editor pane open on the narrow viewport.
+        // Close that modal before opening the client editor; forcing the click would hit the overlay.
+        const openInboundPane = page.locator('.bo-cf-pane:visible');
+        if (await openInboundPane.count()) {
+            await page.keyboard.press('Escape');
+            await openInboundPane.first().waitFor({ state: 'hidden' });
+        }
+        await page.getByRole('row', { name: /low-client/ }).getByRole('button', { name: 'Edit' }).click();
         const editClient = page.getByRole('dialog');
         await editClient.getByRole('switch', { name: 'Automatic renewal' }).click();
         const renewalFields = await editClient.locator('.bo-cf-renew-plan input').evaluateAll(inputs =>
