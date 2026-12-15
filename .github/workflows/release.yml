@@ -417,7 +417,10 @@ jobs:
       - name: Create stable tag and GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERIFIED_RUN: ${{ inputs.verified_run }}
+          RELEASE_COMMIT: ${{ github.sha }}
         run: |
+          set -euo pipefail
           tag="v1.1.1"
           if existing_ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" 2>/dev/null)"; then
             tag_sha="$(jq -r '.object.sha' <<< "$existing_ref")"
@@ -425,8 +428,18 @@ jobs:
             if [[ "$tag_type" == "tag" ]]; then
               tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_sha" --jq '.object.sha')"
             fi
-            if [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
-              echo "Tag $tag already exists but does not point to this verified commit."
+            git merge-base --is-ancestor "$tag_sha" "$RELEASE_COMMIT" || {
+              echo "Existing tag $tag is not part of the selected main-branch history."
+              exit 1
+            }
+            if [[ -n "$VERIFIED_RUN" ]]; then
+              run_sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN" --jq '.head_sha')"
+              git merge-base --is-ancestor "$run_sha" "$tag_sha" || {
+                echo "Existing tag $tag does not include the verified build commit."
+                exit 1
+              }
+            elif [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
+              echo "Tag $tag already exists for a different build; refusing to reuse it."
               exit 1
             fi
           else
