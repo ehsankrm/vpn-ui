@@ -1,6 +1,6 @@
 {{ define "component/trustedDevices" }}
 <script type="text/x-template" id="trusted-devices-template">
-  <section id="trusted-devices" :style="{maxWidth: '720px', margin: '16px auto'}">
+  <section id="trusted-devices" :style="{maxWidth: '720px', margin: '16px auto', color: 'var(--text)'}">
     <a-card title='{{ i18n "trustedDevice.title" }}' :loading="loading">
       <a-alert v-if="error" type="error" :message="error" show-icon></a-alert>
       <template v-if="policy">
@@ -51,7 +51,7 @@
               <a-tag :color="device.expiresAt <= now || device.revoked ? 'orange' : 'green'">[[ status(device) ]]</a-tag>
               <a-tag v-if="device.id === current">{{ i18n "trustedDevice.current" }}</a-tag>
               <div dir="auto">[[ agent(device.browser) ]]</div>
-              <small>{{ i18n "trustedDevice.firstSeen" }} [[ date(device.firstSeen) ]]<br>
+              <small :style="{color: 'var(--text-2)'}">{{ i18n "trustedDevice.firstSeen" }} [[ date(device.firstSeen) ]]<br>
                 {{ i18n "trustedDevice.trustedAt" }} [[ date(device.trustedAt) ]]<br>
                 {{ i18n "trustedDevice.lastActive" }} [[ date(device.lastActive) ]]<br>
                 {{ i18n "trustedDevice.expiresAt" }} [[ date(device.expiresAt) ]]<br>
