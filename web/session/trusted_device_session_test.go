@@ -38,6 +38,13 @@ func TestTrustedSessionCookieUsesRemainingDeviceLifetime(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	const noPINDeviceID = "trusted-session-device-no-pin"
+	if err := db.Create(&model.TrustedDevice{
+		ID: noPINDeviceID, UserID: user.Id, ExpiresAt: now + 7*86400, TrustedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
 	r := gin.New()
 	r.Use(sessions.Sessions("vpn-ui", cookie.NewStore([]byte("trusted-session-test-key"))))
 	r.Use(func(c *gin.Context) {
@@ -63,6 +70,16 @@ func TestTrustedSessionCookieUsesRemainingDeviceLifetime(t *testing.T) {
 		s.Set(deviceLoginTimeKey, time.Now().Unix()-601)
 		s.Set(deviceCandidateKey, "pending-token")
 		s.Set(deviceKey, "pending-device")
+		if err := s.Save(); err != nil {
+			t.Fatal(err)
+		}
+		c.Status(http.StatusOK)
+	})
+	r.GET("/seed-no-pin", func(c *gin.Context) {
+		s := sessions.Default(c)
+		s.Set(loginUserKey, user.Id)
+		s.Set(deviceKey, noPINDeviceID)
+		s.Set(deviceLoginTimeKey, now-3601)
 		if err := s.Save(); err != nil {
 			t.Fatal(err)
 		}
@@ -125,6 +142,21 @@ func TestTrustedSessionCookieUsesRemainingDeviceLifetime(t *testing.T) {
 	revokedCookies := revoked.Result().Cookies()
 	if len(revokedCookies) != 1 || revokedCookies[0].MaxAge != -1 {
 		t.Fatalf("revoked device must expire the existing login cookie; got %+v", revokedCookies)
+	}
+
+	noPINSeed := httptest.NewRecorder()
+	r.ServeHTTP(noPINSeed, httptest.NewRequest(http.MethodGet, "/seed-no-pin", nil))
+	noPINCookies := noPINSeed.Result().Cookies()
+	if len(noPINCookies) != 1 {
+		t.Fatalf("expected no-PIN session cookie, got %d", len(noPINCookies))
+	}
+	noPINReq := httptest.NewRequest(http.MethodGet, "/refresh", nil)
+	noPINReq.AddCookie(noPINCookies[0])
+	noPIN := httptest.NewRecorder()
+	r.ServeHTTP(noPIN, noPINReq)
+	noPINResult := noPIN.Result().Cookies()
+	if len(noPINResult) != 1 || noPINResult[0].MaxAge != -1 {
+		t.Fatalf("device without a PIN must not receive a trusted-session extension; got %+v", noPINResult)
 	}
 
 	expiredSeed := httptest.NewRecorder()
