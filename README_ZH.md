@@ -85,7 +85,7 @@ sudo bash install-node.sh
 
 ## 离线安装和更新
 
-从[稳定版本](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.0)下载架构匹配的二进制文件`install-offline.sh`和`SHA256SUMS`。将它们一起传输并在安装前验证可用文件：
+从[稳定版本](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.1)下载架构匹配的二进制文件`install-offline.sh`和`SHA256SUMS`。将它们一起传输并在安装前验证可用文件：
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
