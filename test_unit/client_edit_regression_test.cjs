@@ -69,13 +69,59 @@ renewalForm.days=0;
 assert.equal(entryFor.call(renewalForm,'vless','customer',1).renewalDuration,0);
 console.log('Package duration is stored on create and explicit edits, never replaced by remaining days');
 
+const fairUnitMethods = {
+  ...method('fairUseMbpsPerUnit(unit)'),
+  ...method('fairUseFromStored(value, unit)'),
+  ...method('setFairUseUnit(direction, unit)'),
+  ...method('postedFairUseRate(value, unit)'),
+};
+const fairUnitState = {
+  fairUse: {down:1, up:2, downUnit:'MB/s', upUnit:'Mbps'},
+  ...fairUnitMethods,
+};
+const oneMBpsStored = fairUnitState.postedFairUseRate(1, 'MB/s');
+assert.equal(oneMBpsStored, 8 * 1000000 / 8192);
+assert.equal(oneMBpsStored * 1024, 1000000,
+  '1 MB/s must be applied as exactly 1,000,000 bytes per second');
+assert.equal(fairUnitState.postedFairUseRate(5, 'MB/s') * 1024, 5000000);
+assert.equal(fairUnitState.postedFairUseRate(12.5, 'MB/s') * 1024, 12500000);
+assert.equal(fairUnitState.postedFairUseRate(8, 'Mbps'), oneMBpsStored,
+  '1 MB/s must be exactly 8 Mbps');
+assert.equal(fairUnitState.fairUseFromStored(oneMBpsStored, 'MB/s'), 1,
+  'saved MB/s value must reopen in the same unit');
+assert.equal(fairUnitState.fairUseFromStored(4 * 1000000 / 8192, 'Mbps'), 4,
+  'legacy Fair Usage records without unit metadata default to Mbps');
+fairUnitState.setFairUseUnit('down', 'Mbps');
+assert.equal(fairUnitState.fairUse.down, 8,
+  'changing display unit must preserve the actual rate');
+assert.equal(fairUnitState.postedFairUseRate(fairUnitState.fairUse.down, 'Mbps'), oneMBpsStored);
+fairUnitState.setFairUseUnit('up', 'MB/s');
+assert.equal(fairUnitState.fairUse.up, 0.25,
+  'upload unit conversion must remain independent from download');
+assert.equal(fairUnitState.postedFairUseRate(5, 'MB/s'), fairUnitState.postedFairUseRate(40, 'Mbps'));
+assert.equal(fairUnitState.postedFairUseRate(12.5, 'MB/s'), fairUnitState.postedFairUseRate(100, 'Mbps'),
+  '12.5 MB/s must be exactly 100 Mbps');
+assert.equal(fairUnitState.postedFairUseRate(1000, 'KB/s'), 1000 * 0.008 * 1000000 / 8192);
+
 const disabledFairUse = entryFor.call(renewalForm, 'vless', 'customer', 1);
 assert.equal(disabledFairUse.fairUse, null);
 renewalForm.quotaBytes = 0;
-renewalForm.fairUse = {enabled:true, threshold:5, down:4, up:2, showOnSub:true};
+renewalForm.fairUse = {enabled:true, threshold:5, down:5, up:40, downUnit:'MB/s', upUnit:'Mbps', showOnSub:true};
+renewalForm.fairUseMbpsPerUnit = fairUnitMethods.fairUseMbpsPerUnit;
+renewalForm.postedFairUseRate = fairUnitMethods.postedFairUseRate;
 const fairUse = entryFor.call(renewalForm, 'vless', 'customer', 1).fairUse;
 assert.equal(fairUse.thresholdBytes, 5 * 1073741824);
-assert.equal(fairUse.downKBps, 4 * 1000000 / 8192);
-assert.equal(fairUse.upKBps, 2 * 1000000 / 8192);
+assert.equal(fairUse.downKBps, 5 * 8 * 1000000 / 8192);
+assert.equal(fairUse.upKBps, 40 * 1000000 / 8192);
+assert.equal(fairUse.downUnit, 'MB/s');
+assert.equal(fairUse.upUnit, 'Mbps');
 assert.equal(fairUse.showOnSub, true);
-console.log('Fair-use saves round-trip threshold, independent rates and subscription visibility');
+console.log('Fair-use unit conversion, independent rates, persistence metadata and legacy Mbps defaults passed');
+const fairUseMarkup = source.slice(source.indexOf('fairUse.enabled">'), source.indexOf('fairUse.showOnSub'));
+assert.ok((fairUseMarkup.match(/:xs="24"/g) || []).length >= 3, 'Fair Usage controls must stack on narrow screens');
+assert.ok(fairUseMarkup.includes("setFairUseUnit('down', unit)") && fairUseMarkup.includes("setFairUseUnit('up', unit)"),
+  'download and upload need independent unit selectors');
+assert.ok(fairUseMarkup.includes('value="MB/s"') && fairUseMarkup.includes('value="Mbps"'));
+const trusted = fs.readFileSync('web/html/component/trusted_devices.html', 'utf8');
+assert.ok(trusted.includes("overflowWrap: 'anywhere', color: 'var(--text)'") && trusted.includes("color: 'var(--text-2)'"),
+  'trusted-device card details must use semantic theme tokens');

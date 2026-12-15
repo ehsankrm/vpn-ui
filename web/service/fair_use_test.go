@@ -22,9 +22,9 @@ func TestFairUseProjectsAndReleasesAtUsageReset(t *testing.T) {
 	const threshold = 10 * 1024 * 1024 * 1024
 	entry := map[string]any{"email": email, "enable": true, "totalGB": float64(0),
 		"expiryTime": float64(time.Now().Add(time.Hour).UnixMilli()), "renewalDuration": float64(86400000),
-		"fairUse": map[string]any{"thresholdBytes": float64(threshold), "downKBps": 640.5, "upKBps": 128.25, "showOnSub": true}}
+		"fairUse": map[string]any{"thresholdBytes": float64(threshold), "downKBps": 640.5, "upKBps": 128.25, "downUnit": "MB/s", "upUnit": "Mbps", "showOnSub": true}}
 	account, err := svc.SaveAccountWithoutInbound(entry)
-	if err != nil || account.FairUse == nil || !account.FairUse.ShowOnSub {
+	if err != nil || account.FairUse == nil || !account.FairUse.ShowOnSub || account.FairUse.DownUnit != "MB/s" || account.FairUse.UpUnit != "Mbps" {
 		t.Fatalf("save policy: %v", err)
 	}
 	if err := database.GetDB().Model(&xray.ClientTraffic{}).Where("email = ?", email).Update("down", threshold).Error; err != nil {
@@ -66,7 +66,7 @@ func TestFairUseProjectsAndReleasesAtUsageReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	renewed, err := svc.GetAccountByEmail(email)
-	if err != nil || renewed == nil || renewed.TotalGB != 0 || renewed.FairUse == nil || renewed.AutoRenewCount != 1 {
+	if err != nil || renewed == nil || renewed.TotalGB != 0 || renewed.FairUse == nil || renewed.FairUse.DownUnit != "MB/s" || renewed.FairUse.UpUnit != "Mbps" || renewed.AutoRenewCount != 1 {
 		t.Fatalf("automatic renewal did not preserve the unlimited package and policy: %+v, %v", renewed, err)
 	}
 	if used := loadSpeedLimitUsage()[email]; used != 0 {

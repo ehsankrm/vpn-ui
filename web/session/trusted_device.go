@@ -78,8 +78,15 @@ func AttachBrowserDevice(c *gin.Context, userID int) error {
 			return err
 		}
 		if err == nil && !row.Revoked && row.ExpiresAt > time.Now().Unix() {
-			s.Set(deviceKey, id)
-			return nil
+			policy, policyErr := TrustedPolicy(database.GetDB())
+			if policyErr != nil {
+				return policyErr
+			}
+			if policy.Enabled {
+				s.Set(deviceKey, id)
+				setTrustedSessionCookieMaxAge(c, int(row.ExpiresAt-time.Now().Unix()))
+				return nil
+			}
 		}
 	}
 
@@ -104,10 +111,11 @@ func PendingBrowserDevice(c *gin.Context, userID int) (id, token string, err err
 	return browserDeviceID(userID, token), token, nil
 }
 
-func BindBrowserDevice(c *gin.Context, userID int, id, token string) error {
+func BindBrowserDevice(c *gin.Context, userID int, id, token string, expiresAt int64) error {
 	s := sessions.Default(c)
 	s.Set(deviceKey, id)
 	s.Delete(deviceCandidateKey)
+	setTrustedSessionCookieMaxAge(c, int(expiresAt-time.Now().Unix()))
 	if err := s.Save(); err != nil {
 		return err
 	}
@@ -117,6 +125,95 @@ func BindBrowserDevice(c *gin.Context, userID int, id, token string) error {
 		HttpOnly: true, SameSite: http.SameSiteLaxMode,
 	})
 	return nil
+}
+
+
+// trustedDeviceExpiry returns the absolute expiry of a currently valid trusted
+// device. A zero value means the browser must not receive a trust-based extension.
+func trustedDeviceExpiry(c *gin.Context) int64 {
+	userID := loginUserId(c)
+	id := DeviceID(c)
+	if userID <= 0 || id == "" || database.GetDB() == nil {
+		return 0
+	}
+	var row model.TrustedDevice
+	if err := database.GetDB().Select("expires_at", "revoked", "pin_hash").
+		Where("id = ? AND user_id = ?", id, userID).Take(&row).Error; err != nil {
+		return 0
+	}
+	now := time.Now().Unix()
+	if row.Revoked || row.ExpiresAt <= now || len(row.PINHash) == 0 {
+		return 0
+	}
+	policy, err := TrustedPolicy(database.GetDB())
+	if err != nil || !policy.Enabled {
+		return 0
+	}
+	return row.ExpiresAt
+}
+
+// TrustedSessionOptions keeps a trusted browser's login cookie alive only until
+// that specific device expires. The database row remains authoritative.
+func TrustedSessionOptions(c *gin.Context, options sessions.Options) sessions.Options {
+	if expiresAt := trustedDeviceExpiry(c); expiresAt > 0 {
+		options.MaxAge = int(expiresAt - time.Now().Unix())
+	}
+	return options
+}
+
+// EnforceSessionAge preserves the configured global timeout for ordinary
+// sessions, while a valid trusted device uses its own absolute database expiry.
+// A previously trusted but now invalid device is logged out immediately.
+func EnforceSessionAge(c *gin.Context, maxAge int, cookiePath string) {
+	userID := loginUserId(c)
+	if userID <= 0 {
+		return
+	}
+	id := DeviceID(c)
+	if id != "" {
+		if _, pending := sessions.Default(c).Get(deviceCandidateKey).(string); !pending {
+			if trustedDeviceExpiry(c) > 0 {
+				return
+			}
+			expireCurrentSession(c, cookiePath)
+			return
+		}
+	}
+	if maxAge <= 0 {
+		return
+	}
+	loginAt := LoginTime(c, 0)
+	if loginAt <= 0 || time.Now().Unix()-loginAt < int64(maxAge) {
+		return
+	}
+	expireCurrentSession(c, cookiePath)
+}
+
+func expireCurrentSession(c *gin.Context, cookiePath string) {
+	if cookiePath == "" {
+		cookiePath = "/"
+	}
+	s := sessions.Default(c)
+	s.Clear()
+	s.Options(sessions.Options{
+		Path: cookiePath, MaxAge: -1, HttpOnly: true,
+		Secure: middleware.IsSecureRequest(c.Request), SameSite: http.SameSiteLaxMode,
+	})
+	_ = s.Save()
+}
+
+func setTrustedSessionCookieMaxAge(c *gin.Context, maxAge int) {
+	if maxAge <= 0 {
+		return
+	}
+	path := c.GetString("base_path")
+	if path == "" {
+		path = "/"
+	}
+	sessions.Default(c).Options(sessions.Options{
+		Path: path, MaxAge: maxAge, HttpOnly: true,
+		Secure: middleware.IsSecureRequest(c.Request), SameSite: http.SameSiteLaxMode,
+	})
 }
 
 func TrustedPolicy(db *gorm.DB) (model.TrustedDevicePolicy, error) {
@@ -169,7 +266,7 @@ func CheckDevice(db *gorm.DB, userID int, id string, now int64) (DeviceState, er
 		return DeviceInvalid, err
 	}
 	if !policy.Enabled {
-		return DeviceNone, nil
+		return DeviceInvalid, nil
 	}
 	if row.Locked {
 		return DeviceLocked, nil

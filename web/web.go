@@ -27,6 +27,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/web/middleware"
 	"github.com/mhsanaei/3x-ui/v2/web/network"
 	"github.com/mhsanaei/3x-ui/v2/web/service"
+	"github.com/mhsanaei/3x-ui/v2/web/session"
 	"github.com/mhsanaei/3x-ui/v2/web/websocket"
 
 	"github.com/gin-contrib/gzip"
@@ -284,11 +285,22 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	if sessionMaxAge, err := s.settingService.GetSessionMaxAge(); err == nil && sessionMaxAge > 0 {
 		sessionOptions.MaxAge = sessionMaxAge * 60 // minutes -> seconds
 	}
-	store.Options(sessionOptions)
+	// The browser cookie carries the configured per-session MaxAge below,
+	// but securecookie must be able to decode trusted sessions until the maximum
+	// supported trust duration (365 days). Enforce the ordinary session timeout
+	// server-side in the middleware immediately after loading the cookie.
+	storeOptions := sessionOptions
+	storeOptions.MaxAge = 366 * 24 * 60 * 60
+	store.Options(storeOptions)
 	engine.Use(sessions.Sessions("vpn-ui", store))
 	engine.Use(func(c *gin.Context) {
 		options := sessionOptions
 		options.Secure = middleware.IsSecureRequest(c.Request)
+		options = session.TrustedSessionOptions(c, options)
+		sessions.Default(c).Options(options)
+		session.EnforceSessionAge(c, sessionOptions.MaxAge, basePath)
+		// Expiring an old cookie must not leave MaxAge=-1 on a fresh login
+		// submitted by the same request.
 		sessions.Default(c).Options(options)
 		c.Next()
 	})
