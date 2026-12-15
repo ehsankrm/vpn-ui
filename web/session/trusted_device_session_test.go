@@ -1,0 +1,94 @@
+package session
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/gin-contrib/sessions"
+	"github.com/gin-contrib/sessions/cookie"
+	"github.com/gin-gonic/gin"
+	"github.com/mhsanaei/3x-ui/v2/database"
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+)
+
+func TestTrustedSessionCookieUsesRemainingDeviceLifetime(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	if err := database.InitDB(filepath.Join(t.TempDir(), "trusted-session.db")); err != nil {
+		t.Fatal(err)
+	}
+	db := database.GetDB()
+	user := model.User{Username: "trusted-session-admin", Password: "password-hash", Enable: true, IsSuperAdmin: true}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	const deviceID = "trusted-session-device"
+	if err := db.Create(&model.TrustedDevice{
+		ID: deviceID, UserID: user.Id, ExpiresAt: now + 7*86400, TrustedAt: now,
+		PINHash: []byte("pin-hash"),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.TrustedDevicePolicy{
+		ID: 1, Enabled: true, Days: 7, AllowNoIdle: true, MinSeconds: 15, MaxSeconds: 3600,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	r := gin.New()
+	r.Use(sessions.Sessions("vpn-ui", cookie.NewStore([]byte("trusted-session-test-key"))))
+	r.Use(func(c *gin.Context) {
+		options := TrustedSessionOptions(c, sessions.Options{Path: "/", MaxAge: 600, HttpOnly: true})
+		sessions.Default(c).Options(options)
+		c.Next()
+	})
+	r.GET("/seed", func(c *gin.Context) {
+		s := sessions.Default(c)
+		s.Set(loginUserKey, user.Id)
+		s.Set(deviceKey, deviceID)
+		if err := s.Save(); err != nil {
+			t.Fatal(err)
+		}
+		c.Status(http.StatusOK)
+	})
+	r.GET("/refresh", func(c *gin.Context) {
+		if err := sessions.Default(c).Save(); err != nil {
+			t.Fatal(err)
+		}
+		c.Status(http.StatusOK)
+	})
+
+	seed := httptest.NewRecorder()
+	r.ServeHTTP(seed, httptest.NewRequest(http.MethodGet, "/seed", nil))
+	cookies := seed.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("expected login cookie, got %d", len(cookies))
+	}
+	refreshReq := httptest.NewRequest(http.MethodGet, "/refresh", nil)
+	refreshReq.AddCookie(cookies[0])
+	refresh := httptest.NewRecorder()
+	r.ServeHTTP(refresh, refreshReq)
+	refreshed := refresh.Result().Cookies()
+	if len(refreshed) != 1 {
+		t.Fatalf("expected refreshed login cookie, got %d", len(refreshed))
+	}
+	remaining := int(time.Until(time.Unix(now+7*86400, 0)).Seconds())
+	if refreshed[0].MaxAge < remaining-5 || refreshed[0].MaxAge > remaining+5 {
+		t.Fatalf("trusted session cookie MaxAge=%d, want remaining trust lifetime about %d seconds", refreshed[0].MaxAge, remaining)
+	}
+
+	if err := db.Model(&model.TrustedDevice{}).Where("id = ?", deviceID).Update("revoked", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	revokeReq := httptest.NewRequest(http.MethodGet, "/refresh", nil)
+	revokeReq.AddCookie(refreshed[0])
+	revoked := httptest.NewRecorder()
+	r.ServeHTTP(revoked, revokeReq)
+	revokedCookies := revoked.Result().Cookies()
+	if len(revokedCookies) != 1 || revokedCookies[0].MaxAge != 600 {
+		t.Fatalf("revoked device must not extend session cookie; got %+v", revokedCookies)
+	}
+}
