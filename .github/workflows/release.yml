@@ -362,10 +362,37 @@ jobs:
           pattern: release-*
           path: dist
           merge-multiple: true
-      - name: Publish both architectures with combined checksums
+      - name: Create stable tag and GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v1.1.1"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists; refusing to overwrite it."
+            exit 1
+          fi
+
+          existing_ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" 2>/dev/null || true)"
+          if [[ -n "$existing_ref" ]]; then
+            tag_sha="$(jq -r '.object.sha' <<< "$existing_ref")"
+            tag_type="$(jq -r '.object.type' <<< "$existing_ref")"
+            if [[ "$tag_type" == "tag" ]]; then
+              tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_sha" --jq '.object.sha')"
+            fi
+            if [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
+              echo "Tag $tag already exists but does not point to this verified commit."
+              exit 1
+            fi
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA"
+          fi
+
+          gh release create "$tag" --verify-tag --title "vpn-ui $tag" --generate-notes --repo "$GITHUB_REPOSITORY"
+      - name: Upload both architectures with combined checksums
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist
           sha256sum vpn-ui-amd64 vpn-ui-arm64 vpn-ui-node-amd64 vpn-ui-node-arm64 vpn-ui-auto-migration.zip install-offline.sh install-node.sh > SHA256SUMS
-          gh release upload v1.1.1 vpn-ui-amd64 vpn-ui-arm64 vpn-ui-node-amd64 vpn-ui-node-arm64 vpn-ui-auto-migration.zip install-offline.sh install-node.sh SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload v1.1.1 vpn-ui-amd64 vpn-ui-arm64 vpn-ui-node-amd64 vpn-ui-auto-migration.zip install-offline.sh install-node.sh SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
