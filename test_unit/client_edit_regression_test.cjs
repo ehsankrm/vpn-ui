@@ -119,5 +119,5 @@ assert.ok(fairUseMarkup.includes("setFairUseUnit('down', unit)") && fairUseMarku
   'download and upload need independent unit selectors');
 assert.ok(fairUseMarkup.includes('value="MB/s"') && fairUseMarkup.includes('value="Mbps"'));
 const trusted = fs.readFileSync('web/html/component/trusted_devices.html', 'utf8');
-assert.ok(trusted.includes("color: 'var(--text)'") && trusted.includes("color: 'var(--text-2)'"),
-  'trusted-device text must use semantic theme tokens');
+assert.ok(trusted.includes("overflowWrap: 'anywhere', color: 'var(--text)'") && trusted.includes("color: 'var(--text-2)'"),
+  'trusted-device card details must use semantic theme tokens');
