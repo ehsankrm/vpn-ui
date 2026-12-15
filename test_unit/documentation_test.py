@@ -5,7 +5,7 @@ import re, sys
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-STABLE_RELEASE = 'v1.1.0'
+STABLE_RELEASE = 'v' + (ROOT / 'config/version').read_text().strip()
 EXPECTED = {'README.md','README_FA.md','README_AR.md','README_ES.md','README_ID.md','README_JA.md','README_PT_BR.md','README_RU.md','README_TR.md','README_UK.md','README_VI.md','README_ZH.md','README_ZH_TW.md'}
 ASSETS = ['vpn-ui-amd64','vpn-ui-arm64','vpn-ui-node-amd64','vpn-ui-node-arm64','install-offline.sh','install-node.sh','vpn-ui-auto-migration.zip','SHA256SUMS']
 errors = []
