@@ -51,7 +51,7 @@ func TestTrustedSessionCookieUsesRemainingDeviceLifetime(t *testing.T) {
 		s := sessions.Default(c)
 		s.Set(loginUserKey, user.Id)
 		s.Set(deviceKey, deviceID)
-		s.Set(deviceLoginTimeKey, now)
+		s.Set(deviceLoginTimeKey, now-3601)
 		if err := s.Save(); err != nil {
 			t.Fatal(err)
 		}
