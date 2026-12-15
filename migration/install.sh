@@ -31,7 +31,7 @@ fi
 [[ -f $BACKUP ]] || { say 'Backup file not found.' 'فایل بکاپ پیدا نشد.' >&2; exit 1; }
 WORK=$(mktemp -d /root/vpn-ui-migration-install.XXXXXXXX)
 say 'Downloading and verifying the migration bundle…' 'در حال دانلود و بررسی بسته مهاجرت…'
-curl -fsSL --retry 3 https://api.github.com/repos/admin6501/vpn-ui/releases/latest -o "$WORK/release.json"
+curl -fsSL --retry 3 https://api.github.com/repos/ehsankrm/vpn-ui/releases/latest -o "$WORK/release.json"
 VERSION=$(python3 - "$WORK/release.json" <<'PY'
 import json,re,sys
 v=json.load(open(sys.argv[1]))['tag_name']
@@ -39,7 +39,7 @@ if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+',v): raise SystemExit('Invalid rel
 print(v)
 PY
 )
-BASE="https://github.com/admin6501/vpn-ui/releases/download/$VERSION"
+BASE="https://github.com/ehsankrm/vpn-ui/releases/download/$VERSION"
 curl -fsSL --retry 3 "$BASE/vpn-ui-auto-migration.zip" -o "$WORK/vpn-ui-auto-migration.zip"
 curl -fsSL --retry 3 "$BASE/SHA256SUMS" -o "$WORK/SHA256SUMS"
 python3 - "$WORK" <<'PY'
