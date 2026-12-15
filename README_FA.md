@@ -1,8 +1,8 @@
-# VPN-UI v1.0.0 — اولین نسخهٔ پایدار
+# VPN-UI — پنل مدیریت چندپروتکلی VPN
 
 [English](README.md) | [فارسی](README_FA.md) | [العربية](README_AR.md) | [Español](README_ES.md) | [Bahasa Indonesia](README_ID.md) | [日本語](README_JA.md) | [Português (Brasil)](README_PT_BR.md) | [Русский](README_RU.md) | [Türkçe](README_TR.md) | [Українська](README_UK.md) | [Tiếng Việt](README_VI.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH_TW.md)
 
-VPN-UI یک پنل مدیریتی VPN چند پروتکلی است. **v1.1.0 نسخه فعلی این فورک است.** منبع، نصب کننده ها و به روز رسانی ها از [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui)، بر اساس [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) و [3X-UI](https://github.com/MHSanaei/3x-ui) آمده است.
+VPN-UI یک پنل مدیریتی VPN چند پروتکلی است. **v1.1.0 نسخه فعلی این فورک است.** منبع، نصب‌کننده‌ها و به‌روزرسانی‌ها از [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui)، بر اساس [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) و [3X-UI](https://github.com/MHSanaei/3x-ui) آمده است.
 
 ## سیزده زبان
 
@@ -119,18 +119,18 @@ journalctl -u vpn-ui -n 100 --no-pager
 
 برای بازیابی ورود از اطلاعات خصوصی چاپ‌شده یا منوی مدیریت استفاده کنید. قبل از کپی SQLite سرویس را متوقف و فایل‌های WAL/SHM را حفظ کنید یا بکاپ سازگار SQLite بگیرید. گواهی، تنظیمات سرویس و دیتابیس نود محرمانه‌اند. ریست ترافیک و تمدید، ریستور دیتابیس نیستند. حذف نصب داده‌ها را پاک می‌کند؛ متن تأیید را بخوانید. [ارتقا](accounts-upgrade-guide.md) و [امنیت](SECURITY.md).
 
-## دارایی ها را آزاد کنید
+## فایل‌های قابل دانلود نسخه
 
 | فایل | هدف |
 | --- | --- |
 | `vpn-ui-amd64` | پنل مرکزی کامل برای لینوکس x86-64 |
 | `vpn-ui-arm64` | پنل مرکزی کامل برای لینوکس aarch64 |
 | `vpn-ui-node-amd64` | عامل موقعیت مکانی اختصاصی برای لینوکس x86-64 |
-| `vpn-ui-node-arm64` | عامل موقعیت مکانی اختصاصی برای Linux aarch64 |
+| `vpn-ui-node-arm64` | عامل موقعیت مکانی اختصاصی برای لینوکس aarch64 |
 | `install-offline.sh` | نصب کننده/به روز رسانی پانل محلی با پشتیبانی برگشتی |
 | `install-node.sh` | منوی نصب، آپدیت و مدیریت گره |
 | `vpn-ui-auto-migration.zip` | اسکریپت ها و پیکربندی تبدیل پاسارگارد |
-| `SHA256SUMS` | SHA-256 برای هفت مصنوع قابل بارگیری در بالا جمع‌بندی می‌شود |
+| `SHA256SUMS` | مجموع هش SHA-256 برای هفت فایل دانلودی بالا |
 
 ## ساخت، آزمایش و مستندسازی
 
