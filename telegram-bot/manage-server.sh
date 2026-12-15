@@ -231,7 +231,7 @@ update_bot()(
  stage=$(mktemp -d /opt/.vpn-ui-bot-stage.XXXXXX) || { rm -rf "$tmp"; return 1; }
  previous="${stage}.previous"
  echo 'دریافت و آماده‌سازی نسخه جدید...'
- if ! curl -fsSL --retry 2 https://codeload.github.com/admin6501/vpn-ui/tar.gz/refs/heads/main -o "$tmp/repo.tar.gz" ||
+ if ! curl -fsSL --retry 2 https://codeload.github.com/ehsankrm/vpn-ui/tar.gz/refs/heads/main -o "$tmp/repo.tar.gz" ||
     ! tar -xzf "$tmp/repo.tar.gz" -C "$tmp" --wildcards 'vpn-ui-main/telegram-bot/*'; then
    echo 'دریافت نسخه جدید ناموفق بود؛ ربات تغییر نکرد.'; rm -rf "$tmp" "$stage"; return 1
  fi
