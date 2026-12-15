@@ -2,7 +2,7 @@
 
 [English](README.md) | [فارسی](README_FA.md) | [العربية](README_AR.md) | [Español](README_ES.md) | [Bahasa Indonesia](README_ID.md) | [日本語](README_JA.md) | [Português (Brasil)](README_PT_BR.md) | [Русский](README_RU.md) | [Türkçe](README_TR.md) | [Українська](README_UK.md) | [Tiếng Việt](README_VI.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH_TW.md)
 
-VPN-UI is a multi-protocol VPN management panel. **v1.0.0 is the first stable release of this fork.** Source, installers and updates come from [admin6501/vpn-ui](https://github.com/admin6501/vpn-ui), based on [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) and [3X-UI](https://github.com/MHSanaei/3x-ui).
+VPN-UI is a multi-protocol VPN management panel. **v1.1.0 is the current release of this fork.** Source, installers and updates come from [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui), based on [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) and [3X-UI](https://github.com/MHSanaei/3x-ui).
 
 ## Thirteen languages
 
@@ -68,7 +68,7 @@ The standard installation directory is `/opt/vpn-ui`. The installed executable k
 ## Install or update online
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/deploy.sh -o deploy.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/deploy.sh -o deploy.sh
 sudo bash deploy.sh
 ```
 
@@ -77,7 +77,7 @@ The same command updates an existing standard installation while retaining its d
 For an existing paired node, download and run its installer; choose install/update from the menu. Existing pairing and counters are preserved:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/install-node.sh -o install-node.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/install-node.sh -o install-node.sh
 sudo bash install-node.sh
 ```
 
@@ -85,7 +85,7 @@ A new node must use the pairing command generated in the central panel. The node
 
 ## Offline installation and update
 
-Download the architecture-matching binary, `install-offline.sh` and `SHA256SUMS` from the [stable release](https://github.com/admin6501/vpn-ui/releases/tag/v1.0.0). Transfer them together and verify the available files before installation:
+Download the architecture-matching binary, `install-offline.sh` and `SHA256SUMS` from the [stable release](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.0). Transfer them together and verify the available files before installation:
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
@@ -102,7 +102,7 @@ The installer records `VPNUI_OFFLINE=1`, disabling automatic package downloads, 
 Install a compatible destination panel first. Its VPN accounts and inbounds must be empty; existing panel web/TLS settings are preserved. Run:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/migration/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/migration/install.sh)
 ```
 
 Choose Persian or English and supply the absolute backup ZIP path. The migration package contains scripts and configuration, not another panel binary. Python 3 and unzip are required. For offline conversion, transfer and extract `vpn-ui-auto-migration.zip`, then run its `migrate.sh` directly with the backup path.
@@ -135,7 +135,7 @@ Use the printed private login details or the management menu to recover access. 
 ## Build, testing and documentation
 
 ```bash
-git clone --recurse-submodules https://github.com/admin6501/vpn-ui.git
+git clone --recurse-submodules https://github.com/ehsankrm/vpn-ui.git
 cd vpn-ui
 ./build.sh --help
 ./build.sh
@@ -157,5 +157,5 @@ An optional Telegram sales bot for VPN-UI can be installed on an Ubuntu/Debian s
 The separate sales bot uses Persian and supports multiple panels, categories, additive renewal and optional migration. See [bot integration API](docs/REPRESENTATIVE-BOT-API.fa.md) and [migration guide](docs/BOT-LOCATION-MIGRATION.fa.md).
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
 ```
