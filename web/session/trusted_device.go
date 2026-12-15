@@ -78,8 +78,15 @@ func AttachBrowserDevice(c *gin.Context, userID int) error {
 			return err
 		}
 		if err == nil && !row.Revoked && row.ExpiresAt > time.Now().Unix() {
-			s.Set(deviceKey, id)
-			return nil
+			policy, policyErr := TrustedPolicy(database.GetDB())
+			if policyErr != nil {
+				return policyErr
+			}
+			if policy.Enabled {
+				s.Set(deviceKey, id)
+				setTrustedSessionCookieMaxAge(c, int(row.ExpiresAt-time.Now().Unix()))
+				return nil
+			}
 		}
 	}
 
@@ -104,10 +111,11 @@ func PendingBrowserDevice(c *gin.Context, userID int) (id, token string, err err
 	return browserDeviceID(userID, token), token, nil
 }
 
-func BindBrowserDevice(c *gin.Context, userID int, id, token string) error {
+func BindBrowserDevice(c *gin.Context, userID int, id, token string, expiresAt int64) error {
 	s := sessions.Default(c)
 	s.Set(deviceKey, id)
 	s.Delete(deviceCandidateKey)
+	setTrustedSessionCookieMaxAge(c, int(expiresAt-time.Now().Unix()))
 	if err := s.Save(); err != nil {
 		return err
 	}
@@ -117,6 +125,47 @@ func BindBrowserDevice(c *gin.Context, userID int, id, token string) error {
 		HttpOnly: true, SameSite: http.SameSiteLaxMode,
 	})
 	return nil
+}
+
+
+ // TrustedSessionOptions keeps a trusted browser's login cookie alive only until
+ // that specific device expires. The database row remains authoritative: revoked,
+ // disabled, missing, or expired devices never extend the login cookie.
+func TrustedSessionOptions(c *gin.Context, options sessions.Options) sessions.Options {
+	userID := loginUserId(c)
+	id := DeviceID(c)
+	if userID <= 0 || id == "" || database.GetDB() == nil {
+		return options
+	}
+	var row model.TrustedDevice
+	if err := database.GetDB().Select("expires_at", "revoked").
+		Where("id = ? AND user_id = ?", id, userID).Take(&row).Error; err != nil {
+		return options
+	}
+	now := time.Now().Unix()
+	if row.Revoked || row.ExpiresAt <= now {
+		return options
+	}
+	policy, err := TrustedPolicy(database.GetDB())
+	if err != nil || !policy.Enabled {
+		return options
+	}
+	options.MaxAge = int(row.ExpiresAt - now)
+	return options
+}
+
+func setTrustedSessionCookieMaxAge(c *gin.Context, maxAge int) {
+	if maxAge <= 0 {
+		return
+	}
+	path := c.GetString("base_path")
+	if path == "" {
+		path = "/"
+	}
+	sessions.Default(c).Options(sessions.Options{
+		Path: path, MaxAge: maxAge, HttpOnly: true,
+		Secure: middleware.IsSecureRequest(c.Request), SameSite: http.SameSiteLaxMode,
+	})
 }
 
 func TrustedPolicy(db *gorm.DB) (model.TrustedDevicePolicy, error) {
