@@ -599,7 +599,7 @@ const { chromium } = require('playwright');
         const renewed = page.waitForResponse(response => response.url().endsWith('/autoRenewClient/low-client'));
         await editClient.getByRole('button', { name: 'Save · Automatic renewal' }).click();
         await renewed;
-        assert.deepEqual(renewalPlan, { enabled: 'true', limit: '0', setPlan: 'true', quota: String(1.5 * 2 ** 30), duration: String(8 * 86400000) });
+        assert.deepEqual(renewalPlan, { enabled: 'true', limit: '0', resetCount: 'false', setPlan: 'true', quota: String(1.5 * 2 ** 30), duration: String(8 * 86400000) });
         await editClient.getByLabel('Total Flow (GB)').fill('');
         await editClient.getByLabel('Package duration (days)').fill('');
         const inherited = page.waitForResponse(response => response.url().endsWith('/autoRenewClient/low-client'));
