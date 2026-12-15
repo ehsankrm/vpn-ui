@@ -1,8 +1,8 @@
-# VPN-UI v1.1.0 — أول إصدار مستقر
+# VPN-UI v1.1.1 — الإصدار المستقر الحالي
 
 [English](README.md) | [فارسی](README_FA.md) | [العربية](README_AR.md) | [Español](README_ES.md) | [Bahasa Indonesia](README_ID.md) | [日本語](README_JA.md) | [Português (Brasil)](README_PT_BR.md) | [Русский](README_RU.md) | [Türkçe](README_TR.md) | [Українська](README_UK.md) | [Tiếng Việt](README_VI.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH_TW.md)
 
-VPN-UI عبارة عن لوحة إدارة VPN متعددة البروتوكولات. **v1.1.0 هو أول إصدار مستقر لهذه الشوكة.** المصدر والمثبتات والتحديثات تأتي من [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui)، استنادًا إلى [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) و[3X-UI](https://github.com/MHSanaei/3x-ui).
+VPN-UI عبارة عن لوحة إدارة VPN متعددة البروتوكولات. **v1.1.1 هو الإصدار المستقر الحالي لهذه الشوكة.** المصدر والمثبتات والتحديثات تأتي من [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui)، استنادًا إلى [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) و[3X-UI](https://github.com/MHSanaei/3x-ui).
 
 ## ثلاث عشرة لغة
 
