@@ -1,8 +1,8 @@
-# VPN-UI v1.1.0 — 最初の安定版リリース
+# VPN-UI v1.1.2 — 最初の安定版リリース
 
 [English](README.md) | [فارسی](README_FA.md) | [العربية](README_AR.md) | [Español](README_ES.md) | [Bahasa Indonesia](README_ID.md) | [日本語](README_JA.md) | [Português (Brasil)](README_PT_BR.md) | [Русский](README_RU.md) | [Türkçe](README_TR.md) | [Українська](README_UK.md) | [Tiếng Việt](README_VI.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH_TW.md)
 
-VPN-UI は、マルチプロトコル VPN 管理パネルです。 **v1.1.0 は、このフォークの最初の安定リリースです。** ソース、インストーラー、およびアップデートは、[Sir-MmD/vpn-ui](https://github.com/ehsankrm/vpn-ui) および [3X-UI](https://github.com/Sir-MmD/vpn-ui) に基づいて、[ehsankrm/vpn-ui](https://github.com/MHSanaei/3x-ui) から提供されます。
+VPN-UI は、マルチプロトコル VPN 管理パネルです。 **v1.1.2 は、このフォークの最初の安定リリースです。** ソース、インストーラー、およびアップデートは、[Sir-MmD/vpn-ui](https://github.com/ehsankrm/vpn-ui) および [3X-UI](https://github.com/Sir-MmD/vpn-ui) に基づいて、[ehsankrm/vpn-ui](https://github.com/MHSanaei/3x-ui) から提供されます。
 
 ## 13の言語
 
@@ -85,7 +85,7 @@ sudo bash install-node.sh
 
 ## オフラインでのインストールとアップデート
 
-アーキテクチャに一致するバイナリ `install-offline.sh` および `SHA256SUMS` を [安定版リリース](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.1) からダウンロードします。これらをまとめて転送し、インストール前に利用可能なファイルを確認します。
+アーキテクチャに一致するバイナリ `install-offline.sh` および `SHA256SUMS` を [安定版リリース](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.2) からダウンロードします。これらをまとめて転送し、インストール前に利用可能なファイルを確認します。
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
