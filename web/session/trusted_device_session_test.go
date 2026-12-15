@@ -80,6 +80,25 @@ func TestTrustedSessionCookieUsesRemainingDeviceLifetime(t *testing.T) {
 		t.Fatalf("trusted session cookie MaxAge=%d, want remaining trust lifetime about %d seconds", refreshed[0].MaxAge, remaining)
 	}
 
+	if err := db.Model(&model.TrustedDevicePolicy{}).Where("id = 1").Update("enabled", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	state, err := CheckDevice(db, user.Id, deviceID, time.Now().Unix())
+	if err != nil || state != DeviceInvalid {
+		t.Fatalf("disabling trusted devices must invalidate existing trusted sessions; state=%q err=%v", state, err)
+	}
+	disabledReq := httptest.NewRequest(http.MethodGet, "/refresh", nil)
+	disabledReq.AddCookie(refreshed[0])
+	disabled := httptest.NewRecorder()
+	r.ServeHTTP(disabled, disabledReq)
+	disabledCookies := disabled.Result().Cookies()
+	if len(disabledCookies) != 1 || disabledCookies[0].MaxAge != 600 {
+		t.Fatalf("disabled trust must not extend session cookie; got %+v", disabledCookies)
+	}
+	if err := db.Model(&model.TrustedDevicePolicy{}).Where("id = 1").Update("enabled", true).Error; err != nil {
+		t.Fatal(err)
+	}
+
 	if err := db.Model(&model.TrustedDevice{}).Where("id = ?", deviceID).Update("revoked", true).Error; err != nil {
 		t.Fatal(err)
 	}
