@@ -1,8 +1,8 @@
-# VPN-UI v1.0.0: primera versión estable
+# VPN-UI v1.1.0: primera versión estable
 
 [English](README.md) | [فارسی](README_FA.md) | [العربية](README_AR.md) | [Español](README_ES.md) | [Bahasa Indonesia](README_ID.md) | [日本語](README_JA.md) | [Português (Brasil)](README_PT_BR.md) | [Русский](README_RU.md) | [Türkçe](README_TR.md) | [Українська](README_UK.md) | [Tiếng Việt](README_VI.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH_TW.md)
 
-VPN-UI es un panel de gestión de VPN multiprotocolo. **v1.0.0 es la primera versión estable de esta bifurcación.** La fuente, los instaladores y las actualizaciones provienen de [admin6501/vpn-ui](https://github.com/admin6501/vpn-ui), basado en [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) y [3X-UI](https://github.com/MHSanaei/3x-ui).
+VPN-UI es un panel de gestión de VPN multiprotocolo. **v1.1.0 es la primera versión estable de esta bifurcación.** La fuente, los instaladores y las actualizaciones provienen de [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui), basado en [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) y [3X-UI](https://github.com/MHSanaei/3x-ui).
 
 ## Trece idiomas
 
@@ -85,7 +85,7 @@ Un nuevo nodo debe utilizar el comando de emparejamiento generado en el panel ce
 
 ## Instalación y actualización sin conexión
 
-Descargue el binario que coincide con la arquitectura, `install-offline.sh` y `SHA256SUMS` de la [versión estable](https://github.com/admin6501/vpn-ui/releases/tag/v1.0.0). Transfiérelos juntos y verifique los archivos disponibles antes de la instalación:
+Descargue el binario que coincide con la arquitectura, `install-offline.sh` y `SHA256SUMS` de la [versión estable](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.0). Transfiérelos juntos y verifique los archivos disponibles antes de la instalación:
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
