@@ -128,7 +128,7 @@ func BindBrowserDevice(c *gin.Context, userID int, id, token string, expiresAt i
 }
 
 
- // TrustedSessionOptions keeps a trusted browser's login cookie alive only until
+// TrustedSessionOptions keeps a trusted browser's login cookie alive only until
  // that specific device expires. The database row remains authoritative: revoked,
  // disabled, missing, or expired devices never extend the login cookie.
 func TrustedSessionOptions(c *gin.Context, options sessions.Options) sessions.Options {
@@ -218,7 +218,7 @@ func CheckDevice(db *gorm.DB, userID int, id string, now int64) (DeviceState, er
 		return DeviceInvalid, err
 	}
 	if !policy.Enabled {
-		return DeviceNone, nil
+		return DeviceInvalid, nil
 	}
 	if row.Locked {
 		return DeviceLocked, nil
