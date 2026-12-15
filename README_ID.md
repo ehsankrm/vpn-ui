@@ -68,7 +68,7 @@ Direktori instalasi standar adalah `/opt/vpn-ui`. Eksekusi yang diinstal menyimp
 ## Instal atau perbarui secara online
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/deploy.sh -o deploy.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/deploy.sh -o deploy.sh
 sudo bash deploy.sh
 ```
 
@@ -77,7 +77,7 @@ Perintah yang sama memperbarui instalasi standar yang ada sambil mempertahankan 
 Untuk node berpasangan yang sudah ada, unduh dan jalankan penginstalnya; pilih instal/perbarui dari menu. Pasangan dan penghitung yang ada dipertahankan:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/install-node.sh -o install-node.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/install-node.sh -o install-node.sh
 sudo bash install-node.sh
 ```
 
@@ -102,7 +102,7 @@ Penginstal mencatat `VPNUI_OFFLINE=1`, menonaktifkan pengunduhan paket otomatis,
 Instal panel tujuan yang kompatibel terlebih dahulu. Akun VPN dan masuknya harus kosong; pengaturan panel web/TLS yang ada dipertahankan. Jalankan:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/migration/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/migration/install.sh)
 ```
 
 Pilih bahasa Persia atau Inggris dan berikan jalur ZIP cadangan absolut. Paket migrasi berisi skrip dan konfigurasi, bukan biner panel lainnya. Python 3 dan unzip diperlukan. Untuk konversi offline, transfer dan ekstrak `vpn-ui-auto-migration.zip`, lalu jalankan `migrate.sh` langsung dengan jalur cadangan.
@@ -135,7 +135,7 @@ Gunakan detail login pribadi yang dicetak atau menu manajemen untuk memulihkan a
 ## Pembuatan, pengujian, dan dokumentasi
 
 ```bash
-git clone --recurse-submodules https://github.com/admin6501/vpn-ui.git
+git clone --recurse-submodules https://github.com/ehsankrm/vpn-ui.git
 cd vpn-ui
 ./build.sh --help
 ./build.sh
@@ -157,5 +157,5 @@ Bot Telegram opsional untuk penjualan dan pengelolaan layanan VPN-UI dengan domp
 Bot penjualan terpisah menggunakan bahasa Persia dan mendukung beberapa panel, kategori, perpanjangan akumulatif, dan migrasi opsional. [API](docs/REPRESENTATIVE-BOT-API.fa.md) dan [migrasi](docs/BOT-LOCATION-MIGRATION.fa.md).
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
 ```
