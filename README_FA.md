@@ -23,7 +23,7 @@
 
 **راهنمای نصب:** [انتخاب روش نصب](docs/INSTALLATION.fa.md) · [فهرست همه مستندات](docs/INDEX.md)
 
-VPN-UI یک پنل مدیریتی VPN چندپروتکلی است. نسخهٔ پایدار فعلی **v1.1.0** است. کد و فایل‌های انتشار در [مخزن GitHub](https://github.com/ehsankrm/vpn-ui) در دسترس هستند.
+VPN-UI یک پنل مدیریتی VPN چندپروتکلی است. نسخهٔ پایدار فعلی **v1.1.1** است. کد و فایل‌های انتشار در [مخزن GitHub](https://github.com/ehsankrm/vpn-ui) در دسترس هستند.
 
 ## سیزده زبان
 
@@ -127,7 +127,7 @@ sudo bash install-node.sh
 
 ## نصب و آپدیت آفلاین
 
-باینری مناسب معماری، `install-offline.sh` و `SHA256SUMS` را از [ریلیز پایدار](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.0) دانلود و کنار هم منتقل کنید. پیش از نصب فایل‌های موجود را بررسی کنید:
+باینری مناسب معماری، `install-offline.sh` و `SHA256SUMS` را از [ریلیز پایدار](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.1) دانلود و کنار هم منتقل کنید. پیش از نصب فایل‌های موجود را بررسی کنید:
 
 <div dir="ltr" align="left">
 
