@@ -319,7 +319,7 @@ const { chromium } = require('playwright');
         await autoRenew.getByRole('button', { name: 'Save' }).click();
         await saveClientPlan;
         await autoRenew.waitFor({ state: 'hidden' });
-        assert.deepEqual(clientPlan, { enabled: 'true', limit: '2', setPlan: 'true', quota: String(2.5 * 2 ** 30), duration: String(30 * 86400000) });
+        assert.deepEqual(clientPlan, { enabled: 'true', limit: '2', setPlan: 'true', resetCount: 'false', quota: String(2.5 * 2 ** 30), duration: String(30 * 86400000) });
         await renewStatus.click();
         await autoRenew.getByRole('switch', { name: 'Automatic renewal' }).click();
         await autoRenew.getByRole('button', { name: 'Save' }).click();
