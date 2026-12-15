@@ -2,7 +2,7 @@
 
 [English](README.md) | [فارسی](README_FA.md) | [العربية](README_AR.md) | [Español](README_ES.md) | [Bahasa Indonesia](README_ID.md) | [日本語](README_JA.md) | [Português (Brasil)](README_PT_BR.md) | [Русский](README_RU.md) | [Türkçe](README_TR.md) | [Українська](README_UK.md) | [Tiếng Việt](README_VI.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH_TW.md)
 
-VPN-UI یک پنل مدیریتی VPN چند پروتکلی است. **v1.0.0 اولین نسخه پایدار این فورک است.** منبع، نصب کننده ها و به روز رسانی ها از [admin6501/vpn-ui](https://github.com/admin6501/vpn-ui)، بر اساس [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) و [3X-UI](https://github.com/MHSanaei/3x-ui) آمده است.
+VPN-UI یک پنل مدیریتی VPN چند پروتکلی است. **v1.1.0 نسخه فعلی این فورک است.** منبع، نصب کننده ها و به روز رسانی ها از [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui)، بر اساس [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) و [3X-UI](https://github.com/MHSanaei/3x-ui) آمده است.
 
 ## سیزده زبان
 
@@ -68,7 +68,7 @@ Linux amd64 (x86-64) یا arm64 (aarch64)، دسترسی root، Bash و systemd 
 ## نصب یا به روز رسانی آنلاین
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/deploy.sh -o deploy.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/deploy.sh -o deploy.sh
 sudo bash deploy.sh
 ```
 
@@ -77,7 +77,7 @@ sudo bash deploy.sh
 برای آپدیت نود متصل، نصب‌کننده را دانلود و اجرا و از منو نصب/آپدیت را انتخاب کنید. اطلاعات اتصال و شمارنده‌ها حفظ می‌شوند:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/install-node.sh -o install-node.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/install-node.sh -o install-node.sh
 sudo bash install-node.sh
 ```
 
@@ -85,7 +85,7 @@ sudo bash install-node.sh
 
 ## نصب و آپدیت آفلاین
 
-باینری مناسب معماری، `install-offline.sh` و `SHA256SUMS` را از [ریلیز پایدار](https://github.com/admin6501/vpn-ui/releases/tag/v1.0.0) دانلود و کنار هم منتقل کنید. پیش از نصب فایل‌های موجود را بررسی کنید:
+باینری مناسب معماری، `install-offline.sh` و `SHA256SUMS` را از [ریلیز پایدار](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.0) دانلود و کنار هم منتقل کنید. پیش از نصب فایل‌های موجود را بررسی کنید:
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
@@ -102,7 +102,7 @@ sudo bash install-offline.sh ./vpn-ui-amd64
 اول پنل مقصد سازگار را نصب کنید. حساب‌های VPN و اینباندهای آن باید خالی باشند؛ تنظیمات وب/TLS موجود حفظ می‌شوند. اجرا کنید:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/migration/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/migration/install.sh)
 ```
 
 فارسی یا انگلیسی را انتخاب و مسیر مطلق بکاپ ZIP را وارد کنید. بستهٔ مهاجرت، اسکریپت و تنظیمات دارد، نه باینری پنل جدا. Python 3 و unzip لازم است. برای تبدیل آفلاین `vpn-ui-auto-migration.zip` را منتقل و استخراج و `migrate.sh` را با مسیر بکاپ اجرا کنید.
@@ -135,7 +135,7 @@ journalctl -u vpn-ui -n 100 --no-pager
 ## ساخت، آزمایش و مستندسازی
 
 ```bash
-git clone --recurse-submodules https://github.com/admin6501/vpn-ui.git
+git clone --recurse-submodules https://github.com/ehsankrm/vpn-ui.git
 cd vpn-ui
 ./build.sh --help
 ./build.sh
@@ -157,5 +157,5 @@ cd vpn-ui
 رابط ربات فروش مستقل فارسی است و از چند پنل، دسته‌بندی، تمدید افزایشی و انتقال اختیاری پشتیبانی می‌کند. [API ادمین و نماینده](docs/REPRESENTATIVE-BOT-API.fa.md) و [راهنمای انتقال](docs/BOT-LOCATION-MIGRATION.fa.md).
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
 ```
