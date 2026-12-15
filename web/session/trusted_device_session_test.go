@@ -43,12 +43,25 @@ func TestTrustedSessionCookieUsesRemainingDeviceLifetime(t *testing.T) {
 	r.Use(func(c *gin.Context) {
 		options := TrustedSessionOptions(c, sessions.Options{Path: "/", MaxAge: 600, HttpOnly: true})
 		sessions.Default(c).Options(options)
+		EnforceSessionAge(c, 600, "/")
 		c.Next()
 	})
 	r.GET("/seed", func(c *gin.Context) {
 		s := sessions.Default(c)
 		s.Set(loginUserKey, user.Id)
 		s.Set(deviceKey, deviceID)
+		s.Set(deviceLoginTimeKey, now)
+		if err := s.Save(); err != nil {
+			t.Fatal(err)
+		}
+		c.Status(http.StatusOK)
+	})
+	r.GET("/seed-expired", func(c *gin.Context) {
+		s := sessions.Default(c)
+		s.Set(loginUserKey, user.Id)
+		s.Set(deviceLoginTimeKey, time.Now().Unix()-601)
+		s.Set(deviceCandidateKey, "pending-token")
+		s.Set(deviceKey, "pending-device")
 		if err := s.Save(); err != nil {
 			t.Fatal(err)
 		}
@@ -92,8 +105,8 @@ func TestTrustedSessionCookieUsesRemainingDeviceLifetime(t *testing.T) {
 	disabled := httptest.NewRecorder()
 	r.ServeHTTP(disabled, disabledReq)
 	disabledCookies := disabled.Result().Cookies()
-	if len(disabledCookies) != 1 || disabledCookies[0].MaxAge != 600 {
-		t.Fatalf("disabled trust must not extend session cookie; got %+v", disabledCookies)
+	if len(disabledCookies) != 1 || disabledCookies[0].MaxAge != -1 {
+		t.Fatalf("disabled trust must expire the existing login cookie; got %+v", disabledCookies)
 	}
 	if err := db.Model(&model.TrustedDevicePolicy{}).Where("id = 1").Update("enabled", true).Error; err != nil {
 		t.Fatal(err)
@@ -107,7 +120,22 @@ func TestTrustedSessionCookieUsesRemainingDeviceLifetime(t *testing.T) {
 	revoked := httptest.NewRecorder()
 	r.ServeHTTP(revoked, revokeReq)
 	revokedCookies := revoked.Result().Cookies()
-	if len(revokedCookies) != 1 || revokedCookies[0].MaxAge != 600 {
-		t.Fatalf("revoked device must not extend session cookie; got %+v", revokedCookies)
+	if len(revokedCookies) != 1 || revokedCookies[0].MaxAge != -1 {
+		t.Fatalf("revoked device must expire the existing login cookie; got %+v", revokedCookies)
+	}
+
+	expiredSeed := httptest.NewRecorder()
+	r.ServeHTTP(expiredSeed, httptest.NewRequest(http.MethodGet, "/seed-expired", nil))
+	expiredCookies := expiredSeed.Result().Cookies()
+	if len(expiredCookies) != 1 {
+		t.Fatalf("expected ordinary session cookie, got %d", len(expiredCookies))
+	}
+	expiredReq := httptest.NewRequest(http.MethodGet, "/refresh", nil)
+	expiredReq.AddCookie(expiredCookies[0])
+	expired := httptest.NewRecorder()
+	r.ServeHTTP(expired, expiredReq)
+	expiredResult := expired.Result().Cookies()
+	if len(expiredResult) != 1 || expiredResult[0].MaxAge != -1 {
+		t.Fatalf("ordinary session must still obey the configured global timeout; got %+v", expiredResult)
 	}
 }
