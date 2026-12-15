@@ -68,7 +68,7 @@ Thư mục cài đặt tiêu chuẩn là `/opt/vpn-ui`. Tệp thực thi đượ
 ## Cài đặt hoặc cập nhật trực tuyến
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/deploy.sh -o deploy.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/deploy.sh -o deploy.sh
 sudo bash deploy.sh
 ```
 
@@ -77,7 +77,7 @@ Lệnh tương tự cập nhật cài đặt tiêu chuẩn hiện có trong khi 
 Đối với nút được ghép nối hiện có, hãy tải xuống và chạy trình cài đặt của nút đó; chọn cài đặt/cập nhật từ menu. Việc ghép nối và bộ đếm hiện tại được giữ nguyên:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/install-node.sh -o install-node.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/install-node.sh -o install-node.sh
 sudo bash install-node.sh
 ```
 
@@ -102,7 +102,7 @@ Trình cài đặt ghi lại `VPNUI_OFFLINE=1`, vô hiệu hóa tải xuống g�
 Trước tiên hãy cài đặt bảng đích tương thích. Tài khoản VPN và thư đến của nó phải trống; cài đặt web/TLS của bảng điều khiển hiện có được giữ nguyên. Chạy:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/migration/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/migration/install.sh)
 ```
 
 Chọn tiếng Ba Tư hoặc tiếng Anh và cung cấp đường dẫn ZIP dự phòng tuyệt đối. Gói di chuyển chứa các tập lệnh và cấu hình chứ không phải một bảng nhị phân khác. Cần có Python 3 và giải nén. Để chuyển đổi ngoại tuyến, hãy chuyển và giải nén `vpn-ui-auto-migration.zip`, sau đó chạy trực tiếp `migrate.sh` của nó với đường dẫn sao lưu.
@@ -135,7 +135,7 @@ Sử dụng chi tiết đăng nhập riêng tư được in hoặc menu quản l
 ## Xây dựng, thử nghiệm và tài liệu
 
 ```bash
-git clone --recurse-submodules https://github.com/admin6501/vpn-ui.git
+git clone --recurse-submodules https://github.com/ehsankrm/vpn-ui.git
 cd vpn-ui
 ./build.sh --help
 ./build.sh
@@ -157,5 +157,5 @@ Có thể cài bot Telegram tùy chọn để bán và quản lý dịch vụ VP
 Bot bán hàng riêng dùng tiếng Ba Tư, hỗ trợ nhiều bảng điều khiển, danh mục, gia hạn cộng dồn và chuyển dịch vụ tùy chọn. [API](docs/REPRESENTATIVE-BOT-API.fa.md), [hướng dẫn chuyển](docs/BOT-LOCATION-MIGRATION.fa.md).
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
 ```

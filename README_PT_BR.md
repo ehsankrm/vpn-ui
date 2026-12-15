@@ -68,7 +68,7 @@ O diretório de instalação padrão é `/opt/vpn-ui`. O executável instalado m
 ## Instalar ou atualizar on-line
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/deploy.sh -o deploy.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/deploy.sh -o deploy.sh
 sudo bash deploy.sh
 ```
 
@@ -77,7 +77,7 @@ O mesmo comando atualiza uma instalação padrão existente, mantendo seu banco 
 Para um nó emparelhado existente, baixe e execute seu instalador; escolha instalar/atualizar no menu. O emparelhamento e os contadores existentes são preservados:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/install-node.sh -o install-node.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/install-node.sh -o install-node.sh
 sudo bash install-node.sh
 ```
 
@@ -102,7 +102,7 @@ O instalador registra `VPNUI_OFFLINE=1`, desativando downloads automáticos de p
 Instale primeiro um painel de destino compatível. Suas contas VPN e entradas devem estar vazias; as configurações web/TLS existentes do painel são preservadas. Execute:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/migration/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/migration/install.sh)
 ```
 
 Escolha persa ou inglês e forneça o caminho ZIP de backup absoluto. O pacote de migração contém scripts e configuração, e não outro binário do painel. Python 3 e descompactação são necessários. Para conversão offline, transfira e extraia `vpn-ui-auto-migration.zip` e, em seguida, execute seu `migrate.sh` diretamente com o caminho de backup.
@@ -135,7 +135,7 @@ Use os dados de login privado impressos ou o menu de gerenciamento para recupera
 ## Construir, testar e documentar
 
 ```bash
-git clone --recurse-submodules https://github.com/admin6501/vpn-ui.git
+git clone --recurse-submodules https://github.com/ehsankrm/vpn-ui.git
 cd vpn-ui
 ./build.sh --help
 ./build.sh
@@ -157,5 +157,5 @@ Um bot opcional de vendas e gestão de serviços VPN-UI com carteira está dispo
 O bot de vendas independente usa persa e oferece múltiplos painéis, categorias, renovação cumulativa e migração opcional. [API](docs/REPRESENTATIVE-BOT-API.fa.md) e [migração](docs/BOT-LOCATION-MIGRATION.fa.md).
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
 ```

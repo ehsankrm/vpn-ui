@@ -68,7 +68,7 @@ IPsec 可以在核心安装中选择，也是 L2TP/IKEv2 的共享依赖项。�
 ## 在线安装或更新
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/deploy.sh -o deploy.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/deploy.sh -o deploy.sh
 sudo bash deploy.sh
 ```
 
@@ -77,7 +77,7 @@ sudo bash deploy.sh
 对于现有的配对节点，下载并运行其安装程序；从菜单中选择安装/更新。现有的配对和计数器将被保留：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/install-node.sh -o install-node.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/install-node.sh -o install-node.sh
 sudo bash install-node.sh
 ```
 
@@ -102,7 +102,7 @@ sudo bash install-offline.sh ./vpn-ui-amd64
 首先安装兼容的目标面板。其 VPN 帐户和入站必须为空；现有的面板 Web/TLS 设置将被保留。运行：
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/migration/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/migration/install.sh)
 ```
 
 选择波斯语或英语并提供绝对备份 ZIP 路径。迁移包包含脚本和配置，而不是另一个面板二进制文件。需要 Python 3 并解压。对于离线转换，传输并提取`vpn-ui-auto-migration.zip`，然后直接使用备份路径运行其`migrate.sh`。
@@ -135,7 +135,7 @@ journalctl -u vpn-ui -n 100 --no-pager
 ## 构建、测试和文档
 
 ```bash
-git clone --recurse-submodules https://github.com/admin6501/vpn-ui.git
+git clone --recurse-submodules https://github.com/ehsankrm/vpn-ui.git
 cd vpn-ui
 ./build.sh --help
 ./build.sh
@@ -157,5 +157,5 @@ cd vpn-ui
 独立销售机器人使用波斯语，支持多个面板、分类、累加续费和可选迁移。[API](docs/REPRESENTATIVE-BOT-API.fa.md) · [迁移指南](docs/BOT-LOCATION-MIGRATION.fa.md)。
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
 ```

@@ -319,7 +319,7 @@ const { chromium } = require('playwright');
         await autoRenew.getByRole('button', { name: 'Save' }).click();
         await saveClientPlan;
         await autoRenew.waitFor({ state: 'hidden' });
-        assert.deepEqual(clientPlan, { enabled: 'true', limit: '2', setPlan: 'true', quota: String(2.5 * 2 ** 30), duration: String(30 * 86400000) });
+        assert.deepEqual(clientPlan, { enabled: 'true', limit: '2', setPlan: 'true', resetCount: 'false', quota: String(2.5 * 2 ** 30), duration: String(30 * 86400000) });
         await renewStatus.click();
         await autoRenew.getByRole('switch', { name: 'Automatic renewal' }).click();
         await autoRenew.getByRole('button', { name: 'Save' }).click();
@@ -587,6 +587,13 @@ const { chromium } = require('playwright');
         await lowQuotaRead;
         await lowQuotaBadge.waitFor({ state: 'hidden' });
         assert.equal(lowQuotaUnread, false);
+        // A previous section can leave its inbound editor pane open on the narrow viewport.
+        // Close that modal before opening the client editor; forcing the click would hit the overlay.
+        const openInboundPane = page.locator('.bo-cf-pane:visible');
+        if (await openInboundPane.count()) {
+            await page.keyboard.press('Escape');
+            await openInboundPane.first().waitFor({ state: 'hidden' });
+        }
         await page.getByRole('row', { name: /low-client/ }).getByRole('button', { name: 'Edit' }).click();
         const editClient = page.getByRole('dialog');
         await editClient.getByRole('switch', { name: 'Automatic renewal' }).click();
@@ -599,13 +606,21 @@ const { chromium } = require('playwright');
         const renewed = page.waitForResponse(response => response.url().endsWith('/autoRenewClient/low-client'));
         await editClient.getByRole('button', { name: 'Save · Automatic renewal' }).click();
         await renewed;
-        assert.deepEqual(renewalPlan, { enabled: 'true', limit: '0', setPlan: 'true', quota: String(1.5 * 2 ** 30), duration: String(8 * 86400000) });
+        assert.deepEqual(renewalPlan, { enabled: 'true', limit: '0', resetCount: 'false', setPlan: 'true', quota: String(1.5 * 2 ** 30), duration: String(8 * 86400000) });
+        // Saving can leave a responsive inbound pane above the client table; dismiss it before reopening the editor.
+        if (await openInboundPane.count()) {
+            await page.keyboard.press('Escape');
+            await openInboundPane.first().waitFor({ state: 'hidden' });
+        }
+        await page.getByRole('row', { name: /low-client/ }).getByRole('button', { name: 'Edit' }).click();
+        await editClient.waitFor({ state: 'visible' });
+        await editClient.getByRole('switch', { name: 'Automatic renewal' }).click();
         await editClient.getByLabel('Total Flow (GB)').fill('');
         await editClient.getByLabel('Package duration (days)').fill('');
         const inherited = page.waitForResponse(response => response.url().endsWith('/autoRenewClient/low-client'));
         await editClient.getByRole('button', { name: 'Save · Automatic renewal' }).click();
         await inherited;
-        assert.deepEqual(renewalPlan, { enabled: 'true', limit: '0', setPlan: 'true' });
+        assert.deepEqual(renewalPlan, { enabled: 'true', limit: '0', resetCount: 'false', setPlan: 'true' });
         await editClient.getByRole('button', { name: 'Close', exact: true }).last().click();
         await editClient.waitFor({ state: 'hidden' });
         lowValidityUnread = true;
