@@ -93,6 +93,8 @@ fairUnitState.setFairUseUnit('up', 'MB/s');
 assert.equal(fairUnitState.fairUse.up, 0.25,
   'upload unit conversion must remain independent from download');
 assert.equal(fairUnitState.postedFairUseRate(5, 'MB/s'), fairUnitState.postedFairUseRate(40, 'Mbps'));
+assert.equal(fairUnitState.postedFairUseRate(12.5, 'MB/s'), fairUnitState.postedFairUseRate(100, 'Mbps'),
+  '12.5 MB/s must be exactly 100 Mbps');
 assert.equal(fairUnitState.postedFairUseRate(1000, 'KB/s'), 1000 * 0.008 * 1000000 / 8192);
 
 const disabledFairUse = entryFor.call(renewalForm, 'vless', 'customer', 1);
