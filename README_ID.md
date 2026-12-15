@@ -1,8 +1,8 @@
-# VPN-UI v1.1.0 — Rilis stabil pertama
+# VPN-UI v1.1.2 — Rilis stabil pertama
 
 [English](README.md) | [فارسی](README_FA.md) | [العربية](README_AR.md) | [Español](README_ES.md) | [Bahasa Indonesia](README_ID.md) | [日本語](README_JA.md) | [Português (Brasil)](README_PT_BR.md) | [Русский](README_RU.md) | [Türkçe](README_TR.md) | [Українська](README_UK.md) | [Tiếng Việt](README_VI.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH_TW.md)
 
-VPN-UI adalah panel manajemen VPN multi-protokol. **v1.1.0 adalah rilis stabil pertama dari fork ini.** Sumber, penginstal, dan pembaruan berasal dari [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui), berdasarkan [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) dan [3X-UI](https://github.com/MHSanaei/3x-ui).
+VPN-UI adalah panel manajemen VPN multi-protokol. **v1.1.2 adalah rilis stabil pertama dari fork ini.** Sumber, penginstal, dan pembaruan berasal dari [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui), berdasarkan [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) dan [3X-UI](https://github.com/MHSanaei/3x-ui).
 
 ## Tiga belas bahasa
 
@@ -85,7 +85,7 @@ Node baru harus menggunakan perintah pemasangan yang dihasilkan di panel pusat. 
 
 ## Instalasi dan pembaruan offline
 
-Unduh biner yang cocok dengan arsitektur, `install-offline.sh` dan `SHA256SUMS` dari [rilis stabil](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.1). Transfer bersama-sama dan verifikasi file yang tersedia sebelum instalasi:
+Unduh biner yang cocok dengan arsitektur, `install-offline.sh` dan `SHA256SUMS` dari [rilis stabil](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.2). Transfer bersama-sama dan verifikasi file yang tersedia sebelum instalasi:
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
