@@ -115,6 +115,9 @@ func TestSSHQuotaCollectorReplaysCommittedBatchAfterAckFailureAndRestart(t *test
 		t.Fatalf("first ingest error=%v want ACK pending", err)
 	}
 	assertSSHQuotaCounts(t, gdb, 1, 2, 2, 1)
+	var pendingBeforeRestart int64
+	if err := gdb.Model(&model.SSHCollectorPendingBatch{}).Count(&pendingBeforeRestart).Error; err != nil { t.Fatal(err) }
+	if pendingBeforeRestart != 1 { t.Fatalf("pending source spool rows=%d want 1 after ACK failure", pendingBeforeRestart) }
 
 	// Simulate a fresh process: its live counters are empty, but the old generation's
 	// immutable source batch remains in SQLite and Descriptor must select that generation.
@@ -153,8 +156,12 @@ func TestSSHQuotaCollectorProcessCrashRecoveryFromDurableSourceSpool(t *testing.
 	// A new connection and a new SSH manager recover the staged source batch. The
 	// engine commits Journal/Ledger/Checkpoint and only then ACKs the durable spool.
 	reopened := openSSHQuotaTestDB(t, path)
+	var staged model.SSHCollectorPendingBatch
+	if err := reopened.First(&staged).Error; err != nil { t.Fatalf("durable source batch missing after crash: %v", err) }
 	restarted := newSSHQuotaCollectorAdapter(reopened, newSshManager(), "boot-crash-parent")
 	if err := sshQuotaTestEngine(reopened, restarted).IngestOnce(context.Background()); err != nil { t.Fatal(err) }
+	// ACK is idempotent even if the original successful delete is retried.
+	if err := restarted.Acknowledge(context.Background(), staged.AckToken); err != nil { t.Fatalf("duplicate ACK failed: %v", err) }
 	assertSSHQuotaCounts(t, reopened, 1, 2, 2, 1)
 
 	var batch model.CollectorBatch
