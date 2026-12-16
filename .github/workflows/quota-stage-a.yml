@@ -7,6 +7,7 @@ on:
     paths:
       - "database/model/quota*.go"
       - "database/db.go"
+      - "database/quota_schema_test.go"
       - "docs/quota/**"
       - ".github/workflows/quota-stage-a.yml"
       - "go.mod"
@@ -17,6 +18,7 @@ on:
     paths:
       - "database/model/quota*.go"
       - "database/db.go"
+      - "database/quota_schema_test.go"
       - "docs/quota/**"
       - ".github/workflows/quota-stage-a.yml"
       - "go.mod"
@@ -40,5 +42,4 @@ jobs:
       - name: Test quota persistence constraints
         run: go test ./database/model -run '^TestQuotaModelsMigrateAndEnforceUniqueKeys$' -count=1
       - name: Test database-level ledger immutability
-        run: go test ./database -run '^TestQuotaLedgerDatabaseGuards
- -count=1
+        run: go test ./database -run '^TestQuotaLedgerDatabaseGuards$' -count=1
