@@ -23,8 +23,18 @@ func TestQuotaModelsMigrateAndEnforceUniqueKeys(t *testing.T) {
 	if err := db.Create(&generation).Error; err != nil { t.Fatal(err) }
 	event := CollectorJournal{SourceID:source.Id, GenerationID:generation.Id, EventKey:"event-1", StreamKey:"client-a", Sequence:1, Direction:"download", Bytes:10}
 	if err := db.Create(&event).Error; err != nil { t.Fatal(err) }
-	duplicateEvent := event; duplicateEvent.Id = 0
-	if err := db.Create(&duplicateEvent).Error; err == nil { t.Fatal("duplicate source event identity was accepted") }
+	duplicateEvent := event
+	duplicateEvent.Id = 0
+	duplicateEvent.Sequence = 2
+	if err := db.Create(&duplicateEvent).Error; err == nil {
+		t.Fatal("duplicate source event identity was accepted")
+	}
+	duplicateSequence := event
+	duplicateSequence.Id = 0
+	duplicateSequence.EventKey = "event-2"
+	if err := db.Create(&duplicateSequence).Error; err == nil {
+		t.Fatal("duplicate source sequence within a stream was accepted")
+	}
 
 	quota := Quota{OwnerUserID:7, Name:"silver"}
 	if err := db.Create(&quota).Error; err != nil { t.Fatal(err) }
