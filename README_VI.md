@@ -85,7 +85,7 @@ Nút mới phải sử dụng lệnh ghép nối được tạo trong bảng tru
 
 ## Cài đặt và cập nhật ngoại tuyến
 
-Tải xuống tệp nhị phân phù hợp với kiến trúc, `install-offline.sh` và `SHA256SUMS` từ [bản phát hành ổn định](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.2). Chuyển chúng lại với nhau và xác minh các tệp có sẵn trước khi cài đặt:
+Tải xuống tệp nhị phân phù hợp với kiến trúc, `install-offline.sh` và `SHA256SUMS` từ [bản phát hành ổn định](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.3). Chuyển chúng lại với nhau và xác minh các tệp có sẵn trước khi cài đặt:
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS

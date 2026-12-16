@@ -85,7 +85,7 @@ Un nuevo nodo debe utilizar el comando de emparejamiento generado en el panel ce
 
 ## Instalación y actualización sin conexión
 
-Descargue el binario que coincide con la arquitectura, `install-offline.sh` y `SHA256SUMS` de la [versión estable](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.2). Transfiérelos juntos y verifique los archivos disponibles antes de la instalación:
+Descargue el binario que coincide con la arquitectura, `install-offline.sh` y `SHA256SUMS` de la [versión estable](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.3). Transfiérelos juntos y verifique los archivos disponibles antes de la instalación:
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS

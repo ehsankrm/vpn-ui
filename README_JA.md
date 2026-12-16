@@ -85,7 +85,7 @@ sudo bash install-node.sh
 
 ## オフラインでのインストールとアップデート
 
-アーキテクチャに一致するバイナリ `install-offline.sh` および `SHA256SUMS` を [安定版リリース](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.2) からダウンロードします。これらをまとめて転送し、インストール前に利用可能なファイルを確認します。
+アーキテクチャに一致するバイナリ `install-offline.sh` および `SHA256SUMS` を [安定版リリース](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.3) からダウンロードします。これらをまとめて転送し、インストール前に利用可能なファイルを確認します。
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
