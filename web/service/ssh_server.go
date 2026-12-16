@@ -25,10 +25,11 @@ import (
 var sshMgr = newSshManager()
 
 type sshManager struct {
-	mu       sync.Mutex
-	servers  map[int]*sshServer                  // inboundId -> bound listener
-	sessions map[string]map[*sshSession]struct{} // email -> live sessions
-	counters map[sshAcctKey]*sshAcct             // (inboundId, email) -> byte counters
+	mu             sync.Mutex
+	servers        map[int]*sshServer                  // inboundId -> bound listener
+	sessions       map[string]map[*sshSession]struct{} // email -> live sessions
+	counters       map[sshAcctKey]*sshAcct             // (inboundId, email) -> byte counters
+	quotaTracking  atomic.Bool
 }
 
 // sshAcctKey is what one counter measures: this account's bytes through THIS
@@ -55,11 +56,16 @@ func newSshManager() *sshManager {
 	}
 }
 
-// sshAcct holds an account's byte counters. The atomics are incremented lock-free on
-// every io.Copy chunk and swapped to zero by CollectTraffic once per tick.
+// sshAcct holds monotonic in-process byte counters. The legacy traffic projection and
+// the quota source snapshot each maintain an independent watermark; neither reader
+// resets the source counters, so one consumer cannot steal bytes from the other.
 type sshAcct struct {
-	up   atomic.Int64
-	down atomic.Int64
+	up          atomic.Int64
+	down        atomic.Int64
+	reportedUp  int64 // protected by sshManager.mu
+	reportedDown int64 // protected by sshManager.mu
+	quotaUp     int64 // protected by sshManager.mu; advanced only after durable source staging
+	quotaDown   int64 // protected by sshManager.mu; advanced only after durable source staging
 }
 
 // sshServer is one bound SSH listener for one inbound.
@@ -468,8 +474,8 @@ func (m *sshManager) acctFor(inboundId int, email string) *sshAcct {
 	return a
 }
 
-// collect returns per-account usage since the last call (atomic read-and-reset) and
-// prunes counters for accounts with no live sessions so the map cannot grow forever.
+// collect returns the legacy traffic projection since its previous call. The source
+// counters remain monotonic: the quota adapter has a separate durable-staging watermark.
 func (m *sshManager) collect() []*xray.ClientTraffic {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -480,20 +486,48 @@ func (m *sshManager) collect() []*xray.ClientTraffic {
 		}
 	}
 	for key, a := range m.counters {
-		up := a.up.Swap(0)
-		down := a.down.Swap(0)
-		if up == 0 && down == 0 {
-			if _, live := m.sessions[key.email]; !live {
-				delete(m.counters, key)
-			}
+		upTotal, downTotal := a.up.Load(), a.down.Load()
+		up, down := upTotal-a.reportedUp, downTotal-a.reportedDown
+		if up < 0 || down < 0 {
+			// A counter object must never move backwards within one SSH generation.
+			logger.Warning("SSH: monotonic traffic counter moved backwards for", key.email, "inbound", key.inboundId)
 			continue
 		}
-		// One record per (inbound, account). addClientTraffic sums every record for
-		// an email into the account total, so an account on two ssh inbounds is
-		// billed the same as before and now splits correctly between them.
-		out = append(out, &xray.ClientTraffic{Email: key.email, InboundId: key.inboundId, Up: up, Down: down})
+		a.reportedUp, a.reportedDown = upTotal, downTotal
+		if up != 0 || down != 0 {
+			out = append(out, &xray.ClientTraffic{Email: key.email, InboundId: key.inboundId, Up: up, Down: down})
+		}
+		if up == 0 && down == 0 {
+			if _, live := m.sessions[key.email]; !live &&
+				(!m.quotaTracking.Load() || (upTotal == a.quotaUp && downTotal == a.quotaDown)) {
+				delete(m.counters, key)
+			}
+		}
 	}
 	return out
+}
+
+// snapshotQuotaCounters takes a consistent map snapshot without consuming source bytes.
+func (m *sshManager) snapshotQuotaCounters() map[sshAcctKey]sshQuotaCounter {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[sshAcctKey]sshQuotaCounter, len(m.counters))
+	for key, acct := range m.counters {
+		out[key] = sshQuotaCounter{Up: acct.up.Load(), Down: acct.down.Load()}
+	}
+	return out
+}
+
+// markQuotaCaptured advances the pruning watermark only after the snapshot is durable.
+func (m *sshManager) markQuotaCaptured(snapshot map[sshAcctKey]sshQuotaCounter) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for key, value := range snapshot {
+		if acct := m.counters[key]; acct != nil {
+			if value.Up > acct.quotaUp { acct.quotaUp = value.Up }
+			if value.Down > acct.quotaDown { acct.quotaDown = value.Down }
+		}
+	}
 }
 
 // enforce closes the sessions of disabled accounts and trims every account to its
