@@ -55,7 +55,8 @@ type sshQuotaCollectorAdapter struct {
 
 func newSSHQuotaCollectorAdapter(db *gorm.DB, manager *sshManager, bootID string) *sshQuotaCollectorAdapter {
 	if manager == nil { manager = sshMgr }
-	manager.quotaTracking.Store(true)
+	// Constructing an adapter does not mean its worker is running. The worker
+	// lifecycle explicitly enables quota tracking only after it starts polling.
 	return &sshQuotaCollectorAdapter{
 		db: db, manager: manager, bootID: bootID,
 		captured: make(map[sshAcctKey]sshQuotaCounter),
