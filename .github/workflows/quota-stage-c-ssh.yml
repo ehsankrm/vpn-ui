@@ -3,7 +3,7 @@ name: Quota Stage C SSH collector
 on:
   push:
     branches:
-      - feature/quota-stage-c-ssh
+      - feature/quota-stage-c-ssh-approved
     paths:
       - "web/service/ssh*.go"
       - "database/quota_collector*.go"
