@@ -11,6 +11,7 @@ on:
       - ".github/workflows/quota-stage-b.yml"
       - "go.mod"
       - "go.sum"
+      - "docs/quota/stage-b-collector-engine.md"
 
 permissions:
   contents: read
@@ -28,8 +29,8 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Test atomic rollback, retries, process crash recovery and concurrent workers
-        run: go test ./database -run 'TestCommitQuotaBatch|TestQuotaBatchCrashHelper' -count=1 -timeout 10m
+        run: go test ./database -run 'Test(CommitQuotaBatch|Quota|CollectorEngine)' -count=1 -timeout 10m
       - name: Run race detector for quota transactional tests
-        run: go test -race ./database -run 'TestCommitQuotaBatch|TestQuotaBatchCrashHelper' -count=1 -timeout 10m
+        run: go test -race ./database -run 'Test(CommitQuotaBatch|Quota|CollectorEngine)' -count=1 -timeout 10m
       - name: Run full Go test suite
         run: go test -p 2 ./... -count=1 -timeout 15m
