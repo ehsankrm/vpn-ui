@@ -35,8 +35,10 @@ watermark. If the write fails, the next fetch sees the same counter delta.
 
 There is at most one pending SSH source batch per source generation. Descriptor()
 selects that batch's original generation after a process restart. FetchBatch() replays
-the stored payload verbatim. Acknowledge() marks the spool row acknowledged and is
-idempotent for a token already acknowledged. The generic CollectorEngine then commits
+the stored payload verbatim. Acknowledge() deletes the staged row only after the
+engine's durable commit; repeating the same ACK after deletion is an idempotent success.
+This keeps the spool bounded rather than retaining one audit row per polling interval.
+The generic CollectorEngine then commits
 Journal, Ledger, and Checkpoint atomically and invokes ACK only after commit.
 
 ## Crash and durability boundary
