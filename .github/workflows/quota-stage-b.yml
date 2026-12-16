@@ -1,0 +1,35 @@
+name: Quota Stage B transactional recovery
+
+on:
+  push:
+    branches:
+      - feature/quota-stage-b
+    paths:
+      - "database/quota_collector*.go"
+      - "database/model/quota*.go"
+      - "database/db.go"
+      - ".github/workflows/quota-stage-b.yml"
+      - "go.mod"
+      - "go.sum"
+
+permissions:
+  contents: read
+
+jobs:
+  quota-transactional-recovery:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Test atomic rollback, retries, process crash recovery and concurrent workers
+        run: go test ./database -run 'TestCommitQuotaBatch|TestQuotaBatchCrashHelper' -count=1 -timeout 10m
+      - name: Run race detector for quota transactional tests
+        run: go test -race ./database -run 'TestCommitQuotaBatch|TestQuotaBatchCrashHelper' -count=1 -timeout 10m
+      - name: Run full Go test suite
+        run: go test -p 2 ./... -count=1 -timeout 15m
