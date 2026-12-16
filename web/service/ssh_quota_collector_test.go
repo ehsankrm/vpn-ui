@@ -72,6 +72,11 @@ func TestSSHQuotaCollectorStagesSourceFactsAndAcknowledgesAfterCommit(t *testing
 	acct.up.Add(1200)
 	acct.down.Add(3400)
 	adapter := newSSHQuotaCollectorAdapter(gdb, manager, "boot-stage-test")
+	// The legacy projection and quota adapter must observe the same bytes independently.
+	legacy := manager.collect()
+	if len(legacy) != 1 || legacy[0].Up != 1200 || legacy[0].Down != 3400 {
+		t.Fatalf("legacy projection lost SSH bytes: %+v", legacy)
+	}
 	engine := sshQuotaTestEngine(gdb, adapter)
 
 	if err := engine.IngestOnce(context.Background()); err != nil { t.Fatal(err) }
@@ -228,3 +233,20 @@ func TestSSHQuotaCollectorBatchSequencesContinueAfterAcknowledgement(t *testing.
 	if batches != 2 { t.Fatalf("batches=%d want 2", batches) }
 }
 
+
+func TestSSHQuotaCollectorKeepsSameAccountSeparatedByInbound(t *testing.T) {
+	gdb := openSSHQuotaTestDB(t, filepath.Join(t.TempDir(), "ssh-inbounds.db"))
+	manager := newSshManager()
+	first := manager.acctFor(61, "shared@example.test")
+	second := manager.acctFor(62, "shared@example.test")
+	first.up.Add(100)
+	second.down.Add(200)
+	adapter := newSSHQuotaCollectorAdapter(gdb, manager, "boot-inbounds")
+	if err := sshQuotaTestEngine(gdb, adapter).IngestOnce(context.Background()); err != nil { t.Fatal(err) }
+	var rows []model.CollectorJournal
+	if err := gdb.Order("sequence asc").Find(&rows).Error; err != nil { t.Fatal(err) }
+	if len(rows) != 2 || rows[0].GroupID != 61 || rows[1].GroupID != 62 ||
+		rows[0].ClientIdentity != rows[1].ClientIdentity {
+		t.Fatalf("same account was not split by source inbound: %+v", rows)
+	}
+}
