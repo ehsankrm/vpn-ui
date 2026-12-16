@@ -12,7 +12,7 @@ func TestQuotaModelsMigrateAndEnforceUniqueKeys(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	if err := db.AutoMigrate(
 		&CollectorSource{}, &CollectorGeneration{}, &CollectorBatch{},
-		&CollectorJournal{}, &CollectorCheckpoint{}, &Quota{},
+		&CollectorJournal{}, &CollectorCheckpoint{}, &CollectorReconciliation{}, &Quota{},
 		&QuotaCreditLot{}, &QuotaAllocation{}, &QuotaOperation{},
 		&QuotaLedgerEntry{}, &QuotaPendingUsage{},
 	); err != nil { t.Fatalf("migrate quota models: %v", err) }
