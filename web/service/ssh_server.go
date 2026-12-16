@@ -56,6 +56,15 @@ func newSshManager() *sshManager {
 	}
 }
 
+// setQuotaTrackingActive is owned by the future collector worker lifecycle, not by
+// adapter construction. It is enabled only after the worker is actually started;
+// stopping the worker must happen only after its final source snapshot is durable.
+func (m *sshManager) setQuotaTrackingActive(active bool) {
+	if m != nil {
+		m.quotaTracking.Store(active)
+	}
+}
+
 // sshAcct holds monotonic in-process byte counters. The legacy traffic projection and
 // the quota source snapshot each maintain an independent watermark; neither reader
 // resets the source counters, so one consumer cannot steal bytes from the other.
