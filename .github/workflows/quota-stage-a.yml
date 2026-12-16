@@ -39,5 +39,6 @@ jobs:
           cache: true
       - name: Test quota persistence constraints
         run: go test ./database/model -run '^TestQuotaModelsMigrateAndEnforceUniqueKeys$' -count=1
-      - name: Compile database migration package
-        run: go test ./database -run '^$' -count=1
+      - name: Test database-level ledger immutability
+        run: go test ./database -run '^TestQuotaLedgerDatabaseGuards
+ -count=1
