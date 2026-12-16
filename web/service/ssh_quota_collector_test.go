@@ -74,6 +74,7 @@ func TestSSHQuotaCollectorStagesSourceFactsAndAcknowledgesAfterCommit(t *testing
 	acct := manager.acctFor(17, "alice@example.test")
 	acct.up.Add(1200)
 	acct.down.Add(3400)
+	manager.setQuotaTrackingActive(true)
 	adapter := newActiveSSHQuotaCollectorAdapter(gdb, manager, "boot-stage-test")
 	// The legacy projection and quota adapter must observe the same bytes independently.
 	legacy := manager.collect()
