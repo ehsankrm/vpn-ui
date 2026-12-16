@@ -76,6 +76,19 @@ func initModels() error {
 		&model.CustomGeoResource{},
 		&model.RemoteNode{},
 		&model.NodeCounter{},
+		// Quota accounting persistence. These additive tables are inert until the
+		// quota services and source adapters are explicitly enabled.
+		&model.CollectorSource{},
+		&model.CollectorGeneration{},
+		&model.CollectorBatch{},
+		&model.CollectorJournal{},
+		&model.CollectorCheckpoint{},
+		&model.Quota{},
+		&model.QuotaCreditLot{},
+		&model.QuotaAllocation{},
+		&model.QuotaOperation{},
+		&model.QuotaLedgerEntry{},
+		&model.QuotaPendingUsage{},
 	}
 	for _, model := range models {
 		if err := db.AutoMigrate(model); err != nil {
@@ -103,6 +116,10 @@ func initModels() error {
 		`CREATE TRIGGER IF NOT EXISTS protect_verified_telegram_binding BEFORE UPDATE OF tg_id ON accounts
 			WHEN OLD.telegram_connected_at<>0 AND NEW.telegram_connected_at=OLD.telegram_connected_at AND NEW.tg_id IS NOT OLD.tg_id
 			BEGIN SELECT RAISE(ABORT, 'Use Telegram Connection to change the linked account'); END`,
+		`CREATE TRIGGER IF NOT EXISTS quota_ledger_entries_no_update BEFORE UPDATE ON quota_ledger_entries
+			BEGIN SELECT RAISE(ABORT, 'quota ledger entries are immutable'); END`,
+		`CREATE TRIGGER IF NOT EXISTS quota_ledger_entries_no_delete BEFORE DELETE ON quota_ledger_entries
+			BEGIN SELECT RAISE(ABORT, 'quota ledger entries are immutable'); END`,
 	} {
 		if err := db.Exec(statement).Error; err != nil {
 			return err
