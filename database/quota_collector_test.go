@@ -272,12 +272,14 @@ type testCollectorAdapter struct {
 	envelope CollectorSourceBatch
 	ackErr error
 	ackCalls int
+	mismatch bool
 }
 
 func (a *testCollectorAdapter) Descriptor() CollectorSourceDescriptor { return a.descriptor }
 func (a *testCollectorAdapter) FetchBatch(_ context.Context, cursor CollectorCursor) (CollectorSourceBatch, error) {
 	v := a.envelope
 	v.Batch.SourceID, v.Batch.GenerationID, v.Batch.StreamKey = cursor.SourceID, cursor.GenerationID, cursor.StreamKey
+	if a.mismatch { v.Batch.SourceID++ }
 	v.Checkpoint.SourceID, v.Checkpoint.GenerationID, v.Checkpoint.StreamKey = cursor.SourceID, cursor.GenerationID, cursor.StreamKey
 	for i := range v.Events { v.Events[i].SourceID, v.Events[i].GenerationID, v.Events[i].StreamKey = cursor.SourceID, cursor.GenerationID, cursor.StreamKey }
 	return v, nil
@@ -325,7 +327,7 @@ func TestCollectorEngineCommitsBeforeAckAndReplaysAfterAckFailure(t *testing.T) 
 func TestCollectorEngineRejectsMismatchedAdapterIdentity(t *testing.T) {
 	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "adapter-mismatch.db"))
 	adapter := &testCollectorAdapter{descriptor: CollectorSourceDescriptor{SourceKey: "source-a", SourceType: "test", GenerationKey: "gen-a", StreamKey: "stream-a"},
-		envelope: testSourceBatch("bad-adapter")}
+		envelope: testSourceBatch("bad-adapter"), mismatch: true}
 	if err := (&CollectorEngine{DB: gdb, Adapter: adapter, Mapper: testCollectorMapper{}}).IngestOnce(context.Background()); !errors.Is(err, ErrCollectorAdapterContract) {
 		t.Fatalf("error=%v want adapter contract violation", err)
 	}
