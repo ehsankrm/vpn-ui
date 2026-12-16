@@ -92,6 +92,14 @@ survives physical power loss or storage-cache failure.
 - Child-process termination after durable source staging, database reopen, graph checks,
   and PRAGMA integrity_check.
 - Concurrent counter readers exercised under the Race Detector.
-- No real SSH socket/client traffic test, no listener lifecycle test, no Xray integration,
-  no live quota Mapper, no production scheduler/worker registration, and no server test.
+- A local integration test starts the actual in-process SSH listener and a real
+  `golang.org/x/crypto/ssh` client, authenticates through the server's password
+  callback, opens real `direct-tcpip` channels, and transfers upload/download payloads
+  through a loopback TCP echo target. A local SOCKS5 test endpoint replaces only the
+  Xray egress; no external network or operational server is used. The test compares
+  exact transferred byte counts with raw Collector Journal events and checks account
+  and inbound identity separation.
+- The local integration test does not exercise a production Xray process, actual
+  internet egress, or an OpenSSH binary. No live quota Mapper, production
+  scheduler/worker registration, or operational-server test is included.
 - No main changes, merge, Release, or production-server action.
