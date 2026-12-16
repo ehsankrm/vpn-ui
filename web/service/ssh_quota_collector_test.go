@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -229,7 +228,3 @@ func TestSSHQuotaCollectorBatchSequencesContinueAfterAcknowledgement(t *testing.
 	if batches != 2 { t.Fatalf("batches=%d want 2", batches) }
 }
 
-func Example_sshQuotaCollectorScope() {
-	fmt.Println("SSH adapter emits source facts; the Mapper owns all financial effects.")
-	// Output: SSH adapter emits source facts; the Mapper owns all financial effects.
-}
