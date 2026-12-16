@@ -101,6 +101,10 @@ func (a *sshQuotaCollectorAdapter) Descriptor() database.CollectorSourceDescript
 		}
 		return a.descriptor
 	}
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		a.descriptor = database.CollectorSourceDescriptor{}
+		return a.descriptor
+	}
 	a.descriptor = a.currentDescriptor()
 	return a.descriptor
 }
@@ -227,10 +231,12 @@ func (a *sshQuotaCollectorAdapter) Acknowledge(ctx context.Context, token string
 	if a.ackFailure != nil { return a.ackFailure }
 	var pending model.SSHCollectorPendingBatch
 	err := a.db.WithContext(ctx).Where("ack_token = ?", token).First(&pending).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) { return errors.New("ssh collector: acknowledgement token not found") }
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// A repeated ACK after the first delete is an idempotent success.
+		return nil
+	}
 	if err != nil { return err }
-	if pending.State == "acked" { return nil }
 	if pending.State != "pending" { return fmt.Errorf("ssh collector: invalid pending state %q", pending.State) }
-	return a.db.WithContext(ctx).Model(&model.SSHCollectorPendingBatch{}).Where("id = ?", pending.Id).
-		Updates(map[string]any{"state": "acked", "acknowledged_at": time.Now().Unix()}).Error
+	return a.db.WithContext(ctx).Where("id = ? AND state = ?", pending.Id, "pending").
+		Delete(&model.SSHCollectorPendingBatch{}).Error
 }
