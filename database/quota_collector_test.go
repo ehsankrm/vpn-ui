@@ -202,6 +202,37 @@ func TestCommitQuotaBatchRejectsEventAndIdempotencyKeyReuse(t *testing.T) {
 	})
 }
 
+func runTwoCompetingBatches(t *testing.T, gdb *gorm.DB, a, b QuotaBatchCommit) int32 {
+	t.Helper()
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var successes atomic.Int32
+	for _, input := range []QuotaBatchCommit{a, b} {
+		wg.Add(1)
+		go func(v QuotaBatchCommit) { defer wg.Done(); <-start; if CommitQuotaBatch(gdb, v) == nil { successes.Add(1) } }(input)
+	}
+	close(start)
+	wg.Wait()
+	return successes.Load()
+}
+
+func TestCommitQuotaBatchConcurrentEventKeyCollision(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "event-key-race.db"))
+	a, b := quotaTestInput("event-race-a"), quotaTestInput("event-race-b")
+	b.Batch.StreamKey, b.Checkpoint.StreamKey = "stream-b", "stream-b"
+	for i := range a.Events { a.Events[i].Journal.StreamKey = "stream-a"; b.Events[i].Journal.StreamKey = "stream-b"; b.Events[i].Journal.EventKey = a.Events[i].Journal.EventKey }
+	if n := runTwoCompetingBatches(t, gdb, a, b); n != 1 { t.Fatalf("accepted competing duplicate EventKey requests=%d want 1", n) }
+	assertQuotaCounts(t, gdb, 1, 2, 1, 2)
+}
+
+func TestCommitQuotaBatchConcurrentIdempotencyKeyCollision(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "idempotency-key-race.db"))
+	a, b := quotaTestInput("idem-race-a"), quotaTestInput("idem-race-b")
+	b.Batch.StreamKey, b.Checkpoint.StreamKey = "stream-b", "stream-b"
+	for i := range a.Events { a.Events[i].Journal.StreamKey = "stream-a"; b.Events[i].Journal.StreamKey = "stream-b"; b.Events[i].Ledger.IdempotencyKey = a.Events[i].Ledger.IdempotencyKey }
+	if n := runTwoCompetingBatches(t, gdb, a, b); n != 1 { t.Fatalf("accepted competing duplicate IdempotencyKey requests=%d want 1", n) }
+	assertQuotaCounts(t, gdb, 1, 2, 1, 2)
+}
 func TestCommitQuotaBatchConcurrentSequenceOverlap(t *testing.T) {
 	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "sequence-race.db"))
 	a, b := quotaTestInput("sequence-a"), quotaTestInput("sequence-b")
