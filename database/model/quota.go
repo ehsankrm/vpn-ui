@@ -115,13 +115,14 @@ type Quota struct {
 	OwnerUserID int `json:"ownerUserId" gorm:"not null;uniqueIndex:ux_quota_owner_name,priority:1;index"`
 	Name string `json:"name" gorm:"not null;uniqueIndex:ux_quota_owner_name,priority:2"`
 	GroupID int `json:"groupId" gorm:"not null;default:0;index"`
-	VolumeBytes int64 `json:"volumeBytes" gorm:"not null;default:0"`
+	// DefaultAllocationBytes is the default volume assigned to each account allocation.
+	DefaultAllocationBytes int64 `json:"defaultAllocationBytes" gorm:"not null;default:0"`
 	MaxClients int `json:"maxClients" gorm:"not null;default:0"`
 	DailyLimitBytes int64 `json:"dailyLimitBytes" gorm:"not null;default:0"`
 	MonthlyLimitBytes int64 `json:"monthlyLimitBytes" gorm:"not null;default:0"`
 	YearlyLimitBytes int64 `json:"yearlyLimitBytes" gorm:"not null;default:0"`
-	SpeedLimitUpBytes int64 `json:"speedLimitUpBytes" gorm:"not null;default:0"`
-	SpeedLimitDownBytes int64 `json:"speedLimitDownBytes" gorm:"not null;default:0"`
+	SpeedLimitUpBytesPerSecond int64 `json:"speedLimitUpBytesPerSecond" gorm:"not null;default:0"`
+	SpeedLimitDownBytesPerSecond int64 `json:"speedLimitDownBytesPerSecond" gorm:"not null;default:0"`
 	State string `json:"state" gorm:"not null;default:active;index"`
 	CreatedBy int `json:"createdBy" gorm:"not null;default:0;index"`
 	CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`
@@ -163,6 +164,10 @@ type QuotaAllocation struct {
 	State string `json:"state" gorm:"not null;default:active;index"`
 	CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`
 	UpdatedAt int64 `json:"updatedAt" gorm:"not null;default:0"`
+	AutoRenewEnabled bool `json:"autoRenewEnabled" gorm:"not null;default:false"`
+	AutoRenewLimit int `json:"autoRenewLimit" gorm:"not null;default:0"`
+	AutoRenewCount int `json:"autoRenewCount" gorm:"not null;default:0"`
+	ExpiresAt int64 `json:"expiresAt" gorm:"not null;default:0;index"`
 }
 
 // QuotaOperation is the idempotency envelope for grants, transfers, renewals and allocations.
@@ -213,6 +218,23 @@ type QuotaPendingUsage struct {
 	Reason string `json:"reason" gorm:"not null;index"`
 	State string `json:"state" gorm:"not null;default:open;index"`
 	ResolvedAllocationID int `json:"resolvedAllocationId" gorm:"not null;default:0;index"`
+	CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`
+	ResolvedAt int64 `json:"resolvedAt" gorm:"not null;default:0"`
+}
+
+// CollectorReconciliation records a source gap or ambiguous counter lifecycle.
+// It is operational evidence, never a financial usage estimate.
+type CollectorReconciliation struct {
+	Id int `json:"id" gorm:"primaryKey;autoIncrement"`
+	ReconciliationKey string `json:"reconciliationKey" gorm:"not null;uniqueIndex"`
+	SourceID int `json:"sourceId" gorm:"not null;index"`
+	GenerationID int `json:"generationId" gorm:"not null;default:0;index"`
+	StreamKey string `json:"streamKey" gorm:"not null;default:'';index"`
+	Reason string `json:"reason" gorm:"not null;index"`
+	ExpectedFromSequence int64 `json:"expectedFromSequence" gorm:"not null;default:0"`
+	ExpectedToSequence int64 `json:"expectedToSequence" gorm:"not null;default:0"`
+	DetailsJSON string `json:"detailsJson" gorm:"not null;default:''"`
+	State string `json:"state" gorm:"not null;default:open;index"`
 	CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`
 	ResolvedAt int64 `json:"resolvedAt" gorm:"not null;default:0"`
 }
