@@ -117,12 +117,25 @@ func initModels() error {
 		`CREATE TRIGGER IF NOT EXISTS protect_verified_telegram_binding BEFORE UPDATE OF tg_id ON accounts
 			WHEN OLD.telegram_connected_at<>0 AND NEW.telegram_connected_at=OLD.telegram_connected_at AND NEW.tg_id IS NOT OLD.tg_id
 			BEGIN SELECT RAISE(ABORT, 'Use Telegram Connection to change the linked account'); END`,
+	} {
+		if err := db.Exec(statement).Error; err != nil {
+			return err
+		}
+	}
+	if err := installQuotaLedgerGuards(db); err != nil {
+		return err
+	}
+	return nil
+}
+
+func installQuotaLedgerGuards(gdb *gorm.DB) error {
+	for _, statement := range []string{
 		`CREATE TRIGGER IF NOT EXISTS quota_ledger_entries_no_update BEFORE UPDATE ON quota_ledger_entries
 			BEGIN SELECT RAISE(ABORT, 'quota ledger entries are immutable'); END`,
 		`CREATE TRIGGER IF NOT EXISTS quota_ledger_entries_no_delete BEFORE DELETE ON quota_ledger_entries
 			BEGIN SELECT RAISE(ABORT, 'quota ledger entries are immutable'); END`,
 	} {
-		if err := db.Exec(statement).Error; err != nil {
+		if err := gdb.Exec(statement).Error; err != nil {
 			return err
 		}
 	}
