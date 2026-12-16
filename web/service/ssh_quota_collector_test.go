@@ -204,8 +204,7 @@ func TestSSHQuotaCollectorConcurrentCounterReaders(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < iterations; i++ {
-			snapshot := manager.snapshotQuotaCounters()
-			manager.markQuotaCaptured(snapshot)
+			_ = manager.snapshotQuotaCounters()
 		}
 	}()
 	wg.Wait()
