@@ -122,6 +122,12 @@ assert.ok((fairUseMarkup.match(/:xs="24"/g) || []).length >= 3, 'Fair Usage cont
 assert.ok(fairUseMarkup.includes("setFairUseUnit('down', unit)") && fairUseMarkup.includes("setFairUseUnit('up', unit)"),
   'download and upload need independent unit selectors');
 assert.ok(fairUseMarkup.includes('value="MB/s"') && fairUseMarkup.includes('value="Mbps"'));
+assert.ok((fairUseMarkup.match(/class="bo-cf-field"/g) || []).length >= 3,
+  'Fair Usage labels must sit above their controls in consistent field blocks');
+assert.ok(!fairUseMarkup.includes('<a-form-item'),
+  'Fair Usage labels must not use inline form-item colon layout');
+assert.ok(fairUseMarkup.includes("minWidth: '112px'"),
+  'speed unit selectors must retain enough width to show the full unit');
 const trusted = fs.readFileSync('web/html/component/trusted_devices.html', 'utf8');
 assert.ok(trusted.includes("overflowWrap: 'anywhere', color: 'var(--text)'") && trusted.includes("color: 'var(--text-2)'"),
   'trusted-device card details must use semantic theme tokens');
