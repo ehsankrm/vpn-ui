@@ -375,7 +375,7 @@ func TestSSHQuotaCollectorRealSSHUploadDownloadIntegration(t *testing.T) {
 	if err := svc.RestartServices(); err != nil {
 		t.Fatalf("start local SSH listeners: %v", err)
 	}
-	t.Cleanup(svc.StopServices)
+	t.Cleanup(func() { _ = svc.StopServices() })
 
 	echoPort := startTCPEcho(t)
 	for _, account := range accounts {
