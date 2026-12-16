@@ -257,5 +257,4 @@ type SSHCollectorPendingBatch struct {
 	PayloadJSON string `json:"payloadJson" gorm:"not null"`
 	State string `json:"state" gorm:"not null;default:pending;index:idx_ssh_collector_pending,priority:3"`
 	CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`
-	AcknowledgedAt int64 `json:"acknowledgedAt" gorm:"not null;default:0"`
 }
