@@ -115,7 +115,8 @@ func TestCommitQuotaBatchRetryChecksEntirePayload(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			changed := quotaTestInput("retry")
+			changed := input
+			changed.Events = append([]QuotaBatchEvent(nil), input.Events...)
 			tc.mutate(&changed)
 			if err := CommitQuotaBatch(gdb, changed); err == nil { t.Fatal("changed retry payload was accepted") }
 		})
