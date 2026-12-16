@@ -431,42 +431,45 @@
             <a-switch v-model="clientMembershipModal.fairUse.enabled"></a-switch>
           </div>
           <template v-if="clientMembershipModal.fairUse.enabled">
-            <a-row :gutter="12">
-              <a-col :xs="24" :sm="12" :md="8">
-                <a-form-item label='{{ i18n "fairUse.threshold" }} (GB)'>
+            <a-row :gutter="12" class="bo-fair-use-rates">
+              <a-col :xs="24" :sm="12">
+                <div class="bo-cf-field">
+                  <label>{{ i18n "fairUse.threshold" }} (GB)</label>
                   <a-input-number v-model="clientMembershipModal.fairUse.threshold"
                     :min="0" :style="{width: '100%'}"></a-input-number>
-                </a-form-item>
+                </div>
               </a-col>
-              <a-col :xs="24" :sm="12" :md="8">
-                <a-form-item label='{{ i18n "fairUse.download" }}'>
+              <a-col :xs="24" :sm="12">
+                <div class="bo-cf-field">
+                  <label>{{ i18n "fairUse.download" }}</label>
                   <a-input-group compact :style="{display: 'flex', width: '100%'}">
                     <a-input-number v-model="clientMembershipModal.fairUse.down" :min="0"
-                      :style="{width: '60%'}"></a-input-number>
+                      :style="{width: '56%', minWidth: 0}"></a-input-number>
                     <a-select :value="clientMembershipModal.fairUse.downUnit"
                       @change="unit => clientMembershipModal.setFairUseUnit('down', unit)"
-                      :style="{width: '40%'}">
+                      :style="{width: '44%', minWidth: '112px', flex: '0 0 44%'}">
                       <a-select-option value="Mbps">Mbps</a-select-option>
                       <a-select-option value="MB/s">MB/s</a-select-option>
                       <a-select-option value="KB/s">KB/s</a-select-option>
                     </a-select>
                   </a-input-group>
-                </a-form-item>
+                </div>
               </a-col>
-              <a-col :xs="24" :sm="12" :md="8">
-                <a-form-item label='{{ i18n "fairUse.upload" }}'>
+              <a-col :xs="24" :sm="12">
+                <div class="bo-cf-field">
+                  <label>{{ i18n "fairUse.upload" }}</label>
                   <a-input-group compact :style="{display: 'flex', width: '100%'}">
                     <a-input-number v-model="clientMembershipModal.fairUse.up" :min="0"
-                      :style="{width: '60%'}"></a-input-number>
+                      :style="{width: '56%', minWidth: 0}"></a-input-number>
                     <a-select :value="clientMembershipModal.fairUse.upUnit"
                       @change="unit => clientMembershipModal.setFairUseUnit('up', unit)"
-                      :style="{width: '40%'}">
+                      :style="{width: '44%', minWidth: '112px', flex: '0 0 44%'}">
                       <a-select-option value="Mbps">Mbps</a-select-option>
                       <a-select-option value="MB/s">MB/s</a-select-option>
                       <a-select-option value="KB/s">KB/s</a-select-option>
                     </a-select>
                   </a-input-group>
-                </a-form-item>
+                </div>
               </a-col>
             </a-row>
             <a-checkbox v-model="clientMembershipModal.fairUse.showOnSub">{{ i18n "fairUse.showOnSub" }}</a-checkbox>
