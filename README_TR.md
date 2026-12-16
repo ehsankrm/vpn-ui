@@ -85,7 +85,7 @@ Yeni bir düğüm, merkezi panelde oluşturulan eşleştirme komutunu kullanmal�
 
 ## Çevrimdışı kurulum ve güncelleme
 
-Mimariyle eşleşen `install-offline.sh` ve `SHA256SUMS` ikili dosyasını [kararlı sürümden](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.2) indirin. Bunları birlikte aktarın ve kurulumdan önce mevcut dosyaları doğrulayın:
+Mimariyle eşleşen `install-offline.sh` ve `SHA256SUMS` ikili dosyasını [kararlı sürümden](https://github.com/ehsankrm/vpn-ui/releases/tag/v1.1.3) indirin. Bunları birlikte aktarın ve kurulumdan önce mevcut dosyaları doğrulayın:
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
