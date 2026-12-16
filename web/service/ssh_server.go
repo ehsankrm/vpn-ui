@@ -523,7 +523,7 @@ func (m *sshManager) markQuotaCaptured(snapshot map[sshAcctKey]sshQuotaCounter) 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for key, value := range snapshot {
-		if acct := m.counters[key]; acct != nil {
+		if acct := m.counters[key]; acct != nil && value.counter == acct {
 			if value.Up > acct.quotaUp { acct.quotaUp = value.Up }
 			if value.Down > acct.quotaDown { acct.quotaDown = value.Down }
 		}
