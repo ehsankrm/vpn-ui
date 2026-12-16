@@ -1,0 +1,37 @@
+name: Quota Stage C SSH collector
+
+on:
+  push:
+    branches:
+      - feature/quota-stage-c-ssh
+    paths:
+      - "web/service/ssh*.go"
+      - "database/quota_collector*.go"
+      - "database/model/quota*.go"
+      - "database/db.go"
+      - ".github/workflows/quota-stage-c-ssh.yml"
+      - "go.mod"
+      - "go.sum"
+      - "docs/quota/stage-c-ssh-collector.md"
+
+permissions:
+  contents: read
+
+jobs:
+  ssh-collector:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Test SSH collector source facts, replay and process crash recovery
+        run: go test ./web/service ./database -run 'Test(SSHQuotaCollector|Ssh|CommitQuotaBatch|CollectorEngine)' -count=1 -timeout 10m
+      - name: Run SSH collector and engine race tests
+        run: go test -race ./web/service ./database -run 'Test(SSHQuotaCollector|Ssh|CommitQuotaBatch|CollectorEngine)' -count=1 -timeout 10m
+      - name: Run full Go test suite
+        run: go test -p 2 ./... -count=1 -timeout 15m

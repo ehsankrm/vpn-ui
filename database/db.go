@@ -90,6 +90,7 @@ func initModels() error {
 		&model.QuotaOperation{},
 		&model.QuotaLedgerEntry{},
 		&model.QuotaPendingUsage{},
+		&model.SSHCollectorPendingBatch{},
 	}
 	for _, model := range models {
 		if err := db.AutoMigrate(model); err != nil {
