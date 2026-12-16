@@ -3,16 +3,19 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"golang.org/x/crypto/ssh"
 )
 
 type sshQuotaTestMapper struct{}
@@ -71,7 +74,7 @@ func TestSSHQuotaCollectorStagesSourceFactsAndAcknowledgesAfterCommit(t *testing
 	acct := manager.acctFor(17, "alice@example.test")
 	acct.up.Add(1200)
 	acct.down.Add(3400)
-	adapter := newSSHQuotaCollectorAdapter(gdb, manager, "boot-stage-test")
+	adapter := newActiveSSHQuotaCollectorAdapter(gdb, manager, "boot-stage-test")
 	// The legacy projection and quota adapter must observe the same bytes independently.
 	legacy := manager.collect()
 	if len(legacy) != 1 || legacy[0].Up != 1200 || legacy[0].Down != 3400 {
@@ -109,7 +112,7 @@ func TestSSHQuotaCollectorReplaysCommittedBatchAfterAckFailureAndRestart(t *test
 	acct := firstManager.acctFor(23, "bob@example.test")
 	acct.up.Add(900)
 	acct.down.Add(700)
-	first := newSSHQuotaCollectorAdapter(gdb, firstManager, "boot-before-restart")
+	first := newActiveSSHQuotaCollectorAdapter(gdb, firstManager, "boot-before-restart")
 	first.ackFailure = errors.New("simulated ACK transport failure")
 	if err := sshQuotaTestEngine(gdb, first).IngestOnce(context.Background()); !errors.Is(err, database.ErrCollectorAckPending) {
 		t.Fatalf("first ingest error=%v want ACK pending", err)
@@ -122,7 +125,7 @@ func TestSSHQuotaCollectorReplaysCommittedBatchAfterAckFailureAndRestart(t *test
 	// Simulate a fresh process: its live counters are empty, but the old generation's
 	// immutable source batch remains in SQLite and Descriptor must select that generation.
 	restartedManager := newSshManager()
-	restarted := newSSHQuotaCollectorAdapter(gdb, restartedManager, "boot-after-restart")
+	restarted := newActiveSSHQuotaCollectorAdapter(gdb, restartedManager, "boot-after-restart")
 	if err := sshQuotaTestEngine(gdb, restarted).IngestOnce(context.Background()); err != nil { t.Fatal(err) }
 	assertSSHQuotaCounts(t, gdb, 1, 2, 2, 1)
 	var pendingCount int64
@@ -138,7 +141,7 @@ func TestSSHQuotaCollectorCrashHelper(t *testing.T) {
 	acct := manager.acctFor(31, "crash@example.test")
 	acct.up.Add(111)
 	acct.down.Add(222)
-	adapter := newSSHQuotaCollectorAdapter(gdb, manager, "boot-crash-child")
+	adapter := newActiveSSHQuotaCollectorAdapter(gdb, manager, "boot-crash-child")
 	adapter.afterStage = func() { os.Exit(77) }
 	_ = sshQuotaTestEngine(gdb, adapter).IngestOnce(context.Background())
 	t.Fatal("crash injection did not terminate the child")
@@ -158,7 +161,7 @@ func TestSSHQuotaCollectorProcessCrashRecoveryFromDurableSourceSpool(t *testing.
 	reopened := openSSHQuotaTestDB(t, path)
 	var staged model.SSHCollectorPendingBatch
 	if err := reopened.First(&staged).Error; err != nil { t.Fatalf("durable source batch missing after crash: %v", err) }
-	restarted := newSSHQuotaCollectorAdapter(reopened, newSshManager(), "boot-crash-parent")
+	restarted := newActiveSSHQuotaCollectorAdapter(reopened, newSshManager(), "boot-crash-parent")
 	if err := sshQuotaTestEngine(reopened, restarted).IngestOnce(context.Background()); err != nil { t.Fatal(err) }
 	// ACK is idempotent even if the original successful delete is retried.
 	if err := restarted.Acknowledge(context.Background(), staged.AckToken); err != nil { t.Fatalf("duplicate ACK failed: %v", err) }
@@ -223,7 +226,7 @@ func TestSSHQuotaCollectorBatchSequencesContinueAfterAcknowledgement(t *testing.
 	gdb := openSSHQuotaTestDB(t, filepath.Join(t.TempDir(), "ssh-sequence.db"))
 	manager := newSshManager()
 	acct := manager.acctFor(51, "sequence@example.test")
-	adapter := newSSHQuotaCollectorAdapter(gdb, manager, "boot-sequence")
+	adapter := newActiveSSHQuotaCollectorAdapter(gdb, manager, "boot-sequence")
 	engine := sshQuotaTestEngine(gdb, adapter)
 	acct.up.Add(10)
 	if err := engine.IngestOnce(context.Background()); err != nil { t.Fatal(err) }
@@ -247,12 +250,219 @@ func TestSSHQuotaCollectorKeepsSameAccountSeparatedByInbound(t *testing.T) {
 	second := manager.acctFor(62, "shared@example.test")
 	first.up.Add(100)
 	second.down.Add(200)
-	adapter := newSSHQuotaCollectorAdapter(gdb, manager, "boot-inbounds")
+	adapter := newActiveSSHQuotaCollectorAdapter(gdb, manager, "boot-inbounds")
 	if err := sshQuotaTestEngine(gdb, adapter).IngestOnce(context.Background()); err != nil { t.Fatal(err) }
 	var rows []model.CollectorJournal
 	if err := gdb.Order("sequence asc").Find(&rows).Error; err != nil { t.Fatal(err) }
 	if len(rows) != 2 || rows[0].GroupID != 61 || rows[1].GroupID != 62 ||
 		rows[0].ClientIdentity != rows[1].ClientIdentity {
 		t.Fatalf("same account was not split by source inbound: %+v", rows)
+	}
+}
+
+
+// newActiveSSHQuotaCollectorAdapter models the explicit worker-start transition in
+// tests that exercise an active collector. Production adapter construction is inert.
+func newActiveSSHQuotaCollectorAdapter(db *gorm.DB, manager *sshManager, bootID string) *sshQuotaCollectorAdapter {
+	manager.setQuotaTrackingActive(true)
+	return newSSHQuotaCollectorAdapter(db, manager, bootID)
+}
+
+func TestSSHQuotaCollectorAdapterConstructionDoesNotRetainLegacyCounters(t *testing.T) {
+	manager := newSshManager()
+	acct := manager.acctFor(71, "inactive@example.test")
+	acct.up.Add(512)
+
+	// Merely creating an adapter must not pin counters while no worker is polling.
+	_ = newSSHQuotaCollectorAdapter(nil, manager, "boot-inactive")
+	if manager.quotaTracking.Load() {
+		t.Fatal("adapter construction activated quota tracking without a worker")
+	}
+	first := manager.collect()
+	if len(first) != 1 || first[0].Up != 512 {
+		t.Fatalf("legacy projection changed while quota worker inactive: %+v", first)
+	}
+	manager.collect() // the normal next legacy tick prunes the inactive account
+	manager.mu.Lock()
+	remaining := len(manager.counters)
+	manager.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("inactive quota adapter retained %d counters indefinitely", remaining)
+	}
+}
+
+func TestSSHQuotaCollectorTrackingLifecyclePrunesAfterDurableSnapshot(t *testing.T) {
+	gdb := openSSHQuotaTestDB(t, filepath.Join(t.TempDir(), "ssh-lifecycle.db"))
+	manager := newSshManager()
+	acct := manager.acctFor(72, "active@example.test")
+	acct.up.Add(1024)
+
+	// This is the explicit worker-start transition; it is not performed by the
+	// adapter constructor and does not launch a worker or enable a financial policy.
+	manager.setQuotaTrackingActive(true)
+	adapter := newSSHQuotaCollectorAdapter(gdb, manager, "boot-lifecycle")
+	manager.collect()
+	manager.collect()
+	manager.mu.Lock()
+	retainedWhileUnstaged := len(manager.counters)
+	manager.mu.Unlock()
+	if retainedWhileUnstaged != 1 {
+		t.Fatalf("active collector counter pruned before durable staging: %d", retainedWhileUnstaged)
+	}
+
+	if err := sshQuotaTestEngine(gdb, adapter).IngestOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	manager.collect()
+	manager.mu.Lock()
+	remaining := len(manager.counters)
+	manager.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("durably captured inactive account counter was not pruned: %d", remaining)
+	}
+}
+
+func TestSSHQuotaCollectorRealSSHUploadDownloadIntegration(t *testing.T) {
+	// Isolate the package singleton because the real SSH listener path uses sshMgr.
+	previousManager := sshMgr
+	sshMgr = newSshManager()
+	manager := sshMgr
+	t.Cleanup(func() {
+		manager.stopAll()
+		sshMgr = previousManager
+	})
+
+	if err := database.InitDB(filepath.Join(t.TempDir(), "ssh-real-integration.db")); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	db := database.GetDB()
+
+	type testAccount struct {
+		inbound *model.Inbound
+		username string
+		password string
+		email string
+		payload []byte
+	}
+	accounts := []testAccount{
+		{username: "alice", password: "alice-secret", email: "alice@ssh-test", payload: []byte("upload-from-alice-through-real-ssh")},
+		{username: "bob", password: "bob-secret", email: "bob@ssh-test", payload: []byte("upload-from-bob-through-real-ssh-and-a-different-inbound")},
+	}
+	for i := range accounts {
+		account := &accounts[i]
+		port := freePort(t)
+		settings := fmt.Sprintf(`{"clients":[{"id":%q,"password":%q,"email":%q,"enable":true}]}`,
+			account.username, account.password, account.email)
+		account.inbound = &model.Inbound{
+			UserId: 1, Enable: true, Port: port, Protocol: model.SSH,
+			Settings: settings, Tag: fmt.Sprintf("ssh-quota-integration-%d", i+1),
+		}
+		if err := db.Create(account.inbound).Error; err != nil {
+			t.Fatalf("create inbound %d: %v", i, err)
+		}
+		// The SSH server's normal egress path uses 12300+inboundID. This local
+		// SOCKS5 endpoint replaces only Xray's external egress, not SSH itself.
+		stopSocks := startMockSocksConnectOnPort(t, 12300+account.inbound.Id, account.email)
+		t.Cleanup(stopSocks)
+	}
+
+	svc := &SshService{}
+	if err := svc.ReconcileHostKeys(); err != nil {
+		t.Fatalf("reconcile host keys: %v", err)
+	}
+	manager.setQuotaTrackingActive(true)
+	if err := svc.RestartServices(); err != nil {
+		t.Fatalf("start local SSH listeners: %v", err)
+	}
+	t.Cleanup(svc.StopServices)
+
+	echoPort := startTCPEcho(t)
+	for _, account := range accounts {
+		cfg := &ssh.ClientConfig{
+			User: account.username,
+			Auth: []ssh.AuthMethod{ssh.Password(account.password)},
+			HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+			Timeout: 5 * time.Second,
+		}
+		client, err := ssh.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", account.inbound.Port), cfg)
+		if err != nil {
+			t.Fatalf("real SSH authentication for %s: %v", account.email, err)
+		}
+		channel, err := client.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", echoPort))
+		if err != nil {
+			client.Close()
+			t.Fatalf("real direct-tcpip channel for %s: %v", account.email, err)
+		}
+		if _, err := channel.Write(account.payload); err != nil {
+			channel.Close()
+			client.Close()
+			t.Fatalf("upload for %s: %v", account.email, err)
+		}
+		got := make([]byte, len(account.payload))
+		readWithTimeout(t, channel, got, 5*time.Second)
+		if string(got) != string(account.payload) {
+			t.Fatalf("echo payload mismatch for %s: got %q want %q", account.email, got, account.payload)
+		}
+		channel.Close()
+		client.Close()
+	}
+
+	// Wait until both real SSH copy directions have completed and their byte counters
+	// are visible. The old CollectTraffic path is deliberately not used to sample them.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		snapshot := manager.snapshotQuotaCounters()
+		complete := true
+		for _, account := range accounts {
+			value, ok := snapshot[sshAcctKey{inboundId: account.inbound.Id, email: account.email}]
+			if !ok || value.Up != int64(len(account.payload)) || value.Down != int64(len(account.payload)) {
+				complete = false
+				break
+			}
+		}
+		if complete { break }
+		if time.Now().After(deadline) {
+			t.Fatalf("SSH counters did not reach expected upload/download totals: %+v", snapshot)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Use only the Stage B engine and the test Mapper; no production financial Mapper,
+	// Worker, or quota policy is activated by this integration test.
+	adapter := newSSHQuotaCollectorAdapter(db, manager, "boot-real-ssh-integration")
+	if err := sshQuotaTestEngine(db, adapter).IngestOnce(context.Background()); err != nil {
+		t.Fatalf("ingest real SSH source counters: %v", err)
+	}
+	var events []model.CollectorJournal
+	if err := db.Order("group_id asc, client_identity asc, direction asc").Find(&events).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != len(accounts)*2 {
+		t.Fatalf("raw Collector event count=%d want %d: %+v", len(events), len(accounts)*2, events)
+	}
+	seen := make(map[string]bool)
+	for _, event := range events {
+		matched := false
+		for _, account := range accounts {
+			if event.GroupID != account.inbound.Id || event.ClientIdentity != account.email { continue }
+			want := int64(len(account.payload))
+			if event.Direction != "up" && event.Direction != "down" {
+				t.Fatalf("unexpected direction: %+v", event)
+			}
+			if event.Bytes != want {
+				t.Fatalf("raw collector bytes mismatch for %s inbound %d %s: got %d want %d",
+					account.email, account.inbound.Id, event.Direction, event.Bytes, want)
+			}
+			seen[fmt.Sprintf("%d:%s:%s", event.GroupID, event.ClientIdentity, event.Direction)] = true
+			matched = true
+			break
+		}
+		if !matched { t.Fatalf("collector event lost account/inbound identity: %+v", event) }
+	}
+	for _, account := range accounts {
+		for _, direction := range []string{"up", "down"} {
+			key := fmt.Sprintf("%d:%s:%s", account.inbound.Id, account.email, direction)
+			if !seen[key] { t.Fatalf("missing raw source event %s", key) }
+		}
 	}
 }
