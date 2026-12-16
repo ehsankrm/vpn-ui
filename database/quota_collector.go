@@ -2,6 +2,8 @@ package database
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"reflect"
@@ -159,6 +161,7 @@ func commitQuotaBatchWithHook(gdb *gorm.DB, input QuotaBatchCommit, hook func(st
 	if input.Batch.FirstSequence <= 0 || input.Batch.LastSequence < input.Batch.FirstSequence {
 		return errors.New("quota batch: invalid sequence range")
 	}
+	input.Batch.CheckpointHash = checkpointSnapshotHash(input.Checkpoint.SnapshotJSON)
 	runHook := func(stage string) error { if hook != nil { return hook(stage) }; return nil }
 
 	return gdb.Transaction(func(tx *gorm.DB) error {
@@ -270,8 +273,14 @@ func verifyQuotaBatchRetry(tx *gorm.DB, existing model.CollectorBatch, input Quo
 	return nil
 }
 
+func checkpointSnapshotHash(snapshot string) string {
+	sum := sha256.Sum256([]byte(snapshot))
+	return hex.EncodeToString(sum[:])
+}
+
 func sameBatchIdentity(a, b model.CollectorBatch) bool {
 	return a.BatchKey == b.BatchKey && a.SourceID == b.SourceID && a.GenerationID == b.GenerationID &&
 		a.StreamKey == b.StreamKey && a.FirstSequence == b.FirstSequence && a.LastSequence == b.LastSequence &&
-		a.EventCount == b.EventCount && a.AppliedAt == b.AppliedAt
+		a.CheckpointHash == b.CheckpointHash && a.EventCount == b.EventCount &&
+		a.CreatedAt == b.CreatedAt && a.AppliedAt == b.AppliedAt
 }
