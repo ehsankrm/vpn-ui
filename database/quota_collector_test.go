@@ -1,11 +1,14 @@
 package database
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,38 +17,78 @@ import (
 	"gorm.io/gorm"
 )
 
-func quotaTestDB(t *testing.T, dsn string) *gorm.DB {
+func quotaTestDB(t *testing.T, dbPath string) *gorm.DB {
 	t.Helper()
-	gdb, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	gdb, err := gorm.Open(sqlite.Open(dbPath+sqliteDSNParams), &gorm.Config{})
 	if err != nil { t.Fatal(err) }
 	sqlDB, err := gdb.DB()
 	if err != nil { t.Fatal(err) }
 	sqlDB.SetMaxOpenConns(8)
-	if err := gdb.AutoMigrate(&model.CollectorBatch{}, &model.CollectorJournal{}, &model.CollectorCheckpoint{}, &model.QuotaLedgerEntry{}); err != nil { t.Fatal(err) }
+	if err := gdb.AutoMigrate(&model.CollectorSource{}, &model.CollectorGeneration{},
+		&model.CollectorBatch{}, &model.CollectorJournal{}, &model.CollectorCheckpoint{},
+		&model.QuotaLedgerEntry{}); err != nil { t.Fatal(err) }
 	return gdb
 }
 
+func closeQuotaTestDB(t *testing.T, gdb *gorm.DB) {
+	t.Helper()
+	sqlDB, err := gdb.DB()
+	if err != nil { t.Fatal(err) }
+	if err := sqlDB.Close(); err != nil { t.Fatal(err) }
+}
+
 func quotaTestInput(batchKey string) QuotaBatchCommit {
+	now := time.Now().Unix()
 	return QuotaBatchCommit{
-		Batch: model.CollectorBatch{BatchKey: batchKey, SourceID: 1, GenerationID: 1, StreamKey: "client-a", FirstSequence: 1, LastSequence: 2, EventCount: 2, AppliedAt: time.Now().Unix()},
-		Checkpoint: model.CollectorCheckpoint{SourceID: 1, GenerationID: 1, StreamKey: "client-a", LastSequence: 2, SnapshotJSON: "{}", UpdatedAt: time.Now().Unix()},
+		Batch: model.CollectorBatch{BatchKey: batchKey, SourceID: 1, GenerationID: 1, StreamKey: "client-a",
+			FirstSequence: 1, LastSequence: 2, EventCount: 2, CreatedAt: now, AppliedAt: now},
+		Checkpoint: model.CollectorCheckpoint{SourceID: 1, GenerationID: 1, StreamKey: "client-a",
+			LastSequence: 2, SnapshotJSON: "{\"counter\":300}", UpdatedAt: now},
 		Events: []QuotaBatchEvent{
-			{Journal: model.CollectorJournal{SourceID: 1, GenerationID: 1, EventKey: batchKey+":1", StreamKey: "client-a", Sequence: 1, Direction: "download", Bytes: 100, PayloadHash: "hash-1"}, Ledger: model.QuotaLedgerEntry{IdempotencyKey: batchKey+":effect:1", OwnerUserID: 7, QuotaID: 9, EntryType: "usage", DeltaBytes: -100}},
-			{Journal: model.CollectorJournal{SourceID: 1, GenerationID: 1, EventKey: batchKey+":2", StreamKey: "client-a", Sequence: 2, Direction: "download", Bytes: 200, PayloadHash: "hash-2"}, Ledger: model.QuotaLedgerEntry{IdempotencyKey: batchKey+":effect:2", OwnerUserID: 7, QuotaID: 9, EntryType: "usage", DeltaBytes: -200}},
+			{Journal: model.CollectorJournal{SourceID: 1, GenerationID: 1, EventKey: batchKey+":1", StreamKey: "client-a",
+				Sequence: 1, Direction: "download", Bytes: 100, PayloadHash: "hash-1", PayloadJSON: "{\"bytes\":100}"},
+				Ledger: model.QuotaLedgerEntry{IdempotencyKey: batchKey+":effect:1", OwnerUserID: 7, QuotaID: 9,
+					AccountID: 11, EntryType: "usage", DeltaBytes: -100, MetadataJSON: "{\"sequence\":1}", CreatedAt: now}},
+			{Journal: model.CollectorJournal{SourceID: 1, GenerationID: 1, EventKey: batchKey+":2", StreamKey: "client-a",
+				Sequence: 2, Direction: "download", Bytes: 200, PayloadHash: "hash-2", PayloadJSON: "{\"bytes\":200}"},
+				Ledger: model.QuotaLedgerEntry{IdempotencyKey: batchKey+":effect:2", OwnerUserID: 7, QuotaID: 9,
+					AccountID: 11, EntryType: "usage", DeltaBytes: -200, MetadataJSON: "{\"sequence\":2}", CreatedAt: now}},
 		},
 	}
 }
 
+func assertQuotaCounts(t *testing.T, gdb *gorm.DB, batches, journals, checkpoints, ledger int64) {
+	t.Helper()
+	for table, want := range map[string]int64{"collector_batches": batches, "collector_journals": journals,
+		"collector_checkpoints": checkpoints, "quota_ledger_entries": ledger} {
+		var got int64
+		if err := gdb.Table(table).Count(&got).Error; err != nil { t.Fatal(err) }
+		if got != want { t.Fatalf("%s count=%d want=%d", table, got, want) }
+	}
+}
+
+func TestQuotaSQLiteProductionPragmas(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "pragmas.db"))
+	var journalMode string
+	var synchronous, busyTimeout int
+	if err := gdb.Raw("PRAGMA journal_mode").Scan(&journalMode).Error; err != nil { t.Fatal(err) }
+	if err := gdb.Raw("PRAGMA synchronous").Scan(&synchronous).Error; err != nil { t.Fatal(err) }
+	if err := gdb.Raw("PRAGMA busy_timeout").Scan(&busyTimeout).Error; err != nil { t.Fatal(err) }
+	if journalMode != "wal" { t.Fatalf("journal_mode=%q want wal", journalMode) }
+	if synchronous != 1 { t.Fatalf("synchronous=%d want NORMAL(1)", synchronous) }
+	if busyTimeout != 10000 { t.Fatalf("busy_timeout=%d want 10000", busyTimeout) }
+}
+
 func TestCommitQuotaBatchAtomicRollback(t *testing.T) {
-	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "atomic.db")+"?_busy_timeout=10000&_journal_mode=WAL")
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "atomic.db"))
 	err := commitQuotaBatch(gdb, quotaTestInput("rollback"), func() error { return errors.New("injected pre-commit failure") })
 	if err == nil { t.Fatal("expected injected failure") }
 	assertQuotaCounts(t, gdb, 0, 0, 0, 0)
 }
 
 func TestCommitQuotaBatchDatabaseErrorRollback(t *testing.T) {
-	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "db-error.db")+"?_busy_timeout=10000&_journal_mode=WAL")
-	seed := model.QuotaLedgerEntry{IdempotencyKey:"collision:effect:1", OwnerUserID:7, QuotaID:9, EntryType:"usage", DeltaBytes:-1}
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "db-error.db"))
+	seed := model.QuotaLedgerEntry{IdempotencyKey: "collision:effect:1", OwnerUserID: 7, QuotaID: 9, EntryType: "usage", DeltaBytes: -1}
 	if err := gdb.Create(&seed).Error; err != nil { t.Fatal(err) }
 	input := quotaTestInput("collision")
 	input.Events[0].Ledger.IdempotencyKey = seed.IdempotencyKey
@@ -53,79 +96,261 @@ func TestCommitQuotaBatchDatabaseErrorRollback(t *testing.T) {
 	assertQuotaCounts(t, gdb, 0, 0, 0, 1)
 }
 
-func assertQuotaCounts(t *testing.T, gdb *gorm.DB, batches, journals, checkpoints, ledger int64) {
-	t.Helper()
-	for table, want := range map[string]int64{"collector_batches":batches, "collector_journals":journals, "collector_checkpoints":checkpoints, "quota_ledger_entries":ledger} {
-		var got int64
-		if err := gdb.Table(table).Count(&got).Error; err != nil { t.Fatal(err) }
-		if got != want { t.Fatalf("%s count=%d want=%d", table, got, want) }
-	}
-}
-
-func TestCommitQuotaBatchRetryIsIdempotent(t *testing.T) {
-	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "retry.db")+"?_busy_timeout=10000&_journal_mode=WAL")
+func TestCommitQuotaBatchRetryChecksEntirePayload(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "retry.db"))
 	input := quotaTestInput("retry")
 	if err := CommitQuotaBatch(gdb, input); err != nil { t.Fatal(err) }
 	if err := CommitQuotaBatch(gdb, input); err != nil { t.Fatalf("identical retry failed: %v", err) }
 	assertQuotaCounts(t, gdb, 1, 2, 1, 2)
-	input.Events[0].Journal.PayloadHash = "different"
-	if err := CommitQuotaBatch(gdb, input); err == nil { t.Fatal("changed retry payload was accepted") }
+
+	cases := []struct{name string; mutate func(*QuotaBatchCommit)}{
+		{"journal_payload_hash", func(v *QuotaBatchCommit) { v.Events[0].Journal.PayloadHash = "changed" }},
+		{"journal_identity", func(v *QuotaBatchCommit) { v.Events[0].Journal.ClientIdentity = "different-client" }},
+		{"ledger_amount", func(v *QuotaBatchCommit) { v.Events[0].Ledger.DeltaBytes = -101 }},
+		{"ledger_owner", func(v *QuotaBatchCommit) { v.Events[0].Ledger.OwnerUserID++ }},
+		{"ledger_quota", func(v *QuotaBatchCommit) { v.Events[0].Ledger.QuotaID++ }},
+		{"ledger_metadata", func(v *QuotaBatchCommit) { v.Events[0].Ledger.MetadataJSON = "different" }},
+		{"batch_range", func(v *QuotaBatchCommit) { v.Batch.LastSequence++ }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			changed := quotaTestInput("retry")
+			tc.mutate(&changed)
+			if err := CommitQuotaBatch(gdb, changed); err == nil { t.Fatal("changed retry payload was accepted") }
+		})
+	}
 }
 
-func TestCommitQuotaBatchConcurrentWorkers(t *testing.T) {
-	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "workers.db")+"?_busy_timeout=10000&_journal_mode=WAL")
-	input := quotaTestInput("concurrent")
+func TestCommitQuotaBatchConcurrentIdenticalWorkers(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "workers.db"))
+	input := quotaTestInput("concurrent-identical")
 	const workers = 8
 	var wg sync.WaitGroup
+	var successes atomic.Int32
 	errs := make(chan error, workers)
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			var err error
-			for attempt := 0; attempt < 10; attempt++ {
+			for attempt := 0; attempt < 20; attempt++ {
 				err = CommitQuotaBatch(gdb, input)
-				if err == nil { return }
-				time.Sleep(time.Duration(attempt+1) * 10 * time.Millisecond)
+				if err == nil { successes.Add(1); return }
+				time.Sleep(time.Duration(attempt+1) * 5 * time.Millisecond)
 			}
 			errs <- err
 		}()
 	}
 	wg.Wait()
 	close(errs)
-	for err := range errs { t.Errorf("worker failed after retries: %v", err) }
+	for err := range errs { t.Errorf("worker failed after retry: %v", err) }
+	if successes.Load() != workers { t.Fatalf("successful workers=%d want %d", successes.Load(), workers) }
 	assertQuotaCounts(t, gdb, 1, 2, 1, 2)
 }
 
+func TestCommitQuotaBatchConcurrentConflictingBatchKey(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "batch-key-race.db"))
+	a, b := quotaTestInput("same-batch-key"), quotaTestInput("same-batch-key")
+	b.Events[0].Journal.PayloadHash = "other-payload"
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var successes atomic.Int32
+	for _, input := range []QuotaBatchCommit{a, b} {
+		wg.Add(1)
+		go func(v QuotaBatchCommit) {
+			defer wg.Done()
+			<-start
+			if CommitQuotaBatch(gdb, v) == nil { successes.Add(1) }
+		}(input)
+	}
+	close(start)
+	wg.Wait()
+	if successes.Load() != 1 { t.Fatalf("accepted conflicting batch requests=%d want exactly 1", successes.Load()) }
+	assertQuotaCounts(t, gdb, 1, 2, 1, 2)
+}
+
+func TestCommitQuotaBatchRejectsEventAndIdempotencyKeyReuse(t *testing.T) {
+	t.Run("event_key", func(t *testing.T) {
+		gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "event-key.db"))
+		first := quotaTestInput("event-first")
+		if err := CommitQuotaBatch(gdb, first); err != nil { t.Fatal(err) }
+		second := quotaTestInput("event-second")
+		second.Batch.StreamKey = "another-stream"
+		second.Checkpoint.StreamKey = "another-stream"
+		for i := range second.Events {
+			second.Events[i].Journal.StreamKey = "another-stream"
+			second.Events[i].Journal.EventKey = first.Events[i].Journal.EventKey
+		}
+		if err := CommitQuotaBatch(gdb, second); err == nil { t.Fatal("reused event key was accepted") }
+		assertQuotaCounts(t, gdb, 1, 2, 1, 2)
+	})
+	t.Run("idempotency_key", func(t *testing.T) {
+		gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "idempotency-key.db"))
+		first := quotaTestInput("idem-first")
+		if err := CommitQuotaBatch(gdb, first); err != nil { t.Fatal(err) }
+		second := quotaTestInput("idem-second")
+		second.Batch.StreamKey = "another-stream"
+		second.Checkpoint.StreamKey = "another-stream"
+		for i := range second.Events {
+			second.Events[i].Journal.StreamKey = "another-stream"
+			second.Events[i].Ledger.IdempotencyKey = first.Events[i].Ledger.IdempotencyKey
+		}
+		if err := CommitQuotaBatch(gdb, second); err == nil { t.Fatal("reused idempotency key was accepted") }
+		assertQuotaCounts(t, gdb, 1, 2, 1, 2)
+	})
+}
+
+func TestCommitQuotaBatchConcurrentSequenceOverlap(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "sequence-race.db"))
+	a, b := quotaTestInput("sequence-a"), quotaTestInput("sequence-b")
+	for _, v := range []*QuotaBatchCommit{&a, &b} {
+		v.Batch.FirstSequence, v.Batch.LastSequence = 3, 4
+		v.Checkpoint.LastSequence = 4
+		for i := range v.Events {
+			v.Events[i].Journal.Sequence += 2
+		}
+	}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var successes atomic.Int32
+	for _, input := range []QuotaBatchCommit{a, b} {
+		wg.Add(1)
+		go func(v QuotaBatchCommit) {
+			defer wg.Done()
+			<-start
+			if CommitQuotaBatch(gdb, v) == nil { successes.Add(1) }
+		}(input)
+	}
+	close(start)
+	wg.Wait()
+	if successes.Load() != 1 { t.Fatalf("accepted overlapping sequence batches=%d want exactly 1", successes.Load()) }
+	assertQuotaCounts(t, gdb, 1, 2, 1, 2)
+}
+
+type testCollectorAdapter struct {
+	descriptor CollectorSourceDescriptor
+	envelope CollectorBatchEnvelope
+	ackErr error
+	ackCalls int
+}
+
+func (a *testCollectorAdapter) Descriptor() CollectorSourceDescriptor { return a.descriptor }
+func (a *testCollectorAdapter) FetchBatch(_ context.Context, cursor CollectorCursor) (CollectorBatchEnvelope, error) {
+	v := a.envelope
+	v.Commit.Batch.SourceID, v.Commit.Batch.GenerationID, v.Commit.Batch.StreamKey = cursor.SourceID, cursor.GenerationID, cursor.StreamKey
+	v.Commit.Checkpoint.SourceID, v.Commit.Checkpoint.GenerationID, v.Commit.Checkpoint.StreamKey = cursor.SourceID, cursor.GenerationID, cursor.StreamKey
+	for i := range v.Commit.Events {
+		v.Commit.Events[i].Journal.SourceID = cursor.SourceID
+		v.Commit.Events[i].Journal.GenerationID = cursor.GenerationID
+		v.Commit.Events[i].Journal.StreamKey = cursor.StreamKey
+	}
+	return v, nil
+}
+func (a *testCollectorAdapter) Acknowledge(_ context.Context, token string) error {
+	a.ackCalls++
+	if token == "" { return errors.New("missing token") }
+	return a.ackErr
+}
+
+func TestCollectorEngineCommitsBeforeAckAndReplaysAfterAckFailure(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "adapter.db"))
+	adapter := &testCollectorAdapter{
+		descriptor: CollectorSourceDescriptor{SourceKey: "test-source", SourceType: "test", NodeID: 2,
+			InstanceKey: "instance-1", GenerationKey: "generation-1", ProcessIdentity: "pid-1", StreamKey: "client-a"},
+		envelope: CollectorBatchEnvelope{Commit: quotaTestInput("adapter-batch"), AckToken: "opaque-ack"},
+		ackErr: errors.New("source temporarily unavailable"),
+	}
+	engine := CollectorEngine{DB: gdb, Adapter: adapter}
+	if err := engine.IngestOnce(context.Background()); !errors.Is(err, ErrCollectorAckPending) {
+		t.Fatalf("first ingest error=%v want ack pending", err)
+	}
+	assertQuotaCounts(t, gdb, 1, 2, 1, 2)
+	adapter.ackErr = nil
+	if err := engine.IngestOnce(context.Background()); err != nil { t.Fatalf("replayed ingest failed: %v", err) }
+	if adapter.ackCalls != 2 { t.Fatalf("ack calls=%d want 2", adapter.ackCalls) }
+	assertQuotaCounts(t, gdb, 1, 2, 1, 2)
+}
+
+func TestCollectorEngineRejectsMismatchedAdapterIdentity(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "adapter-mismatch.db"))
+	adapter := &testCollectorAdapter{
+		descriptor: CollectorSourceDescriptor{SourceKey: "source-a", SourceType: "test", GenerationKey: "gen-a", StreamKey: "stream-a"},
+		envelope: CollectorBatchEnvelope{Commit: quotaTestInput("bad-adapter"), AckToken: "token"},
+	}
+	if err := (&CollectorEngine{DB: gdb, Adapter: adapter}).IngestOnce(context.Background()); !errors.Is(err, ErrCollectorAdapterContract) {
+		t.Fatalf("error=%v want adapter contract violation", err)
+	}
+	assertQuotaCounts(t, gdb, 0, 0, 0, 0)
+}
+
 func TestQuotaBatchCrashHelper(t *testing.T) {
-	dbPath := os.Getenv("QUOTA_CRASH_DB")
-	stage := os.Getenv("QUOTA_CRASH_STAGE")
+	dbPath, stage := os.Getenv("QUOTA_CRASH_DB"), os.Getenv("QUOTA_CRASH_STAGE")
 	if dbPath == "" || stage == "" { return }
-	gdb := quotaTestDB(t, dbPath+"?_busy_timeout=10000&_journal_mode=WAL")
-	input := quotaTestInput("crash-"+stage)
-	_ = commitQuotaBatchWithHook(gdb, input, func(current string) error {
+	gdb := quotaTestDB(t, dbPath)
+	_ = commitQuotaBatchWithHook(gdb, quotaTestInput("crash-"+stage), func(current string) error {
 		if current == stage { os.Exit(77) }
 		return nil
 	})
 	t.Fatal("crash injection did not terminate process")
 }
 
+func assertQuotaGraph(t *testing.T, gdb *gorm.DB) {
+	t.Helper()
+	var batch model.CollectorBatch
+	if err := gdb.Where("batch_key = ?", "crash-retry").First(&batch).Error; err != nil { t.Fatal(err) }
+	if batch.State != model.CollectorBatchApplied || batch.EventCount != 2 || batch.FirstSequence != 1 || batch.LastSequence != 2 {
+		t.Fatalf("invalid recovered batch: %+v", batch)
+	}
+	var journals []model.CollectorJournal
+	if err := gdb.Where("batch_id = ?", batch.Id).Order("sequence").Find(&journals).Error; err != nil { t.Fatal(err) }
+	if len(journals) != 2 { t.Fatalf("journals=%d want 2", len(journals)) }
+	var totalLedger int64
+	for i, journal := range journals {
+		if journal.State != model.CollectorEventApplied || journal.BatchID != batch.Id ||
+			journal.SourceID != batch.SourceID || journal.GenerationID != batch.GenerationID ||
+			journal.StreamKey != batch.StreamKey || journal.Sequence != int64(i+1) {
+			t.Fatalf("journal %d inconsistent with batch: %+v", i, journal)
+		}
+		var ledger model.QuotaLedgerEntry
+		if err := gdb.Where("source_event_id = ?", journal.Id).First(&ledger).Error; err != nil { t.Fatal(err) }
+		if ledger.DeltaBytes != -journal.Bytes || ledger.IdempotencyKey != fmt.Sprintf("crash-retry:effect:%d", i+1) {
+			t.Fatalf("ledger does not match journal %d: %+v", i, ledger)
+		}
+		totalLedger++
+	}
+	if totalLedger != 2 { t.Fatalf("ledger count=%d want 2", totalLedger) }
+	var checkpoint model.CollectorCheckpoint
+	if err := gdb.Where("source_id = ? AND generation_id = ? AND stream_key = ?",
+		batch.SourceID, batch.GenerationID, batch.StreamKey).First(&checkpoint).Error; err != nil { t.Fatal(err) }
+	if checkpoint.LastSequence != batch.LastSequence || checkpoint.SnapshotJSON != "{\"counter\":300}" {
+		t.Fatalf("checkpoint inconsistent with batch: %+v", checkpoint)
+	}
+	var integrity string
+	if err := gdb.Raw("PRAGMA integrity_check").Scan(&integrity).Error; err != nil { t.Fatal(err) }
+	if integrity != "ok" { t.Fatalf("integrity_check=%q", integrity) }
+}
+
 func TestCommitQuotaBatchProcessCrashRecovery(t *testing.T) {
-	stages := []string{"batch_created", "journal_created", "ledger_created", "journal_applied", "checkpoint_updated", "batch_applied", "before_commit"}
+	stages := []string{"batch_created", "journal_created", "ledger_created", "journal_applied",
+		"checkpoint_updated", "batch_applied", "before_commit"}
 	for _, stage := range stages {
 		t.Run(stage, func(t *testing.T) {
 			dbPath := filepath.Join(t.TempDir(), "crash.db")
-			gdb := quotaTestDB(t, dbPath+"?_busy_timeout=10000&_journal_mode=WAL")
+			initial := quotaTestDB(t, dbPath)
+			closeQuotaTestDB(t, initial)
 			cmd := exec.Command(os.Args[0], "-test.run=^TestQuotaBatchCrashHelper$")
 			cmd.Env = append(os.Environ(), "QUOTA_CRASH_DB="+dbPath, "QUOTA_CRASH_STAGE="+stage)
 			err := cmd.Run()
 			if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 77 {
 				t.Fatalf("child did not stop at %s: %v", stage, err)
 			}
-			assertQuotaCounts(t, gdb, 0, 0, 0, 0)
-			input := quotaTestInput("crash-"+stage)
-			if err := CommitQuotaBatch(gdb, input); err != nil { t.Fatalf("recovery retry failed: %v", err) }
-			assertQuotaCounts(t, gdb, 1, 2, 1, 2)
+			// Re-open only after the crashed process is gone; this exercises SQLite WAL recovery.
+			reopened := quotaTestDB(t, dbPath)
+			assertQuotaCounts(t, reopened, 0, 0, 0, 0)
+			retry := quotaTestInput("crash-retry")
+			if err := CommitQuotaBatch(reopened, retry); err != nil { t.Fatalf("post-restart retry failed: %v", err) }
+			assertQuotaCounts(t, reopened, 1, 2, 1, 2)
+			assertQuotaGraph(t, reopened)
 		})
 	}
 }
