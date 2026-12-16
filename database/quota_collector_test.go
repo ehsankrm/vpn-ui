@@ -130,6 +130,15 @@ func TestCommitQuotaBatchRetryChecksEntirePayload(t *testing.T) {
 	}
 }
 
+func TestCommitQuotaBatchRetryWithORMGeneratedTimestamps(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "generated-time.db"))
+	input := quotaTestInput("generated-time")
+	input.Batch.CreatedAt, input.Batch.AppliedAt, input.Checkpoint.UpdatedAt = 0, 0, 0
+	for i := range input.Events { input.Events[i].Ledger.CreatedAt = 0 }
+	if err := CommitQuotaBatch(gdb, input); err != nil { t.Fatal(err) }
+	if err := CommitQuotaBatch(gdb, input); err != nil { t.Fatalf("retry with omitted audit timestamps failed: %v", err) }
+	assertQuotaCounts(t, gdb, 1, 2, 1, 2)
+}
 func TestCommitQuotaBatchConcurrentIdenticalWorkers(t *testing.T) {
 	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "workers.db"))
 	input := quotaTestInput("concurrent-identical")
