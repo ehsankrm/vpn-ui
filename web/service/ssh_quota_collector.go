@@ -28,6 +28,7 @@ var ErrSSHCollectorNoTraffic = errors.New("ssh collector: no new traffic")
 type sshQuotaCounter struct {
 	Up int64 `json:"up"`
 	Down int64 `json:"down"`
+	counter *sshAcct
 }
 
 type sshQuotaSnapshot struct {
@@ -160,6 +161,7 @@ func (a *sshQuotaCollectorAdapter) FetchBatch(ctx context.Context, cursor databa
 	for _, key := range keys {
 		current := counters[key]
 		previous := a.captured[key]
+		if previous.counter != current.counter { previous = sshQuotaCounter{} }
 		if current.Up < previous.Up || current.Down < previous.Down {
 			return database.CollectorSourceBatch{}, fmt.Errorf("ssh collector: counter regressed for inbound %d account %q", key.inboundId, key.email)
 		}
