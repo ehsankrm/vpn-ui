@@ -111,6 +111,7 @@ func TestCommitQuotaBatchRetryChecksEntirePayload(t *testing.T) {
 		{"ledger_quota", func(v *QuotaBatchCommit) { v.Events[0].Ledger.QuotaID++ }},
 		{"ledger_metadata", func(v *QuotaBatchCommit) { v.Events[0].Ledger.MetadataJSON = "different" }},
 		{"batch_range", func(v *QuotaBatchCommit) { v.Batch.LastSequence++ }},
+		{"checkpoint_snapshot", func(v *QuotaBatchCommit) { v.Checkpoint.SnapshotJSON = `{"counter":999}` }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
