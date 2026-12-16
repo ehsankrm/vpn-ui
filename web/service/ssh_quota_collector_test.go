@@ -93,9 +93,9 @@ func TestSSHQuotaCollectorStagesSourceFactsAndAcknowledgesAfterCommit(t *testing
 			t.Fatalf("incomplete SSH source event: %+v", row)
 		}
 	}
-	var spool model.SSHCollectorPendingBatch
-	if err := gdb.First(&spool).Error; err != nil { t.Fatal(err) }
-	if spool.State != "acked" || spool.AcknowledgedAt == 0 { t.Fatalf("source spool not acknowledged: %+v", spool) }
+	var pendingCount int64
+	if err := gdb.Model(&model.SSHCollectorPendingBatch{}).Count(&pendingCount).Error; err != nil { t.Fatal(err) }
+	if pendingCount != 0 { t.Fatalf("acknowledged source spool rows=%d want 0", pendingCount) }
 
 	if err := engine.IngestOnce(context.Background()); !errors.Is(err, ErrSSHCollectorNoTraffic) {
 		t.Fatalf("empty poll error=%v want ErrSSHCollectorNoTraffic", err)
@@ -122,9 +122,9 @@ func TestSSHQuotaCollectorReplaysCommittedBatchAfterAckFailureAndRestart(t *test
 	restarted := newSSHQuotaCollectorAdapter(gdb, restartedManager, "boot-after-restart")
 	if err := sshQuotaTestEngine(gdb, restarted).IngestOnce(context.Background()); err != nil { t.Fatal(err) }
 	assertSSHQuotaCounts(t, gdb, 1, 2, 2, 1)
-	var spool model.SSHCollectorPendingBatch
-	if err := gdb.First(&spool).Error; err != nil { t.Fatal(err) }
-	if spool.State != "acked" { t.Fatalf("replayed spool state=%q want acked", spool.State) }
+	var pendingCount int64
+	if err := gdb.Model(&model.SSHCollectorPendingBatch{}).Count(&pendingCount).Error; err != nil { t.Fatal(err) }
+	if pendingCount != 0 { t.Fatalf("replayed source spool rows=%d want 0", pendingCount) }
 }
 
 func TestSSHQuotaCollectorCrashHelper(t *testing.T) {
@@ -172,9 +172,9 @@ func TestSSHQuotaCollectorProcessCrashRecoveryFromDurableSourceSpool(t *testing.
 		if err := reopened.Where("source_event_id = ?", event.Id).First(&ledger).Error; err != nil { t.Fatal(err) }
 		if ledger.DeltaBytes != -event.Bytes { t.Fatalf("ledger delta mismatch: event=%+v ledger=%+v", event, ledger) }
 	}
-	var spool model.SSHCollectorPendingBatch
-	if err := reopened.First(&spool).Error; err != nil { t.Fatal(err) }
-	if spool.State != "acked" { t.Fatalf("crash-recovered source spool state=%q", spool.State) }
+	var pendingCount int64
+	if err := reopened.Model(&model.SSHCollectorPendingBatch{}).Count(&pendingCount).Error; err != nil { t.Fatal(err) }
+	if pendingCount != 0 { t.Fatalf("crash-recovered source spool rows=%d want 0", pendingCount) }
 	var integrity string
 	if err := reopened.Raw("PRAGMA integrity_check").Scan(&integrity).Error; err != nil { t.Fatal(err) }
 	if integrity != "ok" { t.Fatalf("integrity_check=%q", integrity) }
