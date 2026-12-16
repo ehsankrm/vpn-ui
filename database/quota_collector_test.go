@@ -21,9 +21,7 @@ func quotaTestDB(t *testing.T, dsn string) *gorm.DB {
 	sqlDB, err := gdb.DB()
 	if err != nil { t.Fatal(err) }
 	sqlDB.SetMaxOpenConns(8)
-	if err := gdb.AutoMigrate(&model.CollectorBatch{}, &model.CollectorJournal{}, &model.CollectorCheckpoint{}, &model.QuotaLedgerEntry{}); err != nil {
-		t.Fatal(err)
-	}
+	if err := gdb.AutoMigrate(&model.CollectorBatch{}, &model.CollectorJournal{}, &model.CollectorCheckpoint{}, &model.QuotaLedgerEntry{}); err != nil { t.Fatal(err) }
 	return gdb
 }
 
@@ -42,10 +40,25 @@ func TestCommitQuotaBatchAtomicRollback(t *testing.T) {
 	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "atomic.db")+"?_busy_timeout=10000&_journal_mode=WAL")
 	err := commitQuotaBatch(gdb, quotaTestInput("rollback"), func() error { return errors.New("injected pre-commit failure") })
 	if err == nil { t.Fatal("expected injected failure") }
-	for table, want := range map[string]int64{"collector_batches": 0, "collector_journals": 0, "collector_checkpoints": 0, "quota_ledger_entries": 0} {
+	assertQuotaCounts(t, gdb, 0, 0, 0, 0)
+}
+
+func TestCommitQuotaBatchDatabaseErrorRollback(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "db-error.db")+"?_busy_timeout=10000&_journal_mode=WAL")
+	seed := model.QuotaLedgerEntry{IdempotencyKey:"collision:effect:1", OwnerUserID:7, QuotaID:9, EntryType:"usage", DeltaBytes:-1}
+	if err := gdb.Create(&seed).Error; err != nil { t.Fatal(err) }
+	input := quotaTestInput("collision")
+	input.Events[0].Ledger.IdempotencyKey = seed.IdempotencyKey
+	if err := CommitQuotaBatch(gdb, input); err == nil { t.Fatal("expected unique-key database error") }
+	assertQuotaCounts(t, gdb, 0, 0, 0, 1)
+}
+
+func assertQuotaCounts(t *testing.T, gdb *gorm.DB, batches, journals, checkpoints, ledger int64) {
+	t.Helper()
+	for table, want := range map[string]int64{"collector_batches":batches, "collector_journals":journals, "collector_checkpoints":checkpoints, "quota_ledger_entries":ledger} {
 		var got int64
 		if err := gdb.Table(table).Count(&got).Error; err != nil { t.Fatal(err) }
-		if got != want { t.Fatalf("%s has %d rows after rollback; want %d", table, got, want) }
+		if got != want { t.Fatalf("%s count=%d want=%d", table, got, want) }
 	}
 }
 
@@ -54,11 +67,7 @@ func TestCommitQuotaBatchRetryIsIdempotent(t *testing.T) {
 	input := quotaTestInput("retry")
 	if err := CommitQuotaBatch(gdb, input); err != nil { t.Fatal(err) }
 	if err := CommitQuotaBatch(gdb, input); err != nil { t.Fatalf("identical retry failed: %v", err) }
-	var batches, journals, ledger int64
-	gdb.Model(&model.CollectorBatch{}).Count(&batches)
-	gdb.Model(&model.CollectorJournal{}).Count(&journals)
-	gdb.Model(&model.QuotaLedgerEntry{}).Count(&ledger)
-	if batches != 1 || journals != 2 || ledger != 2 { t.Fatalf("duplicate effects: batches=%d journals=%d ledger=%d", batches, journals, ledger) }
+	assertQuotaCounts(t, gdb, 1, 2, 1, 2)
 	input.Events[0].Journal.PayloadHash = "different"
 	if err := CommitQuotaBatch(gdb, input); err == nil { t.Fatal("changed retry payload was accepted") }
 }
@@ -85,11 +94,7 @@ func TestCommitQuotaBatchConcurrentWorkers(t *testing.T) {
 	wg.Wait()
 	close(errs)
 	for err := range errs { t.Errorf("worker failed after retries: %v", err) }
-	var batches, journals, ledger int64
-	gdb.Model(&model.CollectorBatch{}).Count(&batches)
-	gdb.Model(&model.CollectorJournal{}).Count(&journals)
-	gdb.Model(&model.QuotaLedgerEntry{}).Count(&ledger)
-	if batches != 1 || journals != 2 || ledger != 2 { t.Fatalf("concurrent duplicate effects: batches=%d journals=%d ledger=%d", batches, journals, ledger) }
+	assertQuotaCounts(t, gdb, 1, 2, 1, 2)
 }
 
 func TestQuotaBatchCrashHelper(t *testing.T) {
@@ -106,16 +111,8 @@ func TestCommitQuotaBatchProcessCrashRecovery(t *testing.T) {
 	cmd := exec.Command(os.Args[0], "-test.run=^TestQuotaBatchCrashHelper$")
 	cmd.Env = append(os.Environ(), "QUOTA_CRASH_DB="+dbPath)
 	err := cmd.Run()
-	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 77 {
-		t.Fatalf("child did not stop at injected crash point: %v", err)
-	}
-	for table, want := range map[string]int64{"collector_batches": 0, "collector_journals": 0, "collector_checkpoints": 0, "quota_ledger_entries": 0} {
-		var got int64
-		if err := gdb.Table(table).Count(&got).Error; err != nil { t.Fatal(err) }
-		if got != want { t.Fatalf("%s has %d rows after process crash; want %d", table, got, want) }
-	}
+	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 77 { t.Fatalf("child did not stop at injected crash point: %v", err) }
+	assertQuotaCounts(t, gdb, 0, 0, 0, 0)
 	if err := CommitQuotaBatch(gdb, quotaTestInput("crash")); err != nil { t.Fatalf("recovery retry failed: %v", err) }
-	var ledger int64
-	gdb.Model(&model.QuotaLedgerEntry{}).Count(&ledger)
-	if ledger != 2 { t.Fatalf("recovery ledger count=%d, want 2", ledger) }
+	assertQuotaCounts(t, gdb, 1, 2, 1, 2)
 }
