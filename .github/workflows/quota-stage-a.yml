@@ -42,4 +42,6 @@ jobs:
       - name: Test quota persistence constraints
         run: go test ./database/model -run '^TestQuotaModelsMigrateAndEnforceUniqueKeys$' -count=1
       - name: Test database-level ledger immutability
-        run: go test ./database -run '^TestQuotaLedgerDatabaseGuards$' -count=1
+        run: go test ./database -run '^TestQuotaLedgerDatabaseGuards -count=1
+      - name: Run full Go test suite
+        run: go test -p 2 ./... -count=1 -timeout 10m
