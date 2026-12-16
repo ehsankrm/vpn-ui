@@ -6,11 +6,9 @@ import (
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // QuotaBatchEvent binds one immutable source fact to its financial effect.
-// Both rows are committed with the batch and checkpoint in one SQLite transaction.
 type QuotaBatchEvent struct {
 	Journal model.CollectorJournal
 	Ledger  model.QuotaLedgerEntry
@@ -24,14 +22,11 @@ type QuotaBatchCommit struct {
 }
 
 // CommitQuotaBatch atomically persists the batch, source journal, financial ledger,
-// and checkpoint. Repeating an already-applied BatchKey is safe only when the stored
-// event identities and payload hashes match the retry.
+// and checkpoint. A retry of an applied BatchKey must match the committed payload.
 func CommitQuotaBatch(gdb *gorm.DB, input QuotaBatchCommit) error {
 	return commitQuotaBatch(gdb, input, nil)
 }
 
-// commitQuotaBatch has a test-only failure seam. The callback runs inside the
-// transaction after all writes and before commit, so returning an error proves rollback.
 func commitQuotaBatch(gdb *gorm.DB, input QuotaBatchCommit, beforeCommit func() error) error {
 	if gdb == nil {
 		return errors.New("quota batch: nil database")
@@ -54,7 +49,7 @@ func commitQuotaBatch(gdb *gorm.DB, input QuotaBatchCommit, beforeCommit func() 
 		err := tx.Where("batch_key = ?", input.Batch.BatchKey).First(&existing).Error
 		if err == nil {
 			if existing.State != model.CollectorBatchApplied || existing.EventCount != len(input.Events) {
-				return errors.New("quota batch: existing batch is not an identical completed retry")
+				return errors.New("quota batch: existing batch is not a completed retry")
 			}
 			for _, event := range input.Events {
 				var stored model.CollectorJournal
@@ -83,13 +78,13 @@ func commitQuotaBatch(gdb *gorm.DB, input QuotaBatchCommit, beforeCommit func() 
 		}
 
 		var checkpoint model.CollectorCheckpoint
-		err = tx.Where("source_id = ? AND generation_id = ? AND stream_key = ?",
+		checkpointErr := tx.Where("source_id = ? AND generation_id = ? AND stream_key = ?",
 			input.Checkpoint.SourceID, input.Checkpoint.GenerationID, input.Checkpoint.StreamKey).First(&checkpoint).Error
-		if err == nil && input.Checkpoint.LastSequence <= checkpoint.LastSequence {
-			return errors.New("quota batch: checkpoint would not advance")
+		if checkpointErr != nil && !errors.Is(checkpointErr, gorm.ErrRecordNotFound) {
+			return checkpointErr
 		}
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
+		if checkpointErr == nil && input.Checkpoint.LastSequence <= checkpoint.LastSequence {
+			return errors.New("quota batch: checkpoint would not advance")
 		}
 
 		batch := input.Batch
@@ -98,8 +93,8 @@ func commitQuotaBatch(gdb *gorm.DB, input QuotaBatchCommit, beforeCommit func() 
 			return err
 		}
 
-		var previous int64
-		if err == nil {
+		previous := int64(0)
+		if checkpointErr == nil {
 			previous = checkpoint.LastSequence
 		}
 		for i, item := range input.Events {
@@ -133,21 +128,19 @@ func commitQuotaBatch(gdb *gorm.DB, input QuotaBatchCommit, beforeCommit func() 
 			return errors.New("quota batch: sequence range does not match events")
 		}
 
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(checkpointErr, gorm.ErrRecordNotFound) {
 			cp := input.Checkpoint
 			cp.Id = 0
 			if err := tx.Create(&cp).Error; err != nil {
 				return err
 			}
-		} else {
-			if err := tx.Model(&model.CollectorCheckpoint{}).Where("id = ?", checkpoint.Id).
-				Updates(map[string]any{
-					"last_sequence": input.Checkpoint.LastSequence,
-					"snapshot_json": input.Checkpoint.SnapshotJSON,
-					"updated_at": input.Checkpoint.UpdatedAt,
-				}).Error; err != nil {
-				return err
-			}
+		} else if err := tx.Model(&model.CollectorCheckpoint{}).Where("id = ?", checkpoint.Id).
+			Updates(map[string]any{
+				"last_sequence": input.Checkpoint.LastSequence,
+				"snapshot_json": input.Checkpoint.SnapshotJSON,
+				"updated_at": input.Checkpoint.UpdatedAt,
+			}).Error; err != nil {
+			return err
 		}
 		if err := tx.Model(&model.CollectorBatch{}).Where("id = ?", batch.Id).
 			Updates(map[string]any{"state": model.CollectorBatchApplied, "applied_at": batch.AppliedAt}).Error; err != nil {
@@ -159,7 +152,5 @@ func commitQuotaBatch(gdb *gorm.DB, input QuotaBatchCommit, beforeCommit func() 
 			}
 		}
 		return nil
-	}, &sqlTxOptions)
+	})
 }
-
-var sqlTxOptions = clause.OnConflict{}
