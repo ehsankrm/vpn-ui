@@ -79,6 +79,13 @@ func TestQuotaSQLiteProductionPragmas(t *testing.T) {
 	if busyTimeout != 10000 { t.Fatalf("busy_timeout=%d want 10000", busyTimeout) }
 }
 
+func TestQuotaBatchCheckpointHashAdditiveMigration(t *testing.T) {
+	gdb, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "old-schema.db")+sqliteDSNParams), &gorm.Config{})
+	if err != nil { t.Fatal(err) }
+	if err := gdb.Exec(`CREATE TABLE collector_batches (id integer primary key autoincrement, batch_key text not null, source_id integer not null, generation_id integer not null, stream_key text not null default '', first_sequence integer not null default 0, last_sequence integer not null default 0, event_count integer not null default 0, state text not null default 'pending', created_at integer not null default 0, applied_at integer not null default 0)`).Error; err != nil { t.Fatal(err) }
+	if err := gdb.AutoMigrate(&model.CollectorBatch{}); err != nil { t.Fatal(err) }
+	if !gdb.Migrator().HasColumn(&model.CollectorBatch{}, "CheckpointHash") { t.Fatal("AutoMigrate did not add checkpoint_hash") }
+}
 func TestCommitQuotaBatchAtomicRollback(t *testing.T) {
 	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "atomic.db"))
 	err := commitQuotaBatch(gdb, quotaTestInput("rollback"), func() error { return errors.New("injected pre-commit failure") })
