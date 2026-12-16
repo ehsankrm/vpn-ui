@@ -226,6 +226,7 @@ func (a *sshQuotaCollectorAdapter) FetchBatch(ctx context.Context, cursor databa
 }
 
 func (a *sshQuotaCollectorAdapter) Acknowledge(ctx context.Context, token string) error {
+	if token == "" { return errors.New("ssh collector: acknowledgement token is required") }
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.ackFailure != nil { return a.ackFailure }
