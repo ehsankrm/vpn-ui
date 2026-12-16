@@ -7,6 +7,26 @@ implement quota attribution or financial policy, register a production worker, a
 the traffic job, start an SSH listener, or connect to an operational server. The
 CollectorEngine and Mapper remain separate Stage B contracts.
 
+## Counter lifecycle when the worker is inactive
+
+Constructing `NewSSHQuotaCollectorAdapter` or its internal adapter value does not
+enable `sshManager.quotaTracking`. Adapter construction is inert and does not start
+a worker. The legacy traffic projection therefore retains its original cleanup
+behavior when no quota worker is polling: after it has reported an inactive account's
+last delta, its next normal collection tick may prune the counter.
+
+The quota worker (when implemented and explicitly started in a later stage) owns the
+tracking transition through `sshManager.setQuotaTrackingActive(true)`. While tracking
+is active, legacy collection does not prune a counter until its current total has
+been durably staged by the quota adapter. Worker shutdown must occur only after its
+final source snapshot has been staged; the lifecycle flag is not a substitute for
+that final flush. Stage C does not start or register such a worker.
+
+Automated lifecycle tests cover both sides: adapter construction without a worker
+does not pin inactive counters in memory, while an explicitly active test lifecycle
+retains unstaged bytes and prunes them only after durable staging. The legacy
+`CollectTraffic` output and reset/consumption behavior are not changed.
+
 ## SSH source facts
 
 The SSH gateway counts bytes at successful io.Copy writes. The adapter emits one
