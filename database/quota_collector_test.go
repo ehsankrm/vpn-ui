@@ -230,21 +230,17 @@ func TestCommitQuotaBatchConcurrentSequenceOverlap(t *testing.T) {
 
 type testCollectorAdapter struct {
 	descriptor CollectorSourceDescriptor
-	envelope CollectorBatchEnvelope
+	envelope CollectorSourceBatch
 	ackErr error
 	ackCalls int
 }
 
 func (a *testCollectorAdapter) Descriptor() CollectorSourceDescriptor { return a.descriptor }
-func (a *testCollectorAdapter) FetchBatch(_ context.Context, cursor CollectorCursor) (CollectorBatchEnvelope, error) {
+func (a *testCollectorAdapter) FetchBatch(_ context.Context, cursor CollectorCursor) (CollectorSourceBatch, error) {
 	v := a.envelope
-	v.Commit.Batch.SourceID, v.Commit.Batch.GenerationID, v.Commit.Batch.StreamKey = cursor.SourceID, cursor.GenerationID, cursor.StreamKey
-	v.Commit.Checkpoint.SourceID, v.Commit.Checkpoint.GenerationID, v.Commit.Checkpoint.StreamKey = cursor.SourceID, cursor.GenerationID, cursor.StreamKey
-	for i := range v.Commit.Events {
-		v.Commit.Events[i].Journal.SourceID = cursor.SourceID
-		v.Commit.Events[i].Journal.GenerationID = cursor.GenerationID
-		v.Commit.Events[i].Journal.StreamKey = cursor.StreamKey
-	}
+	v.Batch.SourceID, v.Batch.GenerationID, v.Batch.StreamKey = cursor.SourceID, cursor.GenerationID, cursor.StreamKey
+	v.Checkpoint.SourceID, v.Checkpoint.GenerationID, v.Checkpoint.StreamKey = cursor.SourceID, cursor.GenerationID, cursor.StreamKey
+	for i := range v.Events { v.Events[i].SourceID, v.Events[i].GenerationID, v.Events[i].StreamKey = cursor.SourceID, cursor.GenerationID, cursor.StreamKey }
 	return v, nil
 }
 func (a *testCollectorAdapter) Acknowledge(_ context.Context, token string) error {
@@ -253,18 +249,33 @@ func (a *testCollectorAdapter) Acknowledge(_ context.Context, token string) erro
 	return a.ackErr
 }
 
+type testCollectorMapper struct { mutate bool }
+func (m testCollectorMapper) MapBatch(_ context.Context, _ CollectorSourceDescriptor, source CollectorSourceBatch) (QuotaBatchCommit, error) {
+	commit := QuotaBatchCommit{Batch: source.Batch, Checkpoint: source.Checkpoint}
+	for i, journal := range source.Events {
+		if m.mutate && i == 0 { journal.PayloadHash = "mapper-tampered" }
+		commit.Events = append(commit.Events, QuotaBatchEvent{Journal: journal, Ledger: model.QuotaLedgerEntry{
+			IdempotencyKey: fmt.Sprintf("%s:effect:%d", source.Batch.BatchKey, i+1), OwnerUserID: 7, QuotaID: 9, AccountID: 11,
+			EntryType: "usage", DeltaBytes: -journal.Bytes, MetadataJSON: fmt.Sprintf(`{"sequence":%d}`, i+1), CreatedAt: source.Batch.CreatedAt,
+		}})
+	}
+	return commit, nil
+}
+
+func testSourceBatch(batchKey string) CollectorSourceBatch {
+	input := quotaTestInput(batchKey)
+	source := CollectorSourceBatch{Batch: input.Batch, Checkpoint: input.Checkpoint, AckToken: "opaque-ack"}
+	for _, event := range input.Events { source.Events = append(source.Events, event.Journal) }
+	return source
+}
+
 func TestCollectorEngineCommitsBeforeAckAndReplaysAfterAckFailure(t *testing.T) {
 	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "adapter.db"))
-	adapter := &testCollectorAdapter{
-		descriptor: CollectorSourceDescriptor{SourceKey: "test-source", SourceType: "test", NodeID: 2,
-			InstanceKey: "instance-1", GenerationKey: "generation-1", ProcessIdentity: "pid-1", StreamKey: "client-a"},
-		envelope: CollectorBatchEnvelope{Commit: quotaTestInput("adapter-batch"), AckToken: "opaque-ack"},
-		ackErr: errors.New("source temporarily unavailable"),
-	}
-	engine := CollectorEngine{DB: gdb, Adapter: adapter}
-	if err := engine.IngestOnce(context.Background()); !errors.Is(err, ErrCollectorAckPending) {
-		t.Fatalf("first ingest error=%v want ack pending", err)
-	}
+	adapter := &testCollectorAdapter{descriptor: CollectorSourceDescriptor{SourceKey: "test-source", SourceType: "test", NodeID: 2,
+		InstanceKey: "instance-1", GenerationKey: "generation-1", ProcessIdentity: "pid-1", StreamKey: "client-a"},
+		envelope: testSourceBatch("adapter-batch"), ackErr: errors.New("source temporarily unavailable")}
+	engine := CollectorEngine{DB: gdb, Adapter: adapter, Mapper: testCollectorMapper{}}
+	if err := engine.IngestOnce(context.Background()); !errors.Is(err, ErrCollectorAckPending) { t.Fatalf("first ingest error=%v want ack pending", err) }
 	assertQuotaCounts(t, gdb, 1, 2, 1, 2)
 	adapter.ackErr = nil
 	if err := engine.IngestOnce(context.Background()); err != nil { t.Fatalf("replayed ingest failed: %v", err) }
@@ -274,16 +285,22 @@ func TestCollectorEngineCommitsBeforeAckAndReplaysAfterAckFailure(t *testing.T) 
 
 func TestCollectorEngineRejectsMismatchedAdapterIdentity(t *testing.T) {
 	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "adapter-mismatch.db"))
-	adapter := &testCollectorAdapter{
-		descriptor: CollectorSourceDescriptor{SourceKey: "source-a", SourceType: "test", GenerationKey: "gen-a", StreamKey: "stream-a"},
-		envelope: CollectorBatchEnvelope{Commit: quotaTestInput("bad-adapter"), AckToken: "token"},
-	}
-	if err := (&CollectorEngine{DB: gdb, Adapter: adapter}).IngestOnce(context.Background()); !errors.Is(err, ErrCollectorAdapterContract) {
+	adapter := &testCollectorAdapter{descriptor: CollectorSourceDescriptor{SourceKey: "source-a", SourceType: "test", GenerationKey: "gen-a", StreamKey: "stream-a"},
+		envelope: testSourceBatch("bad-adapter")}
+	if err := (&CollectorEngine{DB: gdb, Adapter: adapter, Mapper: testCollectorMapper{}}).IngestOnce(context.Background()); !errors.Is(err, ErrCollectorAdapterContract) {
 		t.Fatalf("error=%v want adapter contract violation", err)
 	}
 	assertQuotaCounts(t, gdb, 0, 0, 0, 0)
 }
 
+func TestCollectorEngineRejectsMapperChangingSourceFacts(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "mapper-tamper.db"))
+	adapter := &testCollectorAdapter{descriptor: CollectorSourceDescriptor{SourceKey: "source-b", SourceType: "test", GenerationKey: "gen-b", ProcessIdentity: "pid-b", StreamKey: "client-a"},
+		envelope: testSourceBatch("mapper-tamper")}
+	engine := CollectorEngine{DB: gdb, Adapter: adapter, Mapper: testCollectorMapper{mutate: true}}
+	if err := engine.IngestOnce(context.Background()); !errors.Is(err, ErrCollectorAdapterContract) { t.Fatalf("error=%v want mapper contract violation", err) }
+	assertQuotaCounts(t, gdb, 0, 0, 0, 0)
+}
 func TestQuotaBatchCrashHelper(t *testing.T) {
 	dbPath, stage := os.Getenv("QUOTA_CRASH_DB"), os.Getenv("QUOTA_CRASH_STAGE")
 	if dbPath == "" || stage == "" { return }
