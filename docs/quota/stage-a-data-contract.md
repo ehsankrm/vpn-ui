@@ -5,20 +5,21 @@ quota APIs, UI, background workers, or migrations on an operational server.
 
 ## Identity and attribution
 
-- \`CollectorSource\` identifies a source on a panel/node.
-- \`CollectorGeneration\` fences a process lifetime or recreated counter/rule.
-- \`CollectorJournal\` stores source facts before financial interpretation.
-- \`EventKey\` is unique within source + generation.
-- \`Sequence\` is unique within source + generation + stream. A stream is the source's
+- `CollectorSource` identifies a source on a panel/node.
+- `CollectorGeneration` fences a process lifetime or recreated counter/rule.
+- `CollectorJournal` stores source facts before financial interpretation.
+- `CollectorReconciliation` records missing/ambiguous source history as evidence, never as estimated billable usage.
+- `EventKey` is unique within source + generation.
+- `Sequence` is unique within source + generation + stream. A stream is the source's
   independently ordered counter/session (for example one SSH session).
-- \`GroupID\` is the canonical inbound/group identifier. No second group hierarchy is
+- `GroupID` is the canonical inbound/group identifier. No second group hierarchy is
   introduced by this schema.
-- \`ClientIdentity\` remains the raw source identity until resolved to Account.
+- `ClientIdentity` remains the raw source identity until resolved to Account.
 
 ## Durable batch contract
 
-A collector must insert its \`CollectorBatch\`, all corresponding
-\`CollectorJournal\` rows, and its \`CollectorCheckpoint\` update in one DB transaction.
+A collector must insert its `CollectorBatch`, all corresponding
+`CollectorJournal` rows, and its `CollectorCheckpoint` update in one DB transaction.
 A source may be acknowledged or reset only after that transaction commits. A committed
 batch is replayable; a batch that did not commit is not acknowledged. This schema alone
 does not make an in-memory source counter durable.
@@ -31,16 +32,16 @@ fault-injection tests before any collector is enabled for financial accounting.
 
 ## Financial contract
 
-- \`Quota\` is a named policy owned by an Admin or Reseller.
-- \`QuotaCreditLot\` preserves grant lineage. A transfer creates a child lot and
+- `Quota` is a named policy owned by an Admin or Reseller. `DefaultAllocationBytes` is the per-account default; daily/monthly/yearly values are caps, and speed values are bytes per second.
+- `QuotaCreditLot` preserves grant lineage. A transfer creates a child lot and
   retains the origin/parent chain; historical grant amounts are not rewritten.
-- \`QuotaAllocation\` is unique per (quota, account); one account may belong to
-  multiple different quotas.
-- \`QuotaLedgerEntry\` is append-only. Every financial effect has a stable unique
-  \`IdempotencyKey\`; retries must return the existing effect rather than append again.
-- \`QuotaOperation\` is the idempotency envelope for grant/revoke/transfer/renewal/
+- `QuotaAllocation` is unique per (quota, account); one account may belong to
+  multiple different quotas. Renewal counters and expiry are allocation-scoped.
+- `QuotaLedgerEntry` is append-only. Every financial effect has a stable unique
+  `IdempotencyKey`; retries must return the existing effect rather than append again.
+- `QuotaOperation` is the idempotency envelope for grant/revoke/transfer/renewal/
   allocation/release operations.
-- \`QuotaPendingUsage\` references one source event. Resolution changes attribution,
+- `QuotaPendingUsage` references one source event. Resolution changes attribution,
   not source-event identity, and must not create a second usage event.
 
 ## Transaction boundary
