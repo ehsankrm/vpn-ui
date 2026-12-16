@@ -116,7 +116,7 @@ func (e *CollectorEngine) IngestOnce(ctx context.Context) error {
 	if input.Batch.BatchKey == "" || input.Batch.SourceID != source.Id || input.Batch.GenerationID != generation.Id ||
 		input.Batch.StreamKey != descriptor.StreamKey || input.Checkpoint.SourceID != source.Id ||
 		input.Checkpoint.GenerationID != generation.Id || input.Checkpoint.StreamKey != descriptor.StreamKey ||
-		input.Batch.FirstSequence <= cursor.LastSequence || input.Batch.LastSequence <= cursor.LastSequence {
+		input.Batch.LastSequence < input.Batch.FirstSequence {
 		return fmt.Errorf("%w: returned batch does not match source cursor", ErrCollectorAdapterContract)
 	}
 	if envelope.AckToken == "" {
@@ -162,35 +162,23 @@ func commitQuotaBatchWithHook(gdb *gorm.DB, input QuotaBatchCommit, hook func(st
 	runHook := func(stage string) error { if hook != nil { return hook(stage) }; return nil }
 
 	return gdb.Transaction(func(tx *gorm.DB) error {
-		// Validate event order and financial payload before any write.
-		previous := int64(0)
-		if err := tx.Model(&model.CollectorCheckpoint{}).Where("source_id = ? AND generation_id = ? AND stream_key = ?",
-			input.Batch.SourceID, input.Batch.GenerationID, input.Batch.StreamKey).Select("last_sequence").Scan(&previous).Error; err != nil { return err }
-		for i, item := range input.Events {
-			j := item.Journal
-			if j.SourceID != input.Batch.SourceID || j.GenerationID != input.Batch.GenerationID ||
-				j.StreamKey != input.Batch.StreamKey || j.EventKey == "" || j.PayloadHash == "" ||
-				j.Sequence <= previous || j.Bytes < 0 || j.Direction == "" {
-				return fmt.Errorf("quota batch: invalid event at index %d", i)
-			}
-			l := item.Ledger
-			if l.IdempotencyKey == "" || l.EntryType == "" || l.DeltaBytes != -j.Bytes ||
-				l.SourceEventID != 0 {
-				return fmt.Errorf("quota batch: invalid financial effect at index %d", i)
-			}
-			previous = j.Sequence
-		}
-		if input.Events[0].Journal.Sequence != input.Batch.FirstSequence || previous != input.Batch.LastSequence {
-			return errors.New("quota batch: sequence range does not match events")
-		}
-
 		var existing model.CollectorBatch
 		err := tx.Where("batch_key = ?", input.Batch.BatchKey).First(&existing).Error
-		if err == nil {
-			return verifyQuotaBatchRetry(tx, existing, input)
-		}
+		if err == nil { return verifyQuotaBatchRetry(tx, existing, input) }
 		if !errors.Is(err, gorm.ErrRecordNotFound) { return err }
 
+		// A committed replay (for example after a lost source ACK) is verified before
+		// checking the current cursor, which may already include this batch.
+		previous := int64(0)
+		if err := tx.Model(&model.CollectorCheckpoint{}).Where("source_id = ? AND generation_id = ? AND stream_key = ?", input.Batch.SourceID, input.Batch.GenerationID, input.Batch.StreamKey).Select("last_sequence").Scan(&previous).Error; err != nil { return err }
+		for i, item := range input.Events {
+			j := item.Journal
+			if j.SourceID != input.Batch.SourceID || j.GenerationID != input.Batch.GenerationID || j.StreamKey != input.Batch.StreamKey || j.EventKey == "" || j.PayloadHash == "" || j.Sequence <= previous || j.Bytes < 0 || j.Direction == "" { return fmt.Errorf("quota batch: invalid event at index %d", i) }
+			l := item.Ledger
+			if l.IdempotencyKey == "" || l.EntryType == "" || l.DeltaBytes != -j.Bytes || l.SourceEventID != 0 { return fmt.Errorf("quota batch: invalid financial effect at index %d", i) }
+			previous = j.Sequence
+		}
+		if input.Events[0].Journal.Sequence != input.Batch.FirstSequence || previous != input.Batch.LastSequence { return errors.New("quota batch: sequence range does not match events") }
 		var checkpoint model.CollectorCheckpoint
 		checkpointErr := tx.Where("source_id = ? AND generation_id = ? AND stream_key = ?",
 			input.Checkpoint.SourceID, input.Checkpoint.GenerationID, input.Checkpoint.StreamKey).First(&checkpoint).Error
