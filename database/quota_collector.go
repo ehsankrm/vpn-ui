@@ -292,6 +292,9 @@ func verifyQuotaBatchRetry(tx *gorm.DB, existing model.CollectorBatch, input Quo
 		}
 		wantLedger := item.Ledger
 		wantLedger.Id, wantLedger.SourceEventID = ledger.Id, stored.Id
+		// GORM may synthesize CreatedAt when callers omit it; this audit timestamp
+		// is not part of the financial effect's idempotency payload.
+		wantLedger.CreatedAt = ledger.CreatedAt
 		if !reflect.DeepEqual(ledger, wantLedger) {
 			return fmt.Errorf("quota batch: event %d financial effect differs on retry", i)
 		}
@@ -317,6 +320,5 @@ func checkpointSnapshotHash(snapshot string) string {
 func sameBatchIdentity(a, b model.CollectorBatch) bool {
 	return a.BatchKey == b.BatchKey && a.SourceID == b.SourceID && a.GenerationID == b.GenerationID &&
 		a.StreamKey == b.StreamKey && a.FirstSequence == b.FirstSequence && a.LastSequence == b.LastSequence &&
-		a.CheckpointHash == b.CheckpointHash && a.EventCount == b.EventCount &&
-		a.CreatedAt == b.CreatedAt && a.AppliedAt == b.AppliedAt
+		a.CheckpointHash == b.CheckpointHash && a.EventCount == b.EventCount
 }
