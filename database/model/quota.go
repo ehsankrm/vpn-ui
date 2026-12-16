@@ -239,3 +239,23 @@ type CollectorReconciliation struct {
 	CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`
 	ResolvedAt int64 `json:"resolvedAt" gorm:"not null;default:0"`
 }
+
+
+// SSHCollectorPendingBatch is a durable source-side hand-off. It stores immutable SSH
+// counter snapshots until the quota CollectorEngine has committed the matching journal
+// batch and acknowledged this token. It contains source facts only, never financial data.
+type SSHCollectorPendingBatch struct {
+	Id int `json:"id" gorm:"primaryKey;autoIncrement"`
+	SourceKey string `json:"sourceKey" gorm:"not null;index:idx_ssh_collector_pending,priority:1"`
+	GenerationKey string `json:"generationKey" gorm:"not null;index:idx_ssh_collector_pending,priority:2"`
+	ProcessIdentity string `json:"processIdentity" gorm:"not null"`
+	StreamKey string `json:"streamKey" gorm:"not null"`
+	BatchKey string `json:"batchKey" gorm:"not null;uniqueIndex"`
+	AckToken string `json:"ackToken" gorm:"not null;uniqueIndex"`
+	FirstSequence int64 `json:"firstSequence" gorm:"not null"`
+	LastSequence int64 `json:"lastSequence" gorm:"not null"`
+	PayloadJSON string `json:"payloadJson" gorm:"not null"`
+	State string `json:"state" gorm:"not null;default:pending;index:idx_ssh_collector_pending,priority:3"`
+	CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`
+	AcknowledgedAt int64 `json:"acknowledgedAt" gorm:"not null;default:0"`
+}
