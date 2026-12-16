@@ -513,7 +513,7 @@ func (m *sshManager) snapshotQuotaCounters() map[sshAcctKey]sshQuotaCounter {
 	defer m.mu.Unlock()
 	out := make(map[sshAcctKey]sshQuotaCounter, len(m.counters))
 	for key, acct := range m.counters {
-		out[key] = sshQuotaCounter{Up: acct.up.Load(), Down: acct.down.Load()}
+		out[key] = sshQuotaCounter{Up: acct.up.Load(), Down: acct.down.Load(), counter: acct}
 	}
 	return out
 }
