@@ -83,6 +83,7 @@ func initModels() error {
 		&model.CollectorBatch{},
 		&model.CollectorJournal{},
 		&model.CollectorCheckpoint{},
+		&model.CollectorReconciliation{},
 		&model.Quota{},
 		&model.QuotaCreditLot{},
 		&model.QuotaAllocation{},
