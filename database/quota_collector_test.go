@@ -99,20 +99,33 @@ func TestCommitQuotaBatchConcurrentWorkers(t *testing.T) {
 
 func TestQuotaBatchCrashHelper(t *testing.T) {
 	dbPath := os.Getenv("QUOTA_CRASH_DB")
-	if dbPath == "" { return }
+	stage := os.Getenv("QUOTA_CRASH_STAGE")
+	if dbPath == "" || stage == "" { return }
 	gdb := quotaTestDB(t, dbPath+"?_busy_timeout=10000&_journal_mode=WAL")
-	_ = commitQuotaBatch(gdb, quotaTestInput("crash"), func() error { os.Exit(77); return nil })
+	input := quotaTestInput("crash-"+stage)
+	_ = commitQuotaBatchWithHook(gdb, input, func(current string) error {
+		if current == stage { os.Exit(77) }
+		return nil
+	})
 	t.Fatal("crash injection did not terminate process")
 }
 
 func TestCommitQuotaBatchProcessCrashRecovery(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "crash.db")
-	gdb := quotaTestDB(t, dbPath+"?_busy_timeout=10000&_journal_mode=WAL")
-	cmd := exec.Command(os.Args[0], "-test.run=^TestQuotaBatchCrashHelper$")
-	cmd.Env = append(os.Environ(), "QUOTA_CRASH_DB="+dbPath)
-	err := cmd.Run()
-	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 77 { t.Fatalf("child did not stop at injected crash point: %v", err) }
-	assertQuotaCounts(t, gdb, 0, 0, 0, 0)
-	if err := CommitQuotaBatch(gdb, quotaTestInput("crash")); err != nil { t.Fatalf("recovery retry failed: %v", err) }
-	assertQuotaCounts(t, gdb, 1, 2, 1, 2)
+	stages := []string{"batch_created", "journal_created", "ledger_created", "journal_applied", "checkpoint_updated", "batch_applied", "before_commit"}
+	for _, stage := range stages {
+		t.Run(stage, func(t *testing.T) {
+			dbPath := filepath.Join(t.TempDir(), "crash.db")
+			gdb := quotaTestDB(t, dbPath+"?_busy_timeout=10000&_journal_mode=WAL")
+			cmd := exec.Command(os.Args[0], "-test.run=^TestQuotaBatchCrashHelper$")
+			cmd.Env = append(os.Environ(), "QUOTA_CRASH_DB="+dbPath, "QUOTA_CRASH_STAGE="+stage)
+			err := cmd.Run()
+			if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 77 {
+				t.Fatalf("child did not stop at %s: %v", stage, err)
+			}
+			assertQuotaCounts(t, gdb, 0, 0, 0, 0)
+			input := quotaTestInput("crash-"+stage)
+			if err := CommitQuotaBatch(gdb, input); err != nil { t.Fatalf("recovery retry failed: %v", err) }
+			assertQuotaCounts(t, gdb, 1, 2, 1, 2)
+		})
+	}
 }
