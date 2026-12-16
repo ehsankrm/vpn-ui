@@ -43,22 +43,125 @@ type CollectorCursor struct {
 	LastSequence int64
 }
 
-// CollectorBatchEnvelope is the adapter-to-engine transfer contract. AckToken is opaque
-// to the engine and must be stable for a replay of the same source batch.
-type CollectorBatchEnvelope struct {
-	Commit QuotaBatchCommit
+// CollectorSourceBatch contains source facts only. Financial effects are deliberately
+// produced by a mapper owned by the accounting layer, never by a protocol adapter.
+type CollectorSourceBatch struct {
+	Batch model.CollectorBatch
+	Checkpoint model.CollectorCheckpoint
+	Events []model.CollectorJournal
 	AckToken string
 }
 
 // CollectorAdapter implementations perform source I/O only. FetchBatch must not mutate
-// or acknowledge the source. Acknowledge is called only after the database transaction
-// commits. The engine never calls either method while holding a DB transaction.
+// or acknowledge the source. It must replay an unacknowledged batch even when the
+// supplied cursor already includes that batch. Acknowledge is called only after commit.
 type CollectorAdapter interface {
 	Descriptor() CollectorSourceDescriptor
-	FetchBatch(context.Context, CollectorCursor) (CollectorBatchEnvelope, error)
+	FetchBatch(context.Context, CollectorCursor) (CollectorSourceBatch, error)
 	Acknowledge(context.Context, string) error
 }
 
+// CollectorEventMapper translates immutable source facts into accounting effects.
+// It is a pure/local mapping boundary: implementations must not perform source I/O.
+type CollectorEventMapper interface {
+	MapBatch(context.Context, CollectorSourceDescriptor, CollectorSourceBatch) (QuotaBatchCommit, error)
+}
+
+// CollectorEngine owns the durable hand-off boundary between an adapter and quota journal.
+// It deliberately does not register, start, or configure any real source adapter.
+type CollectorEngine struct {
+	DB *gorm.DB
+	Adapter CollectorAdapter
+	Mapper CollectorEventMapper
+}
+
+// IngestOnce fetches source facts, maps them, commits atomically, and only then acknowledges.
+// If acknowledgement fails, retry is safe: the same committed batch is fully verified.
+func (e *CollectorEngine) IngestOnce(ctx context.Context) error {
+	if e == nil || e.DB == nil || e.Adapter == nil || e.Mapper == nil {
+		return fmt.Errorf("%w: engine, database, adapter, and mapper are required", ErrCollectorAdapterContract)
+	}
+	descriptor := e.Adapter.Descriptor()
+	if descriptor.SourceKey == "" || descriptor.SourceType == "" || descriptor.GenerationKey == "" || descriptor.StreamKey == "" {
+		return fmt.Errorf("%w: source, generation, and stream identity are required", ErrCollectorAdapterContract)
+	}
+
+	var source model.CollectorSource
+	err := e.DB.WithContext(ctx).Where("source_key = ?", descriptor.SourceKey).First(&source).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		source = model.CollectorSource{SourceKey: descriptor.SourceKey, SourceType: descriptor.SourceType, NodeID: descriptor.NodeID, InstanceKey: descriptor.InstanceKey, State: model.CollectorSourceActive}
+		if err = e.DB.WithContext(ctx).Create(&source).Error; err != nil { return err }
+	} else if err != nil { return err
+	} else if source.SourceType != descriptor.SourceType || source.NodeID != descriptor.NodeID || source.InstanceKey != descriptor.InstanceKey {
+		return fmt.Errorf("%w: source key is bound to a different identity", ErrCollectorAdapterContract)
+	}
+
+	var generation model.CollectorGeneration
+	err = e.DB.WithContext(ctx).Where("source_id = ? AND generation_key = ?", source.Id, descriptor.GenerationKey).First(&generation).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		generation = model.CollectorGeneration{SourceID: source.Id, GenerationKey: descriptor.GenerationKey, ProcessIdentity: descriptor.ProcessIdentity, State: model.CollectorGenerationOpen}
+		if err = e.DB.WithContext(ctx).Create(&generation).Error; err != nil { return err }
+	} else if err != nil { return err
+	} else if generation.State != model.CollectorGenerationOpen || generation.ProcessIdentity != descriptor.ProcessIdentity {
+		return fmt.Errorf("%w: generation is closed or process identity differs", ErrCollectorAdapterContract)
+	}
+
+	cursor := CollectorCursor{SourceID: source.Id, GenerationID: generation.Id, StreamKey: descriptor.StreamKey}
+	var checkpoint model.CollectorCheckpoint
+	err = e.DB.WithContext(ctx).Where("source_id = ? AND generation_id = ? AND stream_key = ?", source.Id, generation.Id, descriptor.StreamKey).First(&checkpoint).Error
+	if err == nil { cursor.LastSequence = checkpoint.LastSequence
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) { return err }
+
+	sourceBatch, err := e.Adapter.FetchBatch(ctx, cursor)
+	if err != nil { return err }
+	if sourceBatch.AckToken == "" || sourceBatch.Batch.BatchKey == "" || sourceBatch.Batch.SourceID != source.Id ||
+		sourceBatch.Batch.GenerationID != generation.Id || sourceBatch.Batch.StreamKey != descriptor.StreamKey ||
+		sourceBatch.Checkpoint.SourceID != source.Id || sourceBatch.Checkpoint.GenerationID != generation.Id ||
+		sourceBatch.Checkpoint.StreamKey != descriptor.StreamKey || sourceBatch.Batch.EventCount != len(sourceBatch.Events) || len(sourceBatch.Events) == 0 {
+		return fmt.Errorf("%w: source batch identity or cardinality is invalid", ErrCollectorAdapterContract)
+	}
+	if sourceBatch.Checkpoint.LastSequence != sourceBatch.Batch.LastSequence || sourceBatch.Batch.FirstSequence <= 0 || sourceBatch.Batch.LastSequence < sourceBatch.Batch.FirstSequence {
+		return fmt.Errorf("%w: source batch sequence range is invalid", ErrCollectorAdapterContract)
+	}
+	for i, event := range sourceBatch.Events {
+		if event.SourceID != source.Id || event.GenerationID != generation.Id || event.StreamKey != descriptor.StreamKey || event.EventKey == "" || event.PayloadHash == "" ||
+			(i > 0 && event.Sequence <= sourceBatch.Events[i-1].Sequence) {
+			return fmt.Errorf("%w: source event %d identity or order is invalid", ErrCollectorAdapterContract, i)
+		}
+	}
+	if sourceBatch.Events[0].Sequence != sourceBatch.Batch.FirstSequence || sourceBatch.Events[len(sourceBatch.Events)-1].Sequence != sourceBatch.Batch.LastSequence {
+		return fmt.Errorf("%w: source events do not match batch sequence range", ErrCollectorAdapterContract)
+	}
+
+	commit, err := e.Mapper.MapBatch(ctx, descriptor, sourceBatch)
+	if err != nil { return err }
+	if !sameAdapterBatch(commit.Batch, sourceBatch.Batch) || commit.Checkpoint.SourceID != sourceBatch.Checkpoint.SourceID ||
+		commit.Checkpoint.GenerationID != sourceBatch.Checkpoint.GenerationID || commit.Checkpoint.StreamKey != sourceBatch.Checkpoint.StreamKey ||
+		commit.Checkpoint.LastSequence != sourceBatch.Checkpoint.LastSequence || commit.Checkpoint.SnapshotJSON != sourceBatch.Checkpoint.SnapshotJSON ||
+		commit.Checkpoint.UpdatedAt != sourceBatch.Checkpoint.UpdatedAt || len(commit.Events) != len(sourceBatch.Events) {
+		return fmt.Errorf("%w: mapper changed source batch or checkpoint", ErrCollectorAdapterContract)
+	}
+	for i := range sourceBatch.Events {
+		if !sameSourceEvent(commit.Events[i].Journal, sourceBatch.Events[i]) {
+			return fmt.Errorf("%w: mapper changed source event %d", ErrCollectorAdapterContract, i)
+		}
+	}
+	if err := CommitQuotaBatch(e.DB.WithContext(ctx), commit); err != nil { return err }
+	if err := e.Adapter.Acknowledge(ctx, sourceBatch.AckToken); err != nil { return fmt.Errorf("%w: %v", ErrCollectorAckPending, err) }
+	return nil
+}
+
+func sameAdapterBatch(a, b model.CollectorBatch) bool {
+	return a.BatchKey == b.BatchKey && a.SourceID == b.SourceID && a.GenerationID == b.GenerationID && a.StreamKey == b.StreamKey &&
+		a.FirstSequence == b.FirstSequence && a.LastSequence == b.LastSequence && a.EventCount == b.EventCount &&
+		a.CreatedAt == b.CreatedAt && a.AppliedAt == b.AppliedAt
+}
+
+func sameSourceEvent(mapped, source model.CollectorJournal) bool {
+	mapped.Id, mapped.BatchID, mapped.State = 0, 0, ""
+	source.Id, source.BatchID, source.State = 0, 0, ""
+	return reflect.DeepEqual(mapped, source)
+}
 var (
 	ErrCollectorAdapterContract = errors.New("collector adapter contract violation")
 	ErrCollectorAckPending = errors.New("collector batch committed; source acknowledgement is pending")
