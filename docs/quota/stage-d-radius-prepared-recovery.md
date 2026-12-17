@@ -113,3 +113,6 @@ The branch now contains an isolated Linux-only allocation rule API, still discon
 The allocation-scoped installer/remover/replacer do not create, reset, or delete cumulative counters. They remain separate from the generic client/group API so concurrent sessions continue to share their intended cumulative counters.
 
 These helpers are currently verified with fake-runner tests only. They are not yet wired into the durable RADIUS saga, and fake nft output does not replace a real Linux/nftables integration test. Before live integration, add kernel-backed tests for supported nft versions, counter object lifecycle, chain topology, and crash recovery at every transition boundary.
+
+
+A successor allocation must also advance the durable owner version and use fresh directional counter names. Reusing the prior owner's counters would carry old bytes into the new session and corrupt quota attribution. The replacer rejects a non-increasing owner version or reused directional counters before issuing any nft command. Counter provisioning and safe retirement/folding remain separate prerequisites; the rule replacer itself never creates or deletes counters.
