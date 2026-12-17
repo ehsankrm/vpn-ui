@@ -1,0 +1,75 @@
+package database
+
+import (
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"gorm.io/gorm"
+)
+
+var ErrRadiusQuotaAttributionInput = errors.New("radius quota attribution: invalid input")
+
+// RadiusQuotaCandidate is a read-only candidate mapping from an authenticated
+// RADIUS client identity and its exact group to an account allocation. It does
+// not decide which of several quotas should consume traffic.
+type RadiusQuotaCandidate struct {
+	AllocationID int    `json:"allocationId" gorm:"column:allocation_id"`
+	AccountID    int    `json:"accountId" gorm:"column:account_id"`
+	AccountEmail string `json:"accountEmail" gorm:"column:account_email"`
+	QuotaID      int    `json:"quotaId" gorm:"column:quota_id"`
+	OwnerUserID  int    `json:"ownerUserId" gorm:"column:owner_user_id"`
+	GroupID      int    `json:"groupId" gorm:"column:group_id"`
+	Priority     int    `json:"priority" gorm:"column:priority"`
+	AssignedBytes int64 `json:"assignedBytes" gorm:"column:assigned_bytes"`
+	ReservedBytes int64 `json:"reservedBytes" gorm:"column:reserved_bytes"`
+	ConsumedBytes int64 `json:"consumedBytes" gorm:"column:consumed_bytes"`
+	AllocationState string `json:"allocationState" gorm:"column:allocation_state"`
+	QuotaState      string `json:"quotaState" gorm:"column:quota_state"`
+	ExpiresAt       int64  `json:"expiresAt" gorm:"column:expires_at"`
+}
+
+// ListRadiusQuotaCandidates resolves the authenticated client email to the
+// canonical accounts.id, then lists every active allocation for the exact group.
+// AccountEmail is a display/cache field; it is deliberately not used as the join
+// key. Multiple matching quotas are returned rather than silently selecting one.
+// Priority is exposed as policy metadata, not interpreted as consumption order.
+func ListRadiusQuotaCandidates(db *gorm.DB, clientIdentity string, groupID int, now time.Time) ([]RadiusQuotaCandidate, error) {
+	clientIdentity = strings.TrimSpace(clientIdentity)
+	if db == nil || clientIdentity == "" || groupID <= 0 {
+		return nil, ErrRadiusQuotaAttributionInput
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+
+	var candidates []RadiusQuotaCandidate
+	err := db.Model(&model.Account{}).
+		Table("accounts AS account").
+		Select(`allocation.id AS allocation_id,
+			account.id AS account_id,
+			account.email AS account_email,
+			quota.id AS quota_id,
+			quota.owner_user_id AS owner_user_id,
+			allocation.group_id AS group_id,
+			allocation.priority AS priority,
+			allocation.assigned_bytes AS assigned_bytes,
+			allocation.reserved_bytes AS reserved_bytes,
+			allocation.consumed_bytes AS consumed_bytes,
+			allocation.state AS allocation_state,
+			quota.state AS quota_state,
+			allocation.expires_at AS expires_at`).
+		Joins("JOIN quota_allocations AS allocation ON allocation.account_id = account.id").
+		Joins("JOIN quotas AS quota ON quota.id = allocation.quota_id").
+		Where("LOWER(TRIM(account.email)) = LOWER(TRIM(?))", clientIdentity).
+		Where("allocation.group_id = ? AND quota.group_id = ?", groupID, groupID).
+		Where("allocation.state = ? AND quota.state = ?", "active", "active").
+		Where("allocation.expires_at = 0 OR allocation.expires_at > ?", now.Unix()).
+		Order("allocation.quota_id ASC").
+		Scan(&candidates).Error
+	if err != nil {
+		return nil, err
+	}
+	return candidates, nil
+}
