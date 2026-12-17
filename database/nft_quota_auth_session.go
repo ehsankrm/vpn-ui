@@ -101,3 +101,55 @@ func ReleaseNftQuotaAuthSession(gdb *gorm.DB, sessionKey string, now time.Time) 
 		Where("session_key = ? AND state = ?", strings.TrimSpace(sessionKey), "active").
 		Updates(map[string]any{"state": "released", "updated_at": now.Unix(), "ended_at": now.Unix()}).Error
 }
+
+
+// BindNftQuotaAuthSessionAlias adopts a daemon accounting ID only when the
+// durable panel-auth lifetime and its NFT binding session agree on protocol,
+// group, NAS, and tunnel IP. The outer transaction makes the identity check
+// and alias creation one atomic decision; the nested helper uses a savepoint.
+func BindNftQuotaAuthSessionAlias(gdb *gorm.DB, protocol string, groupID int, nasIdentity, daemonSessionID, sessionKey string, now time.Time) (alias model.NftQuotaSessionAlias, created bool, err error) {
+	if gdb == nil {
+		return alias, false, ErrNftQuotaBindingInput
+	}
+	protocol = strings.ToLower(strings.TrimSpace(protocol))
+	nasIdentity = strings.TrimSpace(nasIdentity)
+	sessionKey = strings.TrimSpace(sessionKey)
+	if !safeNftQuotaToken(protocol) || groupID <= 0 || nasIdentity == "" || sessionKey == "" {
+		return alias, false, ErrNftQuotaBindingInput
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	err = gdb.Transaction(func(tx *gorm.DB) error {
+		var auth model.NftQuotaAuthSession
+		if err := tx.Where("session_key = ? AND state = ?", sessionKey, "active").First(&auth).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNftQuotaAuthSessionConflict
+			}
+			return err
+		}
+		if auth.Protocol != protocol || auth.GroupID != groupID || auth.NASIdentity != nasIdentity {
+			return ErrNftQuotaAuthSessionConflict
+		}
+
+		var bindingSession model.NftQuotaBindingSession
+		if err := tx.Where("session_key = ? AND state = ?", sessionKey, "active").First(&bindingSession).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNftQuotaAuthSessionConflict
+			}
+			return err
+		}
+		var binding model.NftQuotaBinding
+		if err := tx.First(&binding, bindingSession.BindingID).Error; err != nil {
+			return err
+		}
+		if binding.State != "active" || binding.Protocol != protocol || binding.GroupID != groupID || binding.MatchIP != auth.MatchIP {
+			return ErrNftQuotaAuthSessionConflict
+		}
+
+		var bindErr error
+		alias, created, bindErr = BindNftQuotaSessionAlias(tx, protocol, groupID, nasIdentity, daemonSessionID, sessionKey, now)
+		return bindErr
+	})
+	return alias, created, err
+}
