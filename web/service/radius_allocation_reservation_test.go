@@ -687,3 +687,44 @@ func TestRadiusServiceReservationRollbackRequiresOwningToken(t *testing.T) {
 		t.Fatalf("reservation count after owner rollback = %d, want 0", got)
 	}
 }
+
+func TestRadiusServiceReservationFenceSnapshotsCallerPlan(t *testing.T) {
+	s := &RadiusService{}
+	plan := validAllocationPlan()
+	owner := &allocationOwnerSnapshot{
+		SessionKey: "openconnect:" + plan.IP + ":lifetime-a",
+		ReservationToken: "lifetime-a",
+		Protocol: plan.Protocol, GroupID: plan.GroupID,
+		ClientIdentity: "alice@example.test", IP: plan.IP, Version: 2,
+	}
+	victim := &allocationOwnerSnapshot{
+		SessionKey: "openconnect:10.4.1.9:lifetime-v",
+		ReservationToken: "lifetime-v",
+		Protocol: plan.Protocol, GroupID: plan.GroupID,
+		ClientIdentity: "victim@example.test", IP: "10.4.1.9", Version: 1,
+	}
+	plan.ExpectedOwner = owner
+	plan.Victim = victim
+
+	if err := s.reserveRadiusAllocation(plan); err != nil {
+		t.Fatalf("reserveRadiusAllocation: %v", err)
+	}
+
+	owner.ClientIdentity = "mutated-owner@example.test"
+	victim.ClientIdentity = "mutated-victim@example.test"
+	plan.ExpectedOwner.ClientIdentity = "mutated-plan-owner@example.test"
+	plan.Victim.ClientIdentity = "mutated-plan-victim@example.test"
+
+	s.mu.Lock()
+	reservation := s.allocationReservations[plan.IP]
+	s.mu.Unlock()
+	if reservation.Plan.ExpectedOwner == nil || reservation.Plan.ExpectedOwner.ClientIdentity != "alice@example.test" {
+		t.Fatalf("reserved expected owner was mutated by caller: %+v", reservation.Plan.ExpectedOwner)
+	}
+	if reservation.Plan.Victim == nil || reservation.Plan.Victim.ClientIdentity != "victim@example.test" {
+		t.Fatalf("reserved victim was mutated by caller: %+v", reservation.Plan.Victim)
+	}
+	if !s.releaseRadiusAllocation(plan.Token, plan.IP) {
+		t.Fatal("owner token should release its provisional fence")
+	}
+}
