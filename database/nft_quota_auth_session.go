@@ -143,7 +143,8 @@ func BindNftQuotaAuthSessionAlias(gdb *gorm.DB, protocol string, groupID int, na
 		if err := tx.First(&binding, bindingSession.BindingID).Error; err != nil {
 			return err
 		}
-		if binding.State != "active" || binding.Protocol != protocol || binding.GroupID != groupID || binding.MatchIP != auth.MatchIP {
+		if binding.State != "active" || binding.Protocol != protocol || binding.GroupID != groupID ||
+			binding.ClientIdentity != auth.ClientIdentity || binding.MatchIP != auth.MatchIP {
 			return ErrNftQuotaAuthSessionConflict
 		}
 
