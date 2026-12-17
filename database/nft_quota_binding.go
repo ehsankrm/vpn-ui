@@ -96,6 +96,7 @@ func AttachNftQuotaBindingSession(gdb *gorm.DB, in NftQuotaBindingInput, now tim
 			if err := tx.Model(&model.NftQuotaBindingSession{}).Where("binding_id = ? AND state = ?", binding.Id, "active").Count(&active).Error; err != nil { return err }
 			session.State, session.StartedAt, session.EndedAt = "active", now.Unix(), 0
 			binding.State, binding.UpdatedAt = "active", now.Unix()
+				binding.RuleDesiredRevision++
 			if err := tx.Save(&binding).Error; err != nil { return err }
 			if err := tx.Save(&session).Error; err != nil { return err }
 			attachRule = active == 0
@@ -107,7 +108,7 @@ func AttachNftQuotaBindingSession(gdb *gorm.DB, in NftQuotaBindingInput, now tim
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			binding = model.NftQuotaBinding{GenerationKey: in.GenerationKey, Protocol: in.Protocol, MatchIP: in.MatchIP,
 				ClientIdentity: in.ClientIdentity, GroupID: in.GroupID, UpCounterName: in.UpCounterName,
-				DownCounterName: in.DownCounterName, State: "active", CreatedAt: now.Unix(), UpdatedAt: now.Unix()}
+				DownCounterName: in.DownCounterName, State: "active", RuleDesiredRevision: 1, RuleAppliedRevision: 0, CreatedAt: now.Unix(), UpdatedAt: now.Unix()}
 			if err := tx.Create(&binding).Error; err != nil { return err }
 		} else if err != nil { return err
 		} else {
@@ -119,6 +120,7 @@ func AttachNftQuotaBindingSession(gdb *gorm.DB, in NftQuotaBindingInput, now tim
 				binding.ClientIdentity, binding.GroupID = in.ClientIdentity, in.GroupID
 				binding.UpCounterName, binding.DownCounterName = in.UpCounterName, in.DownCounterName
 				binding.State, binding.UpdatedAt = "active", now.Unix()
+				binding.RuleDesiredRevision++
 				if err := tx.Save(&binding).Error; err != nil { return err }
 			}
 		}
@@ -150,7 +152,7 @@ func ReleaseNftQuotaBindingSession(gdb *gorm.DB, sessionKey string, now time.Tim
 		if err := tx.Model(&model.NftQuotaBindingSession{}).Where("binding_id = ? AND state = ?", session.BindingID, "active").Count(&active).Error; err != nil { return err }
 		if active != 0 { return nil }
 		if err := tx.Model(&model.NftQuotaBinding{}).Where("id = ?", session.BindingID).
-			Updates(map[string]any{"state": "inactive", "updated_at": now.Unix()}).Error; err != nil { return err }
+			Updates(map[string]any{"state": "inactive", "updated_at": now.Unix(), "rule_desired_revision": gorm.Expr("rule_desired_revision + 1")}).Error; err != nil { return err }
 		detachRule = true
 		return nil
 	})
