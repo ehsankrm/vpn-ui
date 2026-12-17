@@ -69,7 +69,15 @@ func InspectRadiusQuotaDebitTarget(db *gorm.DB, allocationID, accountID, groupID
 		lot.State != "available" || (lot.ExpiresAt != 0 && lot.ExpiresAt <= now.Unix()) {
 		return RadiusQuotaDebitTarget{}, ErrRadiusQuotaDebitTargetUnavailable
 	}
-	if lot.AvailableBytes < 0 || lot.AvailableBytes < bytes {
+	// A debit must fail closed if any persisted lot projection is negative.
+	// We intentionally do not require the sum of projections to equal GrantedBytes
+	// here: older transfer/reconciliation paths may leave historical grant totals
+	// that need a dedicated migration/rebuild contract before enforcing that invariant.
+	if lot.GrantedBytes < 0 || lot.AvailableBytes < 0 || lot.ReservedBytes < 0 ||
+		lot.ConsumedBytes < 0 || lot.RevokedBytes < 0 {
+		return RadiusQuotaDebitTarget{}, ErrRadiusQuotaDebitTargetUnavailable
+	}
+	if lot.AvailableBytes < bytes {
 		return RadiusQuotaDebitTarget{}, ErrRadiusQuotaDebitTargetInsufficient
 	}
 
