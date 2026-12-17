@@ -417,6 +417,24 @@ func TestNftQuotaAuthSessionAliasRejectsMissingOrMismatchedBinding(t *testing.T)
 	if _, _, err := BindNftQuotaAuthSessionAlias(db, auth.Protocol, auth.GroupID, auth.NASIdentity, "daemon-mismatch-ip", auth.SessionKey, now); !errors.Is(err, ErrNftQuotaAuthSessionConflict) {
 		t.Fatalf("binding with a different match IP was accepted: %v", err)
 	}
+
+	identityAuth := auth
+	identityAuth.SessionKey = "oc-auth-mismatch-client"
+	identityAuth.MatchIP = "10.85.0.10"
+	if _, _, err := CreateNftQuotaAuthSession(db, identityAuth, now); err != nil {
+		t.Fatal(err)
+	}
+	identityBinding := NftQuotaBindingInput{
+		GenerationKey: "gen-auth-mismatch-client", Protocol: identityAuth.Protocol, MatchIP: identityAuth.MatchIP,
+		ClientIdentity: "email:someone-else@example.test", GroupID: identityAuth.GroupID,
+		UpCounterName: "identity_up", DownCounterName: "identity_down", SessionKey: identityAuth.SessionKey,
+	}
+	if _, _, err := AttachNftQuotaBindingSession(db, identityBinding, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := BindNftQuotaAuthSessionAlias(db, identityAuth.Protocol, identityAuth.GroupID, identityAuth.NASIdentity, "daemon-mismatch-client", identityAuth.SessionKey, now); !errors.Is(err, ErrNftQuotaAuthSessionConflict) {
+		t.Fatalf("binding owned by a different client identity was accepted: %v", err)
+	}
 	var aliases int64
 	if err := db.Model(&model.NftQuotaSessionAlias{}).Count(&aliases).Error; err != nil {
 		t.Fatal(err)
