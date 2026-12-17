@@ -94,7 +94,8 @@ func initModels() error {
 		&model.SSHCollectorPendingBatch{},
 		&model.NFTCollectorPendingBatch{},
 		&model.NftQuotaBinding{},
-		&model.NftQuotaBindingSession{},\n\t\t&model.NftQuotaSessionAlias{},
+		&model.NftQuotaBindingSession{},
+		&model.NftQuotaSessionAlias{},
 	}
 	for _, model := range models {
 		if err := db.AutoMigrate(model); err != nil {
@@ -103,6 +104,9 @@ func initModels() error {
 		}
 	}
 	if err := migrateNftQuotaBindingIndexes(db); err != nil {
+		return err
+	}
+	if err := migrateNftQuotaSessionAliasIndexes(db); err != nil {
 		return err
 	}
 	if err := initAccountHistory(db); err != nil {
