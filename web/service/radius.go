@@ -937,7 +937,7 @@ func (s *RadiusService) lookupEmailInInbound(protocol string, inboundID int, use
 		return ""
 	}
 	var inbound model.Inbound
-	if err := db.First(&inbound, inboundID).Error; err != nil || inbound.Protocol != protocol {
+	if err := db.First(&inbound, inboundID).Error; err != nil || string(inbound.Protocol) != protocol {
 		return ""
 	}
 	return clientEmailInInboundSettings(inbound.Settings, username)
