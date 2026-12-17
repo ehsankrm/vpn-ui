@@ -44,6 +44,7 @@ func CreateNftQuotaAuthSession(gdb *gorm.DB, in NftQuotaAuthSessionInput, now ti
 	if now.IsZero() {
 		now = time.Now()
 	}
+	created := false
 	err = gdb.Transaction(func(tx *gorm.DB) error {
 		lookupErr := tx.Where("session_key = ?", in.SessionKey).First(&record).Error
 		if lookupErr == nil {
@@ -62,7 +63,11 @@ func CreateNftQuotaAuthSession(gdb *gorm.DB, in NftQuotaAuthSessionInput, now ti
 			NASIdentity: in.NASIdentity, ClientIdentity: in.ClientIdentity,
 			MatchIP: in.MatchIP, State: "active", CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
 		}
-		return tx.Create(&record).Error
+		if err := tx.Create(&record).Error; err != nil {
+			return err
+		}
+		created = true
+		return nil
 	})
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
@@ -70,7 +75,7 @@ func CreateNftQuotaAuthSession(gdb *gorm.DB, in NftQuotaAuthSessionInput, now ti
 		}
 		return model.NftQuotaAuthSession{}, false, err
 	}
-	return record, record.CreatedAt == now.Unix() && record.UpdatedAt == now.Unix(), nil
+	return record, created, nil
 }
 
 // ResolveNftQuotaAuthSession returns only a currently active authenticated lifetime.
