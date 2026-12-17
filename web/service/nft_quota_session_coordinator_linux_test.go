@@ -205,3 +205,47 @@ func TestNftQuotaSessionCoordinatorRejectsAuthenticatedIdentityMismatch(t *testi
 		t.Fatalf("mismatched retry changed kernel state: addCalls=%d", manager.addCalls)
 	}
 }
+
+
+
+func TestNftQuotaSessionCoordinatorReleasesAuthenticatedLifetimeAndAlias(t *testing.T) {
+	db := openNftQuotaReconcilerTestDB(t)
+	if err := db.AutoMigrate(&model.NftQuotaAuthSession{}); err != nil { t.Fatal(err) }
+	manager := &fakeNftQuotaRuleManager{}
+	coordinator, err := NewNftQuotaSessionCoordinator(db, "radius-generation-release", filepath.Join(t.TempDir(), "release-coordinator.lock"), manager)
+	if err != nil { t.Fatal(err) }
+	auth := database.NftQuotaAuthSessionInput{
+		SessionKey: "oc-auth-release-01", Protocol: "openconnect", GroupID: 61,
+		NASIdentity: "openconnect-61", ClientIdentity: "email:release@example.test", MatchIP: "10.90.0.2",
+	}
+	if _, err := coordinator.AttachAuthenticated(context.Background(), auth); err != nil {
+		t.Fatalf("attach authenticated session: %v", err)
+	}
+	if _, _, err := database.BindNftQuotaAuthSessionAlias(db, auth.Protocol, auth.GroupID, auth.NASIdentity, "daemon-release-01", auth.SessionKey, time.Now()); err != nil {
+		t.Fatalf("bind daemon alias: %v", err)
+	}
+	if err := coordinator.ReleaseAuthenticated(context.Background(), auth.SessionKey); err != nil {
+		t.Fatalf("release authenticated session: %v", err)
+	}
+	var storedAuth model.NftQuotaAuthSession
+	if err := db.Where("session_key = ?", auth.SessionKey).First(&storedAuth).Error; err != nil { t.Fatal(err) }
+	if storedAuth.State != "released" || storedAuth.EndedAt == 0 {
+		t.Fatalf("auth lifetime not retired: %+v", storedAuth)
+	}
+	var alias model.NftQuotaSessionAlias
+	if err := db.Where("daemon_session_id = ?", "daemon-release-01").First(&alias).Error; err != nil { t.Fatal(err) }
+	if alias.State != "released" {
+		t.Fatalf("daemon alias not retired with lifetime: %+v", alias)
+	}
+	var binding model.NftQuotaBinding
+	if err := db.Where("match_ip = ?", auth.MatchIP).First(&binding).Error; err != nil { t.Fatal(err) }
+	if binding.State != "inactive" || binding.RuleDesiredRevision != binding.RuleAppliedRevision || manager.removeCalls != 1 {
+		t.Fatalf("binding/kernel state not detached: binding=%+v removeCalls=%d", binding, manager.removeCalls)
+	}
+	if err := coordinator.ReleaseAuthenticated(context.Background(), auth.SessionKey); err != nil {
+		t.Fatalf("duplicate Stop must be idempotent: %v", err)
+	}
+	if manager.removeCalls != 1 {
+		t.Fatalf("duplicate Stop repeated nft removal: %d", manager.removeCalls)
+	}
+}
