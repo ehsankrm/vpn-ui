@@ -124,7 +124,7 @@ func normalizeNftQuotaIP(value string) string {
 func quotaRuleHandlesFrom(listing, counter, match, normalizedIP string) []string {
 	needle := `counter name "` + counter + `"`
 	var handles []string
-	for _, line := range strings.Split(listing, "\\n") {
+	for _, line := range strings.Split(listing, "\n") {
 		if !strings.Contains(line, needle) || !strings.Contains(line, "ip "+match+" "+normalizedIP+" ") { continue }
 		if idx := strings.Index(line, "# handle "); idx >= 0 { handles = append(handles, strings.TrimSpace(line[idx+len("# handle "):])) }
 	}
