@@ -226,3 +226,42 @@ func nftQuotaRuleHasIPMatch(exprs []json.RawMessage, field, ip string) bool {
 	hasIP, _, valid := nftQuotaRuleHasExpectedMatch(exprs, field, ip, "")
 	return valid && hasIP
 }
+
+// NftQuotaAllocationRuleHandle returns the unique handle only after the listing
+// has passed the same strict ownership classifier used by install/recovery.
+func NftQuotaAllocationRuleHandle(listing []byte, expected NftQuotaAllocationRuleExpectation) (NftQuotaAllocationRuleState, uint64) {
+	state := ClassifyNftQuotaAllocationRuleListing(listing, expected)
+	if state != NftQuotaAllocationRuleExactMatch {
+		return state, 0
+	}
+	var root nftQuotaJSONListing
+	if err := json.Unmarshal(listing, &root); err != nil {
+		return NftQuotaAllocationRuleAmbiguous, 0
+	}
+	ip := normalizeNftQuotaIP(expected.MatchIP)
+	var handle uint64
+	for _, object := range root.NFTables {
+		rawRule, ok := object["rule"]
+		if !ok {
+			continue
+		}
+		var rule nftQuotaJSONRule
+		if err := json.Unmarshal(rawRule, &rule); err != nil {
+			return NftQuotaAllocationRuleAmbiguous, 0
+		}
+		if rule.Family != expected.Family || rule.Table != expected.Table ||
+			rule.Chain != expected.Chain || rule.Comment != expected.Comment {
+			continue
+		}
+		hasIP, hasCounter, valid := nftQuotaRuleHasExpectedMatch(
+			rule.Expr, expected.MatchField, ip, expected.CounterName)
+		if !valid || !hasIP || !hasCounter || rule.Handle == 0 || handle != 0 {
+			return NftQuotaAllocationRuleAmbiguous, 0
+		}
+		handle = rule.Handle
+	}
+	if handle == 0 {
+		return NftQuotaAllocationRuleAmbiguous, 0
+	}
+	return NftQuotaAllocationRuleExactMatch, handle
+}
