@@ -1,0 +1,33 @@
+name: Quota Stage D NFTables counters
+
+on:
+  push:
+    branches:
+      - feature/quota-stage-d-nftables
+    paths:
+      - "web/service/nft_quota_counter*.go"
+      - ".github/workflows/quota-stage-d-nftables.yml"
+      - "go.mod"
+      - "go.sum"
+
+permissions:
+  contents: read
+
+jobs:
+  nft-quota-counters:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Test cumulative NFT counter parsing, identity and LOST detection
+        run: go test ./web/service -run 'Test(ParseNftQuotaCounter|NftQuotaCounterDelta)' -count=1 -timeout 10m
+      - name: Run NFT quota counter race tests
+        run: go test -race ./web/service -run 'Test(ParseNftQuotaCounter|NftQuotaCounterDelta)' -count=1 -timeout 10m
+      - name: Run full Go test suite
+        run: go test -p 2 ./... -count=1 -timeout 15m
