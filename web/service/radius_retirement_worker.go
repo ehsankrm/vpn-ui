@@ -15,9 +15,11 @@ import (
 )
 
 // RadiusRetirementOperations is the idempotent external-effect boundary for a
-// retirement. Implementations MUST persist/deduplicate each idempotencyKey and
-// return success when the same completed effect is requested again. This is
-// essential for a crash after the external effect but before its DB acknowledgement.
+// retirement. TerminateTunnel MUST return only after the tunnel can no longer
+// emit traffic for the retired IP. FoldTraffic then captures the final counters;
+// DetachAccounting is allowed only after that final fold. Every operation must
+// persist/deduplicate its idempotencyKey and return success when the same
+// completed effect is requested again, including after worker takeover.
 type RadiusRetirementOperations interface {
 	FoldTraffic(ctx context.Context, intent model.RadiusRetirementIntent, idempotencyKey string) error
 	DetachAccounting(ctx context.Context, intent model.RadiusRetirementIntent, idempotencyKey string) error
@@ -61,7 +63,7 @@ func NewRadiusRetirementWorker(cfg RadiusRetirementWorkerConfig) (*RadiusRetirem
 // RunOne claims and processes at most one intent. The stable per-step idempotency
 // key is derived from the durable IntentKey, never from a lease or worker token.
 // No production operations are wired in this change; callers must supply adapters
-// that satisfy RadiusRetirementOperations' replay contract.
+// that satisfy RadiusRetirementOperations' replay and completion contracts.
 func (w *RadiusRetirementWorker) RunOne(ctx context.Context) (bool, error) {
 	if w == nil || w.db == nil || w.operations == nil {
 		return false, errors.New("radius retirement worker: not initialized")
@@ -73,13 +75,15 @@ func (w *RadiusRetirementWorker) RunOne(ctx context.Context) (bool, error) {
 	intent, claimed, err := database.ClaimNextRadiusRetirement(w.db, w.workerID, claimToken, now, w.lease)
 	if err != nil || !claimed { return claimed, err }
 
+	// Stop packet production before sampling the final counters. Detaching first
+	// creates an unaccounted window while the old tunnel is still alive.
+	if err := w.runStep(ctx, intent, claimToken, "tunnel_termination", intent.TunnelTerminationState, w.operations.TerminateTunnel); err != nil {
+		return true, err
+	}
 	if err := w.runStep(ctx, intent, claimToken, "traffic_fold", intent.TrafficFoldState, w.operations.FoldTraffic); err != nil {
 		return true, err
 	}
 	if err := w.runStep(ctx, intent, claimToken, "accounting_detach", intent.AccountingDetachState, w.operations.DetachAccounting); err != nil {
-		return true, err
-	}
-	if err := w.runStep(ctx, intent, claimToken, "tunnel_termination", intent.TunnelTerminationState, w.operations.TerminateTunnel); err != nil {
 		return true, err
 	}
 	if err := database.CompleteRadiusRetirement(w.db, intent.Id, w.workerID, claimToken, w.now()); err != nil {
