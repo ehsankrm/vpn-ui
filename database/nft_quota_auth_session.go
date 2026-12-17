@@ -1,0 +1,98 @@
+package database
+
+import (
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"gorm.io/gorm"
+)
+
+var ErrNftQuotaAuthSessionConflict = errors.New("nft quota auth session: identity or active IP conflict")
+
+type NftQuotaAuthSessionInput struct {
+	SessionKey string
+	Protocol string
+	GroupID int
+	NASIdentity string
+	ClientIdentity string
+	MatchIP string
+}
+
+// CreateNftQuotaAuthSession persists the authenticated lifetime before a
+// protocol daemon's accounting session ID is available. The key is immutable
+// for the lifetime; retries with identical data are idempotent.
+func CreateNftQuotaAuthSession(gdb *gorm.DB, in NftQuotaAuthSessionInput, now time.Time) (model.NftQuotaAuthSession, bool, error) {
+	var record model.NftQuotaAuthSession
+	if gdb == nil {
+		return record, false, ErrNftQuotaBindingInput
+	}
+	in.SessionKey = strings.TrimSpace(in.SessionKey)
+	in.Protocol = strings.ToLower(strings.TrimSpace(in.Protocol))
+	in.NASIdentity = strings.TrimSpace(in.NASIdentity)
+	in.ClientIdentity = strings.TrimSpace(in.ClientIdentity)
+	ip, err := canonicalNftQuotaIPv4(in.MatchIP)
+	if err != nil {
+		return record, false, err
+	}
+	in.MatchIP = ip
+	if in.SessionKey == "" || !safeNftQuotaToken(in.Protocol) || in.GroupID <= 0 ||
+		in.NASIdentity == "" || in.ClientIdentity == "" {
+		return record, false, ErrNftQuotaBindingInput
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	err = gdb.Transaction(func(tx *gorm.DB) error {
+		lookupErr := tx.Where("session_key = ?", in.SessionKey).First(&record).Error
+		if lookupErr == nil {
+			if record.State != "active" || record.Protocol != in.Protocol || record.GroupID != in.GroupID ||
+				record.NASIdentity != in.NASIdentity || record.ClientIdentity != in.ClientIdentity ||
+				record.MatchIP != in.MatchIP {
+				return ErrNftQuotaAuthSessionConflict
+			}
+			return nil
+		}
+		if !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
+			return lookupErr
+		}
+		record = model.NftQuotaAuthSession{
+			SessionKey: in.SessionKey, Protocol: in.Protocol, GroupID: in.GroupID,
+			NASIdentity: in.NASIdentity, ClientIdentity: in.ClientIdentity,
+			MatchIP: in.MatchIP, State: "active", CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
+		}
+		return tx.Create(&record).Error
+	})
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			return model.NftQuotaAuthSession{}, false, ErrNftQuotaAuthSessionConflict
+		}
+		return model.NftQuotaAuthSession{}, false, err
+	}
+	return record, record.CreatedAt == now.Unix() && record.UpdatedAt == now.Unix(), nil
+}
+
+// ResolveNftQuotaAuthSession returns only a currently active authenticated lifetime.
+func ResolveNftQuotaAuthSession(gdb *gorm.DB, sessionKey string) (model.NftQuotaAuthSession, error) {
+	var record model.NftQuotaAuthSession
+	if gdb == nil || strings.TrimSpace(sessionKey) == "" {
+		return record, ErrNftQuotaBindingInput
+	}
+	err := gdb.Where("session_key = ? AND state = ?", strings.TrimSpace(sessionKey), "active").First(&record).Error
+	return record, err
+}
+
+// ReleaseNftQuotaAuthSession retires exactly one authenticated lifetime. It
+// never releases by IP, so a stale Stop cannot end a newer owner's session.
+func ReleaseNftQuotaAuthSession(gdb *gorm.DB, sessionKey string, now time.Time) error {
+	if gdb == nil || strings.TrimSpace(sessionKey) == "" {
+		return ErrNftQuotaBindingInput
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	return gdb.Model(&model.NftQuotaAuthSession{}).
+		Where("session_key = ? AND state = ?", strings.TrimSpace(sessionKey), "active").
+		Updates(map[string]any{"state": "released", "updated_at": now.Unix(), "ended_at": now.Unix()}).Error
+}
