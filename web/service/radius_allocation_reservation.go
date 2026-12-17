@@ -217,7 +217,8 @@ func (b *allocationReservationBook) seedAllocatorState(ip, stationKey, stationOw
 		b.pendingLeases[ip] = pendingUntil
 	}
 }
-\n// reserve atomically checks the planned owner snapshot and claims the IP with the
+
+// reserve atomically checks the planned owner snapshot and claims the IP with the
 // plan token. It performs no database, nftables, route, or daemon operations.
 func (b *allocationReservationBook) reserve(plan allocationPlan) (allocationReservation, error) {
 	if err := validateAllocationPlan(plan); err != nil {
