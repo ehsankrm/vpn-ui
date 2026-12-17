@@ -41,14 +41,26 @@ func AttachNftQuotaBindingSession(gdb *gorm.DB, in NftQuotaBindingInput, now tim
 		var session model.NftQuotaBindingSession
 		sessionErr := tx.Where("session_key = ?", in.SessionKey).First(&session).Error
 		if sessionErr != nil && !errors.Is(sessionErr, gorm.ErrRecordNotFound) { return sessionErr }
-		if sessionErr == nil && session.State == "active" {
+		if sessionErr == nil {
 			if err := tx.First(&binding, session.BindingID).Error; err != nil { return err }
 			if binding.GenerationKey != in.GenerationKey || binding.Protocol != in.Protocol || binding.MatchIP != in.MatchIP ||
 				binding.ClientIdentity != in.ClientIdentity || binding.GroupID != in.GroupID ||
 				binding.UpCounterName != in.UpCounterName || binding.DownCounterName != in.DownCounterName {
 				return ErrNftQuotaSessionConflict
 			}
-			attachRule = false
+			if session.State == "active" {
+				attachRule = false
+				return nil
+			}
+			var active int64
+			if err := tx.Model(&model.NftQuotaBindingSession{}).Where("binding_id = ? AND state = ?", binding.Id, "active").Count(&active).Error; err != nil {
+				return err
+			}
+			session.State, session.StartedAt, session.EndedAt = "active", now.Unix(), 0
+			binding.State, binding.UpdatedAt = "active", now.Unix()
+			if err := tx.Save(&binding).Error; err != nil { return err }
+			if err := tx.Save(&session).Error; err != nil { return err }
+			attachRule = active == 0
 			return nil
 		}
 
