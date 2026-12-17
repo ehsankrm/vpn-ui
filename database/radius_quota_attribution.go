@@ -9,7 +9,10 @@ import (
 	"gorm.io/gorm"
 )
 
-var ErrRadiusQuotaAttributionInput = errors.New("radius quota attribution: invalid input")
+var (
+	ErrRadiusQuotaAttributionInput = errors.New("radius quota attribution: invalid input")
+	ErrRadiusQuotaAttributionAmbiguous = errors.New("radius quota attribution: account identity is ambiguous")
+)
 
 // RadiusQuotaCandidate is a read-only candidate mapping from an authenticated
 // RADIUS client identity and its exact group to an account allocation. It does
@@ -44,13 +47,22 @@ func ListRadiusQuotaCandidates(db *gorm.DB, clientIdentity string, groupID int, 
 		now = time.Now()
 	}
 
+	var accounts []model.Account
+	if err := db.Where("LOWER(TRIM(email)) = LOWER(TRIM(?))", clientIdentity).Limit(2).Find(&accounts).Error; err != nil {
+		return nil, err
+	}
+	if len(accounts) == 0 {
+		return nil, nil
+	}
+	if len(accounts) != 1 {
+		return nil, ErrRadiusQuotaAttributionAmbiguous
+	}
+
 	var candidates []RadiusQuotaCandidate
-	err := db.Model(&model.Account{}).
-		Table("accounts AS account").
+	err := db.Table("quota_allocations AS allocation").
 		Select(`allocation.id AS allocation_id,
-			account.id AS account_id,
-			account.email AS account_email,
-			quota.id AS quota_id,
+			allocation.account_id AS account_id,
+			allocation.quota_id AS quota_id,
 			quota.owner_user_id AS owner_user_id,
 			allocation.group_id AS group_id,
 			allocation.priority AS priority,
@@ -60,9 +72,8 @@ func ListRadiusQuotaCandidates(db *gorm.DB, clientIdentity string, groupID int, 
 			allocation.state AS allocation_state,
 			quota.state AS quota_state,
 			allocation.expires_at AS expires_at`).
-		Joins("JOIN quota_allocations AS allocation ON allocation.account_id = account.id").
 		Joins("JOIN quotas AS quota ON quota.id = allocation.quota_id").
-		Where("LOWER(TRIM(account.email)) = LOWER(TRIM(?))", clientIdentity).
+		Where("allocation.account_id = ?", accounts[0].Id).
 		Where("allocation.group_id = ? AND quota.group_id = ?", groupID, groupID).
 		Where("allocation.state = ? AND quota.state = ?", "active", "active").
 		Where("allocation.expires_at = 0 OR allocation.expires_at > ?", now.Unix()).
@@ -70,6 +81,9 @@ func ListRadiusQuotaCandidates(db *gorm.DB, clientIdentity string, groupID int, 
 		Scan(&candidates).Error
 	if err != nil {
 		return nil, err
+	}
+	for i := range candidates {
+		candidates[i].AccountEmail = accounts[0].Email
 	}
 	return candidates, nil
 }
