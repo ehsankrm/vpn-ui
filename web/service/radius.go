@@ -438,18 +438,16 @@ func (s *RadiusService) handleAcct(w radius.ResponseWriter, r *radius.Request) {
 			return
 		}
 
-		// Look up email for this username
-		email := s.lookupEmail(protocol, username)
-		if email == "" {
-			logger.Debugf("RADIUS: acct-start no email found for user=%s nas=%s", username, nasID)
-			return
-		}
-
-		// Resolved off the lock: it reads the inbounds of one protocol, and the three
-		// that need it (l2tp, pptp, ikev2) have a handful each.
+		// Resolve the exact group before looking up the client. A protocol-wide
+		// username lookup can select another inbound when names are reused.
 		inboundId := nasInboundId
 		if inboundId == 0 {
 			inboundId = s.sessionInboundByIP(protocol, ip)
+		}
+		email := s.lookupEmailInInbound(protocol, inboundId, username)
+		if email == "" {
+			logger.Debugf("RADIUS: acct-start identity unresolved in inbound=%d user=%s nas=%s", inboundId, username, nasID)
+			return
 		}
 
 		s.mu.Lock()
@@ -560,12 +558,12 @@ func (s *RadiusService) handleAcct(w radius.ResponseWriter, r *radius.Request) {
 		if _, ok := s.sessions[sessionID]; !ok {
 			ip := framedIP.String()
 			if ip != "<nil>" && ip != "" {
-				email := s.lookupEmail(protocol, username)
+				inboundId := nasInboundId
+				if inboundId == 0 {
+					inboundId = s.sessionInboundByIP(protocol, ip)
+				}
+				email := s.lookupEmailInInbound(protocol, inboundId, username)
 				if email != "" {
-					inboundId := nasInboundId
-					if inboundId == 0 {
-						inboundId = s.sessionInboundByIP(protocol, ip)
-					}
 					s.sessions[sessionID] = &radiusSession{
 						email:     email,
 						ip:        ip,
@@ -624,8 +622,12 @@ func (s *RadiusService) handleOcservAcct(statusType rfc2866.AcctStatusType, sess
 
 		// Unknown live tunnel: adopt it. The email lookup is a DB read, so it runs off
 		// the lock (every RADIUS auth on the box waits behind that mutex).
-		email := s.lookupEmail("openconnect", username)
+		if inboundId <= 0 {
+			inboundId = s.sessionInboundByIP("openconnect", ip)
+		}
+		email := s.lookupEmailInInbound("openconnect", inboundId, username)
 		if email == "" {
+			logger.Debugf("RADIUS: openconnect interim identity unresolved in inbound=%d user=%s ip=%s", inboundId, username, ip)
 			return
 		}
 		s.mu.Lock()
@@ -888,33 +890,54 @@ func (s *RadiusService) lookupClient(protocol string, inboundId int, username st
 	return "", fmt.Errorf("client %s not found in inbound %d", username, inboundId)
 }
 
-// lookupEmail finds the email for a username across all inbounds of the given protocol.
-func (s *RadiusService) lookupEmail(protocol string, username string) string {
-	db := database.GetDB()
-	var inbounds []*model.Inbound
-	db.Where("protocol = ?", protocol).Find(&inbounds)
-
+// clientEmailInInboundSettings resolves a username only inside one inbound's
+// client list. Ambiguous matches fail closed rather than selecting the first client.
+func clientEmailInInboundSettings(rawSettings, username string) string {
 	type clientEntry struct {
 		ID    string `json:"id"`
 		Email string `json:"email"`
-		Slot  *int   `json:"slot"` // address-pool slot; nil = fall back to list index
 	}
 	type settingsJSON struct {
 		Clients []clientEntry `json:"clients"`
 	}
-
-	for _, inbound := range inbounds {
-		var settings settingsJSON
-		if err := json.Unmarshal([]byte(inbound.Settings), &settings); err != nil {
+	if strings.TrimSpace(username) == "" {
+		return ""
+	}
+	var settings settingsJSON
+	if err := json.Unmarshal([]byte(rawSettings), &settings); err != nil {
+		return ""
+	}
+	email := ""
+	for _, client := range settings.Clients {
+		if client.ID != username && client.Email != username {
 			continue
 		}
-		for _, client := range settings.Clients {
-			if client.ID == username || client.Email == username {
-				return client.Email
-			}
+		if strings.TrimSpace(client.Email) == "" {
+			return ""
 		}
+		if email != "" && email != client.Email {
+			return ""
+		}
+		email = client.Email
 	}
-	return ""
+	return email
+}
+
+// lookupEmailInInbound requires the exact authenticated inbound (the quota group).
+// A protocol-wide search is unsafe because client IDs/usernames may repeat.
+func (s *RadiusService) lookupEmailInInbound(protocol string, inboundID int, username string) string {
+	if inboundID <= 0 {
+		return ""
+	}
+	db := database.GetDB()
+	if db == nil {
+		return ""
+	}
+	var inbound model.Inbound
+	if err := db.First(&inbound, inboundID).Error; err != nil || inbound.Protocol != protocol {
+		return ""
+	}
+	return clientEmailInInboundSettings(inbound.Settings, username)
 }
 
 // KillSessionsByEmail tears down every active session whose email is in the set. It
