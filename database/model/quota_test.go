@@ -51,3 +51,49 @@ func TestQuotaModelsMigrateAndEnforceUniqueKeys(t *testing.T) {
 		t.Fatal("ledger update was accepted")
 	}
 }
+
+
+func TestCollectorGenerationIdentityIsScopedAndUnique(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:collector-generation-identity-test?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil { t.Fatal(err) }
+	if err := db.AutoMigrate(&CollectorSource{}, &CollectorGeneration{}); err != nil { t.Fatal(err) }
+
+	var sources []CollectorSource
+	for _, key := range []string{"node-a", "node-b"} {
+		source := CollectorSource{SourceKey: key, SourceType: "nftables"}
+		if err := db.Create(&source).Error; err != nil { t.Fatal(err) }
+		sources = append(sources, source)
+	}
+	first := CollectorGeneration{SourceID: sources[0].Id, GenerationKey: "boot-a:gen-1", KernelBootID: "boot-a", RulesetIdentity: "rules-a"}
+	if err := db.Create(&first).Error; err != nil { t.Fatal(err) }
+	duplicate := first
+	duplicate.Id = 0
+	if err := db.Create(&duplicate).Error; err == nil {
+		t.Fatal("duplicate generation key for one source was accepted")
+	}
+	otherSource := CollectorGeneration{SourceID: sources[1].Id, GenerationKey: first.GenerationKey, KernelBootID: "boot-a", RulesetIdentity: "rules-a"}
+	if err := db.Create(&otherSource).Error; err != nil {
+		t.Fatalf("generation key should be scoped to its source: %v", err)
+	}
+}
+
+func TestCollectorCheckpointIsUniquePerSourceGenerationAndStream(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:collector-checkpoint-identity-test?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil { t.Fatal(err) }
+	if err := db.AutoMigrate(&CollectorCheckpoint{}); err != nil { t.Fatal(err) }
+
+	first := CollectorCheckpoint{SourceID: 1, GenerationID: 7, StreamKey: "client-a", LastSequence: 10}
+	if err := db.Create(&first).Error; err != nil { t.Fatal(err) }
+	duplicate := first
+	duplicate.Id = 0
+	duplicate.LastSequence = 11
+	if err := db.Create(&duplicate).Error; err == nil {
+		t.Fatal("duplicate checkpoint identity was accepted")
+	}
+	otherStream := first
+	otherStream.Id = 0
+	otherStream.StreamKey = "client-b"
+	if err := db.Create(&otherStream).Error; err != nil {
+		t.Fatalf("independent stream checkpoint was rejected: %v", err)
+	}
+}
