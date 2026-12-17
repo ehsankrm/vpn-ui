@@ -96,6 +96,7 @@ func initModels() error {
 		&model.NftQuotaBinding{},
 		&model.NftQuotaBindingSession{},
 		&model.NftQuotaSessionAlias{},
+		&model.NftQuotaAuthSession{},
 	}
 	for _, model := range models {
 		if err := db.AutoMigrate(model); err != nil {
@@ -107,6 +108,9 @@ func initModels() error {
 		return err
 	}
 	if err := migrateNftQuotaSessionAliasIndexes(db); err != nil {
+		return err
+	}
+	if err := migrateNftQuotaAuthSessionIndexes(db); err != nil {
 		return err
 	}
 	if err := initAccountHistory(db); err != nil {
@@ -705,6 +709,19 @@ func migrateNftQuotaSessionAliasIndexes(gdb *gorm.DB) error {
 	for _, statement := range []string{
 		"CREATE INDEX IF NOT EXISTS idx_nft_quota_session_alias_lookup ON nft_quota_session_aliases(protocol, group_id, nas_identity, daemon_session_id)",
 		"CREATE UNIQUE INDEX IF NOT EXISTS ux_nft_quota_session_alias_active ON nft_quota_session_aliases(protocol, group_id, nas_identity, daemon_session_id) WHERE state = 'active'",
+	} {
+		if err := gdb.Exec(statement).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+
+func migrateNftQuotaAuthSessionIndexes(gdb *gorm.DB) error {
+	for _, statement := range []string{
+		"CREATE INDEX IF NOT EXISTS idx_nft_quota_auth_session_lookup ON nft_quota_auth_sessions(protocol, group_id, nas_identity, match_ip)",
+		"CREATE UNIQUE INDEX IF NOT EXISTS ux_nft_quota_auth_session_active_ip ON nft_quota_auth_sessions(protocol, group_id, nas_identity, match_ip) WHERE state = 'active'",
 	} {
 		if err := gdb.Exec(statement).Error; err != nil {
 			return err
