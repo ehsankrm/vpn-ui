@@ -42,6 +42,7 @@ type allocationPlan struct {
 	ExpectedStationOwner      string
 	ExpectedPendingLeaseUntil time.Time
 	NextPendingLeaseUntil     time.Time
+	NextStationSeen           time.Time
 	Victim                    *allocationOwnerSnapshot
 }
 
@@ -52,7 +53,8 @@ type allocationReservation struct {
 	Token                string
 	Plan                 allocationPlan
 	PriorStationOwner    string
-	PriorStationSeen     time.Time
+	// PriorStationSeen is a detached timestamp snapshot for every prior station claim.
+	PriorStationSeen     map[string]time.Time
 	// PriorStationClaims is a detached snapshot of every station key claiming the IP.
 	PriorStationClaims   map[string]string
 	PriorPendingLease    time.Time
@@ -172,6 +174,7 @@ type allocationReservationBook struct {
 	provisional   map[string]allocationReservation // keyed by IP
 	owners        map[string]allocationOwnerSnapshot
 	stationOwners map[string]string                // station key -> IP
+	stationSeen   map[string]time.Time             // station key -> last authentication
 	pendingLeases map[string]time.Time             // IP -> lease deadline
 }
 
@@ -191,6 +194,7 @@ func newAllocationReservationBook() *allocationReservationBook {
 		provisional:   make(map[string]allocationReservation),
 		owners:        make(map[string]allocationOwnerSnapshot),
 		stationOwners: make(map[string]string),
+		stationSeen:   make(map[string]time.Time),
 		pendingLeases: make(map[string]time.Time),
 }
 }
@@ -222,6 +226,13 @@ func (b *allocationReservationBook) seedAllocatorState(ip, stationKey, stationOw
 
 // stationClaimsForIP snapshots every station key currently claiming ip. The full
 // set is part of the CAS fence because commit may remove stale claims for that IP.
+// seedStationSeen installs a timestamp in the test/recovery model.
+func (b *allocationReservationBook) seedStationSeen(stationKey string, seen time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.stationSeen[stationKey] = seen
+}
+
 func stationClaimsForIP(stationOwners map[string]string, ip string) map[string]string {
 	claims := make(map[string]string)
 	for stationKey, claimedIP := range stationOwners {
@@ -243,6 +254,35 @@ func stationClaimsMatchSnapshot(current map[string]string, ip string, expected m
 		}
 	}
 	return true
+}
+
+func stationSeenForClaims(stationSeen map[string]time.Time, claims map[string]string) map[string]time.Time {
+	seen := make(map[string]time.Time)
+	for stationKey := range claims {
+		if ts, ok := stationSeen[stationKey]; ok {
+			seen[stationKey] = ts
+		}
+	}
+	return seen
+}
+
+func stationSeenMatchesSnapshot(current map[string]time.Time, claims map[string]string, expected map[string]time.Time) bool {
+	for stationKey := range claims {
+		actual, actualOK := current[stationKey]
+		wanted, wantedOK := expected[stationKey]
+		if actualOK != wantedOK || (actualOK && !actual.Equal(wanted)) {
+			return false
+		}
+	}
+	return true
+}
+
+func cloneStationSeen(seen map[string]time.Time) map[string]time.Time {
+	clone := make(map[string]time.Time, len(seen))
+	for key, value := range seen {
+		clone[key] = value
+	}
+	return clone
 }
 
 // cloneAllocationPlan detaches pointer fields so a caller cannot mutate a
@@ -270,6 +310,7 @@ func cloneStationClaims(claims map[string]string) map[string]string {
 func cloneAllocationReservation(reservation allocationReservation) allocationReservation {
 	reservation.Plan = cloneAllocationPlan(reservation.Plan)
 	reservation.PriorStationClaims = cloneStationClaims(reservation.PriorStationClaims)
+	reservation.PriorStationSeen = cloneStationSeen(reservation.PriorStationSeen)
 	if reservation.PriorSession != nil {
 		session := *reservation.PriorSession
 		reservation.PriorSession = &session
@@ -307,6 +348,7 @@ func (b *allocationReservationBook) reserve(plan allocationPlan) (allocationRese
 		Token: plan.Token, Plan: cloneAllocationPlan(plan),
 		PriorStationOwner:  currentStationOwner,
 		PriorStationClaims: stationClaimsForIP(b.stationOwners, plan.IP),
+		PriorStationSeen:   stationSeenForClaims(b.stationSeen, stationClaimsForIP(b.stationOwners, plan.IP)),
 		PriorPendingLease:  currentPendingLease,
 	}
 	b.provisional[plan.IP] = cloneAllocationReservation(reservation)
@@ -336,7 +378,8 @@ func (b *allocationReservationBook) commit(token string, ip string) (allocationO
 	); err != nil {
 		return allocationOwnerSnapshot{}, err
 	}
-	if !stationClaimsMatchSnapshot(b.stationOwners, ip, reservation.PriorStationClaims) {
+	if !stationClaimsMatchSnapshot(b.stationOwners, ip, reservation.PriorStationClaims) ||
+		!stationSeenMatchesSnapshot(b.stationSeen, reservation.PriorStationClaims, reservation.PriorStationSeen) {
 		return allocationOwnerSnapshot{}, errAllocationOwnerChanged
 	}
 	version := uint64(1)
@@ -359,10 +402,12 @@ func (b *allocationReservationBook) commit(token string, ip string) (allocationO
 	for stationKey, claimedIP := range b.stationOwners {
 		if claimedIP == ip && stationKey != reservation.Plan.StationKey {
 			delete(b.stationOwners, stationKey)
+			delete(b.stationSeen, stationKey)
 		}
 	}
 	if reservation.Plan.StationKey != "" {
 		b.stationOwners[reservation.Plan.StationKey] = ip
+		b.stationSeen[reservation.Plan.StationKey] = reservation.Plan.NextStationSeen
 	}
 	if reservation.Plan.NextPendingLeaseUntil.IsZero() {
 		delete(b.pendingLeases, ip)
