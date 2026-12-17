@@ -19,6 +19,7 @@ on:
       - "web/service/radius.go"
       - "web/service/radius_test.go"
       - "web/service/radius_openconnect_test.go"
+      - "web/service/radius_allocation_reservation*.go"
       - "web/service/nft_quota_rules.go"
       - "web/service/nft_quota_rules_test.go"
       - "database/model/quota.go"
