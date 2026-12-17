@@ -137,18 +137,32 @@ func MarkRadiusAllocationStep(gdb *gorm.DB, token, step string, now time.Time) e
 		}
 		updated := query.Update(field, "completed")
 		if updated.Error != nil { return updated.Error }
-		if updated.RowsAffected == 1 { return nil }
-		// Exact replay is safe: the stage was already durably acknowledged.
-		var current model.RadiusAllocationTransaction
-		if err := tx.First(&current, row.Id).Error; err != nil { return err }
-		if current.State == radiusAllocationPrepared {
+		if updated.RowsAffected == 0 {
+			var current model.RadiusAllocationTransaction
+			if err := tx.First(&current, row.Id).Error; err != nil { return err }
+			already := current.State == radiusAllocationPrepared
 			switch step {
-			case "tunnel_termination": if current.PriorTunnelTerminationState == "completed" { return nil }
-			case "traffic_fold": if current.PriorTrafficFoldState == "completed" { return nil }
-			case "kernel_rules_replace": if current.KernelRulesState == "completed" { return nil }
+			case "tunnel_termination": already = already && current.PriorTunnelTerminationState == "completed"
+			case "traffic_fold": already = already && current.PriorTrafficFoldState == "completed"
+			case "kernel_rules_replace": already = already && current.KernelRulesState == "completed"
+			}
+			if !already { return ErrRadiusAllocationState }
+		}
+		// Persist pre-commit effects into the outbox so its worker does not
+		// repeat termination or traffic folding with a different idempotency key.
+		intentField := map[string]string{"tunnel_termination":"tunnel_termination_state", "traffic_fold":"traffic_fold_state"}[step]
+		if intentField != "" && row.PriorSessionKey != "" {
+			intent := tx.Model(&model.RadiusRetirementIntent{}).Where("intent_key = ? AND victim_session_key = ? AND state = ?", token+"-retire", row.PriorSessionKey, radiusRetirementPrepared).Update(intentField, "completed")
+			if intent.Error != nil { return intent.Error }
+			if intent.RowsAffected == 0 {
+				var existing model.RadiusRetirementIntent
+				if err := tx.Where("intent_key = ? AND victim_session_key = ?", token+"-retire", row.PriorSessionKey).First(&existing).Error; err != nil { return err }
+				got := existing.TunnelTerminationState
+				if step == "traffic_fold" { got = existing.TrafficFoldState }
+				if existing.State != radiusRetirementPrepared || got != "completed" { return ErrRadiusAllocationState }
 			}
 		}
-		return ErrRadiusAllocationState
+		return nil
 	})
 }
 
