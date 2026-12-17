@@ -1,0 +1,82 @@
+//go:build linux
+
+package service
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/mhsanaei/3x-ui/v2/database"
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"gorm.io/gorm"
+)
+
+// NftQuotaSessionCoordinator is the only supported bridge from an authenticated
+// tunnel session to durable NFT desired state. Callers must supply the identity
+// resolved by the protocol's authentication/session layer; packet IP is never
+// used to infer the account.
+type NftQuotaSessionCoordinator struct {
+	db         *gorm.DB
+	generation string
+	reconciler *NftQuotaRuleReconciler
+}
+
+func NewNftQuotaSessionCoordinator(db *gorm.DB, generationKey, lockPath string, manager NftQuotaRuleManager) (*NftQuotaSessionCoordinator, error) {
+	if db == nil || strings.TrimSpace(generationKey) == "" || manager == nil {
+		return nil, errors.New("nft quota session coordinator: database, generation and rule manager are required")
+	}
+	reconciler, err := NewNftQuotaRuleReconciler(db, manager, lockPath)
+	if err != nil {
+		return nil, err
+	}
+	return &NftQuotaSessionCoordinator{db: db, generation: strings.TrimSpace(generationKey), reconciler: reconciler}, nil
+}
+
+// Attach persists the authenticated session first, then converges nftables to
+// the database's desired state. A reconcile error leaves durable pending intent
+// for a later retry; it never falls back to destructive legacy counter resets.
+func (c *NftQuotaSessionCoordinator) Attach(ctx context.Context, protocol, matchIP, clientIdentity string, groupID int, sessionKey string) (model.NftQuotaBinding, error) {
+	if c == nil || c.db == nil || c.reconciler == nil {
+		return model.NftQuotaBinding{}, errors.New("nft quota session coordinator: not initialized")
+	}
+	protocol = strings.ToLower(strings.TrimSpace(protocol))
+	up, down, err := nftQuotaCounterNames(protocol, c.generation, strings.TrimSpace(clientIdentity), groupID)
+	if err != nil {
+		return model.NftQuotaBinding{}, err
+	}
+	binding, _, err := database.AttachNftQuotaBindingSession(c.db, database.NftQuotaBindingInput{
+		GenerationKey: c.generation, Protocol: protocol, MatchIP: matchIP,
+		ClientIdentity: strings.TrimSpace(clientIdentity), GroupID: groupID,
+		UpCounterName: up, DownCounterName: down, SessionKey: sessionKey,
+	}, time.Now())
+	if err != nil {
+		return model.NftQuotaBinding{}, err
+	}
+	if err := c.reconciler.Reconcile(ctx); err != nil {
+		return binding, err
+	}
+	return binding, nil
+}
+
+// Release is idempotent and removes packet matches only after the final live
+// session for the binding has ended. Named cumulative counters remain intact.
+func (c *NftQuotaSessionCoordinator) Release(ctx context.Context, sessionKey string) error {
+	if c == nil || c.db == nil || c.reconciler == nil {
+		return errors.New("nft quota session coordinator: not initialized")
+	}
+	if _, err := database.ReleaseNftQuotaBindingSession(c.db, sessionKey, time.Now()); err != nil {
+		return err
+	}
+	return c.reconciler.Reconcile(ctx)
+}
+
+// Reconcile retries any durable desired-state changes left pending by an earlier
+// process interruption or a transient nft command failure.
+func (c *NftQuotaSessionCoordinator) Reconcile(ctx context.Context) error {
+	if c == nil || c.reconciler == nil {
+		return errors.New("nft quota session coordinator: not initialized")
+	}
+	return c.reconciler.Reconcile(ctx)
+}
