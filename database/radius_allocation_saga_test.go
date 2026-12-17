@@ -250,7 +250,7 @@ func TestCommitRadiusAllocationRequiresExternalEffectsBeforeOwnershipSwitch(t *t
 }
 
 
-func TestFreeSlotRadiusAllocationCommitsOwnerWithoutRetirement(t *testing.T) {
+func TestRadiusAllocationFreeSlotCommitsOwnerWithoutRetirement(t *testing.T) {
 	g := radiusSagaTestDB(t)
 	now := time.Unix(700, 0)
 	input := RadiusAllocationPrepareInput{
@@ -306,7 +306,7 @@ func TestFreeSlotRadiusAllocationCommitsOwnerWithoutRetirement(t *testing.T) {
 	}
 }
 
-func TestFreeSlotRadiusAllocationRejectsExistingDurableOwner(t *testing.T) {
+func TestRadiusAllocationFreeSlotRejectsExistingDurableOwner(t *testing.T) {
 	g := radiusSagaTestDB(t)
 	owner := model.RadiusAllocationOwner{
 		IP: "10.10.0.41", SessionKey: "existing-session", Protocol: "openconnect",
