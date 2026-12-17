@@ -19,6 +19,7 @@ type fakeNftQuotaRuleManager struct {
 	mu sync.Mutex
 	addCalls int
 	removeCalls int
+	protocolOverride string
 	onAdd func() error
 }
 
@@ -35,7 +36,7 @@ func (m *fakeNftQuotaRuleManager) AddQuotaClientAccounting(protocol, ipOrCIDR, g
 	if err != nil { return NftQuotaRuleBinding{}, err }
 	return NftQuotaRuleBinding{
 		ClientIdentity: clientIdentity, GroupID: groupID, GenerationKey: generationKey,
-		Protocol: protocol, MatchIP: ipOrCIDR, UpCounterName: up, DownCounterName: down,
+		Protocol: func() string { if m.protocolOverride != "" { return m.protocolOverride }; return protocol }(), MatchIP: ipOrCIDR, UpCounterName: up, DownCounterName: down,
 	}, nil
 }
 
@@ -126,5 +127,23 @@ func TestNftQuotaRuleReconcilerConvergesWhenDesiredStateChangesDuringApply(t *te
 	}
 	if manager.addCalls != 1 || manager.removeCalls != 1 {
 		t.Fatalf("stale revision must be followed by latest removal: add/remove=%d/%d", manager.addCalls, manager.removeCalls)
+	}
+}
+
+
+func TestNftQuotaRuleReconcilerRejectsProtocolIdentityMismatch(t *testing.T) {
+	db := openNftQuotaReconcilerTestDB(t)
+	binding, _ := attachReconcilerTestSession(t, db)
+	manager := &fakeNftQuotaRuleManager{protocolOverride: "pptp"}
+	reconciler, err := NewNftQuotaRuleReconciler(db, manager, filepath.Join(t.TempDir(), "reconcile.lock"))
+	if err != nil { t.Fatal(err) }
+
+	if err := reconciler.Reconcile(context.Background()); err == nil {
+		t.Fatal("reconciler must reject a rule manager binding with a different protocol")
+	}
+	var stored model.NftQuotaBinding
+	if err := db.First(&stored, binding.Id).Error; err != nil { t.Fatal(err) }
+	if stored.RuleAppliedRevision != 0 {
+		t.Fatalf("mismatched protocol must not be acknowledged; applied revision=%d", stored.RuleAppliedRevision)
 	}
 }
