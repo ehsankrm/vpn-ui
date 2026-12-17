@@ -2,8 +2,8 @@ package service
 
 import (
 	"fmt"
-	"net"
 	"sort"
+	"os/exec"
 	"strconv"
 	"strings"
 )
@@ -84,11 +84,78 @@ func validatedNftQuotaHandles(handles []string) ([]string, error) {
 	return result, nil
 }
 
-// nftQuotaReplaceBindingsCompatible is kept small and explicit for callers that
-// need to reject cross-address transitions before inspecting kernel rule handles.
-func nftQuotaReplaceBindingsCompatible(oldBinding, newBinding NftQuotaRuleBinding) bool {
-	oldIP := net.ParseIP(oldBinding.MatchIP)
-	newIP := net.ParseIP(newBinding.MatchIP)
-	return oldIP != nil && newIP != nil && oldIP.To4() != nil && newIP.To4() != nil &&
-		oldIP.To4().Equal(newIP.To4()) && oldBinding.Protocol == newBinding.Protocol
+
+// ReplaceQuotaClientAccounting atomically switches both packet directions from an
+// old client counter identity to a new one on the same tunnel IP. Callers must
+// terminate/quiesce the old tunnel and fold its final counters before invoking it.
+// The method retains both old and new named counters; it changes packet rules only.
+func (s *NftService) ReplaceQuotaClientAccounting(oldBinding, newBinding NftQuotaRuleBinding) error {
+	return replaceNftQuotaClientAccounting(oldBinding, newBinding,
+		func(chain, counter, direction, ip string) ([]string, error) {
+			return s.quotaRuleHandles(chain, counter, direction, ip)
+		},
+		func(name string) error { return ensureNftQuotaCounter(name, s.runCmd) },
+		runNftQuotaRuleBatch,
+	)
+}
+
+func replaceNftQuotaClientAccounting(
+	oldBinding, newBinding NftQuotaRuleBinding,
+	inspect func(chain, counter, direction, ip string) ([]string, error),
+	ensureCounter func(name string) error,
+	applyBatch func(script string) error,
+) error {
+	if inspect == nil || ensureCounter == nil || applyBatch == nil {
+		return fmt.Errorf("%w: incomplete nft quota replacement operations", ErrNftQuotaCounterIdentity)
+	}
+	if err:=validateNftQuotaMatchIP(oldBinding.MatchIP); err!=nil { return err }
+	if err:=validateNftQuotaMatchIP(newBinding.MatchIP); err!=nil { return err }
+	if oldBinding.Protocol != newBinding.Protocol ||
+		normalizeNftQuotaIP(oldBinding.MatchIP) != normalizeNftQuotaIP(newBinding.MatchIP) {
+		return fmt.Errorf("%w: replacement must keep protocol and tunnel IP unchanged", ErrNftQuotaCounterIdentity)
+	}
+	oldUp, oldDown, err := nftQuotaCounterNames(oldBinding.Protocol, oldBinding.GenerationKey, oldBinding.ClientIdentity, oldBinding.GroupID)
+	if err != nil { return err }
+	newUp, newDown, err := nftQuotaCounterNames(newBinding.Protocol, newBinding.GenerationKey, newBinding.ClientIdentity, newBinding.GroupID)
+	if err != nil { return err }
+	if oldBinding.UpCounterName != oldUp || oldBinding.DownCounterName != oldDown ||
+		newBinding.UpCounterName != newUp || newBinding.DownCounterName != newDown {
+		return ErrNftQuotaCounterIdentity
+	}
+	if oldUp == newUp && oldDown == newDown { return nil }
+	var oldUpHandles, oldDownHandles []string
+	var newUpPresent, newDownPresent bool
+	for _, item := range []struct{chain,counter,direction string; old bool}{
+		{nftAcctChain(oldBinding.Protocol,"in"),oldUp,"saddr",true},
+		{nftAcctChain(oldBinding.Protocol,"out"),oldDown,"daddr",true},
+		{nftAcctChain(newBinding.Protocol,"in"),newUp,"saddr",false},
+		{nftAcctChain(newBinding.Protocol,"out"),newDown,"daddr",false},
+	} {
+		handles, inspectErr := inspect(item.chain,item.counter,item.direction,oldBinding.MatchIP)
+		if inspectErr != nil {
+			return fmt.Errorf("nft quota: inspect %s %s rule before replacement: %w",item.chain,item.direction,inspectErr)
+		}
+		if item.old {
+			if item.direction=="saddr" { oldUpHandles=handles } else { oldDownHandles=handles }
+		} else {
+			if item.direction=="saddr" { newUpPresent=len(handles)>0 } else { newDownPresent=len(handles)>0 }
+		}
+	}
+	for _, counter := range []string{newUp,newDown} {
+		if err:=ensureCounter(counter); err!=nil { return fmt.Errorf("nft quota: ensure replacement counter %s: %w",counter,err) }
+	}
+	script, err := buildNftQuotaReplaceBatch(oldBinding,newBinding,oldUpHandles,oldDownHandles,newUpPresent,newDownPresent)
+	if err != nil { return err }
+	if strings.TrimSpace(script)=="" { return nil }
+	if err:=applyBatch(script); err!=nil { return fmt.Errorf("nft quota: atomic rule replacement failed: %w",err) }
+	return nil
+}
+
+func runNftQuotaRuleBatch(script string) error {
+	if strings.TrimSpace(script)=="" { return nil }
+	cmd:=exec.Command("nft","-f","-")
+	cmd.Stdin=strings.NewReader(script)
+	output,err:=cmd.CombinedOutput()
+	if err!=nil { return fmt.Errorf("%w: %s",err,strings.TrimSpace(string(output))) }
+	return nil
 }
