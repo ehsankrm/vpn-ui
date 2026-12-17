@@ -3,6 +3,7 @@ package database
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -27,15 +28,57 @@ type NftQuotaBindingInput struct {
 	SessionKey string
 }
 
-// AttachNftQuotaBindingSession persists an authenticated session-to-client binding.
-// attachRule is true only when this is the first live session using the IP binding.
-func AttachNftQuotaBindingSession(gdb *gorm.DB, in NftQuotaBindingInput, now time.Time) (binding model.NftQuotaBinding, attachRule bool, err error) {
-	if gdb == nil || strings.TrimSpace(in.GenerationKey) == "" || strings.TrimSpace(in.Protocol) == "" ||
-		strings.TrimSpace(in.MatchIP) == "" || strings.TrimSpace(in.ClientIdentity) == "" || in.GroupID <= 0 ||
-		strings.TrimSpace(in.UpCounterName) == "" || strings.TrimSpace(in.DownCounterName) == "" ||
-		in.UpCounterName == in.DownCounterName || strings.TrimSpace(in.SessionKey) == "" {
-		return binding, false, ErrNftQuotaBindingInput
+// canonicalNftQuotaIPv4 accepts only IPv4 addresses or IPv4 prefixes. Canonical
+// storage is essential because the unique binding key is generation/protocol/IP.
+func canonicalNftQuotaIPv4(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if addr, err := netip.ParseAddr(value); err == nil {
+		if !addr.Is4() { return "", ErrNftQuotaBindingInput }
+		return addr.String(), nil
 	}
+	prefix, err := netip.ParsePrefix(value)
+	if err != nil || !prefix.Addr().Is4() { return "", ErrNftQuotaBindingInput }
+	return prefix.Masked().String(), nil
+}
+
+func safeNftQuotaToken(value string) bool {
+	if value == "" { return false }
+	for _, r := range value {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '_' || r == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func normalizeNftQuotaBindingInput(in NftQuotaBindingInput) (NftQuotaBindingInput, error) {
+	in.GenerationKey = strings.TrimSpace(in.GenerationKey)
+	in.Protocol = strings.ToLower(strings.TrimSpace(in.Protocol))
+	in.ClientIdentity = strings.TrimSpace(in.ClientIdentity)
+	in.SessionKey = strings.TrimSpace(in.SessionKey)
+	in.UpCounterName = strings.TrimSpace(in.UpCounterName)
+	in.DownCounterName = strings.TrimSpace(in.DownCounterName)
+	ip, err := canonicalNftQuotaIPv4(in.MatchIP)
+	if err != nil { return in, err }
+	in.MatchIP = ip
+	if in.GenerationKey == "" || !safeNftQuotaToken(in.Protocol) || in.ClientIdentity == "" ||
+		in.GroupID <= 0 || !safeNftQuotaToken(in.UpCounterName) ||
+		!safeNftQuotaToken(in.DownCounterName) || in.UpCounterName == in.DownCounterName ||
+		in.SessionKey == "" {
+		return in, ErrNftQuotaBindingInput
+	}
+	return in, nil
+}
+
+// AttachNftQuotaBindingSession persists an authenticated session-to-client binding.
+// The bool is retained for compatibility; callers must not use it as an asynchronous
+// command decision. Rule changes require a serialized desired-state reconciler.
+func AttachNftQuotaBindingSession(gdb *gorm.DB, in NftQuotaBindingInput, now time.Time) (binding model.NftQuotaBinding, attachRule bool, err error) {
+	if gdb == nil { return binding, false, ErrNftQuotaBindingInput }
+	in, err = normalizeNftQuotaBindingInput(in)
+	if err != nil { return binding, false, err }
 	if now.IsZero() { now = time.Now() }
 	err = gdb.Transaction(func(tx *gorm.DB) error {
 		var session model.NftQuotaBindingSession
@@ -48,14 +91,9 @@ func AttachNftQuotaBindingSession(gdb *gorm.DB, in NftQuotaBindingInput, now tim
 				binding.UpCounterName != in.UpCounterName || binding.DownCounterName != in.DownCounterName {
 				return ErrNftQuotaSessionConflict
 			}
-			if session.State == "active" {
-				attachRule = false
-				return nil
-			}
+			if session.State == "active" { attachRule = false; return nil }
 			var active int64
-			if err := tx.Model(&model.NftQuotaBindingSession{}).Where("binding_id = ? AND state = ?", binding.Id, "active").Count(&active).Error; err != nil {
-				return err
-			}
+			if err := tx.Model(&model.NftQuotaBindingSession{}).Where("binding_id = ? AND state = ?", binding.Id, "active").Count(&active).Error; err != nil { return err }
 			session.State, session.StartedAt, session.EndedAt = "active", now.Unix(), 0
 			binding.State, binding.UpdatedAt = "active", now.Unix()
 			if err := tx.Save(&binding).Error; err != nil { return err }
@@ -86,28 +124,22 @@ func AttachNftQuotaBindingSession(gdb *gorm.DB, in NftQuotaBindingInput, now tim
 		}
 
 		var active int64
-		if err := tx.Model(&model.NftQuotaBindingSession{}).Where("binding_id = ? AND state = ?", binding.Id, "active").Count(&active).Error; err != nil {
-			return err
-		}
+		if err := tx.Model(&model.NftQuotaBindingSession{}).Where("binding_id = ? AND state = ?", binding.Id, "active").Count(&active).Error; err != nil { return err }
 		attachRule = active == 0
-		if sessionErr == nil {
-			session.BindingID, session.State, session.StartedAt, session.EndedAt = binding.Id, "active", now.Unix(), 0
-			return tx.Save(&session).Error
-		}
 		return tx.Create(&model.NftQuotaBindingSession{SessionKey: in.SessionKey, BindingID: binding.Id,
 			State: "active", StartedAt: now.Unix()}).Error
 	})
 	return binding, attachRule, err
 }
 
-// ReleaseNftQuotaBindingSession is idempotent. detachRule becomes true only after
-// the last active session using this exact generation/protocol/IP has ended.
+// ReleaseNftQuotaBindingSession is idempotent. Its bool is informational only;
+// callers must reconcile current desired state under a single serialized writer.
 func ReleaseNftQuotaBindingSession(gdb *gorm.DB, sessionKey string, now time.Time) (detachRule bool, err error) {
 	if gdb == nil || strings.TrimSpace(sessionKey) == "" { return false, ErrNftQuotaBindingInput }
 	if now.IsZero() { now = time.Now() }
 	err = gdb.Transaction(func(tx *gorm.DB) error {
 		var session model.NftQuotaBindingSession
-		if err := tx.Where("session_key = ?", sessionKey).First(&session).Error; err != nil {
+		if err := tx.Where("session_key = ?", strings.TrimSpace(sessionKey)).First(&session).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) { return nil }
 			return err
 		}
@@ -115,9 +147,7 @@ func ReleaseNftQuotaBindingSession(gdb *gorm.DB, sessionKey string, now time.Tim
 		session.State, session.EndedAt = "released", now.Unix()
 		if err := tx.Save(&session).Error; err != nil { return err }
 		var active int64
-		if err := tx.Model(&model.NftQuotaBindingSession{}).Where("binding_id = ? AND state = ?", session.BindingID, "active").Count(&active).Error; err != nil {
-			return err
-		}
+		if err := tx.Model(&model.NftQuotaBindingSession{}).Where("binding_id = ? AND state = ?", session.BindingID, "active").Count(&active).Error; err != nil { return err }
 		if active != 0 { return nil }
 		if err := tx.Model(&model.NftQuotaBinding{}).Where("id = ?", session.BindingID).
 			Updates(map[string]any{"state": "inactive", "updated_at": now.Unix()}).Error; err != nil { return err }
