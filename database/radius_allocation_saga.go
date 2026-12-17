@@ -100,8 +100,61 @@ func PrepareRadiusAllocation(gdb *gorm.DB,input RadiusAllocationPrepareInput)(mo
  if err!=nil{return model.RadiusAllocationTransaction{},false,err};return result,created,nil
 }
 
-// CommitRadiusAllocation compare-and-swaps the durable IP owner and activates the
-// retirement intent in one SQLite transaction. Repeated commits are idempotent.
+// MarkRadiusAllocationStep records an externally completed pre-commit effect.
+// The caller must only mark a step after its idempotent external operation succeeds.
+// For a reused IP, the old tunnel must be terminated and its final traffic folded
+// before the atomic nft rule replacement may be acknowledged.
+func MarkRadiusAllocationStep(gdb *gorm.DB, token, step string, now time.Time) error {
+	token = strings.TrimSpace(token)
+	if gdb == nil || !safeNftQuotaToken(token) { return ErrRadiusAllocationInput }
+	if now.IsZero() { now = time.Now() }
+	fields := map[string]string{
+		"tunnel_termination": "prior_tunnel_termination_state",
+		"traffic_fold": "prior_traffic_fold_state",
+		"kernel_rules_replace": "kernel_rules_state",
+	}
+	field, ok := fields[step]
+	if !ok { return ErrRadiusAllocationInput }
+	radiusAllocationTransitionMu.Lock()
+	defer radiusAllocationTransitionMu.Unlock()
+	return gdb.Transaction(func(tx *gorm.DB) error {
+		var row model.RadiusAllocationTransaction
+		if err := tx.Where("reservation_token = ?", token).First(&row).Error; err != nil { return err }
+		if row.State != radiusAllocationPrepared { return ErrRadiusAllocationState }
+		query := tx.Model(&model.RadiusAllocationTransaction{}).Where("id = ? AND state = ?", row.Id, radiusAllocationPrepared)
+		switch step {
+		case "tunnel_termination":
+			if row.PriorSessionKey == "" { return ErrRadiusAllocationState }
+			query = query.Where("prior_tunnel_termination_state <> ?", "completed")
+		case "traffic_fold":
+			if row.PriorSessionKey == "" || row.PriorTunnelTerminationState != "completed" { return ErrRadiusAllocationState }
+			query = query.Where("prior_traffic_fold_state <> ?", "completed")
+		case "kernel_rules_replace":
+			if row.PriorSessionKey != "" && (row.PriorTunnelTerminationState != "completed" || row.PriorTrafficFoldState != "completed") {
+				return ErrRadiusAllocationState
+			}
+			query = query.Where("kernel_rules_state <> ?", "completed")
+		}
+		updated := query.Update(field, "completed")
+		if updated.Error != nil { return updated.Error }
+		if updated.RowsAffected == 1 { return nil }
+		// Exact replay is safe: the stage was already durably acknowledged.
+		var current model.RadiusAllocationTransaction
+		if err := tx.First(&current, row.Id).Error; err != nil { return err }
+		if current.State == radiusAllocationPrepared {
+			switch step {
+			case "tunnel_termination": if current.PriorTunnelTerminationState == "completed" { return nil }
+			case "traffic_fold": if current.PriorTrafficFoldState == "completed" { return nil }
+			case "kernel_rules_replace": if current.KernelRulesState == "completed" { return nil }
+			}
+		}
+		return ErrRadiusAllocationState
+	})
+}
+
+// CommitRadiusAllocation compare-and-swaps the durable IP owner only after the
+// caller has terminated/folded the prior session (when reusing an IP) and
+// acknowledged the atomic nft rule replacement. Repeated commits are idempotent.
 func CommitRadiusAllocation(gdb *gorm.DB,token string,now time.Time)(model.RadiusAllocationTransaction,error){
  var result model.RadiusAllocationTransaction
  token=strings.TrimSpace(token);if gdb==nil||!safeNftQuotaToken(token){return result,ErrRadiusAllocationInput};if now.IsZero(){now=time.Now()}
@@ -110,6 +163,8 @@ func CommitRadiusAllocation(gdb *gorm.DB,token string,now time.Time)(model.Radiu
  err:=gdb.Transaction(func(tx *gorm.DB)error{
   if err:=tx.Where("reservation_token = ?",token).First(&result).Error;err!=nil{return err}
   if result.State==radiusAllocationCommitted{return nil};if result.State!=radiusAllocationPrepared{return ErrRadiusAllocationState}
+  if result.KernelRulesState != "completed" { return ErrRadiusAllocationState }
+  if result.PriorSessionKey != "" && (result.PriorTunnelTerminationState != "completed" || result.PriorTrafficFoldState != "completed") { return ErrRadiusAllocationState }
   var owner model.RadiusAllocationOwner
   ownerErr:=tx.Where("ip = ?",result.IP).First(&owner).Error
   if ownerErr!=nil&&!errors.Is(ownerErr,gorm.ErrRecordNotFound){return ownerErr}
