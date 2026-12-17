@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 )
@@ -22,6 +23,7 @@ type NftQuotaAllocationCounterNames struct {
 type NftQuotaAllocationCounterManager struct {
 	run      func(context.Context, ...string) ([]byte, error)
 	lockPath string
+	bootIDPath string
 }
 
 func NewNftQuotaAllocationCounterManager(lockPath string) *NftQuotaAllocationCounterManager {
@@ -127,4 +129,57 @@ func (m *NftQuotaAllocationCounterManager) Ensure(ctx context.Context, identity 
 	})
 	if err != nil { return NftQuotaAllocationCounterNames{}, err }
 	return names, nil
+}
+
+
+// ReadSnapshot reads the two cumulative counters for one immutable allocation.
+// It reuses the established kernel-boot, ruleset and counter snapshot validators;
+// it never resets counters or infers ownership from the IP address.
+func (m *NftQuotaAllocationCounterManager) ReadSnapshot(ctx context.Context, identity NftQuotaAllocationIdentity) (nftQuotaCounterSnapshot, error) {
+	if m == nil || m.run == nil {
+		return nftQuotaCounterSnapshot{}, errors.New("nft quota allocation counters: not initialized")
+	}
+	if ctx == nil {
+		return nftQuotaCounterSnapshot{}, errors.New("nft quota allocation counters: context is required")
+	}
+	comment, err := NftQuotaAllocationComment(identity)
+	if err != nil {
+		return nftQuotaCounterSnapshot{}, err
+	}
+	names, err := NftQuotaAllocationCounterNamesFor(identity)
+	if err != nil {
+		return nftQuotaCounterSnapshot{}, err
+	}
+	bootPath := m.bootIDPath
+	if bootPath == "" {
+		bootPath = "/proc/sys/kernel/random/boot_id"
+	}
+	boot, err := os.ReadFile(bootPath)
+	if err != nil {
+		return nftQuotaCounterSnapshot{}, fmt.Errorf("read kernel boot id: %w", err)
+	}
+	bootID := strings.TrimSpace(string(boot))
+	if bootID == "" {
+		return nftQuotaCounterSnapshot{}, ErrNftQuotaCounterIdentity
+	}
+	tableJSON, err := m.run(ctx, "-j", "list", "table", "ip", "vpn")
+	if err != nil {
+		return nftQuotaCounterSnapshot{}, fmt.Errorf("read nft allocation ruleset identity: %w (%s)", err, strings.TrimSpace(string(tableJSON)))
+	}
+	rulesetID, err := nftQuotaRulesetIdentity(tableJSON)
+	if err != nil {
+		return nftQuotaCounterSnapshot{}, err
+	}
+	counterJSON, err := m.run(ctx, "-j", "list", "counters", "table", "ip", "vpn")
+	if err != nil {
+		return nftQuotaCounterSnapshot{}, fmt.Errorf("read nft allocation counters: %w (%s)", err, strings.TrimSpace(string(counterJSON)))
+	}
+	counterIdentity := nftQuotaCounterIdentity{
+		KernelBootID: bootID,
+		RulesetIdentity: rulesetID,
+		GenerationKey: comment,
+		UpCounterName: names.Up,
+		DownCounterName: names.Down,
+	}
+	return parseNftQuotaCounterSnapshot(counterJSON, counterIdentity)
 }
