@@ -57,9 +57,8 @@ func (a *NftQuotaAdapter) Descriptor() database.CollectorSourceDescriptor {
 	var pending model.NFTCollectorPendingBatch
 	err := a.db.Where("source_key = ? AND state = ?", a.desc.SourceKey, "pending").Order("id asc").First(&pending).Error
 	if err == nil {
-		d := a.desc
-		d.GenerationKey, d.ProcessIdentity, d.StreamKey = pending.GenerationKey, pending.ProcessIdentity, pending.StreamKey
-		return d
+		a.desc.GenerationKey, a.desc.ProcessIdentity, a.desc.StreamKey = pending.GenerationKey, pending.ProcessIdentity, pending.StreamKey
+		return a.desc
 	}
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return database.CollectorSourceDescriptor{}
