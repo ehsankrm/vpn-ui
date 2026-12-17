@@ -340,3 +340,56 @@ func TestRadiusAllocationFreeSlotRejectsExistingDurableOwner(t *testing.T) {
 		t.Fatalf("rejected free-slot prepare left auth=%d transactions=%d", authRows, transactions)
 	}
 }
+
+
+func TestRadiusAllocationFreeSlotAbortIsDurableAndIdempotent(t *testing.T) {
+	g := radiusSagaTestDB(t)
+	now := time.Unix(720, 0)
+	input := RadiusAllocationPrepareInput{
+		ReservationToken: "free-slot-abort",
+		NewSessionKey:    "free-slot-abort-session",
+		Protocol:         "openconnect",
+		GroupID:          7,
+		NASIdentity:      "nas-free",
+		ClientIdentity:   "alice",
+		MatchIP:          "10.10.0.42",
+		Now:              now,
+	}
+	if _, created, err := PrepareRadiusAllocation(g, input); err != nil || !created {
+		t.Fatalf("prepare free slot created=%v err=%v", created, err)
+	}
+	if err := AbortRadiusAllocation(g, input.ReservationToken, now.Add(time.Second)); err != nil {
+		t.Fatalf("abort prepared free slot: %v", err)
+	}
+	if err := AbortRadiusAllocation(g, input.ReservationToken, now.Add(2*time.Second)); err != nil {
+		t.Fatalf("idempotent free-slot abort: %v", err)
+	}
+
+	var transaction model.RadiusAllocationTransaction
+	if err := g.Where("reservation_token = ?", input.ReservationToken).First(&transaction).Error; err != nil {
+		t.Fatal(err)
+	}
+	if transaction.State != radiusAllocationAborted {
+		t.Fatalf("transaction state=%s, want aborted", transaction.State)
+	}
+	var session model.NftQuotaAuthSession
+	if err := g.Where("session_key = ?", input.NewSessionKey).First(&session).Error; err != nil {
+		t.Fatal(err)
+	}
+	if session.State != "aborted" || session.EndedAt != now.Add(time.Second).Unix() {
+		t.Fatalf("aborted session=%+v", session)
+	}
+	var owners, prepared int64
+	if err := g.Model(&model.RadiusAllocationOwner{}).Where("ip = ?", input.MatchIP).Count(&owners).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Model(&model.NftQuotaAuthSession{}).Where("match_ip = ? AND state = ?", input.MatchIP, "prepared").Count(&prepared).Error; err != nil {
+		t.Fatal(err)
+	}
+	if owners != 0 || prepared != 0 {
+		t.Fatalf("abort left durable owners=%d prepared sessions=%d", owners, prepared)
+	}
+	if rows, err := ListPreparedRadiusAllocations(g, 10); err != nil || len(rows) != 0 {
+		t.Fatalf("prepared allocations after abort=%+v err=%v", rows, err)
+	}
+}
