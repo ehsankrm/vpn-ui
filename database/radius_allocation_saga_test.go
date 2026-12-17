@@ -58,3 +58,24 @@ func TestAbortRadiusAllocationOnlyBeforeCommit(t *testing.T){
  if _,err:=CommitRadiusAllocation(g,"reserve-e",time.Now());!errors.Is(err,ErrRadiusAllocationState){t.Fatalf("commit aborted err=%v",err)}
  var s model.NftQuotaAuthSession;if err:=g.Where("session_key = ?","session-e").First(&s).Error;err!=nil{t.Fatal(err)};if s.State!="aborted"{t.Fatalf("session state=%s",s.State)}
 }
+
+func TestCommitRadiusAllocationRollsBackWhenRetirementIntentMissing(t *testing.T) {
+ g := radiusSagaTestDB(t)
+ victim := model.NftQuotaAuthSession{SessionKey:"victim-rollback", Protocol:"openconnect", GroupID:7, NASIdentity:"nas-a", ClientIdentity:"old", MatchIP:"10.10.0.9", State:"active"}
+ if err := g.Create(&victim).Error; err != nil { t.Fatal(err) }
+ if err := g.Create(&model.RadiusAllocationOwner{IP:victim.MatchIP, SessionKey:victim.SessionKey, Protocol:victim.Protocol, GroupID:victim.GroupID, NASIdentity:victim.NASIdentity, ClientIdentity:victim.ClientIdentity, Version:11}).Error; err != nil { t.Fatal(err) }
+ in := RadiusAllocationPrepareInput{ReservationToken:"reserve-rollback", NewSessionKey:"session-rollback", Protocol:"openconnect", GroupID:7, NASIdentity:"nas-a", ClientIdentity:"new", MatchIP:victim.MatchIP, PriorSessionKey:victim.SessionKey, PriorOwnerVersion:11, Now:time.Unix(400,0)}
+ if _, created, err := PrepareRadiusAllocation(g,in); err != nil || !created { t.Fatalf("prepare created=%v err=%v",created,err) }
+ if err := g.Where("intent_key = ?", "reserve-rollback-retire").Delete(&model.RadiusRetirementIntent{}).Error; err != nil { t.Fatal(err) }
+ if _, err := CommitRadiusAllocation(g,"reserve-rollback",time.Unix(401,0)); !errors.Is(err,ErrRadiusAllocationConflict) { t.Fatalf("commit err=%v",err) }
+ var owner model.RadiusAllocationOwner
+ if err := g.Where("ip = ?",victim.MatchIP).First(&owner).Error; err != nil { t.Fatal(err) }
+ if owner.SessionKey != victim.SessionKey || owner.Version != 11 { t.Fatalf("owner changed despite rollback: %+v",owner) }
+ var oldSession, newSession model.NftQuotaAuthSession
+ if err := g.Where("session_key = ?",victim.SessionKey).First(&oldSession).Error; err != nil { t.Fatal(err) }
+ if err := g.Where("session_key = ?","session-rollback").First(&newSession).Error; err != nil { t.Fatal(err) }
+ if oldSession.State != "active" || newSession.State != "prepared" { t.Fatalf("session states old=%s new=%s",oldSession.State,newSession.State) }
+ var tx model.RadiusAllocationTransaction
+ if err := g.Where("reservation_token = ?","reserve-rollback").First(&tx).Error; err != nil { t.Fatal(err) }
+ if tx.State != radiusAllocationPrepared { t.Fatalf("transaction state=%s",tx.State) }
+}
