@@ -3,7 +3,7 @@ package database
 import (
 	"errors"
 	"path/filepath"
-	"testing"\n\n\t"gorm.io/gorm"
+	"testing"\n\t"time"\n\n\t"gorm.io/gorm"
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
