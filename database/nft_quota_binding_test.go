@@ -14,9 +14,10 @@ import (
 func nftBindingTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := quotaTestDB(t, filepath.Join(t.TempDir(), "nft-binding.db"))
-	if err := db.AutoMigrate(&model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}, &model.NftQuotaSessionAlias{}); err != nil { t.Fatal(err) }
+	if err := db.AutoMigrate(&model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}, &model.NftQuotaSessionAlias{}, &model.NftQuotaAuthSession{}); err != nil { t.Fatal(err) }
 	if err := migrateNftQuotaBindingIndexes(db); err != nil { t.Fatal(err) }
 	if err := migrateNftQuotaSessionAliasIndexes(db); err != nil { t.Fatal(err) }
+	if err := migrateNftQuotaAuthSessionIndexes(db); err != nil { t.Fatal(err) }
 	return db
 }
 
@@ -403,4 +404,76 @@ func TestNftQuotaSessionAliasReleasesBeforeSharedBindingDetaches(t *testing.T) {
 	var binding model.NftQuotaBinding
 	if err := db.First(&binding).Error; err != nil { t.Fatal(err) }
 	if binding.State != "active" { t.Fatalf("shared binding detached while second session is active: %+v", binding) }
+}
+
+
+// OpenConnect's auth-created lifetime must exist durably before a daemon session ID
+// is available. Retries are idempotent, but a released lifetime key is never reused.
+func TestNftQuotaAuthSessionLifecycleAndIPReuse(t *testing.T) {
+	db := nftBindingTestDB(t)
+	now := time.Unix(1200, 0)
+	first := NftQuotaAuthSessionInput{
+		SessionKey: "oc-auth-lifetime-a", Protocol: "openconnect", GroupID: 21,
+		NASIdentity: "openconnect-21", ClientIdentity: "email:alice@example.test", MatchIP: "10.81.0.2",
+	}
+	created, inserted, err := CreateNftQuotaAuthSession(db, first, now)
+	if err != nil || !inserted || created.Id == 0 {
+		t.Fatalf("first auth session: row=%+v created=%v err=%v", created, inserted, err)
+	}
+	retry, inserted, err := CreateNftQuotaAuthSession(db, first, now.Add(time.Second))
+	if err != nil || inserted || retry.Id != created.Id {
+		t.Fatalf("auth retry must be idempotent: row=%+v created=%v err=%v", retry, inserted, err)
+	}
+	resolved, err := ResolveNftQuotaAuthSession(db, first.SessionKey)
+	if err != nil || resolved.MatchIP != first.MatchIP {
+		t.Fatalf("active auth lifetime not resolvable: row=%+v err=%v", resolved, err)
+	}
+
+	conflictingKey := first
+	conflictingKey.SessionKey = "oc-auth-lifetime-conflict"
+	if _, _, err := CreateNftQuotaAuthSession(db, conflictingKey, now); !errors.Is(err, ErrNftQuotaAuthSessionConflict) {
+		t.Fatalf("second live owner of the same group/NAS/IP was accepted: %v", err)
+	}
+	conflictingOwner := first
+	conflictingOwner.ClientIdentity = "email:bob@example.test"
+	if _, _, err := CreateNftQuotaAuthSession(db, conflictingOwner, now); !errors.Is(err, ErrNftQuotaAuthSessionConflict) {
+		t.Fatalf("same lifetime key rebound to another client: %v", err)
+	}
+
+	if err := ReleaseNftQuotaAuthSession(db, first.SessionKey, now.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveNftQuotaAuthSession(db, first.SessionKey); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("released auth lifetime remained active: %v", err)
+	}
+	second := first
+	second.SessionKey = "oc-auth-lifetime-b"
+	second.ClientIdentity = "email:bob@example.test"
+	newRow, inserted, err := CreateNftQuotaAuthSession(db, second, now.Add(3*time.Second))
+	if err != nil || !inserted || newRow.Id == created.Id {
+		t.Fatalf("reused IP did not create a new lifetime: row=%+v created=%v err=%v", newRow, inserted, err)
+	}
+	var history model.NftQuotaAuthSession
+	if err := db.First(&history, created.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if history.State != "released" || history.ClientIdentity != first.ClientIdentity {
+		t.Fatalf("old auth lifetime history was overwritten: %+v", history)
+	}
+}
+
+func TestNftQuotaAuthSessionRejectsInvalidIdentity(t *testing.T) {
+	db := nftBindingTestDB(t)
+	input := NftQuotaAuthSessionInput{
+		SessionKey: "oc-invalid", Protocol: "openconnect", GroupID: 22,
+		NASIdentity: "openconnect-22", ClientIdentity: "email:test@example.test", MatchIP: "2001:db8::1",
+	}
+	if _, _, err := CreateNftQuotaAuthSession(db, input, time.Unix(1300, 0)); !errors.Is(err, ErrNftQuotaBindingInput) {
+		t.Fatalf("non-IPv4 match locator accepted: %v", err)
+	}
+	input.MatchIP = "10.82.0.2"
+	input.ClientIdentity = " "
+	if _, _, err := CreateNftQuotaAuthSession(db, input, time.Unix(1300, 0)); !errors.Is(err, ErrNftQuotaBindingInput) {
+		t.Fatalf("empty authenticated client identity accepted: %v", err)
+	}
 }
