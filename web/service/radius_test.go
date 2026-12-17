@@ -23,6 +23,52 @@ func TestNormUserLimitStrategy(t *testing.T) {
 // User Limit cap. K=6 (even, non-power-of-two) confirms block-size agnosticism.
 // The accept-eviction path is covered by TestOldestBlockSession (its selection)
 // plus the E2E harness (its disconnect side effects).
+func equalStringSlices(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestFirstFreeBlockIPIsReadOnlyAndPreservesBlockOrder(t *testing.T) {
+	blockIPs := []string{"10.0.5.8", "10.0.5.6", "10.0.5.7"}
+	used := map[string]bool{"10.0.5.8": true, "10.0.5.7": false}
+	beforeBlock := append([]string(nil), blockIPs...)
+	beforeUsed := map[string]bool{}
+	for ip, occupied := range used {
+		beforeUsed[ip] = occupied
+	}
+
+	if got := firstFreeBlockIP(blockIPs, used); got != "10.0.5.6" {
+		t.Fatalf("firstFreeBlockIP() = %q, want first free address 10.0.5.6", got)
+	}
+	if !equalStringSlices(blockIPs, beforeBlock) {
+		t.Fatalf("block order mutated: got %v want %v", blockIPs, beforeBlock)
+	}
+	if len(used) != len(beforeUsed) {
+		t.Fatalf("used map size mutated: got %v want %v", used, beforeUsed)
+	}
+	for ip, occupied := range beforeUsed {
+		if used[ip] != occupied {
+			t.Fatalf("used[%q] mutated: got %v want %v", ip, used[ip], occupied)
+		}
+	}
+}
+
+func TestFirstFreeBlockIPReturnsEmptyWhenNoSlotIsFree(t *testing.T) {
+	if got := firstFreeBlockIP([]string{"10.0.5.6", "10.0.5.7"}, map[string]bool{
+		"10.0.5.6": true,
+		"10.0.5.7": true,
+	}); got != "" {
+		t.Fatalf("firstFreeBlockIP() = %q, want empty", got)
+	}
+}
+
 func TestAllocateBlockIPFreeAndReject(t *testing.T) {
 	subs := []string{"10.0.5"}
 	const k = 6 // account 0 -> hosts .6 .. .11
