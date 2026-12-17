@@ -192,3 +192,20 @@ func TestRadiusRetirementLeaseRenewalAndSameTokenRetry(t *testing.T) {
  if _,ok,err:=ClaimNextRadiusRetirement(g,"worker-b","renew-fence-b",now.Add(26*time.Second),10*time.Second);err!=nil||!ok{t.Fatalf("takeover after renewed expiry ok=%v err=%v",ok,err)}
  if err:=RenewRadiusRetirementLease(g,intent.Id,"worker-a","renew-fence",now.Add(27*time.Second),10*time.Second);!errors.Is(err,ErrRadiusAllocationState){t.Fatalf("stale renew err=%v",err)}
 }
+
+func TestRadiusRetirementLeaseAndRetryDeadlinesDoNotExpireEarlyAtSecondPrecision(t *testing.T) {
+ g:=radiusSagaTestDB(t)
+ now:=time.Unix(100,900_000_000)
+ intent:=model.RadiusRetirementIntent{IntentKey:"lease-fraction",VictimSessionKey:"fraction-victim",VictimOwnerVersion:1,VictimIP:"10.10.0.100",Protocol:"openconnect",GroupID:7,NASIdentity:"nas-a",ClientIdentity:"alice",State:radiusRetirementPending}
+ if err:=g.Create(&intent).Error;err!=nil{t.Fatal(err)}
+ claimed,ok,err:=ClaimNextRadiusRetirement(g,"worker-a","fraction-fence",now,2*time.Second)
+ if err!=nil||!ok{t.Fatalf("claim=%+v ok=%v err=%v",claimed,ok,err)}
+ if claimed.LeaseExpiresAt!=103{t.Fatalf("lease deadline=%d, want rounded-up 103",claimed.LeaseExpiresAt)}
+ if _,ok,err:=ClaimNextRadiusRetirement(g,"worker-b","fraction-fence-b",time.Unix(102,900_000_000),2*time.Second);err!=nil||ok{t.Fatalf("lease reclaimed early ok=%v err=%v",ok,err)}
+ if _,ok,err:=ClaimNextRadiusRetirement(g,"worker-b","fraction-fence-b",time.Unix(103,0),2*time.Second);err!=nil||!ok{t.Fatalf("lease not reclaimed at deadline ok=%v err=%v",ok,err)}
+
+ // A sub-second backoff is rounded up because persisted deadlines have second precision.
+ if err:=RetryRadiusRetirement(g,intent.Id,"worker-b","fraction-fence-b","temporary",time.Unix(103,0),time.Unix(103,100_000_000));err!=nil{t.Fatal(err)}
+ if _,ok,err:=ClaimNextRadiusRetirement(g,"worker-c","fraction-fence-c",time.Unix(103,900_000_000),2*time.Second);err!=nil||ok{t.Fatalf("retry claimed before rounded deadline ok=%v err=%v",ok,err)}
+ if _,ok,err:=ClaimNextRadiusRetirement(g,"worker-c","fraction-fence-c",time.Unix(104,0),2*time.Second);err!=nil||!ok{t.Fatalf("retry not claimable at rounded deadline ok=%v err=%v",ok,err)}
+}
