@@ -4,11 +4,19 @@ import (
  "errors"
  "fmt"
  "strings"
+ "sync"
  "time"
 
  "github.com/mhsanaei/3x-ui/v2/database/model"
  "gorm.io/gorm"
 )
+
+// SQLite transactions start deferred. Concurrent RADIUS allocations can all read
+// the same snapshot and then fail while upgrading to writers (SQLITE_BUSY), even
+// with busy_timeout configured. Serialize saga state transitions in this process;
+// the database unique indexes and compare-and-swap checks remain the cross-process
+// correctness boundary.
+var radiusAllocationTransitionMu sync.Mutex
 
 var (
  ErrRadiusAllocationInput = errors.New("radius allocation: invalid input")
@@ -54,6 +62,8 @@ func PrepareRadiusAllocation(gdb *gorm.DB,input RadiusAllocationPrepareInput)(mo
  var result model.RadiusAllocationTransaction
  if gdb==nil{return result,false,ErrRadiusAllocationInput}
  in,err:=normalizeRadiusAllocationPrepare(input);if err!=nil{return result,false,err}
+ radiusAllocationTransitionMu.Lock()
+ defer radiusAllocationTransitionMu.Unlock()
  created:=false
  err=gdb.Transaction(func(tx *gorm.DB)error{
   lookup:=tx.Where("reservation_token = ?",in.ReservationToken).First(&result).Error
@@ -93,6 +103,8 @@ func PrepareRadiusAllocation(gdb *gorm.DB,input RadiusAllocationPrepareInput)(mo
 func CommitRadiusAllocation(gdb *gorm.DB,token string,now time.Time)(model.RadiusAllocationTransaction,error){
  var result model.RadiusAllocationTransaction
  token=strings.TrimSpace(token);if gdb==nil||!safeNftQuotaToken(token){return result,ErrRadiusAllocationInput};if now.IsZero(){now=time.Now()}
+ radiusAllocationTransitionMu.Lock()
+ defer radiusAllocationTransitionMu.Unlock()
  err:=gdb.Transaction(func(tx *gorm.DB)error{
   if err:=tx.Where("reservation_token = ?",token).First(&result).Error;err!=nil{return err}
   if result.State==radiusAllocationCommitted{return nil};if result.State!=radiusAllocationPrepared{return ErrRadiusAllocationState}
@@ -125,6 +137,8 @@ func CommitRadiusAllocation(gdb *gorm.DB,token string,now time.Time)(model.Radiu
 
 func AbortRadiusAllocation(gdb *gorm.DB,token string,now time.Time)error{
  token=strings.TrimSpace(token);if gdb==nil||!safeNftQuotaToken(token){return ErrRadiusAllocationInput};if now.IsZero(){now=time.Now()}
+ radiusAllocationTransitionMu.Lock()
+ defer radiusAllocationTransitionMu.Unlock()
  return gdb.Transaction(func(tx *gorm.DB)error{
   var row model.RadiusAllocationTransaction;if err:=tx.Where("reservation_token = ?",token).First(&row).Error;err!=nil{return err}
   if row.State==radiusAllocationAborted{return nil};if row.State!=radiusAllocationPrepared{return ErrRadiusAllocationState}
