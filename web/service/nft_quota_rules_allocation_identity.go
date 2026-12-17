@@ -47,6 +47,7 @@ type nftQuotaJSONChain struct {
 	Family string `json:"family"`
 	Table  string `json:"table"`
 	Name   string `json:"name"`
+	Handle uint64 `json:"handle"`
 }
 
 type nftQuotaJSONRule struct {
@@ -129,6 +130,9 @@ func ClassifyNftQuotaAllocationRuleListing(listing []byte, expected NftQuotaAllo
 				return NftQuotaAllocationRuleAmbiguous
 			}
 			if chain.Family == expected.Family && chain.Table == expected.Table && chain.Name == expected.Chain {
+				if chain.Handle == 0 {
+					return NftQuotaAllocationRuleAmbiguous
+				}
 				chainCount++
 			}
 		}
