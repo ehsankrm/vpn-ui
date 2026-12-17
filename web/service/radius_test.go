@@ -205,3 +205,26 @@ func itoa(n int) string {
 	}
 	return string(b[i:])
 }
+
+
+func TestClientEmailInInboundSettingsScopesDuplicateUsernames(t *testing.T) {
+	const username = "shared-user"
+	inboundA := `{"clients":[{"id":"shared-user","email":"alice@example.test"}]}`
+	inboundB := `{"clients":[{"id":"shared-user","email":"bob@example.test"}]}`
+	if got := clientEmailInInboundSettings(inboundA, username); got != "alice@example.test" {
+		t.Fatalf("inbound A resolved %q, want alice@example.test", got)
+	}
+	if got := clientEmailInInboundSettings(inboundB, username); got != "bob@example.test" {
+		t.Fatalf("inbound B resolved %q, want bob@example.test", got)
+	}
+}
+
+func TestClientEmailInInboundSettingsFailsClosedOnAmbiguousMatch(t *testing.T) {
+	raw := `{"clients":[{"id":"shared-user","email":"alice@example.test"},{"id":"shared-user","email":"bob@example.test"}]}`
+	if got := clientEmailInInboundSettings(raw, "shared-user"); got != "" {
+		t.Fatalf("ambiguous username resolved to %q; want empty", got)
+	}
+	if got := clientEmailInInboundSettings(raw, ""); got != "" {
+		t.Fatalf("empty username resolved to %q; want empty", got)
+	}
+}
