@@ -353,3 +353,33 @@ func TestNftQuotaAllocationRuleReplacerRejectsDifferentIPAndAmbiguousPrior(t *te
 	if err:=replacer.Replace(context.Background(),prior,priorRules,next,nextRules);err==nil {t.Fatal("ambiguous prior owner accepted")}
 	if calls!=1 {t.Fatalf("calls=%d want one read-only inspection",calls)}
 }
+
+func TestNftQuotaAllocationRuleReplacerRequiresNewVersionAndFreshCounters(t *testing.T) {
+	prior := installerTestIdentity()
+	next := prior
+	next.ReservationToken = "reserve-new"
+	next.SessionKey = "session-new"
+	priorRules := installerTestRules(t)
+	nextComment, err := NftQuotaAllocationComment(next)
+	if err != nil { t.Fatal(err) }
+	nextRules := append([]NftQuotaAllocationRuleExpectation(nil), priorRules...)
+	for i := range nextRules { nextRules[i].Comment = nextComment }
+	calls := 0
+	replacer := &NftQuotaAllocationRuleReplacer{
+		lockPath: t.TempDir()+"/quota.lock",
+		run: func(context.Context,...string)([]byte,error) { calls++; return nil,nil },
+	}
+	if err := replacer.Replace(context.Background(),prior,priorRules,next,nextRules); err == nil {
+		t.Fatal("same owner version accepted")
+	}
+	if calls != 0 { t.Fatalf("same-version request reached nft %d times",calls) }
+
+	next.OwnerVersion++
+	nextComment, err = NftQuotaAllocationComment(next)
+	if err != nil { t.Fatal(err) }
+	for i := range nextRules { nextRules[i].Comment = nextComment }
+	if err := replacer.Replace(context.Background(),prior,priorRules,next,nextRules); err == nil {
+		t.Fatal("reused cumulative counter names accepted")
+	}
+	if calls != 0 { t.Fatalf("counter reuse reached nft %d times",calls) }
+}
