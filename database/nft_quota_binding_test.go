@@ -3,10 +3,11 @@ package database
 import (
 	"errors"
 	"path/filepath"
-	"testing"\n\t"time"\n\n\t"gorm.io/gorm"
+	"testing"
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"gorm.io/gorm"
 )
 
 func nftBindingTestDB(t *testing.T) *gorm.DB {
