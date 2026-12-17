@@ -26,7 +26,7 @@ func quotaTestDB(t *testing.T, dbPath string) *gorm.DB {
 	sqlDB.SetMaxOpenConns(8)
 	if err := gdb.AutoMigrate(&model.CollectorSource{}, &model.CollectorGeneration{},
 		&model.CollectorBatch{}, &model.CollectorJournal{}, &model.CollectorCheckpoint{},
-		&model.QuotaLedgerEntry{}); err != nil { t.Fatal(err) }
+		&model.QuotaLedgerEntry{}, &model.Quota{}, &model.QuotaAllocation{}, &model.QuotaCreditLot{}); err != nil { t.Fatal(err) }
 	return gdb
 }
 
@@ -427,4 +427,77 @@ func TestCommitQuotaBatchProcessCrashRecovery(t *testing.T) {
 			assertQuotaGraph(t, reopened)
 		})
 	}
+}
+
+
+func seedRadiusQuotaUsageProjection(t *testing.T, gdb *gorm.DB, allocationBytes, lotBytes int64) (model.QuotaAllocation, model.QuotaCreditLot) {
+	t.Helper()
+	quota := model.Quota{OwnerUserID: 7, Name: "radius-projection", GroupID: 8, State: "active"}
+	if err := gdb.Create(&quota).Error; err != nil { t.Fatal(err) }
+	allocation := model.QuotaAllocation{QuotaID: quota.Id, AccountID: 11, GroupID: 8,
+		AssignedBytes: allocationBytes, State: "active"}
+	if err := gdb.Create(&allocation).Error; err != nil { t.Fatal(err) }
+	lot := model.QuotaCreditLot{LotKey: "radius-projection-lot", QuotaID: quota.Id, OwnerUserID: 7,
+		GrantedBytes: lotBytes, AvailableBytes: lotBytes, State: "available"}
+	if err := gdb.Create(&lot).Error; err != nil { t.Fatal(err) }
+	return allocation, lot
+}
+
+func radiusProjectionBatch(batchKey string, allocation model.QuotaAllocation, lot model.QuotaCreditLot) QuotaBatchCommit {
+	input := quotaTestInput(batchKey)
+	for i := range input.Events {
+		input.Events[i].Journal.GroupID = 8
+		input.Events[i].Journal.Direction = []string{"upload", "download"}[i]
+		input.Events[i].Ledger.AllocationID = allocation.Id
+		input.Events[i].Ledger.CreditLotID = lot.Id
+	}
+	return input
+}
+
+func TestCommitQuotaBatchAppliesRadiusQuotaProjectionsAtomicallyAndIdempotently(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "radius-projection.db"))
+	allocation, lot := seedRadiusQuotaUsageProjection(t, gdb, 1000, 1000)
+	input := radiusProjectionBatch("radius-projection-success", allocation, lot)
+	if err := CommitQuotaBatch(gdb, input); err != nil { t.Fatal(err) }
+	var gotAllocation model.QuotaAllocation
+	var gotLot model.QuotaCreditLot
+	if err := gdb.First(&gotAllocation, allocation.Id).Error; err != nil { t.Fatal(err) }
+	if err := gdb.First(&gotLot, lot.Id).Error; err != nil { t.Fatal(err) }
+	if gotAllocation.ConsumedBytes != 300 || gotLot.AvailableBytes != 700 || gotLot.ConsumedBytes != 300 {
+		t.Fatalf("unexpected projections: allocation=%+v lot=%+v", gotAllocation, gotLot)
+	}
+	if err := CommitQuotaBatch(gdb, input); err != nil { t.Fatalf("idempotent retry: %v", err) }
+	if err := gdb.First(&gotAllocation, allocation.Id).Error; err != nil { t.Fatal(err) }
+	if err := gdb.First(&gotLot, lot.Id).Error; err != nil { t.Fatal(err) }
+	if gotAllocation.ConsumedBytes != 300 || gotLot.AvailableBytes != 700 || gotLot.ConsumedBytes != 300 {
+		t.Fatalf("retry double-applied projections: allocation=%+v lot=%+v", gotAllocation, gotLot)
+	}
+}
+
+func TestCommitQuotaBatchRejectsInsufficientRadiusProjectionWithoutPartialCommit(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "radius-projection-insufficient.db"))
+	allocation, lot := seedRadiusQuotaUsageProjection(t, gdb, 1000, 250)
+	input := radiusProjectionBatch("radius-projection-insufficient", allocation, lot)
+	if err := CommitQuotaBatch(gdb, input); !errors.Is(err, ErrRadiusQuotaUsageProjection) {
+		t.Fatalf("error=%v want ErrRadiusQuotaUsageProjection", err)
+	}
+	assertQuotaCounts(t, gdb, 0, 0, 0, 0)
+	var gotAllocation model.QuotaAllocation
+	var gotLot model.QuotaCreditLot
+	if err := gdb.First(&gotAllocation, allocation.Id).Error; err != nil { t.Fatal(err) }
+	if err := gdb.First(&gotLot, lot.Id).Error; err != nil { t.Fatal(err) }
+	if gotAllocation.ConsumedBytes != 0 || gotLot.AvailableBytes != 250 || gotLot.ConsumedBytes != 0 {
+		t.Fatalf("failed transaction changed projections: allocation=%+v lot=%+v", gotAllocation, gotLot)
+	}
+}
+
+func TestCommitQuotaBatchRejectsRadiusProjectionGroupMismatch(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "radius-projection-group.db"))
+	allocation, lot := seedRadiusQuotaUsageProjection(t, gdb, 1000, 1000)
+	input := radiusProjectionBatch("radius-projection-group", allocation, lot)
+	input.Events[0].Journal.GroupID = 9
+	if err := CommitQuotaBatch(gdb, input); !errors.Is(err, ErrRadiusQuotaUsageProjection) {
+		t.Fatalf("error=%v want ErrRadiusQuotaUsageProjection", err)
+	}
+	assertQuotaCounts(t, gdb, 0, 0, 0, 0)
 }
