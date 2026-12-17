@@ -319,3 +319,19 @@ type NftQuotaBindingSession struct {
  StartedAt int64 `json:"startedAt" gorm:"not null;default:0"`
  EndedAt int64 `json:"endedAt" gorm:"not null;default:0"`
 }
+
+
+// NftQuotaSessionAlias durably maps a daemon accounting identity to the
+// authenticated session lifetime created by the panel. OpenConnect uses this
+// to adopt ocserv's later Acct-Session-ID without relying on an IP-only key.
+type NftQuotaSessionAlias struct {
+	Id int `json:"id" gorm:"primaryKey;autoIncrement"`
+	Protocol string `json:"protocol" gorm:"not null;uniqueIndex:ux_nft_quota_session_alias,priority:1"`
+	GroupID int `json:"groupId" gorm:"not null;uniqueIndex:ux_nft_quota_session_alias,priority:2"`
+	NASIdentity string `json:"nasIdentity" gorm:"not null;uniqueIndex:ux_nft_quota_session_alias,priority:3"`
+	DaemonSessionID string `json:"daemonSessionId" gorm:"not null;uniqueIndex:ux_nft_quota_session_alias,priority:4"`
+	SessionKey string `json:"sessionKey" gorm:"not null;index"`
+	State string `json:"state" gorm:"not null;default:active;index"`
+	CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`
+	UpdatedAt int64 `json:"updatedAt" gorm:"not null;default:0"`
+}
