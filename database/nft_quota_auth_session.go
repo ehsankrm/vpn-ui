@@ -78,6 +78,56 @@ func CreateNftQuotaAuthSession(gdb *gorm.DB, in NftQuotaAuthSessionInput, now ti
 	return record, created, nil
 }
 
+// AttachNftQuotaAuthenticatedSession commits the panel-authenticated lifetime and
+// its packet-accounting binding as one database unit. A failed binding validation
+// rolls back the auth row, so callers cannot return Access-Accept with only half
+// of the durable identity recorded. Kernel rule application remains the
+// coordinator's subsequent reconciled step.
+func AttachNftQuotaAuthenticatedSession(gdb *gorm.DB, auth NftQuotaAuthSessionInput, binding NftQuotaBindingInput, now time.Time) (model.NftQuotaBinding, bool, error) {
+	var attached model.NftQuotaBinding
+	if gdb == nil {
+		return attached, false, ErrNftQuotaBindingInput
+	}
+	auth.SessionKey = strings.TrimSpace(auth.SessionKey)
+	auth.Protocol = strings.ToLower(strings.TrimSpace(auth.Protocol))
+	auth.NASIdentity = strings.TrimSpace(auth.NASIdentity)
+	auth.ClientIdentity = strings.TrimSpace(auth.ClientIdentity)
+	binding.SessionKey = strings.TrimSpace(binding.SessionKey)
+	binding.Protocol = strings.ToLower(strings.TrimSpace(binding.Protocol))
+	binding.ClientIdentity = strings.TrimSpace(binding.ClientIdentity)
+	authIP, err := canonicalNftQuotaIPv4(auth.MatchIP)
+	if err != nil {
+		return attached, false, err
+	}
+	bindingIP, err := canonicalNftQuotaIPv4(binding.MatchIP)
+	if err != nil {
+		return attached, false, err
+	}
+	if auth.SessionKey == "" || auth.SessionKey != binding.SessionKey ||
+		auth.Protocol != binding.Protocol || auth.GroupID != binding.GroupID ||
+		auth.ClientIdentity == "" || auth.ClientIdentity != binding.ClientIdentity ||
+		authIP != bindingIP || auth.GroupID <= 0 || auth.NASIdentity == "" ||
+		!safeNftQuotaToken(auth.Protocol) {
+		return attached, false, ErrNftQuotaAuthSessionConflict
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	attachRule := false
+	err = gdb.Transaction(func(tx *gorm.DB) error {
+		if _, _, err := CreateNftQuotaAuthSession(tx, auth, now); err != nil {
+			return err
+		}
+		var err error
+		attached, attachRule, err = AttachNftQuotaBindingSession(tx, binding, now)
+		return err
+	})
+	if err != nil {
+		return model.NftQuotaBinding{}, false, err
+	}
+	return attached, attachRule, nil
+}
+
 // ResolveNftQuotaAuthSession returns only a currently active authenticated lifetime.
 func ResolveNftQuotaAuthSession(gdb *gorm.DB, sessionKey string) (model.NftQuotaAuthSession, error) {
 	var record model.NftQuotaAuthSession
