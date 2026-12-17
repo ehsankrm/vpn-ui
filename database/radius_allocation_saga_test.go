@@ -248,3 +248,95 @@ func TestCommitRadiusAllocationRequiresExternalEffectsBeforeOwnershipSwitch(t *t
 	if err:=MarkRadiusAllocationStep(g,"stage-reserve","kernel_rules_replace",now);err!=nil { t.Fatal(err) }
 	if _,err:=CommitRadiusAllocation(g,"stage-reserve",now.Add(time.Second));err!=nil { t.Fatal(err) }
 }
+
+
+func TestFreeSlotRadiusAllocationCommitsOwnerWithoutRetirement(t *testing.T) {
+	g := radiusSagaTestDB(t)
+	now := time.Unix(700, 0)
+	input := RadiusAllocationPrepareInput{
+		ReservationToken: "free-slot-reserve",
+		NewSessionKey:    "free-slot-session",
+		Protocol:         "openconnect",
+		GroupID:          7,
+		NASIdentity:      "nas-free",
+		ClientIdentity:   "alice",
+		MatchIP:          "10.10.0.40",
+		Now:              now,
+	}
+	prepared, created, err := PrepareRadiusAllocation(g, input)
+	if err != nil || !created {
+		t.Fatalf("prepare free slot created=%v err=%v", created, err)
+	}
+	if prepared.PriorSessionKey != "" || prepared.PriorOwnerVersion != 0 {
+		t.Fatalf("free-slot transaction unexpectedly has prior owner: %+v", prepared)
+	}
+	if err := MarkRadiusAllocationStep(g, input.ReservationToken, "kernel_rules_replace", now.Add(time.Second)); err != nil {
+		t.Fatalf("mark free-slot kernel rule replacement: %v", err)
+	}
+	committed, err := CommitRadiusAllocation(g, input.ReservationToken, now.Add(2*time.Second))
+	if err != nil {
+		t.Fatalf("commit free slot: %v", err)
+	}
+	if committed.State != radiusAllocationCommitted || committed.NewOwnerVersion != 1 {
+		t.Fatalf("committed free-slot transaction = %+v", committed)
+	}
+	var owner model.RadiusAllocationOwner
+	if err := g.Where("ip = ?", input.MatchIP).First(&owner).Error; err != nil {
+		t.Fatalf("load committed owner: %v", err)
+	}
+	if owner.SessionKey != input.NewSessionKey || owner.Version != 1 || owner.ClientIdentity != input.ClientIdentity {
+		t.Fatalf("committed owner = %+v", owner)
+	}
+	var active int64
+	if err := g.Model(&model.NftQuotaAuthSession{}).Where("session_key = ? AND state = ?", input.NewSessionKey, "active").Count(&active).Error; err != nil {
+		t.Fatal(err)
+	}
+	if active != 1 {
+		t.Fatalf("active new auth sessions = %d, want 1", active)
+	}
+	var retirements int64
+	if err := g.Model(&model.RadiusRetirementIntent{}).Count(&retirements).Error; err != nil {
+		t.Fatal(err)
+	}
+	if retirements != 0 {
+		t.Fatalf("free-slot commit created %d retirement intents, want 0", retirements)
+	}
+	if _, err := CommitRadiusAllocation(g, input.ReservationToken, now.Add(3*time.Second)); err != nil {
+		t.Fatalf("idempotent free-slot commit: %v", err)
+	}
+}
+
+func TestFreeSlotRadiusAllocationRejectsExistingDurableOwner(t *testing.T) {
+	g := radiusSagaTestDB(t)
+	owner := model.RadiusAllocationOwner{
+		IP: "10.10.0.41", SessionKey: "existing-session", Protocol: "openconnect",
+		GroupID: 7, NASIdentity: "nas-free", ClientIdentity: "bob", Version: 4,
+	}
+	if err := g.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	input := RadiusAllocationPrepareInput{
+		ReservationToken: "occupied-free-slot",
+		NewSessionKey:    "must-not-prepare",
+		Protocol:         "openconnect",
+		GroupID:          7,
+		NASIdentity:      "nas-free",
+		ClientIdentity:   "alice",
+		MatchIP:          owner.IP,
+		Now:              time.Unix(710, 0),
+	}
+	if _, created, err := PrepareRadiusAllocation(g, input); !errors.Is(err, ErrRadiusAllocationConflict) || created {
+		t.Fatalf("prepare over occupied durable IP created=%v err=%v, want conflict", created, err)
+	}
+	var authRows int64
+	if err := g.Model(&model.NftQuotaAuthSession{}).Count(&authRows).Error; err != nil {
+		t.Fatal(err)
+	}
+	var transactions int64
+	if err := g.Model(&model.RadiusAllocationTransaction{}).Count(&transactions).Error; err != nil {
+		t.Fatal(err)
+	}
+	if authRows != 0 || transactions != 0 {
+		t.Fatalf("rejected free-slot prepare left auth=%d transactions=%d", authRows, transactions)
+	}
+}
