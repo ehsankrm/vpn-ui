@@ -101,6 +101,19 @@ func (c *NftQuotaSessionCoordinator) Release(ctx context.Context, sessionKey str
 	return c.reconciler.Reconcile(ctx)
 }
 
+// ReleaseAuthenticated retires the exact authenticated lifetime, its binding
+// session and daemon aliases atomically before converging nftables. Repeated and
+// delayed Stop events are safe because release is keyed by immutable session key.
+func (c *NftQuotaSessionCoordinator) ReleaseAuthenticated(ctx context.Context, sessionKey string) error {
+	if c == nil || c.db == nil || c.reconciler == nil {
+		return errors.New("nft quota session coordinator: not initialized")
+	}
+	if _, err := database.ReleaseNftQuotaAuthenticatedSession(c.db, sessionKey, time.Now()); err != nil {
+		return err
+	}
+	return c.reconciler.Reconcile(ctx)
+}
+
 // Reconcile retries any durable desired-state changes left pending by an earlier
 // process interruption or a transient nft command failure.
 func (c *NftQuotaSessionCoordinator) Reconcile(ctx context.Context) error {
