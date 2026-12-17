@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func validAllocationPlan() allocationPlan {
@@ -306,5 +307,29 @@ func TestAllocationSessionKeyIsAvailableBeforeCommitAndLifetimeScoped(t *testing
 	keyB := allocationSessionKey(plan)
 	if keyA == keyB {
 		t.Fatalf("reused IP received same session key across lifetimes: %q", keyA)
+	}
+}
+
+func TestValidateAllocationCommitStateFencesStationAndPendingLease(t *testing.T) {
+	plan := validAllocationPlan()
+	plan.ExpectedStationOwner = "openconnect:12:4:device-a:0"
+	plan.ExpectedPendingLeaseUntil = time.Unix(1_800_000_000, 0)
+	owner := (*allocationOwnerSnapshot)(nil)
+
+	if err := validateAllocationCommitState(plan, plan.Token, owner,
+		plan.ExpectedStationOwner, plan.ExpectedPendingLeaseUntil); err != nil {
+		t.Fatalf("unchanged station and pending lease should commit: %v", err)
+	}
+	if err := validateAllocationCommitState(plan, plan.Token, owner,
+		"openconnect:12:4:device-b:0", plan.ExpectedPendingLeaseUntil); !errors.Is(err, errAllocationOwnerChanged) {
+		t.Fatalf("changed station owner error = %v, want %v", err, errAllocationOwnerChanged)
+	}
+	if err := validateAllocationCommitState(plan, plan.Token, owner,
+		plan.ExpectedStationOwner, plan.ExpectedPendingLeaseUntil.Add(time.Second)); !errors.Is(err, errAllocationOwnerChanged) {
+		t.Fatalf("changed pending lease error = %v, want %v", err, errAllocationOwnerChanged)
+	}
+	if err := validateAllocationCommitState(plan, "stale-token", owner,
+		plan.ExpectedStationOwner, plan.ExpectedPendingLeaseUntil); !errors.Is(err, errAllocationReservationLost) {
+		t.Fatalf("stale reservation error = %v, want %v", err, errAllocationReservationLost)
 	}
 }
