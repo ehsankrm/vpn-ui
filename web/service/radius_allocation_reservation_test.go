@@ -2,6 +2,8 @@ package service
 
 import (
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -151,4 +153,110 @@ func TestAllocationRollbackCannotRemoveNewerReservation(t *testing.T) {
 	if allocationRollbackOwns("", "") {
 		t.Fatal("empty tokens must never authorize rollback")
 	}
+}
+
+
+func TestAllocationReservationBookConcurrentFreeIPHasSingleWinner(t *testing.T) {
+	book := newAllocationReservationBook()
+	const contenders = 32
+	var wins atomic.Int32
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < contenders; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			plan := validAllocationPlan()
+			plan.Token = "reservation-" + itoa(i)
+			if _, err := book.reserve(plan); err == nil {
+				wins.Add(1)
+			} else if !errors.Is(err, errAllocationAlreadyReserved) {
+				t.Errorf("reserve error = %v, want success or already-reserved", err)
+			}
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	if got := wins.Load(); got != 1 {
+		t.Fatalf("successful reservations = %d, want exactly one", got)
+	}
+}
+
+func TestAllocationReservationBookCommitAndTokenCheckedRollback(t *testing.T) {
+	book := newAllocationReservationBook()
+	plan := validAllocationPlan()
+	if _, err := book.reserve(plan); err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	if book.rollback("wrong-token", plan.IP) {
+		t.Fatal("wrong token rolled back another reservation")
+	}
+	owner, err := book.commit(plan.Token, plan.IP)
+	if err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if owner.ClientIdentity != plan.ClientIdentity || owner.ReservationToken != plan.Token || owner.Version != 1 {
+		t.Fatalf("committed owner = %+v, unexpected identity/token/version", owner)
+	}
+	if book.rollback(plan.Token, plan.IP) {
+		t.Fatal("rollback must not remove a committed owner")
+	}
+}
+
+func TestAllocationReservationBookRollbackAllowsNextReservation(t *testing.T) {
+	book := newAllocationReservationBook()
+	first := validAllocationPlan()
+	if _, err := book.reserve(first); err != nil {
+		t.Fatalf("first reserve: %v", err)
+	}
+	if !book.rollback(first.Token, first.IP) {
+		t.Fatal("exact reservation token should rollback")
+	}
+	second := validAllocationPlan()
+	second.Token = "reservation-b"
+	second.ClientIdentity = "bob@example.test"
+	if _, err := book.reserve(second); err != nil {
+		t.Fatalf("second reserve after rollback: %v", err)
+	}
+	if _, err := book.commit(second.Token, second.IP); err != nil {
+		t.Fatalf("second commit: %v", err)
+	}
+}
+
+func TestAllocationReservationBookRejectsStaleOwnerPlanAfterIPReuse(t *testing.T) {
+	book := newAllocationReservationBook()
+	ownerA := allocationOwnerSnapshot{
+		SessionKey: "openconnect:10.4.1.2", ReservationToken: "lifetime-a",
+		Protocol: "openconnect", GroupID: 12, ClientIdentity: "alice@example.test",
+		IP: "10.4.1.2", Version: 1,
+	}
+	book.seedOwner(ownerA)
+
+	planA := validAllocationPlan()
+	planA.ExpectedOwner = &ownerA
+	if _, err := book.reserve(planA); err != nil {
+		t.Fatalf("reserve A: %v", err)
+	}
+	if _, err := book.commit(planA.Token, planA.IP); err != nil {
+		t.Fatalf("commit A: %v", err)
+	}
+
+	ownerB := allocationOwnerSnapshot{
+		SessionKey: "openconnect:10.4.1.2", ReservationToken: "lifetime-b",
+		Protocol: "openconnect", GroupID: 12, ClientIdentity: "bob@example.test",
+		IP: "10.4.1.2", Version: 2,
+	}
+	stale := validAllocationPlan()
+	stale.Token = "reservation-stale"
+	stale.ExpectedOwner = &ownerA
+	if _, err := book.reserve(stale); !errors.Is(err, errAllocationOwnerChanged) {
+		t.Fatalf("stale owner plan error = %v, want %v", err, errAllocationOwnerChanged)
+	}
+	if err := validateAllocationPlan(stale); err != nil {
+		t.Fatalf("stale plan should be structurally valid: %v", err)
+	}
+	// The committed owner remains A until a fresh plan observes A and reserves
+	// the address for B; this book never allows a stale plan to overwrite it.
+	_ = ownerB
 }
