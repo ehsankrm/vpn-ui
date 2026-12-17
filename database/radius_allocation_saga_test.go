@@ -2,8 +2,10 @@ package database
 
 import (
  "errors"
+ "fmt"
  "path/filepath"
  "testing"
+ "sync"
  "time"
 
  "github.com/mhsanaei/3x-ui/v2/database/model"
@@ -78,4 +80,43 @@ func TestCommitRadiusAllocationRollsBackWhenRetirementIntentMissing(t *testing.T
  var tx model.RadiusAllocationTransaction
  if err := g.Where("reservation_token = ?","reserve-rollback").First(&tx).Error; err != nil { t.Fatal(err) }
  if tx.State != radiusAllocationPrepared { t.Fatalf("transaction state=%s",tx.State) }
+}
+
+func TestPrepareRadiusAllocationConcurrentSameIPHasSingleWinner(t *testing.T) {
+ g := radiusSagaTestDB(t)
+ const workers = 8
+ start := make(chan struct{})
+ type outcome struct { created bool; err error }
+ results := make(chan outcome, workers)
+ var wg sync.WaitGroup
+ for i:=0; i<workers; i++ {
+  wg.Add(1)
+  go func(i int) {
+   defer wg.Done()
+   <-start
+   in := RadiusAllocationPrepareInput{
+    ReservationToken: fmt.Sprintf("parallel-reserve-%d", i),
+    NewSessionKey: fmt.Sprintf("parallel-session-%d", i),
+    Protocol: "openconnect", GroupID: 7, NASIdentity: "nas-a",
+    ClientIdentity: fmt.Sprintf("client-%d", i), MatchIP: "10.10.0.44",
+   }
+   _, created, err := PrepareRadiusAllocation(g, in)
+   results <- outcome{created:created, err:err}
+  }(i)
+ }
+ close(start)
+ wg.Wait()
+ close(results)
+ winners := 0
+ for result := range results {
+  if result.created { winners++ }
+  if result.err != nil && !errors.Is(result.err, ErrRadiusAllocationConflict) {
+   t.Fatalf("unexpected prepare error: %v", result.err)
+  }
+ }
+ if winners != 1 { t.Fatalf("successful reservations=%d want exactly 1", winners) }
+ var txCount, sessionCount int64
+ if err:=g.Model(&model.RadiusAllocationTransaction{}).Where("ip = ? AND state = ?", "10.10.0.44", radiusAllocationPrepared).Count(&txCount).Error; err!=nil { t.Fatal(err) }
+ if err:=g.Model(&model.NftQuotaAuthSession{}).Where("match_ip = ? AND state = ?", "10.10.0.44", "prepared").Count(&sessionCount).Error; err!=nil { t.Fatal(err) }
+ if txCount != 1 || sessionCount != 1 { t.Fatalf("prepared tx=%d sessions=%d; want one each", txCount, sessionCount) }
 }
