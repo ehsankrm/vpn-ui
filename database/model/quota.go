@@ -11,6 +11,8 @@ const (
 	CollectorSourceActive = "active"
 	CollectorSourceDegraded = "degraded"
 	CollectorSourceBlocked = "blocked"
+	CollectorGenerationPreparing = "preparing"
+	CollectorGenerationReadyToActivate = "ready_to_activate"
 	CollectorGenerationOpen = "open"
 	CollectorGenerationClosed = "closed"
 	CollectorGenerationLost = "lost"
