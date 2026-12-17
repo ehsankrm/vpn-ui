@@ -92,6 +92,8 @@ func initModels() error {
 		&model.QuotaPendingUsage{},
 		&model.SSHCollectorPendingBatch{},
 		&model.NFTCollectorPendingBatch{},
+		&model.NftQuotaBinding{},
+		&model.NftQuotaBindingSession{},
 	}
 	for _, model := range models {
 		if err := db.AutoMigrate(model); err != nil {
