@@ -1,0 +1,119 @@
+# Quota Stage D — RADIUS runtime integration gate
+
+## Status
+
+The NFTables counter, durable binding, reconciler, snapshot adapter, and collector
+contracts have focused tests. They are not yet wired into the live RADIUS session
+lifecycle. This document records the integration boundary and the gates that must pass
+before any runtime switch is made.
+
+No production accounting path is changed by this document.
+
+## Authenticated identity and group scope
+
+A quota binding must be created only from the successful authentication/session record.
+The IP address is a packet-match locator, never an identity source.
+
+For RADIUS-backed protocols, the integration must carry all of:
+
+- Protocol, normalized to the quota source's supported protocol name.
+- The exact inbound ID resolved for that authenticated session. In this project,
+  inbound ID is the canonical group ID; do not introduce a second group hierarchy.
+- Client identity resolved from the same inbound's authenticated client record.
+  A protocol-wide username lookup is insufficient because usernames may repeat
+  across inbounds.
+- The tunnel IP assigned to that session.
+- A unique session key representing that particular authenticated session lifetime.
+
+Missing or ambiguous identity, inbound, address, or session key must fail closed. It
+must not fall back to IP-only attribution, a first-match username lookup, or a guessed
+inbound.
+
+## Session-key requirements
+
+The binding-session table has a globally unique session key. Keys therefore must not
+be only an IP address, because an address can be reused by a later session while the
+previous released session row remains as history.
+
+- L2TP/PPTP and other Accounting-Session-ID protocols may use a normalized protocol
+  prefix plus the daemon's session ID, provided tests establish its uniqueness and
+  stability across retransmissions and late Stop packets.
+- OpenConnect is different: the auth path allocates the tunnel IP before ocserv sends
+  useful accounting metadata. Its runtime record is currently keyed by IP, and its
+  daemon Acct-Session-ID becomes available only on later interim updates. The quota
+  integration must introduce a per-authentication lifetime identity and a durable
+  recovery/mapping rule; it must not use `oc:<ip>` as the durable session key.
+- Reconnect, IP reassignment, duplicate Start, duplicate Stop, late Stop, and daemon
+  restart must not release or overwrite a newer session's binding.
+
+## Lifecycle paths that must be migrated together
+
+The existing RADIUS accounting lifecycle is broader than Acct-Start/Stop. A runtime
+switch is incomplete unless all applicable paths use the same durable session
+coordinator and preserve final cumulative deltas:
+
+1. Successful authentication paths that allocate/record a session, including the
+   OpenConnect PAP auth path.
+2. Accounting-Start and retransmitted Start.
+3. Interim-Update adoption/recovery after a panel restart.
+4. Accounting-Stop, including stale Stop after an IP has been reassigned.
+5. OpenConnect's auth-created session, interim heartbeat, adoption, and Stop checks.
+6. CleanStaleSessions and protocol-specific stale-session sweeps.
+7. User-limit eviction and client-disable/kill paths.
+8. rbridge-managed local sessions where those protocols share the same RADIUS session
+   store, without confusing their `cp:<protocol>:` keys with daemon session IDs.
+
+A single missed teardown path can leave a durable session active forever; a single
+IP-only cleanup can detach a newer owner's live packet match.
+
+## Counter ownership and cutover
+
+The current legacy paths use `AddClientAccounting`,
+`ReadAndResetClientCounters`, and `RemoveClientAccounting`. Stage D uses named
+cumulative counters and removes packet matches without resetting those counters.
+
+These two accounting modes must not be active on the same traffic path at once:
+parallel legacy and Stage D rules can double count, while a legacy reset can destroy
+the cumulative source history expected by the Stage D collector.
+
+The cutover must therefore be explicit and generation-fenced:
+
+- Establish and validate the Stage D generation, ruleset identity, and baseline before
+  any Stage D snapshot is billed.
+- Ensure exactly one packet-accounting rule set counts each direction for a given
+  protocol/IP at a time.
+- Stage the final legacy counter delta before disabling/removing legacy accounting.
+- Do not reset or delete Stage D named counters during session release; only detach the
+  session's packet match after the last live session is released.
+- Preserve the existing legacy billing projection until a tested migration boundary
+  proves that the new collector owns the full delta without overlap or gap.
+- On any ambiguous state or failed reconciliation, retain durable intent and fail
+  closed; do not fall back to destructive counter reset.
+
+## Required automated tests before runtime activation
+
+- Identity lookup is scoped to the exact authenticated inbound; duplicate usernames
+  across two inbounds resolve to the correct distinct client identities.
+- Missing email/client identity or unresolved inbound cannot create a quota binding.
+- Duplicate Start is idempotent and does not create another live binding session.
+- Multiple legitimate sessions for one client/group share the expected cumulative
+  counter pair while retaining independent session keys.
+- Releasing one of several sessions leaves the packet match active; releasing the last
+  detaches it but preserves named cumulative counters.
+- Late Stop from a previous owner after IP reassignment cannot release the new owner's
+  session or alter its counters.
+- Reused IP with a different owner creates a new history row and new counter identity.
+- OpenConnect auth, first Interim-Update, daemon session-ID adoption, restart recovery,
+  reconnect, and stale Stop are tested as one lifecycle.
+- CleanStaleSessions, eviction, disable, and rbridge reconciliation all release the
+  exact session keys they own.
+- Failed nft apply/remove leaves retryable desired state and never invokes legacy reset.
+- A migration/cutover test proves no double-counted or missing bytes across the old/new
+  accounting boundary for every supported protocol family.
+
+## Activation gate
+
+Do not wire the coordinator into the live RADIUS path until the identity and session-key
+contracts above are implemented, all lifecycle paths are migrated, and the cutover tests
+pass. Unit tests for the coordinator alone do not prove runtime integration. Do not
+change operational VPS state or enable quota billing as part of this stage.
