@@ -57,8 +57,8 @@ func TestNftQuotaAllocationCounterManagerEnsureIsIdempotent(t *testing.T) {
 	adds:=map[string]int{}
 	run:=func(_ context.Context,args ...string)([]byte,error){
 		if len(args)>0&&args[0]=="-j" {return allocationCounterListing(present),nil}
-		if len(args)==6&&args[0]=="add"&&args[1]=="counter" {
-			name:=args[5];adds[name]++;present[name]=true;return nil,nil
+		if len(args)==5&&args[0]=="add"&&args[1]=="counter" {
+			name:=args[4];adds[name]++;present[name]=true;return nil,nil
 		}
 		return nil,fmt.Errorf("unexpected nft args: %v",args)
 	}
@@ -94,7 +94,7 @@ func TestNftQuotaAllocationCounterManagerVerifiesUncertainCreate(t *testing.T) {
 	run:=func(_ context.Context,args ...string)([]byte,error){
 		if len(args)>0&&args[0]=="-j" {return allocationCounterListing(present),nil}
 		if len(args)==6&&args[0]=="add"&&args[1]=="counter" {
-			present[args[5]]=true
+			present[args[4]]=true
 			return []byte("response lost"),errors.New("simulated lost response")
 		}
 		return nil,errors.New("unexpected command")
