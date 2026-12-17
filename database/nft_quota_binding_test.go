@@ -133,15 +133,19 @@ func TestNftQuotaRuleDesiredRevisionIsDurableAndCompareAndSwap(t *testing.T) {
 	if _, attach, err := AttachNftQuotaBindingSession(db, second, now.Add(2*time.Second)); err != nil || attach {
 		t.Fatalf("second shared session: attach=%v err=%v", attach, err)
 	}
-	if _, err := ReleaseNftQuotaBindingSession(db, input.SessionKey, now.Add(3*time.Second)); err != nil {
-		t.Fatal(err)
+	if detach, err := ReleaseNftQuotaBindingSession(db, second.SessionKey, now.Add(3*time.Second)); err != nil || detach {
+		t.Fatalf("non-final session release: detach=%v err=%v", detach, err)
 	}
-	if _, err := ListPendingNftQuotaRuleReconciliations(db, 10); err != nil {
-		t.Fatal(err)
-	} else if lenMustPending, _ := pendingNftRuleCount(db); lenMustPending != 0 {
-		t.Fatalf("non-final session transition unexpectedly queued a rule change: %d", lenMustPending)
+	if _, attach, err := AttachNftQuotaBindingSession(db, second, now.Add(3500*time.Millisecond)); err != nil || attach {
+		t.Fatalf("reconnect while another session remains must reuse the rule: attach=%v err=%v", attach, err)
 	}
-	if detach, err := ReleaseNftQuotaBindingSession(db, second.SessionKey, now.Add(4*time.Second)); err != nil || !detach {
+	if lenMustPending, _ := pendingNftRuleCount(db); lenMustPending != 0 {
+		t.Fatalf("shared-session reconnect unexpectedly queued a rule change: %d", lenMustPending)
+	}
+	if detach, err := ReleaseNftQuotaBindingSession(db, input.SessionKey, now.Add(4*time.Second)); err != nil || detach {
+		t.Fatalf("first of final two releases: detach=%v err=%v", detach, err)
+	}
+	if detach, err := ReleaseNftQuotaBindingSession(db, second.SessionKey, now.Add(5*time.Second)); err != nil || !detach {
 		t.Fatalf("last session release: detach=%v err=%v", detach, err)
 	}
 	pending, err = ListPendingNftQuotaRuleReconciliations(db, 10)
