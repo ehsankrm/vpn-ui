@@ -728,3 +728,55 @@ func TestRadiusServiceReservationFenceSnapshotsCallerPlan(t *testing.T) {
 		t.Fatal("owner token should release its provisional fence")
 	}
 }
+
+
+func TestRadiusServiceFreeSlotReservationRejectsStalePendingLease(t *testing.T) {
+	s := &RadiusService{pending: map[string]time.Time{
+		"10.4.1.2": time.Now().Add(time.Minute),
+	}}
+	if err := s.reserveRadiusAllocation(validAllocationPlan()); !errors.Is(err, errAllocationOwnerChanged) {
+		t.Fatalf("reserve with stale pending lease error = %v, want owner changed", err)
+	}
+	if len(s.allocationReservations) != 0 {
+		t.Fatalf("stale plan installed %d reservations, want 0", len(s.allocationReservations))
+	}
+}
+
+func TestRadiusServiceFreeSlotReservationRejectsExistingSessionOwner(t *testing.T) {
+	s := &RadiusService{sessions: map[string]*radiusSession{
+		"session-a": {ip: "10.4.1.2"},
+	}}
+	if err := s.reserveRadiusAllocation(validAllocationPlan()); !errors.Is(err, errAllocationOwnerChanged) {
+		t.Fatalf("reserve over existing session error = %v, want owner changed", err)
+	}
+	if len(s.allocationReservations) != 0 {
+		t.Fatalf("occupied IP installed %d reservations, want 0", len(s.allocationReservations))
+	}
+}
+
+func TestRadiusServiceFreeSlotReservationRejectsOtherStationClaim(t *testing.T) {
+	s := &RadiusService{stationIP: map[string]string{
+		"openconnect:12:other-device": "10.4.1.2",
+	}}
+	if err := s.reserveRadiusAllocation(validAllocationPlan()); !errors.Is(err, errAllocationOwnerChanged) {
+		t.Fatalf("reserve over another station claim error = %v, want owner changed", err)
+	}
+	if len(s.allocationReservations) != 0 {
+		t.Fatalf("claimed IP installed %d reservations, want 0", len(s.allocationReservations))
+	}
+}
+
+func TestRadiusServiceFreeSlotReservationAllowsUnchangedSnapshot(t *testing.T) {
+	s := &RadiusService{
+		pending:   map[string]time.Time{},
+		stationIP: map[string]string{},
+		sessions:  map[string]*radiusSession{},
+	}
+	plan := validAllocationPlan()
+	if err := s.reserveRadiusAllocation(plan); err != nil {
+		t.Fatalf("reserve unchanged free-slot snapshot: %v", err)
+	}
+	if !s.releaseRadiusAllocation(plan.Token, plan.IP) {
+		t.Fatal("owning token should release the free-slot reservation")
+	}
+}
