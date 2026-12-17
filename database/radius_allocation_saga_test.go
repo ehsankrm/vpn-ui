@@ -149,3 +149,30 @@ func TestPreparedRadiusAllocationSurvivesDatabaseReopenAndCanBeRecovered(t *test
  again, err := ListPreparedRadiusAllocations(reopened,10)
  if err != nil || len(again)!=0 { t.Fatalf("prepared rows after commit=%+v err=%v",again,err) }
 }
+
+func TestRadiusRetirementLeaseFencesExpiredWorkerAndRequiresAllSteps(t *testing.T) {
+ g:=radiusSagaTestDB(t);now:=time.Unix(700,0)
+ intent:=model.RadiusRetirementIntent{IntentKey:"lease-a",VictimSessionKey:"lease-victim",VictimOwnerVersion:1,VictimIP:"10.10.0.70",Protocol:"openconnect",GroupID:7,NASIdentity:"nas-a",ClientIdentity:"alice",State:radiusRetirementPending}
+ if err:=g.Create(&intent).Error;err!=nil{t.Fatal(err)}
+ first,ok,err:=ClaimNextRadiusRetirement(g,"worker-a","fence-a",now,10*time.Second)
+ if err!=nil||!ok||first.Id!=intent.Id||first.Attempts!=1{t.Fatalf("first claim=%+v ok=%v err=%v",first,ok,err)}
+ if _,ok,err:=ClaimNextRadiusRetirement(g,"worker-b","fence-b",now.Add(5*time.Second),10*time.Second);err!=nil||ok{t.Fatalf("early takeover ok=%v err=%v",ok,err)}
+ second,ok,err:=ClaimNextRadiusRetirement(g,"worker-b","fence-b",now.Add(11*time.Second),10*time.Second)
+ if err!=nil||!ok||second.ClaimToken!="fence-b"||second.Attempts!=2{t.Fatalf("takeover=%+v ok=%v err=%v",second,ok,err)}
+ if err:=MarkRadiusRetirementStep(g,intent.Id,"worker-a","fence-a","traffic_fold",now.Add(12*time.Second));!errors.Is(err,ErrRadiusAllocationState){t.Fatalf("stale worker step err=%v",err)}
+ if err:=CompleteRadiusRetirement(g,intent.Id,"worker-b","fence-b",now.Add(12*time.Second));!errors.Is(err,ErrRadiusAllocationState){t.Fatalf("premature completion err=%v",err)}
+ for _,step:=range []string{"traffic_fold","accounting_detach","tunnel_termination"}{if err:=MarkRadiusRetirementStep(g,intent.Id,"worker-b","fence-b",step,now.Add(12*time.Second));err!=nil{t.Fatalf("mark %s: %v",step,err)}}
+ if err:=CompleteRadiusRetirement(g,intent.Id,"worker-b","fence-b",now.Add(13*time.Second));err!=nil{t.Fatal(err)}
+ var got model.RadiusRetirementIntent;if err:=g.First(&got,intent.Id).Error;err!=nil{t.Fatal(err)}
+ if got.State!=radiusRetirementCompleted||got.ClaimToken!=""||got.LeaseExpiresAt!=0||got.Attempts!=2{t.Fatalf("completed intent=%+v",got)}
+}
+
+func TestRadiusRetirementRetryReleasesClaimAndHonorsBackoff(t *testing.T) {
+ g:=radiusSagaTestDB(t);now:=time.Unix(800,0)
+ intent:=model.RadiusRetirementIntent{IntentKey:"lease-retry",VictimSessionKey:"retry-victim",VictimOwnerVersion:1,VictimIP:"10.10.0.80",Protocol:"openconnect",GroupID:7,NASIdentity:"nas-a",ClientIdentity:"alice",State:radiusRetirementPending}
+ if err:=g.Create(&intent).Error;err!=nil{t.Fatal(err)}
+ if _,ok,err:=ClaimNextRadiusRetirement(g,"worker-a","retry-fence",now,10*time.Second);err!=nil||!ok{t.Fatalf("claim ok=%v err=%v",ok,err)}
+ if err:=RetryRadiusRetirement(g,intent.Id,"worker-a","retry-fence","temporary failure",now.Add(time.Second),now.Add(time.Minute));err!=nil{t.Fatal(err)}
+ if _,ok,err:=ClaimNextRadiusRetirement(g,"worker-b","retry-fence-2",now.Add(30*time.Second),10*time.Second);err!=nil||ok{t.Fatalf("claimed before backoff ok=%v err=%v",ok,err)}
+ if _,ok,err:=ClaimNextRadiusRetirement(g,"worker-b","retry-fence-2",now.Add(time.Minute),10*time.Second);err!=nil||!ok{t.Fatalf("claim after backoff ok=%v err=%v",ok,err)}
+}
