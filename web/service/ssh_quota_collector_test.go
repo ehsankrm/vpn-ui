@@ -51,6 +51,21 @@ func openSSHQuotaTestDB(t *testing.T, path string) *gorm.DB {
 }
 
 func sshQuotaTestEngine(gdb *gorm.DB, adapter database.CollectorAdapter) *database.CollectorEngine {
+	// Test setup explicitly prepares the collector generation before ingestion.
+	// The production engine must never silently create an unbaselined generation.
+	desc := adapter.Descriptor()
+	var source model.CollectorSource
+	if err := gdb.Where("source_key = ?", desc.SourceKey).First(&source).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+		source = model.CollectorSource{SourceKey: desc.SourceKey, SourceType: desc.SourceType,
+			NodeID: desc.NodeID, InstanceKey: desc.InstanceKey, State: model.CollectorSourceActive}
+		if err := gdb.Create(&source).Error; err != nil { panic(err) }
+	} else if err != nil { panic(err) }
+	var generation model.CollectorGeneration
+	if err := gdb.Where("source_id = ? AND generation_key = ?", source.Id, desc.GenerationKey).First(&generation).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+		generation = model.CollectorGeneration{SourceID: source.Id, GenerationKey: desc.GenerationKey,
+			ProcessIdentity: desc.ProcessIdentity, State: model.CollectorGenerationOpen, StartedAt: time.Now().Unix()}
+		if err := gdb.Create(&generation).Error; err != nil { panic(err) }
+	} else if err != nil { panic(err) }
 	return &database.CollectorEngine{DB: gdb, Adapter: adapter, Mapper: sshQuotaTestMapper{}}
 }
 
