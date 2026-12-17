@@ -344,12 +344,19 @@ func (b *allocationReservationBook) reserve(plan allocationPlan) (allocationRese
 		!plan.ExpectedPendingLeaseUntil.Equal(currentPendingLease) {
 		return allocationReservation{}, errAllocationOwnerChanged
 	}
+	var priorSession *allocationOwnerSnapshot
+	if current != nil {
+		session := *current
+		priorSession = &session
+	}
+	priorStationClaims := stationClaimsForIP(b.stationOwners, plan.IP)
 	reservation := allocationReservation{
 		Token: plan.Token, Plan: cloneAllocationPlan(plan),
 		PriorStationOwner:  currentStationOwner,
-		PriorStationClaims: stationClaimsForIP(b.stationOwners, plan.IP),
-		PriorStationSeen:   stationSeenForClaims(b.stationSeen, stationClaimsForIP(b.stationOwners, plan.IP)),
+		PriorStationClaims: priorStationClaims,
+		PriorStationSeen:   stationSeenForClaims(b.stationSeen, priorStationClaims),
 		PriorPendingLease:  currentPendingLease,
+		PriorSession:       priorSession,
 	}
 	b.provisional[plan.IP] = cloneAllocationReservation(reservation)
 	// Return a detached copy: callers may inspect it, but cannot mutate the
