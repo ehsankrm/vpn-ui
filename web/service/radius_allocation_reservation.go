@@ -288,6 +288,14 @@ func (b *allocationReservationBook) commit(token string, ip string) (allocationO
 		Version:          version,
 	}
 	b.owners[ip] = owner
+	// A station claim is exclusive for an IP. Reassignment must remove every
+	// stale station key that still points at this address before publishing the
+	// new claim, matching the live allocator's one-IP/one-station invariant.
+	for stationKey, claimedIP := range b.stationOwners {
+		if claimedIP == ip && stationKey != reservation.Plan.StationKey {
+			delete(b.stationOwners, stationKey)
+		}
+	}
 	if reservation.Plan.StationKey != "" {
 		b.stationOwners[reservation.Plan.StationKey] = ip
 	}
