@@ -295,7 +295,9 @@ func ClaimNextRadiusRetirement(gdb *gorm.DB, workerID, claimToken string, now ti
   case "accounting_detach":
    query=query.Where("traffic_fold_state = ?","completed")
   }
-  updated:=query.Updates(map[string]any{field:"completed","updated_at":now.Unix()})
+  updates:=map[string]any{field:"completed","updated_at":now.Unix()}
+  if step=="tunnel_termination" { updates["tunnel_terminated_at"]=now.Unix() }
+  updated:=query.Updates(updates)
   if updated.Error!=nil{return updated.Error};if updated.RowsAffected!=1{return ErrRadiusAllocationState};return nil
  }
 

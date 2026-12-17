@@ -26,7 +26,11 @@ Status: allocation-scoped sample spool implemented; financial fold integration r
   directional snapshot, exact victim session/version, boot/ruleset identity, counter
   names, sample time, and canonical payload hash. `StageRadiusAllocationFoldSample`
   enforces the active worker claim, lease, completed tunnel termination, exact victim,
-  and immutable idempotent replay. It does not write ledger rows or complete the fold.
+  and immutable idempotent replay. The tunnel-termination step now records a durable
+  `TunnelTerminatedAt` timestamp; the final sample must be timestamped at or after that
+  marker and no later than its observation time. Legacy completed intents without this
+  marker fail closed and require reconciliation rather than accepting an unprovable
+  sample time. It does not write ledger rows or complete the fold.
 - `MarkRadiusRetirementStep(..., "traffic_fold", ...)` still accepts a caller assertion;
   it is not yet protected by a durable proof tying both directional journal/ledger
   effects to the staged sample. This is a known integration gap and must be closed

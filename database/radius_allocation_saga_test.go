@@ -393,3 +393,24 @@ func TestRadiusAllocationFreeSlotAbortIsDurableAndIdempotent(t *testing.T) {
 		t.Fatalf("prepared allocations after abort=%+v err=%v", rows, err)
 	}
 }
+
+func TestMarkRadiusRetirementTunnelTerminationPersistsTimestamp(t *testing.T) {
+ g := radiusSagaTestDB(t)
+ now := time.Unix(900, 0)
+ intent := model.RadiusRetirementIntent{
+  IntentKey: "termination-time", VictimSessionKey: "termination-victim",
+  VictimOwnerVersion: 1, VictimIP: "10.10.0.90", Protocol: "wireguard",
+  GroupID: 9, NASIdentity: "nas-time", ClientIdentity: "client-time",
+  State: radiusRetirementProcessing, ClaimToken: "termination-claim",
+  ClaimedBy: "termination-worker", LeaseExpiresAt: now.Add(time.Minute).Unix(),
+  TunnelTerminationState: "pending", CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
+ }
+ if err := g.Create(&intent).Error; err != nil { t.Fatal(err) }
+ terminatedAt := now.Add(3*time.Second)
+ if err := MarkRadiusRetirementStep(g, intent.Id, "termination-worker", "termination-claim", "tunnel_termination", terminatedAt); err != nil { t.Fatal(err) }
+ var got model.RadiusRetirementIntent
+ if err := g.First(&got, intent.Id).Error; err != nil { t.Fatal(err) }
+ if got.TunnelTerminationState != "completed" || got.TunnelTerminatedAt != terminatedAt.Unix() {
+  t.Fatalf("termination marker not persisted: state=%q at=%d want=%d", got.TunnelTerminationState, got.TunnelTerminatedAt, terminatedAt.Unix())
+ }
+}

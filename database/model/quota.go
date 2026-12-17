@@ -408,6 +408,8 @@ type RadiusRetirementIntent struct {
 	TrafficFoldState string `json:"trafficFoldState" gorm:"not null;default:pending"`
 	AccountingDetachState string `json:"accountingDetachState" gorm:"not null;default:pending"`
 	TunnelTerminationState string `json:"tunnelTerminationState" gorm:"not null;default:pending"`
+	// TunnelTerminatedAt is the durable lower bound for a valid final counter sample.
+	TunnelTerminatedAt int64 `json:"tunnelTerminatedAt" gorm:"not null;default:0;index"`
 	State string `json:"state" gorm:"not null;default:prepared;index"`
 	Attempts int `json:"attempts" gorm:"not null;default:0"`
 	LastError string `json:"lastError" gorm:"not null;default:''"`

@@ -25,7 +25,8 @@ func radiusFoldSampleTestDB(t *testing.T) (*gorm.DB, time.Time) {
 		State: radiusRetirementProcessing, ClaimToken: "claim-token-1",
 		ClaimedBy: "worker-1", LeaseExpiresAt: now.Add(time.Hour).Unix(),
 		TrafficFoldState: "pending", AccountingDetachState: "pending",
-		TunnelTerminationState: "completed", CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
+		TunnelTerminationState: "completed", TunnelTerminatedAt: now.Add(-time.Minute).Unix(),
+		CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
 	}
 	if err := gdb.Create(&intent).Error; err != nil { t.Fatal(err) }
 	return gdb, now
@@ -86,6 +87,19 @@ func TestRadiusAllocationFoldSampleRejectsChangedPayloadAndIdentity(t *testing.T
 			tc.mutate(&changed)
 			if err := StageRadiusAllocationFoldSample(gdb, changed); !errors.Is(err, ErrRadiusAllocationConflict) {
 				t.Fatalf("error=%v want allocation conflict", err)
+			}
+		})
+	}
+	for _, tc := range []struct{name string; sampledAt time.Time}{
+		{name: "before_tunnel_termination", sampledAt: now.Add(-2*time.Minute)},
+		{name: "after_observation_time", sampledAt: now.Add(time.Minute)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			invalid := input
+			invalid.SampleID = "sample-" + tc.name
+			invalid.SampledAt = tc.sampledAt
+			if err := StageRadiusAllocationFoldSample(gdb, invalid); !errors.Is(err, ErrRadiusAllocationState) {
+				t.Fatalf("error=%v want state error", err)
 			}
 		})
 	}

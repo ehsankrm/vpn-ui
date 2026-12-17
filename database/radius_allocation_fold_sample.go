@@ -95,6 +95,12 @@ func StageRadiusAllocationFoldSample(gdb *gorm.DB, input RadiusAllocationFoldSam
 			(intent.CounterSampleID != "" && intent.CounterSampleID != input.SampleID) {
 			return ErrRadiusAllocationConflict
 		}
+		// The final sample must follow the durable tunnel-stop marker and cannot
+		// claim a timestamp later than the caller's observation time.
+		if intent.TunnelTerminationState != "completed" || intent.TunnelTerminatedAt <= 0 ||
+			payload.SampledAt < intent.TunnelTerminatedAt || payload.SampledAt > input.Now.Unix() {
+			return ErrRadiusAllocationState
+		}
 		var existing model.RadiusAllocationFoldSample
 		err := tx.Where("intent_id = ? AND sample_id = ?", input.IntentID, input.SampleID).First(&existing).Error
 		if err == nil {
