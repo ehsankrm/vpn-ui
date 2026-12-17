@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -111,4 +112,55 @@ func TestNftQuotaAllocationCounterManagerDoesNotCreateOnAmbiguousListing(t *test
 	}
 	if _,err:=manager.Ensure(context.Background(),allocationCounterTestIdentity());err==nil{t.Fatal("malformed listing accepted")}
 	if calls!=1{t.Fatalf("runner calls=%d want one read-only inspection",calls)}
+}
+
+
+func TestNftQuotaAllocationCounterManagerReadSnapshotUsesFencedParser(t *testing.T) {
+	identity := allocationCounterTestIdentity()
+	names, err := NftQuotaAllocationCounterNamesFor(identity)
+	if err != nil { t.Fatal(err) }
+	bootPath := t.TempDir()+"/boot_id"
+	if err := os.WriteFile(bootPath, []byte("boot-test-123\n"), 0600); err != nil { t.Fatal(err) }
+	table := []byte(`{"nftables":[{"table":{"family":"ip","name":"vpn"}}]}`)
+	counters := []byte(fmt.Sprintf(`{"nftables":[
+		{"counter":{"family":"ip","table":"vpn","name":%q,"packets":7,"bytes":700}},
+		{"counter":{"family":"ip","table":"vpn","name":%q,"packets":9,"bytes":900}}
+	]}`, names.Up, names.Down))
+	var calls [][]string
+	manager := &NftQuotaAllocationCounterManager{
+		bootIDPath: bootPath,
+		run: func(_ context.Context, args ...string) ([]byte,error) {
+			calls = append(calls, append([]string(nil),args...))
+			if len(args)>2 && args[2]=="table" { return table,nil }
+			if len(args)>2 && args[2]=="counters" { return counters,nil }
+			return nil,fmt.Errorf("unexpected read command: %v",args)
+		},
+	}
+	snapshot, err := manager.ReadSnapshot(context.Background(), identity)
+	if err != nil { t.Fatal(err) }
+	if snapshot.Up.Bytes != 700 || snapshot.Down.Bytes != 900 ||
+		snapshot.Identity.KernelBootID != "boot-test-123" ||
+		snapshot.Identity.GenerationKey == "" || snapshot.Identity.RulesetIdentity == "" {
+		t.Fatalf("unexpected fenced snapshot: %+v", snapshot)
+	}
+	if len(calls)!=2 { t.Fatalf("nft calls=%v; want table and counters reads", calls) }
+	for _, call := range calls { if len(call)==0 || call[0]!="-j" { t.Fatalf("non-read-only nft command: %v",call) } }
+}
+
+func TestNftQuotaAllocationCounterManagerReadSnapshotRejectsMissingDirection(t *testing.T) {
+	identity := allocationCounterTestIdentity()
+	names, err := NftQuotaAllocationCounterNamesFor(identity)
+	if err != nil { t.Fatal(err) }
+	bootPath := t.TempDir()+"/boot_id"
+	if err := os.WriteFile(bootPath, []byte("boot-test-123"), 0600); err != nil { t.Fatal(err) }
+	manager := &NftQuotaAllocationCounterManager{
+		bootIDPath: bootPath,
+		run: func(_ context.Context,args ...string)([]byte,error) {
+			if len(args)>2 && args[2]=="table" { return []byte(`{"nftables":[{"table":{"family":"ip","name":"vpn"}}]}`),nil }
+			return []byte(fmt.Sprintf(`{"nftables":[{"counter":{"family":"ip","table":"vpn","name":%q,"packets":1,"bytes":10}}]}`,names.Up)),nil
+		},
+	}
+	if _,err:=manager.ReadSnapshot(context.Background(),identity); !errors.Is(err,ErrNftQuotaCounterMissing) {
+		t.Fatalf("missing direction error=%v",err)
+	}
 }
