@@ -475,6 +475,29 @@ func TestCommitQuotaBatchAppliesRadiusQuotaProjectionsAtomicallyAndIdempotently(
 	}
 }
 
+func TestCommitQuotaBatchMarksExactlyDepletedRadiusBalancesExhausted(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "radius-projection-exhausted.db"))
+	allocation, lot := seedRadiusQuotaUsageProjection(t, gdb, 300, 300)
+	input := radiusProjectionBatch("radius-projection-exhausted", allocation, lot)
+	if err := CommitQuotaBatch(gdb, input); err != nil {
+		t.Fatal(err)
+	}
+	var gotAllocation model.QuotaAllocation
+	var gotLot model.QuotaCreditLot
+	if err := gdb.First(&gotAllocation, allocation.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.First(&gotLot, lot.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotAllocation.ConsumedBytes != 300 || gotAllocation.State != model.QuotaAllocationExhausted {
+		t.Fatalf("allocation not exhausted at zero remaining: %+v", gotAllocation)
+	}
+	if gotLot.AvailableBytes != 0 || gotLot.ConsumedBytes != 300 || gotLot.State != model.QuotaLotExhausted {
+		t.Fatalf("credit lot not exhausted at zero balance: %+v", gotLot)
+	}
+}
+
 func TestCommitQuotaBatchRejectsInsufficientRadiusProjectionWithoutPartialCommit(t *testing.T) {
 	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "radius-projection-insufficient.db"))
 	allocation, lot := seedRadiusQuotaUsageProjection(t, gdb, 1000, 250)
