@@ -69,6 +69,37 @@ coordinator and preserve final cumulative deltas:
 A single missed teardown path can leave a durable session active forever; a single
 IP-only cleanup can detach a newer owner's live packet match.
 
+## Source audit findings (2026-12-17)
+
+The current `radius.go` audit confirms the following live legacy accounting paths;
+these are migration targets, not permission to switch them individually:
+
+| Runtime path | Current legacy behavior | Stage D requirement |
+|---|---|---|
+| RADIUS Acct-Start | Adds legacy accounting for the tunnel IP | Attach using the exact authenticated group, client identity, and daemon session lifetime key |
+| RADIUS Acct-Stop | Reads and resets counters, folds bytes, then removes accounting | Release only the matching durable session; preserve named cumulative counters |
+| RADIUS Interim adoption | Recreates an in-memory session and adds legacy accounting | Adopt/recover the same durable session idempotently; never create a second lifetime |
+| OpenConnect auth | Creates `oc:<ip>` session and adds legacy accounting | Persist a per-authentication lifetime key; IP must remain only a match locator |
+| OpenConnect Interim/Stop | Learns daemon Acct-Session-ID after auth; Stop checks it against in-memory state, then resets/removes counters | Persist the daemon ID-to-auth-lifetime mapping so restart and late Stop are safe |
+| CleanStaleSessions | Reads/resets, folds, and removes accounting for stale sessions | Release exact session keys and let the collector finish cumulative counter sampling |
+| rbridge reconciliation | Adds accounting for new local sessions; resets/folds/removes vanished sessions | Use a separate, stable session namespace and exact release semantics |
+| User-limit eviction | Resets/folds/removes the victim IP before reuse | Fence old and new session generations so late Stop cannot touch the new owner |
+| OpenConnect route reclaim | Deletes the IP-keyed session and removes accounting when route probe says stale | Reconcile against durable session state and retain final counter delta |
+
+Additional constraints found in the implementation:
+
+- `RestartRadius` preserves the in-memory map, but a full process restart recreates
+  it. Interim adoption is therefore a real recovery path, not an optional optimization.
+- OpenConnect auth is the first point where the panel knows the allocated tunnel IP,
+  but the daemon Acct-Session-ID arrives later. The current `oc:<ip>` key and the
+  in-memory `acctID` guard do not constitute a durable session-lifetime identity.
+- Several legacy cleanup paths operate by protocol/IP rather than a durable session
+  key. They must be converted together; otherwise a late cleanup can release the
+  packet match now owned by a newer session using the same address.
+- Admin/reseller permissions, assignments, dashboards, and quota reports must use
+  the group as their only business-level scope. The technical `inboundId` is the
+  group's existing identifier, not a second object or permission layer.
+
 ## Counter ownership and cutover
 
 The current legacy paths use `AddClientAccounting`,
