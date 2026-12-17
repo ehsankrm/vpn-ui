@@ -137,9 +137,9 @@ func (a *NftQuotaAdapter) FetchBatch(ctx context.Context, cursor database.Collec
 
 
  
-// InitializeNftQuotaBaseline records a zero-charge baseline for an already-open
-// generation. It must run after the control plane has created and fenced the
-// source/generation rows, and before the first CollectorEngine ingest.
+// InitializeNftQuotaBaseline atomically records a zero-charge baseline and
+// activates a ready_to_activate generation. The source/generation rows must
+// already be created and fenced; activation must precede the first CollectorEngine ingest.
 func InitializeNftQuotaBaseline(ctx context.Context, db *gorm.DB, cursor database.CollectorCursor, snapshots []nftQuotaClientSnapshot, now time.Time) error {
 	if db == nil || cursor.SourceID <= 0 || cursor.GenerationID <= 0 || cursor.StreamKey != nftQuotaStreamKey || len(snapshots) == 0 || now.IsZero() {
 		return fmt.Errorf("%w: invalid baseline request", ErrNftQuotaCounterIdentity)
