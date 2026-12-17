@@ -103,3 +103,24 @@ func TestClassifyNftQuotaAllocationRuleListing(t *testing.T) {
 		})
 	}
 }
+
+func TestNftQuotaAllocationRuleHandleRequiresUniqueVerifiedIdentity(t *testing.T) {
+	expected := allocationRuleExpectation()
+	state, handle := NftQuotaAllocationRuleHandle(
+		[]byte(allocationRuleFixture(expected.Comment, expected.MatchIP, expected.CounterName, 37)), expected)
+	if state != NftQuotaAllocationRuleExactMatch || handle != 37 {
+		t.Fatalf("exact listing returned state=%q handle=%d; want exact_match/37", state, handle)
+	}
+
+	state, handle = NftQuotaAllocationRuleHandle(
+		[]byte(`{"nftables":[{"metainfo":{"json_schema_version":1}},{"chain":{"family":"ip","table":"vpn","name":"l2tp_acct_in","handle":3}}]}`), expected)
+	if state != NftQuotaAllocationRuleDefinitelyAbsent || handle != 0 {
+		t.Fatalf("absent listing returned state=%q handle=%d; want definitely_absent/0", state, handle)
+	}
+
+	state, handle = NftQuotaAllocationRuleHandle(
+		[]byte(duplicateAllocationRuleFixture(expected)), expected)
+	if state != NftQuotaAllocationRuleAmbiguous || handle != 0 {
+		t.Fatalf("duplicate listing returned state=%q handle=%d; want ambiguous/0", state, handle)
+	}
+}
