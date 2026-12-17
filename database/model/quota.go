@@ -326,10 +326,10 @@ type NftQuotaBindingSession struct {
 // to adopt ocserv's later Acct-Session-ID without relying on an IP-only key.
 type NftQuotaSessionAlias struct {
 	Id int `json:"id" gorm:"primaryKey;autoIncrement"`
-	Protocol string `json:"protocol" gorm:"not null;uniqueIndex:ux_nft_quota_session_alias,priority:1"`
-	GroupID int `json:"groupId" gorm:"not null;uniqueIndex:ux_nft_quota_session_alias,priority:2"`
-	NASIdentity string `json:"nasIdentity" gorm:"not null;uniqueIndex:ux_nft_quota_session_alias,priority:3"`
-	DaemonSessionID string `json:"daemonSessionId" gorm:"not null;uniqueIndex:ux_nft_quota_session_alias,priority:4"`
+	Protocol string `json:"protocol" gorm:"not null;index:idx_nft_quota_session_alias,priority:1"`
+	GroupID int `json:"groupId" gorm:"not null;index:idx_nft_quota_session_alias,priority:2"`
+	NASIdentity string `json:"nasIdentity" gorm:"not null;index:idx_nft_quota_session_alias,priority:3"`
+	DaemonSessionID string `json:"daemonSessionId" gorm:"not null;index:idx_nft_quota_session_alias,priority:4"`
 	SessionKey string `json:"sessionKey" gorm:"not null;index"`
 	State string `json:"state" gorm:"not null;default:active;index"`
 	CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`
