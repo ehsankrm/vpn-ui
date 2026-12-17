@@ -1,0 +1,91 @@
+//go:build linux
+
+package service
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+)
+
+func TestNftQuotaSessionCoordinatorAttachesAndReleasesAuthenticatedSessions(t *testing.T) {
+	db := openNftQuotaReconcilerTestDB(t)
+	manager := &fakeNftQuotaRuleManager{}
+	coordinator, err := NewNftQuotaSessionCoordinator(db, "radius-generation-a", filepath.Join(t.TempDir(), "coordinator.lock"), manager)
+	if err != nil { t.Fatal(err) }
+
+	first, err := coordinator.Attach(context.Background(), "l2tp", "10.44.0.2", "email:alice@example.test", 9, "radius:l2tp:session-a")
+	if err != nil { t.Fatal(err) }
+	second, err := coordinator.Attach(context.Background(), "l2tp", "10.44.0.3", "email:alice@example.test", 9, "radius:l2tp:session-b")
+	if err != nil { t.Fatal(err) }
+	if first.UpCounterName != second.UpCounterName || first.DownCounterName != second.DownCounterName {
+		t.Fatalf("same client/group must share cumulative counters: first=%+v second=%+v", first, second)
+	}
+	if manager.addCalls != 2 || manager.removeCalls != 0 {
+		t.Fatalf("two IP matches should be installed with shared counters; add/remove=%d/%d", manager.addCalls, manager.removeCalls)
+	}
+
+	if err := coordinator.Release(context.Background(), "radius:l2tp:session-a"); err != nil { t.Fatal(err) }
+	if manager.removeCalls != 1 { t.Fatalf("first session release should remove only its IP match; removes=%d", manager.removeCalls) }
+	if err := coordinator.Release(context.Background(), "radius:l2tp:session-b"); err != nil { t.Fatal(err) }
+	if manager.removeCalls != 2 { t.Fatalf("last session release should remove its IP match; removes=%d", manager.removeCalls) }
+	if err := coordinator.Release(context.Background(), "radius:l2tp:session-b"); err != nil { t.Fatal(err) }
+	if manager.removeCalls != 2 { t.Fatalf("duplicate release must not repeat nft removal; removes=%d", manager.removeCalls) }
+
+	var bindings []model.NftQuotaBinding
+	if err := db.Order("match_ip asc").Find(&bindings).Error; err != nil { t.Fatal(err) }
+	if len(bindings) != 2 { t.Fatalf("got %d binding rows, want 2", len(bindings)) }
+	for _, binding := range bindings {
+		if binding.State != "inactive" || binding.RuleDesiredRevision != 2 || binding.RuleAppliedRevision != 2 {
+			t.Fatalf("binding did not converge to inactive state: %+v", binding)
+		}
+	}
+}
+
+func TestNftQuotaSessionCoordinatorKeepsPendingIntentWhenNFTApplyFails(t *testing.T) {
+	db := openNftQuotaReconcilerTestDB(t)
+	manager := &failingNftQuotaRuleManager{}
+	coordinator, err := NewNftQuotaSessionCoordinator(db, "radius-generation-a", filepath.Join(t.TempDir(), "coordinator.lock"), manager)
+	if err != nil { t.Fatal(err) }
+
+	binding, err := coordinator.Attach(context.Background(), "l2tp", "10.44.0.8", "email:bob@example.test", 9, "radius:l2tp:session-c")
+	if err == nil { t.Fatal("attach must report failed nft convergence") }
+	if binding.Id == 0 { t.Fatal("durable desired binding should remain available for retry") }
+	var stored model.NftQuotaBinding
+	if err := db.First(&stored, binding.Id).Error; err != nil { t.Fatal(err) }
+	if stored.State != "active" || stored.RuleDesiredRevision != 1 || stored.RuleAppliedRevision != 0 {
+		t.Fatalf("failed apply must retain pending desired revision: %+v", stored)
+	}
+	manager.fail = false
+	if err := coordinator.Reconcile(context.Background()); err != nil { t.Fatal(err) }
+	if err := db.First(&stored, binding.Id).Error; err != nil { t.Fatal(err) }
+	if stored.RuleAppliedRevision != 1 { t.Fatalf("retry did not acknowledge desired revision: %+v", stored) }
+}
+
+type failingNftQuotaRuleManager struct { fail bool }
+
+func (m *failingNftQuotaRuleManager) AddQuotaClientAccounting(protocol, ipOrCIDR, generationKey, clientIdentity string, groupID int) (NftQuotaRuleBinding, error) {
+	if m.fail { return NftQuotaRuleBinding{}, errTestNftApply }
+	up, down, err := nftQuotaCounterNames(protocol, generationKey, clientIdentity, groupID)
+	if err != nil { return NftQuotaRuleBinding{}, err }
+	return NftQuotaRuleBinding{Protocol:protocol, MatchIP:ipOrCIDR, GenerationKey:generationKey, ClientIdentity:clientIdentity, GroupID:groupID, UpCounterName:up, DownCounterName:down}, nil
+}
+func (m *failingNftQuotaRuleManager) RemoveQuotaClientAccounting(NftQuotaRuleBinding) error {
+	if m.fail { return errTestNftApply }
+	return nil
+}
+
+var errTestNftApply = testNftApplyError("injected nft command failure")
+type testNftApplyError string
+func (e testNftApplyError) Error() string { return string(e) }
+
+func TestNftQuotaSessionCoordinatorRequiresGeneration(t *testing.T) {
+	db := openNftQuotaReconcilerTestDB(t)
+	if _, err := NewNftQuotaSessionCoordinator(db, " ", filepath.Join(t.TempDir(), "lock"), &fakeNftQuotaRuleManager{}); err == nil {
+		t.Fatal("coordinator must require an explicit generation")
+	}
+	_ = time.Second
+}
