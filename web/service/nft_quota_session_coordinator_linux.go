@@ -60,6 +60,35 @@ func (c *NftQuotaSessionCoordinator) Attach(ctx context.Context, protocol, match
 	return binding, nil
 }
 
+// AttachAuthenticated persists the durable panel-auth lifetime and its NFT
+// binding atomically, then reconciles the kernel to that desired state. The caller
+// must provide identity resolved by the protocol authentication layer; this method
+// never derives an account from an IP address.
+func (c *NftQuotaSessionCoordinator) AttachAuthenticated(ctx context.Context, auth database.NftQuotaAuthSessionInput) (model.NftQuotaBinding, error) {
+	if c == nil || c.db == nil || c.reconciler == nil {
+		return model.NftQuotaBinding{}, errors.New("nft quota session coordinator: not initialized")
+	}
+	protocol := strings.ToLower(strings.TrimSpace(auth.Protocol))
+	clientIdentity := strings.TrimSpace(auth.ClientIdentity)
+	up, down, err := nftQuotaCounterNames(protocol, c.generation, clientIdentity, auth.GroupID)
+	if err != nil {
+		return model.NftQuotaBinding{}, err
+	}
+	binding := database.NftQuotaBindingInput{
+		GenerationKey: c.generation, Protocol: protocol, MatchIP: auth.MatchIP,
+		ClientIdentity: clientIdentity, GroupID: auth.GroupID,
+		UpCounterName: up, DownCounterName: down, SessionKey: auth.SessionKey,
+	}
+	attached, _, err := database.AttachNftQuotaAuthenticatedSession(c.db, auth, binding, time.Now())
+	if err != nil {
+		return model.NftQuotaBinding{}, err
+	}
+	if err := c.reconciler.Reconcile(ctx); err != nil {
+		return attached, err
+	}
+	return attached, nil
+}
+
 // Release is idempotent and removes packet matches only after the final live
 // session for the binding has ended. Named cumulative counters remain intact.
 func (c *NftQuotaSessionCoordinator) Release(ctx context.Context, sessionKey string) error {
