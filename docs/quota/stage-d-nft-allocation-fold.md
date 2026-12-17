@@ -1,0 +1,111 @@
+# Stage D — allocation-scoped NFT traffic fold contract
+
+Status: architecture checkpoint; no runtime behavior or database schema changed.
+
+## Verified repository state
+
+- `database/db.go:initModels` registers the collector journal, checkpoint, batch,
+  quota ledger, NFT pending-batch, RADIUS allocation, owner, and retirement models
+  through additive GORM `AutoMigrate` calls.
+- `CollectorJournal` stores immutable source facts: source/generation/stream,
+  sequence, client identity, group ID, direction, byte delta, observation time,
+  payload hash, and payload JSON.
+- `QuotaLedgerEntry` stores the corresponding financial effect. Its idempotency key
+  is unique; the model rejects updates/deletes and startup installs SQLite no-update
+  and no-delete triggers.
+- `CommitQuotaBatch` atomically persists batch, journal events, ledger entries, and
+  checkpoint. It verifies the complete payload on replay and rejects a reused key
+  with different source or financial data.
+- The collector engine acknowledges a source batch only after the database commit.
+  A lost ACK is recoverable by replaying and verifying the same committed batch.
+- `NFTCollectorPendingBatch` is only a persistence model at present. The repository
+  has no NFT collector adapter that stages allocation-scoped final samples and
+  converts them into collector events.
+- `RadiusRetirementIntent` stores `CounterGeneration` and `CounterSampleID`, but
+  it does not store final directional byte values, a durable sample payload/hash,
+  or a direct reference to the journal/ledger rows created by the fold.
+- `MarkRadiusRetirementStep(..., "traffic_fold", ...)` currently records a state
+  transition after the caller claims the external operation completed. That flag
+  alone is not evidence that the final bytes were committed.
+- SQLite is configured for WAL + `synchronous=NORMAL`. The existing collector
+  contract covers process-crash/reopen recovery, not power-loss durability.
+
+## Required allocation-scoped final-fold identity
+
+A final sample must be bound to the exact retiring owner, never to IP alone:
+
+- victim session key;
+- victim owner version;
+- allocation counter generation;
+- immutable sample ID;
+- boot ID and nft ruleset identity;
+- exact up/down counter names;
+- final up/down byte values and sample time.
+
+The sample payload must be canonicalized and hashed. Reusing the same sample ID with
+different identity, counters, or byte values must fail closed.
+
+## Required financial commit semantics
+
+1. Read the final allocation-scoped snapshot without resetting or deleting counters.
+2. Validate boot ID, ruleset identity, generation, counter names, and monotonic values
+   against the last accepted sample for this exact allocation.
+3. Derive up/down deltas only from the last durable baseline. A counter decrease,
+   identity change, missing direction, duplicate counter, or ambiguous rule state is
+   reconciliation-required; never estimate missing traffic.
+4. Persist the immutable sample facts and both directional journal events in a durable
+   source-side spool before acknowledging/advancing any in-memory watermark.
+5. Apply the corresponding quota ledger effects with stable idempotency keys derived
+   from victim session + owner version + generation + sample ID + direction.
+6. Both directions must be committed atomically with the checkpoint/baseline update.
+   A retry with the same sample and same payload is a verified no-op; the same key with
+   a different payload is a hard conflict.
+7. Only after the database confirms both directional effects and their source facts
+   may the retirement intent be marked `traffic_fold=completed`.
+8. Only after that durable proof may old accounting rules/counters be detached or
+   deleted. The new owner's fresh counters must never be folded into the victim.
+
+## Crash and retry cases that must be tested
+
+- Crash after final snapshot read but before spool insert: retry reads/reconstructs the
+  same sample or safely obtains a later monotonic final sample without losing bytes.
+- Crash after spool insert but before ledger commit: replay the immutable spool.
+- Crash after ledger commit but before retirement state update: verify the exact
+  existing ledger rows and then mark the fold complete without double charging.
+- Crash after one direction is prepared: neither direction may be financially visible
+  alone; the transaction must commit both or neither.
+- Same sample ID with changed bytes, counter names, generation, or owner version:
+  reject as conflict.
+- Counter reset, kernel reboot, ruleset replacement, missing counter, or ambiguous rule:
+  persist reconciliation evidence and retain old accounting state; do not mark complete.
+- Two workers racing on one retirement intent: lease/fencing token and unique idempotency
+  keys prevent stale workers from changing the fold or completing retirement.
+- IP reuse by owner B while delayed cleanup for owner A runs: every operation must use
+  A's session key/version and allocation tag, and must not touch B's rules or counters.
+
+## Integration boundary
+
+Do not connect this path to live RADIUS authentication or the existing shared
+client/group NFT accounting API yet. The latter intentionally supports multiple sessions
+sharing cumulative counters and must remain unchanged.
+
+Before schema changes, decide whether to:
+- extend the immutable NFT pending-batch spool with the allocation/sample identity and
+  complete directional snapshot; or
+- add a dedicated immutable allocation-fold sample record with a unique
+  (victim session, owner version, generation, sample ID) key.
+
+Whichever option is chosen, the final database operation must atomically bind the
+verified sample, both directional journal/ledger effects, the accepted baseline, and
+the retirement fold completion (or provide a rigorously idempotent two-transaction
+protocol with an explicit recoverable intermediate state).
+
+The app-wide nft reconcile lock only serializes cooperating application components.
+It does not prevent arbitrary external nft commands from changing rules between an
+inspection and a later delete; kernel integration must account for that limitation.
+
+## Scope guard
+
+This checkpoint changes documentation only. No schema migration, collector activation,
+RADIUS runtime integration, nft command on a real host, production VPS operation,
+main-branch change, or release is authorized by this work.
