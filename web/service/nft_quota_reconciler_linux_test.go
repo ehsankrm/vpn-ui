@@ -1,0 +1,130 @@
+//go:build linux
+
+package service
+
+import (
+	"context"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mhsanaei/3x-ui/v2/database"
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+)
+
+type fakeNftQuotaRuleManager struct {
+	mu sync.Mutex
+	addCalls int
+	removeCalls int
+	onAdd func() error
+}
+
+func (m *fakeNftQuotaRuleManager) AddQuotaClientAccounting(protocol, ipOrCIDR, generationKey, clientIdentity string, groupID int) (NftQuotaRuleBinding, error) {
+	m.mu.Lock()
+	m.addCalls++
+	hook := m.onAdd
+	m.onAdd = nil
+	m.mu.Unlock()
+	if hook != nil {
+		if err := hook(); err != nil { return NftQuotaRuleBinding{}, err }
+	}
+	up, down, err := nftQuotaCounterNames(protocol, generationKey, clientIdentity, groupID)
+	if err != nil { return NftQuotaRuleBinding{}, err }
+	return NftQuotaRuleBinding{
+		ClientIdentity: clientIdentity, GroupID: groupID, GenerationKey: generationKey,
+		Protocol: protocol, MatchIP: ipOrCIDR, UpCounterName: up, DownCounterName: down,
+	}, nil
+}
+
+func (m *fakeNftQuotaRuleManager) RemoveQuotaClientAccounting(_ NftQuotaRuleBinding) error {
+	m.mu.Lock()
+	m.removeCalls++
+	m.mu.Unlock()
+	return nil
+}
+
+func openNftQuotaReconcilerTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "nft-reconciler.db")+"?_journal_mode=WAL&_busy_timeout=10000"), &gorm.Config{})
+	if err != nil { t.Fatal(err) }
+	sqlDB, err := db.DB()
+	if err != nil { t.Fatal(err) }
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}); err != nil { t.Fatal(err) }
+	return db
+}
+
+func attachReconcilerTestSession(t *testing.T, db *gorm.DB) (model.NftQuotaBinding, string) {
+	t.Helper()
+	up, down, err := nftQuotaCounterNames("wgc", "generation-a", "account:42", 7)
+	if err != nil { t.Fatal(err) }
+	input := database.NftQuotaBindingInput{
+		GenerationKey: "generation-a", Protocol: "wgc", MatchIP: "10.7.0.2",
+		ClientIdentity: "account:42", GroupID: 7, UpCounterName: up,
+		DownCounterName: down, SessionKey: "session-a",
+	}
+	binding, _, err := database.AttachNftQuotaBindingSession(db, input, time.Unix(100, 0))
+	if err != nil { t.Fatal(err) }
+	return binding, input.SessionKey
+}
+
+func TestNftQuotaRuleReconcilerAppliesAndRemovesDurableDesiredState(t *testing.T) {
+	db := openNftQuotaReconcilerTestDB(t)
+	binding, sessionKey := attachReconcilerTestSession(t, db)
+	manager := &fakeNftQuotaRuleManager{}
+	reconciler, err := NewNftQuotaRuleReconciler(db, manager, filepath.Join(t.TempDir(), "reconcile.lock"))
+	if err != nil { t.Fatal(err) }
+
+	if err := reconciler.Reconcile(context.Background()); err != nil { t.Fatal(err) }
+	var stored model.NftQuotaBinding
+	if err := db.First(&stored, binding.Id).Error; err != nil { t.Fatal(err) }
+	if stored.RuleDesiredRevision != 1 || stored.RuleAppliedRevision != 1 {
+		t.Fatalf("active revision desired/applied=%d/%d, want 1/1", stored.RuleDesiredRevision, stored.RuleAppliedRevision)
+	}
+	if manager.addCalls != 1 || manager.removeCalls != 0 {
+		t.Fatalf("first reconcile calls add/remove=%d/%d, want 1/0", manager.addCalls, manager.removeCalls)
+	}
+	if err := reconciler.Reconcile(context.Background()); err != nil { t.Fatal(err) }
+	if manager.addCalls != 1 || manager.removeCalls != 0 {
+		t.Fatalf("idempotent reconcile repeated nft commands: add/remove=%d/%d", manager.addCalls, manager.removeCalls)
+	}
+
+	if _, err := database.ReleaseNftQuotaBindingSession(db, sessionKey, time.Unix(200, 0)); err != nil { t.Fatal(err) }
+	if err := reconciler.Reconcile(context.Background()); err != nil { t.Fatal(err) }
+	if err := db.First(&stored, binding.Id).Error; err != nil { t.Fatal(err) }
+	if stored.State != "inactive" || stored.RuleDesiredRevision != 2 || stored.RuleAppliedRevision != 2 {
+		t.Fatalf("inactive revision state=%s desired/applied=%d/%d", stored.State, stored.RuleDesiredRevision, stored.RuleAppliedRevision)
+	}
+	if manager.addCalls != 1 || manager.removeCalls != 1 {
+		t.Fatalf("release reconcile calls add/remove=%d/%d, want 1/1", manager.addCalls, manager.removeCalls)
+	}
+	if stored.UpCounterName != binding.UpCounterName || stored.DownCounterName != binding.DownCounterName {
+		t.Fatal("removing the packet match must preserve named counter identities")
+	}
+}
+
+func TestNftQuotaRuleReconcilerConvergesWhenDesiredStateChangesDuringApply(t *testing.T) {
+	db := openNftQuotaReconcilerTestDB(t)
+	binding, sessionKey := attachReconcilerTestSession(t, db)
+	manager := &fakeNftQuotaRuleManager{}
+	manager.onAdd = func() error {
+		_, err := database.ReleaseNftQuotaBindingSession(db, sessionKey, time.Unix(300, 0))
+		return err
+	}
+	reconciler, err := NewNftQuotaRuleReconciler(db, manager, filepath.Join(t.TempDir(), "reconcile.lock"))
+	if err != nil { t.Fatal(err) }
+
+	if err := reconciler.Reconcile(context.Background()); err != nil { t.Fatal(err) }
+	var stored model.NftQuotaBinding
+	if err := db.First(&stored, binding.Id).Error; err != nil { t.Fatal(err) }
+	if stored.State != "inactive" || stored.RuleDesiredRevision != 2 || stored.RuleAppliedRevision != 2 {
+		t.Fatalf("reconciler did not converge to latest desired state: state=%s desired/applied=%d/%d",
+			stored.State, stored.RuleDesiredRevision, stored.RuleAppliedRevision)
+	}
+	if manager.addCalls != 1 || manager.removeCalls != 1 {
+		t.Fatalf("stale revision must be followed by latest removal: add/remove=%d/%d", manager.addCalls, manager.removeCalls)
+	}
+}
