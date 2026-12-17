@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
 
@@ -173,7 +174,11 @@ func pendingNftRuleCount(db *gorm.DB) (int64, error) {
 
 
 func TestNftQuotaBindingRevisionColumnsMigrateExistingDatabase(t *testing.T) {
-	db := quotaTestDB(t, filepath.Join(t.TempDir(), "nft-binding-legacy.db"))
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "nft-binding-legacy.db")), &gorm.Config{})
+	if err != nil { t.Fatalf("open legacy database: %v", err) }
+	sqlDB, err := db.DB()
+	if err != nil { t.Fatal(err) }
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	legacy := []string{
 		`CREATE TABLE nft_quota_bindings (
 			id integer PRIMARY KEY AUTOINCREMENT,
@@ -203,9 +208,11 @@ func TestNftQuotaBindingRevisionColumnsMigrateExistingDatabase(t *testing.T) {
 	if err := db.AutoMigrate(&model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}); err != nil {
 		t.Fatalf("migrate legacy binding schema: %v", err)
 	}
-	if !db.Migrator().HasColumn(&model.NftQuotaBinding{}, "RuleDesiredRevision") ||
-		!db.Migrator().HasColumn(&model.NftQuotaBinding{}, "RuleAppliedRevision") {
-		t.Fatal("legacy binding schema did not gain durable revision columns")
+	if !db.Migrator().HasColumn("nft_quota_bindings", "rule_desired_revision") ||
+		!db.Migrator().HasColumn("nft_quota_bindings", "rule_applied_revision") {
+		var columns []struct { Name string }
+		_ = db.Raw("PRAGMA table_info(nft_quota_bindings)").Scan(&columns).Error
+		t.Fatalf("legacy binding schema did not gain durable revision columns; columns=%v", columns)
 	}
 	var row model.NftQuotaBinding
 	if err := db.Create(&model.NftQuotaBinding{
