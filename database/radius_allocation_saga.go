@@ -196,7 +196,7 @@ func ListPendingRadiusRetirements(gdb *gorm.DB,limit int)([]model.RadiusRetireme
 
  // RenewRadiusRetirementLease extends a live claim; expired or superseded workers cannot renew.
  func RenewRadiusRetirementLease(gdb *gorm.DB, intentID int, workerID, claimToken string, now time.Time, lease time.Duration) error {
-  if gdb == nil || intentID <= 0 || !safeNftQuotaToken(workerID) || !safeNftQuotaToken(claimToken) || lease <= 0 { return ErrRadiusAllocationInput }
+  if gdb == nil || intentID <= 0 || !safeNftQuotaToken(workerID) || !safeNftQuotaToken(claimToken) || lease < time.Second { return ErrRadiusAllocationInput }
   if now.IsZero() { now = time.Now() }
   updated := gdb.Model(&model.RadiusRetirementIntent{}).Where("id = ? AND state = ? AND claimed_by = ? AND claim_token = ? AND lease_expires_at > ?",intentID,radiusRetirementProcessing,workerID,claimToken,now.Unix()).
    Updates(map[string]any{"lease_expires_at":now.Add(lease).Unix(),"updated_at":now.Unix()})
@@ -233,6 +233,8 @@ func ListPendingRadiusRetirements(gdb *gorm.DB,limit int)([]model.RadiusRetireme
  func RetryRadiusRetirement(gdb *gorm.DB, intentID int, workerID, claimToken, lastError string, now, nextAttempt time.Time) error {
   if gdb==nil || intentID<=0 || !safeNftQuotaToken(workerID) || !safeNftQuotaToken(claimToken) || nextAttempt.IsZero(){return ErrRadiusAllocationInput}
   if now.IsZero(){now=time.Now()}
+  lastError=strings.TrimSpace(lastError); if len(lastError)>2048 { lastError=lastError[:2048] }
+  if !nextAttempt.After(now) { return ErrRadiusAllocationInput }
   updated:=gdb.Model(&model.RadiusRetirementIntent{}).Where("id = ? AND state = ? AND claimed_by = ? AND claim_token = ? AND lease_expires_at > ?",intentID,radiusRetirementProcessing,workerID,claimToken,now.Unix()).
    Updates(map[string]any{"state":radiusRetirementPending,"last_error":lastError,"next_attempt_at":nextAttempt.Unix(),"claim_token":"","claimed_by":"","lease_expires_at":0,"updated_at":now.Unix()})
   if updated.Error!=nil{return updated.Error};if updated.RowsAffected!=1{return ErrRadiusAllocationState};return nil
