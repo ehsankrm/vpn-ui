@@ -148,6 +148,16 @@ func AbortRadiusAllocation(gdb *gorm.DB,token string,now time.Time)error{
  })
 }
 
+// ListPreparedRadiusAllocations exposes durable pre-commit reservations after a
+// process restart. Recovery code must inspect these rows and explicitly commit or
+// abort them; this read-only function performs no external side effects.
+func ListPreparedRadiusAllocations(gdb *gorm.DB,limit int)([]model.RadiusAllocationTransaction,error){
+ if gdb==nil{return nil,ErrRadiusAllocationInput};if limit<=0{limit=100}
+ var rows []model.RadiusAllocationTransaction
+ err:=gdb.Where("state = ?",radiusAllocationPrepared).Order("id ASC").Limit(limit).Find(&rows).Error
+ return rows,err
+}
+
 func ListPendingRadiusRetirements(gdb *gorm.DB,limit int)([]model.RadiusRetirementIntent,error){
  if gdb==nil{return nil,ErrRadiusAllocationInput};if limit<=0{limit=100}
  var rows []model.RadiusRetirementIntent
