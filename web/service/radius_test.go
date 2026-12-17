@@ -228,3 +228,26 @@ func TestClientEmailInInboundSettingsFailsClosedOnAmbiguousMatch(t *testing.T) {
 		t.Fatalf("empty username resolved to %q; want empty", got)
 	}
 }
+
+
+func TestUniqueInboundIDRequiresExactlyOneGroup(t *testing.T) {
+	tests := []struct {
+		name    string
+		matches []int
+		want    int
+	}{
+		{name: "one group", matches: []int{12}, want: 12},
+		{name: "same group multiple matching pools", matches: []int{12, 12}, want: 12},
+		{name: "overlapping groups are ambiguous", matches: []int{12, 19}, want: 0},
+		{name: "no matching group", matches: nil, want: 0},
+		{name: "invalid group IDs", matches: []int{0, -1}, want: 0},
+		{name: "ignore invalid IDs when one valid group exists", matches: []int{0, 12, -1}, want: 12},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := uniqueInboundID(tt.matches); got != tt.want {
+				t.Fatalf("uniqueInboundID(%v) = %d, want %d", tt.matches, got, tt.want)
+			}
+		})
+	}
+}
