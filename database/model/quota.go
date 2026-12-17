@@ -420,3 +420,32 @@ type RadiusRetirementIntent struct {
 	UpdatedAt int64 `json:"updatedAt" gorm:"not null;default:0"`
 	CompletedAt int64 `json:"completedAt" gorm:"not null;default:0"`
 }
+
+
+// RadiusAllocationFoldSample is an immutable, allocation-scoped source snapshot.
+// It is a durable spool record only: creating it never marks a retirement fold complete
+// and never creates quota ledger effects.
+type RadiusAllocationFoldSample struct {
+	Id int `json:"id" gorm:"primaryKey;autoIncrement"`
+	IntentID int `json:"intentId" gorm:"not null;uniqueIndex:ux_radius_fold_sample,priority:1;index"`
+	SampleID string `json:"sampleId" gorm:"not null;uniqueIndex:ux_radius_fold_sample,priority:2"`
+	VictimSessionKey string `json:"victimSessionKey" gorm:"not null;index"`
+	VictimOwnerVersion uint64 `json:"victimOwnerVersion" gorm:"not null"`
+	CounterGeneration string `json:"counterGeneration" gorm:"not null"`
+	KernelBootID string `json:"kernelBootId" gorm:"not null"`
+	RulesetIdentity string `json:"rulesetIdentity" gorm:"not null"`
+	UpCounterName string `json:"upCounterName" gorm:"not null"`
+	DownCounterName string `json:"downCounterName" gorm:"not null"`
+	UpBytes int64 `json:"upBytes" gorm:"not null"`
+	DownBytes int64 `json:"downBytes" gorm:"not null"`
+	SampledAt int64 `json:"sampledAt" gorm:"not null"`
+	PayloadHash string `json:"payloadHash" gorm:"not null"`
+	CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`
+}
+
+func (RadiusAllocationFoldSample) BeforeUpdate(_ *gorm.DB) error {
+	return errors.New("radius allocation fold samples are immutable")
+}
+func (RadiusAllocationFoldSample) BeforeDelete(_ *gorm.DB) error {
+	return errors.New("radius allocation fold samples are immutable")
+}
