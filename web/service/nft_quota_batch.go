@@ -63,11 +63,19 @@ func buildNftQuotaSourceBatch(cursor database.CollectorCursor, previous, current
 		AckToken: ackToken,
 	}
 	sequence := cursor.LastSequence
+	seenCounters := make(map[string]string, len(current)*2)
+	seenClients := make(map[string]bool, len(current))
 	for i, item := range current {
 		if item.ClientIdentity == "" || item.GroupID <= 0 {
 			return database.CollectorSourceBatch{}, fmt.Errorf("%w: invalid client binding at index %d", ErrNftQuotaCounterIdentity, i)
 		}
 		key := fmt.Sprintf("%d:%s", item.GroupID, item.ClientIdentity)
+		seenClients[key] = true
+		for _, counterName := range []string{item.Counters.Identity.UpCounterName, item.Counters.Identity.DownCounterName} {
+			if counterName == "" { return database.CollectorSourceBatch{}, fmt.Errorf("%w: empty counter name for %s", ErrNftQuotaCounterIdentity, key) }
+			if owner, exists := seenCounters[counterName]; exists { return database.CollectorSourceBatch{}, fmt.Errorf("%w: counter %s is bound to both %s and %s", ErrNftQuotaCounterDuplicate, counterName, owner, key) }
+			seenCounters[counterName] = key
+		}
 		if i > 0 && current[i-1].GroupID == item.GroupID && current[i-1].ClientIdentity == item.ClientIdentity {
 			return database.CollectorSourceBatch{}, fmt.Errorf("%w: duplicate current client %s", ErrNftQuotaCounterDuplicate, key)
 		}
@@ -103,6 +111,9 @@ func buildNftQuotaSourceBatch(cursor database.CollectorCursor, previous, current
 				PayloadJSON: string(payload), State: model.CollectorEventPending,
 			})
 		}
+	}
+	for key := range previousByClient {
+		if !seenClients[key] { return database.CollectorSourceBatch{}, fmt.Errorf("%w: previously provisioned client %s disappeared from snapshot", ErrNftQuotaCounterMissing, key) }
 	}
 	if len(batch.Events) == 0 { return database.CollectorSourceBatch{}, ErrNftQuotaNoTraffic }
 	batch.Batch = model.CollectorBatch{
