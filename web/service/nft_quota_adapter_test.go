@@ -92,3 +92,41 @@ func TestInitializeNftQuotaBaselineRequiresMatchingOpenGeneration(t *testing.T) 
 		[]nftQuotaClientSnapshot{nftAdapterClient("alice@example.test", 7, 1, 2)}, time.Now())
 	if err == nil { t.Fatal("expected baseline generation mismatch to be rejected") }
 }
+
+ 
+type nftQuotaTestMapper struct{}
+func (nftQuotaTestMapper) MapBatch(_ context.Context, _ database.CollectorSourceDescriptor, source database.CollectorSourceBatch) (database.QuotaBatchCommit, error) {
+	commit := database.QuotaBatchCommit{Batch: source.Batch, Checkpoint: source.Checkpoint}
+	for _, event := range source.Events {
+		commit.Events = append(commit.Events, database.QuotaBatchEvent{Journal: event, Ledger: model.QuotaLedgerEntry{
+			IdempotencyKey: "nft-test:" + event.EventKey, OwnerUserID: 1, QuotaID: 1,
+			AccountID: 1, EntryType: "usage", DeltaBytes: -event.Bytes,
+		}})
+	}
+	return commit, nil
+}
+
+func TestNftQuotaAdapterIngestsThroughCollectorEngine(t *testing.T) {
+	ctx := context.Background()
+	db := openNftQuotaAdapterTestDB(t)
+	source := model.CollectorSource{SourceKey: nftQuotaSourceKey, SourceType: nftQuotaSourceType, InstanceKey: "local-panel"}
+	if err := db.Create(&source).Error; err != nil { t.Fatal(err) }
+	gen := model.CollectorGeneration{SourceID: source.Id, GenerationKey: "generation-a", ProcessIdentity: "proc-a",
+		KernelBootID: "boot-a", RulesetIdentity: "ruleset-a", State: model.CollectorGenerationOpen}
+	if err := db.Create(&gen).Error; err != nil { t.Fatal(err) }
+	cursor := database.CollectorCursor{SourceID: source.Id, GenerationID: gen.Id, StreamKey: nftQuotaStreamKey}
+	if err := InitializeNftQuotaBaseline(ctx, db, cursor,
+		[]nftQuotaClientSnapshot{nftAdapterClient("alice@example.test", 7, 100, 200)}, time.Unix(100, 0)); err != nil { t.Fatal(err) }
+	reader := &nftQuotaTestReader{snapshots: []nftQuotaClientSnapshot{nftAdapterClient("alice@example.test", 7, 125, 260)}}
+	desc := database.CollectorSourceDescriptor{SourceKey: nftQuotaSourceKey, SourceType: nftQuotaSourceType,
+		InstanceKey: "local-panel", GenerationKey: "generation-a", ProcessIdentity: "proc-a", StreamKey: nftQuotaStreamKey}
+	adapter, err := NewNftQuotaAdapter(db, desc, reader)
+	if err != nil { t.Fatal(err) }
+	engine := &database.CollectorEngine{DB: db, Adapter: adapter, Mapper: nftQuotaTestMapper{}}
+	if err := engine.IngestOnce(ctx); err != nil { t.Fatal(err) }
+	var journals, ledgers, pending int64
+	if err := db.Model(&model.CollectorJournal{}).Count(&journals).Error; err != nil { t.Fatal(err) }
+	if err := db.Model(&model.QuotaLedgerEntry{}).Count(&ledgers).Error; err != nil { t.Fatal(err) }
+	if err := db.Model(&model.NFTCollectorPendingBatch{}).Count(&pending).Error; err != nil { t.Fatal(err) }
+	if journals != 2 || ledgers != 2 || pending != 0 { t.Fatalf("journal=%d ledger=%d pending=%d", journals, ledgers, pending) }
+}
