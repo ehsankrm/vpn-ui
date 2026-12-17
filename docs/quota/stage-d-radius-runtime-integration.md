@@ -217,3 +217,55 @@ the exact same durable lifetime token for attach and release. This design does
 not authorize a partial runtime switch: legacy destructive counter reads/resets
 remain in place until the complete generation-fenced cutover is implemented and
 tested.
+
+
+## Implementation checkpoint — durable OpenConnect auth lifetime groundwork (2026-12-17)
+
+The database-only foundation has now been added and its focused tests are included
+in the Stage D workflow:
+
+- `NftQuotaAuthSession` stores a unique auth-lifetime key, protocol, existing group
+  ID (the technical `inboundId`), NAS identity, client identity, canonical tunnel
+  IPv4 address, active/released state, and timestamps.
+- `CreateNftQuotaAuthSession` is idempotent for an identical active lifetime and
+  rejects key reuse with changed identity, reuse of a released lifetime key, and
+  a second active owner of the same protocol/group/NAS/IP tuple.
+- `ResolveNftQuotaAuthSession` resolves active lifetimes by exact key only.
+- `ReleaseNftQuotaAuthSession` retires only the named lifetime; it does not release
+  by IP.
+- SQLite lifecycle tests cover create, identical retry, resolve, conflicting IP
+  ownership, identity mismatch, exact release, and safe IP reuse while preserving
+  the old history row. Invalid IP and missing identity are also rejected.
+
+**Important boundary:** this table is persistence groundwork only. The live
+`RadiusService.handleAuth` OpenConnect PAP path does not yet create this row, and
+the table is not yet atomically coupled to `NftQuotaBindingSession`. The current
+OpenConnect auth path still records `oc:<ip>` in memory and starts legacy
+`AddClientAccounting`. No claim is made that durable OpenConnect identity is live.
+
+### Remaining integration work before OpenConnect can be considered migrated
+
+1. Introduce a collision-resistant per-authentication lifetime key. It must not be
+   derived only from the IP, username, or wall-clock timestamp.
+2. Resolve the authenticated client identity against the exact group represented by
+   the existing inbound ID; do not use a protocol-wide first-match username lookup.
+3. Persist the auth lifetime before Access-Accept. If any later required step fails,
+   roll back/release the exact just-created lifetime and reject the authentication;
+   never return an accepted tunnel with an untracked lifetime.
+4. Attach the NFT binding with that same lifetime key only when the Stage D generation
+   is explicitly prepared for the complete cutover. Until then, preserve legacy
+   accounting and do not run both accounting modes on the same traffic.
+5. On first Interim-Update, bind the daemon Acct-Session-ID to the existing lifetime
+   through the durable alias table. Duplicate Interim packets must be idempotent;
+   alias conflicts must not fall back to matching by IP.
+6. On Stop, resolve the alias to the exact auth lifetime, release that lifetime, and
+   retire its auth record. A stale Stop must be harmless after the address is reused.
+7. Recover active auth lifetimes and aliases after process restart before allowing
+   their IPs to be reassigned. Missing/ambiguous mappings fail closed.
+8. Add tests for persistence failure before Access-Accept, process restart between
+   auth and first Interim, restart after alias creation, duplicate daemon IDs across
+   NAS/group scopes, stale Stop after IP reuse, and auth/binding rollback behavior.
+
+The latest CI run for the database foundation passed the focused NFT/race/SQLite
+checks and the full Go test suite. This does not satisfy the runtime integration or
+cutover gate above.
