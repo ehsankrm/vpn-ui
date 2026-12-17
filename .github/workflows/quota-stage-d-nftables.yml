@@ -15,6 +15,8 @@ on:
       - "database/db.go"
       - "database/quota_collector.go"
       - "database/quota_collector_test.go"
+      - "database/nft_quota_binding.go"
+      - "database/nft_quota_binding_test.go"
       - "database/quota_schema_test.go"
       - ".github/workflows/quota-stage-d-nftables.yml"
       - "go.mod"
