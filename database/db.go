@@ -91,6 +91,7 @@ func initModels() error {
 		&model.QuotaLedgerEntry{},
 		&model.QuotaPendingUsage{},
 		&model.SSHCollectorPendingBatch{},
+		&model.NFTCollectorPendingBatch{},
 	}
 	for _, model := range models {
 		if err := db.AutoMigrate(model); err != nil {
