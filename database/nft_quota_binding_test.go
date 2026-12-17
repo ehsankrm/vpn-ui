@@ -19,6 +19,34 @@ func nftBindingTestDB(t *testing.T) *gorm.DB {
 	return db
 }
 
+
+// Existing installations have the former one-row-per-IP unique index. Migration
+// must remove it without deleting old data, then enforce uniqueness only for
+// active owners so released ownership history can coexist.
+func TestMigrateNftQuotaBindingIndexesFromLegacyUniqueIndex(t *testing.T) {
+	db := quotaTestDB(t, filepath.Join(t.TempDir(), "nft-binding-legacy.db"))
+	if err := db.AutoMigrate(&model.NftQuotaBinding{}); err != nil { t.Fatal(err) }
+	if err := db.Exec("CREATE UNIQUE INDEX ux_nft_quota_binding_ip ON nft_quota_bindings(generation_key, protocol, match_ip)").Error; err != nil { t.Fatal(err) }
+	old := model.NftQuotaBinding{GenerationKey:"gen-legacy", Protocol:"wireguard", MatchIP:"10.55.0.2",
+		ClientIdentity:"account:old", GroupID:1, UpCounterName:"old_up", DownCounterName:"old_down", State:"inactive",
+		RuleDesiredRevision:2, RuleAppliedRevision:2}
+	if err := db.Create(&old).Error; err != nil { t.Fatal(err) }
+	if err := migrateNftQuotaBindingIndexes(db); err != nil { t.Fatal(err) }
+	var preserved model.NftQuotaBinding
+	if err := db.First(&preserved, old.Id).Error; err != nil { t.Fatal(err) }
+	if preserved.ClientIdentity != old.ClientIdentity || preserved.UpCounterName != old.UpCounterName || preserved.State != "inactive" {
+		t.Fatalf("legacy history changed during migration: %+v", preserved)
+	}
+	newOwner := model.NftQuotaBinding{GenerationKey:old.GenerationKey, Protocol:old.Protocol, MatchIP:old.MatchIP,
+		ClientIdentity:"account:new", GroupID:2, UpCounterName:"new_up", DownCounterName:"new_down", State:"active",
+		RuleDesiredRevision:1, RuleAppliedRevision:0}
+	if err := db.Create(&newOwner).Error; err != nil { t.Fatalf("new active owner rejected after migration: %v", err) }
+	third := newOwner
+	third.Id = 0
+	third.ClientIdentity, third.UpCounterName, third.DownCounterName = "account:third", "third_up", "third_down"
+	if err := db.Create(&third).Error; err == nil { t.Fatal("migration allowed two active owners for one IP") }
+}
+
 func TestNftQuotaBindingSessionLifecycle(t *testing.T) {
 	db := nftBindingTestDB(t)
 	now := time.Unix(100, 0)
