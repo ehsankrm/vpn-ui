@@ -97,6 +97,9 @@ func initModels() error {
 		&model.NftQuotaBindingSession{},
 		&model.NftQuotaSessionAlias{},
 		&model.NftQuotaAuthSession{},
+		&model.RadiusAllocationTransaction{},
+		&model.RadiusAllocationOwner{},
+		&model.RadiusRetirementIntent{},
 	}
 	for _, model := range models {
 		if err := db.AutoMigrate(model); err != nil {
