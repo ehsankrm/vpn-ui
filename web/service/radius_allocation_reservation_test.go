@@ -510,16 +510,34 @@ func TestAllocationReservationBookSnapshotsAreDetachedFromCallers(t *testing.T) 
 		t.Fatalf("reserve: %v", err)
 	}
 
+	if reservation.PriorSession == nil || reservation.PriorSession.ClientIdentity != owner.ClientIdentity {
+		t.Fatalf("prior session snapshot = %+v, want original owner", reservation.PriorSession)
+	}
+
 	// Mutating both the caller's inputs and the returned value must not mutate
 	// the snapshots held internally by the reservation book.
 	owner.ClientIdentity = "mutated-input@example.test"
 	plan.Victim.ClientIdentity = "mutated-victim@example.test"
 	reservation.Plan.ExpectedOwner.ClientIdentity = "mutated-return@example.test"
 	reservation.Plan.Victim.ClientIdentity = "mutated-return-victim@example.test"
+	reservation.PriorSession.ClientIdentity = "mutated-prior-session@example.test"
 	reservation.PriorStationClaims["old-station-key"] = "10.4.1.99"
 	reservation.PriorStationSeen["old-station-key"] = time.Unix(1, 0)
 	reservation.PriorStationSeen["injected-key"] = time.Unix(2, 0)
 	reservation.PriorStationClaims["injected-key"] = ip
+
+	book.mu.Lock()
+	internal := book.provisional[ip]
+	book.mu.Unlock()
+	if internal.PriorSession == nil || internal.PriorSession.ClientIdentity != "alice@example.test" {
+		t.Fatalf("internal prior session snapshot was mutated: %+v", internal.PriorSession)
+	}
+	if internal.PriorStationClaims["old-station-key"] != ip {
+		t.Fatalf("internal prior station claim was mutated: %+v", internal.PriorStationClaims)
+	}
+	if _, injected := internal.PriorStationClaims["injected-key"]; injected {
+		t.Fatalf("caller-injected station claim leaked into internal snapshot: %+v", internal.PriorStationClaims)
+	}
 
 	if _, err := book.commit(plan.Token, ip); err != nil {
 		t.Fatalf("commit after external snapshot mutation: %v", err)
