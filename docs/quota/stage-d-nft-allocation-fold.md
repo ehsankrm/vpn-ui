@@ -171,6 +171,49 @@ The app-wide nft reconcile lock only serializes cooperating application componen
 It does not prevent arbitrary external nft commands from changing rules between an
 inspection and a later delete; kernel integration must account for that limitation.
 
+## Follow-up audit: financial projection boundary
+
+A focused read of `database/quota_collector.go`, `database/model/quota.go`,
+and the existing collector tests found a second gap beyond account-to-allocation
+attribution:
+
+- `CommitQuotaBatch` validates that each ledger delta is the negative of its
+  journal byte count, then atomically inserts the journal row and immutable ledger
+  row with the batch/checkpoint. It does not update
+  `QuotaAllocation.ConsumedBytes`, `QuotaCreditLot.ConsumedBytes`, reserved or
+  available lot balances, or any other quota projection.
+- The generic commit path does not require non-zero `AllocationID` or
+  `CreditLotID`; the current collector test fixtures also intentionally create
+  ledger rows without either field. Tightening the generic collector contract
+  globally would therefore be a broader compatibility change and must not be
+  smuggled into the RADIUS fold implementation.
+- The current ledger schema contains the attribution fields
+  `OwnerUserID`, `QuotaID`, `CreditLotID`, `AllocationID`, and `AccountID`,
+  but the generic batch validation does not establish that these IDs refer to
+  mutually consistent live records or that a lot belongs to the selected quota
+  and owner.
+
+Consequences for the RADIUS fold design:
+
+1. A RADIUS-specific accounting mapper/commit boundary must validate the exact
+   candidate allocation, quota owner, account, and eligible credit lot before
+   producing financial effects. Missing, stale, or inconsistent references must
+   go to reconciliation, not a guessed fallback.
+2. The selected quota's available allocation and credit-lot balances must be
+   updated in the same database transaction as both directional journal/ledger
+   rows and the fold proof, or be explicitly defined as rebuildable projections
+   derived from the immutable ledger. The current collector commit does neither.
+3. The implementation must define how a usage debit is attributed to one or more
+   credit lots and how the allocation's consumed/reserved values are maintained.
+   This is independent of the still-unresolved policy for choosing among multiple
+   active quota allocations for one account/group.
+4. Keep the existing generic SSH/NFT collector contract unchanged until a separate
+   migration and compatibility plan is approved. Do not silently reinterpret its
+   ledger rows or assume zero allocation/lot IDs are valid for RADIUS accounting.
+
+This is a repository-code audit only. No accounting behavior or runtime integration
+was changed by this checkpoint.
+
 ## Scope guard
 
 This checkpoint changes documentation only. No schema migration, collector activation,
