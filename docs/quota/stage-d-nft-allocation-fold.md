@@ -243,3 +243,33 @@ in both the database functional and race-test filters.
 This checkpoint changes documentation only. No schema migration, collector activation,
 RADIUS runtime integration, nft command on a real host, production VPS operation,
 main-branch change, or release is authorized by this work.
+
+## Transactional usage projection checkpoint
+
+CommitQuotaBatch now has a narrowly scoped RADIUS projection path for usage
+events that explicitly carry both AllocationID and CreditLotID:
+
+- Before writing the batch, it validates the exact allocation/account/group/quota-owner/
+  credit-lot tuple inside the same database transaction. It rejects partial attribution,
+  inactive or expired records, negative balance projections, and insufficient available
+  bytes. It does not choose an allocation or interpret Priority.
+- It aggregates both directional usage events by allocation and credit lot, then updates
+  QuotaAllocation.ConsumedBytes and the lot's AvailableBytes/ConsumedBytes in the same
+  transaction as journal, ledger, and checkpoint writes.
+- Conditional updates guard against a balance changing before the projection write.
+  Any mismatch or insufficient balance rolls back the complete batch.
+- A retry of an already committed batch verifies the immutable payload and returns
+  without applying projections a second time.
+- Legacy collector usage events with both IDs zero retain their existing journal/ledger-only
+  behavior for compatibility. A usage event with only one ID is rejected.
+
+Focused tests cover two-direction aggregation, exact retry without double application,
+insufficient credit rollback, and group mismatch rollback. These tests are part of the
+Stage D database CI filters.
+
+This is an incremental transaction boundary, not the completed RADIUS fold protocol:
+the allocation-scoped final sample still needs a mapper that supplies the exact IDs,
+and the sample, both directional events, their ledger rows, accepted baseline, and
+retirement fold completion are not yet bound by one end-to-end proof. Do not connect
+this helper to live RADIUS authentication or mark retirement folds complete until that
+proof and recovery protocol are implemented and tested.
