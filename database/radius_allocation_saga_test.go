@@ -242,6 +242,9 @@ func TestCommitRadiusAllocationRequiresExternalEffectsBeforeOwnershipSwitch(t *t
 	if err:=MarkRadiusAllocationStep(g,"stage-reserve","tunnel_termination",now);err!=nil { t.Fatal(err) }
 	if err:=MarkRadiusAllocationStep(g,"stage-reserve","tunnel_termination",now);err!=nil { t.Fatalf("idempotent termination stage replay: %v",err) }
 	if err:=MarkRadiusAllocationStep(g,"stage-reserve","traffic_fold",now);err!=nil { t.Fatal(err) }
+	var stagedIntent model.RadiusRetirementIntent
+	if err:=g.Where("intent_key = ?","stage-reserve-retire").First(&stagedIntent).Error;err!=nil { t.Fatal(err) }
+	if stagedIntent.TunnelTerminationState!="completed" || stagedIntent.TrafficFoldState!="completed" { t.Fatalf("pre-commit effects not carried into retirement outbox: %+v",stagedIntent) }
 	if err:=MarkRadiusAllocationStep(g,"stage-reserve","kernel_rules_replace",now);err!=nil { t.Fatal(err) }
 	if _,err:=CommitRadiusAllocation(g,"stage-reserve",now.Add(time.Second));err!=nil { t.Fatal(err) }
 }
