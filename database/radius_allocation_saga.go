@@ -63,6 +63,12 @@ func PrepareRadiusAllocation(gdb *gorm.DB,input RadiusAllocationPrepareInput)(mo
   ownerErr:=tx.Where("ip = ?",in.MatchIP).First(&owner).Error
   if ownerErr!=nil&&!errors.Is(ownerErr,gorm.ErrRecordNotFound){return ownerErr}
   if errors.Is(ownerErr,gorm.ErrRecordNotFound){if in.PriorSessionKey!=""{return ErrRadiusAllocationConflict}} else if owner.SessionKey!=in.PriorSessionKey||owner.Version!=in.PriorOwnerVersion{return ErrRadiusAllocationConflict}
+  if in.PriorSessionKey!="" {
+   var victim model.NftQuotaAuthSession
+   if err:=tx.Where("session_key = ? AND state = ?",in.PriorSessionKey,"active").First(&victim).Error;err!=nil{return ErrRadiusAllocationConflict}
+   if victim.Protocol!=owner.Protocol||victim.GroupID!=owner.GroupID||victim.NASIdentity!=owner.NASIdentity||
+      victim.ClientIdentity!=owner.ClientIdentity||victim.MatchIP!=owner.IP{return ErrRadiusAllocationConflict}
+  }
   var pending int64
   if err:=tx.Model(&model.RadiusAllocationTransaction{}).Where("ip = ? AND state = ?",in.MatchIP,radiusAllocationPrepared).Count(&pending).Error;err!=nil{return err}
   if pending!=0{return ErrRadiusAllocationConflict}
