@@ -1,6 +1,7 @@
 package service
 
 import (
+	"sync"
 	"testing"
 	"time"
 )
@@ -295,5 +296,53 @@ func TestUniqueInboundIDRequiresExactlyOneGroup(t *testing.T) {
 				t.Fatalf("uniqueInboundID(%v) = %d, want %d", tt.matches, got, tt.want)
 			}
 		})
+	}
+}
+
+
+// TestAllocateBlockIPConcurrentSingleSlotHasOneWinner verifies the live
+// RadiusService mutex serializes competing authentications for a one-IP block.
+// This is an in-process guarantee only; durable/cross-process fencing remains
+// the responsibility of the future database-backed allocation Saga.
+func TestAllocateBlockIPConcurrentSingleSlotHasOneWinner(t *testing.T) {
+	const contenders = 32
+	s := &RadiusService{sessions: map[string]*radiusSession{}}
+	blockIPs := []string{"10.0.5.7"}
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var wins, denied int
+	var resultMu sync.Mutex
+
+	for i := 0; i < contenders; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			ip, deny := s.allocateBlockIP(0, 0, blockIPs, "l2tp", "reject",
+				"198.51.100.5", uint32(i), "")
+			resultMu.Lock()
+			defer resultMu.Unlock()
+			if !deny && ip != nil && ip.String() == blockIPs[0] {
+				wins++
+			} else if deny && ip == nil {
+				denied++
+			} else {
+				t.Errorf("contender %d returned ip=%v deny=%v", i, ip, deny)
+			}
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	if wins != 1 || denied != contenders-1 {
+		t.Fatalf("concurrent allocation: winners=%d denied=%d; want 1 winner and %d denied",
+			wins, denied, contenders-1)
+	}
+	if got := len(s.pending); got != 1 || !s.pending[blockIPs[0]].IsZero() && s.pending[blockIPs[0]].IsZero() {
+		t.Fatalf("pending leases after concurrent allocation = %v; want exactly the selected IP", s.pending)
+	}
+	if got := len(s.stationIP); got != 1 {
+		t.Fatalf("station claims after concurrent allocation = %d; want exactly 1", got)
 	}
 }
