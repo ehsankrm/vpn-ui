@@ -51,6 +51,18 @@ func TestNftQuotaAdapterStagesAndReplaysDurableBatchUntilAck(t *testing.T) {
 	cursor := database.CollectorCursor{SourceID: source.Id, GenerationID: gen.Id, StreamKey: nftQuotaStreamKey}
 	baseline := []nftQuotaClientSnapshot{nftAdapterClient("alice@example.test", 7, 100, 200)}
 	if err := InitializeNftQuotaBaseline(ctx, db, cursor, baseline, time.Unix(100, 0)); err != nil { t.Fatal(err) }
+	var activated model.CollectorGeneration
+	if err := db.First(&activated, gen.Id).Error; err != nil { t.Fatal(err) }
+	if activated.State != model.CollectorGenerationOpen || activated.BaselineUpBytes != 100 ||
+		activated.BaselineDownBytes != 200 || activated.BaselineCapturedAt != 100 || activated.StartedAt != 100 {
+		t.Fatalf("baseline did not atomically activate generation: %+v", activated)
+	}
+	// Repeating the exact baseline is idempotent; changing its source snapshot is not.
+	if err := InitializeNftQuotaBaseline(ctx, db, cursor, baseline, time.Unix(101, 0)); err != nil { t.Fatalf("idempotent baseline retry: %v", err) }
+	changed := []nftQuotaClientSnapshot{nftAdapterClient("alice@example.test", 7, 101, 200)}
+	if err := InitializeNftQuotaBaseline(ctx, db, cursor, changed, time.Unix(102, 0)); err == nil {
+		t.Fatal("baseline retry with different counter values was accepted")
+	}
 
 	reader := &nftQuotaTestReader{snapshots: []nftQuotaClientSnapshot{nftAdapterClient("alice@example.test", 7, 175, 260)}}
 	desc := database.CollectorSourceDescriptor{SourceKey: nftQuotaSourceKey, SourceType: nftQuotaSourceType,
@@ -79,7 +91,7 @@ func TestNftQuotaAdapterStagesAndReplaysDurableBatchUntilAck(t *testing.T) {
 	if pending != 0 { t.Fatalf("pending spool count after ACK=%d want 0", pending) }
 }
 
-func TestInitializeNftQuotaBaselineRequiresMatchingOpenGeneration(t *testing.T) {
+func TestInitializeNftQuotaBaselineRequiresMatchingGenerationIdentity(t *testing.T) {
 	ctx := context.Background()
 	db := openNftQuotaAdapterTestDB(t)
 	source := model.CollectorSource{SourceKey: nftQuotaSourceKey, SourceType: nftQuotaSourceType, InstanceKey: "local-panel"}
