@@ -101,6 +101,9 @@ func initModels() error {
 			return err
 		}
 	}
+	if err := migrateNftQuotaBindingIndexes(db); err != nil {
+		return err
+	}
 	if err := initAccountHistory(db); err != nil {
 		return err
 	}
@@ -196,6 +199,23 @@ func initUser() error {
 //
 // Guarded on there being no super admin at all, which makes it idempotent and
 // stops it from re-promoting an account a super admin later demoted on purpose.
+
+// migrateNftQuotaBindingIndexes preserves historical owners while enforcing a
+// single active owner for each generation/protocol/IP tuple. The old composite
+// unique index prevented a released IP from receiving a new immutable owner row.
+func migrateNftQuotaBindingIndexes(db *gorm.DB) error {
+	for _, statement := range []string{
+		"DROP INDEX IF EXISTS ux_nft_quota_binding_ip",
+		"CREATE INDEX IF NOT EXISTS idx_nft_quota_binding_ip ON nft_quota_bindings(generation_key, protocol, match_ip)",
+		"CREATE UNIQUE INDEX IF NOT EXISTS ux_nft_quota_binding_active_ip ON nft_quota_bindings(generation_key, protocol, match_ip) WHERE state = 'active'",
+	} {
+		if err := db.Exec(statement).Error; err != nil {
+			return fmt.Errorf("migrate nft quota binding indexes: %w", err)
+		}
+	}
+	return nil
+}
+
 func migrateSuperAdmin() {
 	var owners int64
 	if db.Model(&model.User{}).Where("is_panel_owner = ? AND enable = ?", true, true).Count(&owners).Error == nil && owners > 0 {
