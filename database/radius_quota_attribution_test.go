@@ -32,6 +32,7 @@ func TestRadiusQuotaAttributionResolvesAccountAndExactGroup(t *testing.T) {
 		{OwnerUserID:11, Name:"bronze", GroupID:7, State:"active"},
 		{OwnerUserID:12, Name:"other-group", GroupID:8, State:"active"},
 		{OwnerUserID:13, Name:"disabled-quota", GroupID:7, State:"disabled"},
+		{OwnerUserID:14, Name:"expired-allocation", GroupID:7, State:"active"},
 	}
 	for i := range quotas { if err := db.Create(&quotas[i]).Error; err != nil { t.Fatal(err) } }
 
@@ -40,7 +41,7 @@ func TestRadiusQuotaAttributionResolvesAccountAndExactGroup(t *testing.T) {
 		{QuotaID:quotas[1].Id, AccountID:account.Id, AccountEmail:account.Email, GroupID:7, Priority:10, AssignedBytes:2000, State:"active"},
 		{QuotaID:quotas[2].Id, AccountID:account.Id, GroupID:8, State:"active"},
 		{QuotaID:quotas[3].Id, AccountID:account.Id, GroupID:7, State:"active"},
-		{QuotaID:quotas[0].Id, AccountID:account.Id, GroupID:7, State:"active", ExpiresAt:now.Unix()},
+		{QuotaID:quotas[4].Id, AccountID:account.Id, GroupID:7, State:"active", ExpiresAt:now.Unix()},
 	}
 	for i := range allocations { if err := db.Create(&allocations[i]).Error; err != nil { t.Fatal(err) } }
 
