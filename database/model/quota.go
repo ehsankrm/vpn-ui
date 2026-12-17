@@ -408,6 +408,11 @@ type RadiusRetirementIntent struct {
 	State string `json:"state" gorm:"not null;default:prepared;index"`
 	Attempts int `json:"attempts" gorm:"not null;default:0"`
 	LastError string `json:"lastError" gorm:"not null;default:''"`
+	// ClaimToken is a fencing token: every worker mutation must present the latest token.
+	ClaimToken string `json:"-" gorm:"not null;default:'';index"`
+	ClaimedBy string `json:"claimedBy" gorm:"not null;default:'';index"`
+	LeaseExpiresAt int64 `json:"leaseExpiresAt" gorm:"not null;default:0;index"`
+	NextAttemptAt int64 `json:"nextAttemptAt" gorm:"not null;default:0;index"`
 	CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`
 	UpdatedAt int64 `json:"updatedAt" gorm:"not null;default:0"`
 	CompletedAt int64 `json:"completedAt" gorm:"not null;default:0"`
