@@ -151,3 +151,69 @@ Do not wire the coordinator into the live RADIUS path until the identity and ses
 contracts above are implemented, all lifecycle paths are migrated, and the cutover tests
 pass. Unit tests for the coordinator alone do not prove runtime integration. Do not
 change operational VPS state or enable quota billing as part of this stage.
+
+
+## Durable session identity design (2026-12-17)
+
+The source inspection of `NftQuotaSessionCoordinator`, its database persistence
+functions, and `RadiusService.handleAcct` establishes these implementation
+constraints:
+
+- `NftQuotaBindingSession.SessionKey` is globally unique and is retained after
+  release. A key is therefore a lifetime identifier, not a reusable protocol/IP
+  label. Reusing it for a different owner or binding correctly returns a conflict.
+- `Attach` is idempotent for the same key and the same exact binding. It does not
+  provide an alias/adoption operation for a later daemon identifier.
+- The coordinator already supports multiple independent session keys sharing one
+  client/group counter pair. Each tunnel IP remains its own packet-match binding.
+- A release must name the exact lifetime key. IP-only release is prohibited.
+
+### RADIUS protocols with Acct-Session-ID at Start
+
+For L2TP/PPTP and other protocols whose Start packet contains a stable daemon
+Acct-Session-ID, derive the durable key from a versioned, unambiguous encoding of:
+
+1. protocol;
+2. resolved group ID (the existing inbound ID);
+3. NAS-Identifier (or another stable NAS identity if available);
+4. daemon Acct-Session-ID.
+
+The group must be resolved from the authenticated NAS identity or the session IP
+before a binding is created. Empty session IDs, unresolved groups, or ambiguous
+identity must fail closed. Retransmitted Start must derive exactly the same key.
+Stop must derive/use the same identity and must never fall back to an IP-wide
+release. Tests must cover duplicate IDs across protocols, groups, and NASes, plus
+retransmission and stale Stop.
+
+### OpenConnect auth-to-accounting adoption
+
+OpenConnect needs a separate durable alias/lifecycle record because auth allocates
+the tunnel IP before ocserv provides its Acct-Session-ID:
+
+1. At successful auth, create a unique per-authentication lifetime token and
+   durably associate it with protocol, group, client identity, and allocated IP
+   before returning Access-Accept.
+2. Attach the NFT binding using that auth lifetime token; do not use `oc:<ip>`
+   as the durable key.
+3. On the first Interim-Update, atomically bind the daemon Acct-Session-ID to the
+   already-created auth lifetime. Repeated Interim packets for that same daemon
+   session are idempotent.
+4. On restart, recover the auth lifetime and daemon-ID alias from durable state.
+   If the mapping is missing or ambiguous, do not guess from IP alone.
+5. On Stop, resolve the daemon ID to the exact auth lifetime and release only that
+   key. A late Stop for an earlier lifetime must not release a newer owner of the IP.
+
+This requires a durable mapping/alias record (or an equivalent schema extension)
+with uniqueness constraints for the daemon session identity and explicit lifetime
+state. The current `NftQuotaBindingSession` row alone has no daemon-ID alias field,
+and the in-memory `radiusSession.acctID` guard is not restart-safe.
+
+### Lifecycle integration boundary
+
+The session key contract must be threaded through Acct-Start/Stop, Interim
+recovery, OpenConnect auth/adoption, stale-session cleanup, user-limit eviction,
+client disable/kill, and rbridge-managed local sessions. These paths must share
+the exact same durable lifetime token for attach and release. This design does
+not authorize a partial runtime switch: legacy destructive counter reads/resets
+remain in place until the complete generation-fenced cutover is implemented and
+tested.
