@@ -71,8 +71,13 @@ For OpenConnect, do not publish the new oc: session as authenticated yet.
 ### Phase C — persist authenticated lifetime
 
 Outside mu, persist the OpenConnect lifetime using CreateNftQuotaAuthSession.
-The session key is generated once per auth attempt with a cryptographically secure
-random source. A retry may reuse that key only for the same exact auth attempt.
+The session token is generated once per auth attempt with a cryptographically secure
+random source (128 random bits). The current implementation exposes
+`newAllocationReservationToken` and derives the durable key with
+`allocationSessionKey(plan)` as protocol + canonical IP + lifetime token. The key is
+therefore available before the in-memory commit and can be persisted in this phase.
+A retry may reuse that key only for the same exact auth attempt; a new authentication
+lifetime must receive a new token even when protocol and IP are unchanged.
 
 If persistence fails, invoke token-checked rollback. If persistence succeeds, continue
 to commit. A released key is never resurrected or rebound.
@@ -118,6 +123,9 @@ and release that exact lifetime, never the current IP owner.
 ## Required tests before runtime integration
 
 - Two concurrent reservations for one free IP: exactly one owner wins.
+- Independently generated lifetime tokens are opaque and distinct.
+- The durable session key is available before commit and differs for two lifetimes
+  reusing the same protocol/IP.
 - Persistence failure: exact provisional reservation is rolled back; unrelated/newer
   owner and station claims remain untouched.
 - Rollback races with IP reuse: rollback of token A cannot erase token B.
