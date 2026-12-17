@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"gorm.io/gorm"
 )
 
 func radiusFoldSampleTestDB(t *testing.T) (*gorm.DB, time.Time) {
