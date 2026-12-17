@@ -74,8 +74,8 @@ func TestNftQuotaAllocationCounterManagerRetriesPartialCreation(t *testing.T) {
 	failDown:=true
 	run:=func(_ context.Context,args ...string)([]byte,error){
 		if len(args)>0&&args[0]=="-j" {return allocationCounterListing(present),nil}
-		if len(args)==6&&args[0]=="add"&&args[1]=="counter" {
-			name:=args[5]
+		if len(args)==5&&args[0]=="add"&&args[1]=="counter" {
+			name:=args[4]
 			if strings.HasSuffix(name,"_down")&&failDown {failDown=false;return []byte("transient"),errors.New("add failed")}
 			present[name]=true;return nil,nil
 		}
@@ -93,7 +93,7 @@ func TestNftQuotaAllocationCounterManagerVerifiesUncertainCreate(t *testing.T) {
 	present:=map[string]bool{}
 	run:=func(_ context.Context,args ...string)([]byte,error){
 		if len(args)>0&&args[0]=="-j" {return allocationCounterListing(present),nil}
-		if len(args)==6&&args[0]=="add"&&args[1]=="counter" {
+		if len(args)==5&&args[0]=="add"&&args[1]=="counter" {
 			present[args[4]]=true
 			return []byte("response lost"),errors.New("simulated lost response")
 		}
