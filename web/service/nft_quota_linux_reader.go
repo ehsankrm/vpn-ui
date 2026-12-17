@@ -37,18 +37,18 @@ type nftQuotaCommandRunner interface {
 
 type execNftQuotaCommandRunner struct{}
 
-type cappedBuffer struct {
+type nftQuotaCappedBuffer struct {
 	bytes.Buffer
 	limit int
 }
-func (b *cappedBuffer) Write(p []byte) (int, error) {
+func (b *nftQuotaCappedBuffer) Write(p []byte) (int, error) {
 	if b.Len()+len(p) > b.limit { return 0, errors.New("nft quota collector: command output exceeds limit") }
 	return b.Buffer.Write(p)
 }
 func (execNftQuotaCommandRunner) Run(ctx context.Context, args ...string) ([]byte, error) {
 	if len(args) == 0 { return nil, errors.New("nft quota collector: command arguments are required") }
 	cmd := exec.CommandContext(ctx, "nft", args...)
-	var stdout, stderr cappedBuffer
+	var stdout, stderr nftQuotaCappedBuffer
 	stdout.limit, stderr.limit = maxNftQuotaCommandOutput, 64<<10
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil { return nil, fmt.Errorf("nft %v: %w: %s", args, err, strings.TrimSpace(stderr.String())) }
