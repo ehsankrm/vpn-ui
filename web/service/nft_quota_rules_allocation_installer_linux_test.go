@@ -127,16 +127,16 @@ func TestNftQuotaAllocationRuleInstallerCanRetryPartialInstall(t *testing.T) {
 		if len(args) >= 6 && args[0] == "-j" && args[1] == "-a" && args[2] == "list" {
 			chain := args[len(args)-1]
 			if !installed[chain] {
-				return installerListing(nil, "", "", ""), nil
+				return installerListing(chain, nil, "", "", ""), nil
 			}
 			for _, rule := range rules {
 				if rule.Chain == chain {
-					return installerListing(&rule, rule.Comment, rule.MatchIP, rule.CounterName), nil
+					return installerListing(rule.Chain, &rule, rule.Comment, rule.MatchIP, rule.CounterName), nil
 				}
 			}
 		}
 		if len(args) > 0 && args[0] == "add" {
-			chain := args[3]
+			chain := args[4]
 			if strings.Contains(chain, "_out") && failDownlinkOnce {
 				failDownlinkOnce = false
 				return []byte("simulated failure"), errors.New("add failed")
