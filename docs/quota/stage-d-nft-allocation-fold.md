@@ -1,6 +1,6 @@
 # Stage D — allocation-scoped NFT traffic fold contract
 
-Status: architecture checkpoint; no runtime behavior or database schema changed.
+Status: allocation-scoped sample spool implemented; financial fold integration remains blocked pending an explicit, verified RADIUS-to-quota attribution contract.
 
 ## Verified repository state
 
@@ -21,14 +21,50 @@ Status: architecture checkpoint; no runtime behavior or database schema changed.
 - `NFTCollectorPendingBatch` is only a persistence model at present. The repository
   has no NFT collector adapter that stages allocation-scoped final samples and
   converts them into collector events.
-- `RadiusRetirementIntent` stores `CounterGeneration` and `CounterSampleID`, but
-  it does not store final directional byte values, a durable sample payload/hash,
-  or a direct reference to the journal/ledger rows created by the fold.
-- `MarkRadiusRetirementStep(..., "traffic_fold", ...)` currently records a state
-  transition after the caller claims the external operation completed. That flag
-  alone is not evidence that the final bytes were committed.
+- `RadiusRetirementIntent` stores the selected counter generation/sample ID.
+  The dedicated `RadiusAllocationFoldSample` model now stores the immutable final
+  directional snapshot, exact victim session/version, boot/ruleset identity, counter
+  names, sample time, and canonical payload hash. `StageRadiusAllocationFoldSample`
+  enforces the active worker claim, lease, completed tunnel termination, exact victim,
+  and immutable idempotent replay. It does not write ledger rows or complete the fold.
+- `MarkRadiusRetirementStep(..., "traffic_fold", ...)` still accepts a caller assertion;
+  it is not yet protected by a durable proof tying both directional journal/ledger
+  effects to the staged sample. This is a known integration gap and must be closed
+  before any live RADIUS path can use this state transition.
 - SQLite is configured for WAL + `synchronous=NORMAL`. The existing collector
   contract covers process-crash/reopen recovery, not power-loss durability.
+
+
+## Repository inspection: selected spool and remaining accounting bridge
+
+The dedicated immutable `RadiusAllocationFoldSample` design has been selected and
+implemented. It is intentionally a source-fact spool, not a financial commit.
+
+The existing `CommitQuotaBatch` contract is reusable only after the RADIUS fold has
+a valid collector identity and accounting attribution:
+
+- A collector batch requires numeric `SourceID` and `GenerationID`, a stable stream,
+  contiguous ordered sequence numbers, and a matching checkpoint. The RADIUS sample
+  currently carries a string counter generation and does not yet resolve these
+  collector records.
+- Each mapped journal event must preserve the source identity and payload. Its ledger
+  effect must have a stable idempotency key and `DeltaBytes == -Journal.Bytes`.
+- The accounting mapper must provide `OwnerUserID`, `QuotaID`, and `AccountID`.
+  The RADIUS retirement record currently identifies the protocol, group, NAS, and
+  client identity, but the code inspected so far does not establish a canonical,
+  durable mapping from that identity to one or more active quota allocations.
+- `QuotaAllocation` is keyed by `(QuotaID, AccountID)` and carries `GroupID` and
+  `AccountEmail`; a group/client string match alone is not sufficient proof of
+  owner, quota, account, or credit-lot attribution. Do not infer these IDs or charge
+  a guessed quota.
+
+Therefore the next implementation must define and validate the RADIUS account-to-quota
+allocation mapping (including the intended handling when a client belongs to multiple
+quotas) and provision a stable collector source/generation/stream for each allocation
+counter lifecycle. Only then can one atomic operation persist both directional journal
+and ledger effects and a fold-proof record bound to the staged sample. The retirement
+state transition must require that proof, not merely trust a caller-supplied
+"completed" flag.
 
 ## Required allocation-scoped final-fold identity
 
