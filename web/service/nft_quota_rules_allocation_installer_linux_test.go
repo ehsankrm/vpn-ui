@@ -29,15 +29,14 @@ func installerTestRules(t *testing.T) []NftQuotaAllocationRuleExpectation {
 	}
 }
 
-func installerListing(rule *NftQuotaAllocationRuleExpectation, comment, ip, counter string) []byte {
+func installerListing(chain string, rule *NftQuotaAllocationRuleExpectation, comment, ip, counter string) []byte {
 	if rule == nil {
-		return []byte(fmt.Sprintf(`{"nftables":[{"metainfo":{"json_schema_version":1}},{"chain":{"family":"ip","table":"vpn","name":%q,"handle":3}}]}`, ruleChainPlaceholder))
+		return []byte(fmt.Sprintf(`{"nftables":[{"metainfo":{"json_schema_version":1}},{"chain":{"family":"ip","table":"vpn","name":%q,"handle":3}}]}`, chain))
 	}
 	return []byte(fmt.Sprintf(`{"nftables":[{"metainfo":{"json_schema_version":1}},{"chain":{"family":"ip","table":"vpn","name":%q,"handle":3}},{"rule":{"family":"ip","table":"vpn","chain":%q,"handle":21,"comment":%q,"expr":[{"match":{"op":"==","left":{"payload":{"protocol":"ip","field":%q}},"right":%q}},{"counter":{"name":%q}}]}}]}`,
 		rule.Chain, rule.Chain, comment, rule.MatchField, ip, counter))
 }
 
-const ruleChainPlaceholder = "l2tp_acct_in"
 
 func TestNftQuotaAllocationRuleInstallerInstallsBothDirectionsIdempotently(t *testing.T) {
 	rules := installerTestRules(t)
@@ -47,17 +46,17 @@ func TestNftQuotaAllocationRuleInstallerInstallsBothDirectionsIdempotently(t *te
 		if len(args) >= 6 && args[0] == "-j" && args[1] == "-a" && args[2] == "list" {
 			chain := args[len(args)-1]
 			if !installed[chain] {
-				return installerListing(nil, "", "", ""), nil
+				return installerListing(chain, nil, "", "", ""), nil
 			}
 			for _, rule := range rules {
 				if rule.Chain == chain {
-					return installerListing(&rule, rule.Comment, rule.MatchIP, rule.CounterName), nil
+					return installerListing(rule.Chain, &rule, rule.Comment, rule.MatchIP, rule.CounterName), nil
 				}
 			}
 		}
 		if len(args) > 0 && args[0] == "add" {
 			adds++
-			chain := args[3]
+			chain := args[4]
 			installed[chain] = true
 			return nil, nil
 		}
