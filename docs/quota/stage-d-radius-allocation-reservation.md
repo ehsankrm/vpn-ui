@@ -109,6 +109,10 @@ and release that exact lifetime, never the current IP owner.
    IP reuse. No production path changes in this step.
 2. Convert the free-slot path only. It has no victim cleanup and is the smallest path
    where compensation can be proven without attempting to reverse external effects.
+   The pure reservation book now snapshots and compare-and-swaps the selected IP owner,
+   station-to-IP claim, and pending-lease deadline together. Commit rejects if either
+   station ownership or lease deadline changed after planning; rollback remains scoped
+   to the exact provisional token. This remains a test model, not the live allocator.
 3. Convert idempotent PPP redial and pending-lease reclamation with token-checked state
    updates. Preserve existing behavior and test concurrency.
 4. Convert OpenConnect stale-session reclamation only after its old lifetime can be
