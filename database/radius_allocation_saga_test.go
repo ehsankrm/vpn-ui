@@ -161,9 +161,9 @@ func TestRadiusRetirementLeaseFencesExpiredWorkerAndRequiresAllSteps(t *testing.
  if err!=nil||!ok||second.ClaimToken!="fence-b"||second.Attempts!=2{t.Fatalf("takeover=%+v ok=%v err=%v",second,ok,err)}
  if err:=MarkRadiusRetirementStep(g,intent.Id,"worker-a","fence-a","traffic_fold",now.Add(12*time.Second));!errors.Is(err,ErrRadiusAllocationState){t.Fatalf("stale worker step err=%v",err)}
  if err:=CompleteRadiusRetirement(g,intent.Id,"worker-b","fence-b",now.Add(12*time.Second));!errors.Is(err,ErrRadiusAllocationState){t.Fatalf("premature completion err=%v",err)}
+ if err:=MarkRadiusRetirementStep(g,intent.Id,"worker-b","fence-b","traffic_fold",now.Add(12*time.Second));!errors.Is(err,ErrRadiusAllocationState){t.Fatalf("traffic fold before tunnel termination err=%v",err)}
  if err:=MarkRadiusRetirementStep(g,intent.Id,"worker-b","fence-b","accounting_detach",now.Add(12*time.Second));!errors.Is(err,ErrRadiusAllocationState){t.Fatalf("accounting detach before traffic fold err=%v",err)}
- if err:=MarkRadiusRetirementStep(g,intent.Id,"worker-b","fence-b","tunnel_termination",now.Add(12*time.Second));!errors.Is(err,ErrRadiusAllocationState){t.Fatalf("tunnel termination before accounting detach err=%v",err)}
- for _,step:=range []string{"traffic_fold","accounting_detach","tunnel_termination"}{if err:=MarkRadiusRetirementStep(g,intent.Id,"worker-b","fence-b",step,now.Add(12*time.Second));err!=nil{t.Fatalf("mark %s: %v",step,err)}}
+ for _,step:=range []string{"tunnel_termination","traffic_fold","accounting_detach"}{if err:=MarkRadiusRetirementStep(g,intent.Id,"worker-b","fence-b",step,now.Add(12*time.Second));err!=nil{t.Fatalf("mark %s: %v",step,err)}}
  if err:=CompleteRadiusRetirement(g,intent.Id,"worker-b","fence-b",now.Add(13*time.Second));err!=nil{t.Fatal(err)}
  var got model.RadiusRetirementIntent;if err:=g.First(&got,intent.Id).Error;err!=nil{t.Fatal(err)}
  if got.State!=radiusRetirementCompleted||got.ClaimToken!=""||got.LeaseExpiresAt!=0||got.Attempts!=2{t.Fatalf("completed intent=%+v",got)}
