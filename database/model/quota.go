@@ -292,9 +292,9 @@ type NFTCollectorPendingBatch struct {
 // It survives disconnects so cumulative named counters are never mistaken for a new client.
 type NftQuotaBinding struct {
  Id int `json:"id" gorm:"primaryKey;autoIncrement"`
- GenerationKey string `json:"generationKey" gorm:"not null;uniqueIndex:ux_nft_quota_binding_ip,priority:1;index"`
- Protocol string `json:"protocol" gorm:"not null;uniqueIndex:ux_nft_quota_binding_ip,priority:2;index"`
- MatchIP string `json:"matchIp" gorm:"not null;uniqueIndex:ux_nft_quota_binding_ip,priority:3"`
+ GenerationKey string `json:"generationKey" gorm:"not null;index:idx_nft_quota_binding_ip,priority:1;index"`
+ Protocol string `json:"protocol" gorm:"not null;index:idx_nft_quota_binding_ip,priority:2;index"`
+ MatchIP string `json:"matchIp" gorm:"not null;index:idx_nft_quota_binding_ip,priority:3"`
  ClientIdentity string `json:"clientIdentity" gorm:"not null;index"`
  GroupID int `json:"groupId" gorm:"not null;index"`
  UpCounterName string `json:"upCounterName" gorm:"not null"`
