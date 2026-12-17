@@ -203,7 +203,9 @@ func ListPendingRadiusRetirements(gdb *gorm.DB,limit int)([]model.RadiusRetireme
   if updated.Error != nil { return updated.Error }; if updated.RowsAffected != 1 { return ErrRadiusAllocationState }; return nil
  }
 
- // MarkRadiusRetirementStep persists one idempotent substep under the current lease.
+ // MarkRadiusRetirementStep records completion after the caller performs the external
+// operation. It does not execute that operation; the eventual handler must make the
+// operation itself idempotent across a crash between the effect and this DB update.
  func MarkRadiusRetirementStep(gdb *gorm.DB, intentID int, workerID, claimToken, step string, now time.Time) error {
   fields:=map[string]string{"traffic_fold":"traffic_fold_state","accounting_detach":"accounting_detach_state","tunnel_termination":"tunnel_termination_state"}
   field,ok:=fields[step]
