@@ -1,3 +1,4 @@
+# RADIUS allocation saga coverage is kept in the database test stages.
 name: Quota Stage D NFTables counters
 
 on:
