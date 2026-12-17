@@ -196,3 +196,87 @@ func ReleaseNftQuotaBindingSession(gdb *gorm.DB, sessionKey string, now time.Tim
 	if err != nil { return false, fmt.Errorf("release nft quota binding session: %w", err) }
 	return detachRule, nil
 }
+
+
+// ErrNftQuotaSessionAliasConflict means a daemon identity is already bound to
+// a different authenticated lifetime, or the requested lifetime is not active.
+var ErrNftQuotaSessionAliasConflict = errors.New("nft quota binding: daemon session alias conflict")
+
+// BindNftQuotaSessionAlias durably adopts a daemon session ID into an existing
+// authenticated lifetime. Repeated Interim-Updates are idempotent; a daemon ID
+// can never be silently rebound to a different lifetime.
+func BindNftQuotaSessionAlias(gdb *gorm.DB, protocol string, groupID int, nasIdentity, daemonSessionID, sessionKey string, now time.Time) (alias model.NftQuotaSessionAlias, created bool, err error) {
+	if gdb == nil {
+		return alias, false, ErrNftQuotaBindingInput
+	}
+	protocol = strings.ToLower(strings.TrimSpace(protocol))
+	nasIdentity = strings.TrimSpace(nasIdentity)
+	daemonSessionID = strings.TrimSpace(daemonSessionID)
+	sessionKey = strings.TrimSpace(sessionKey)
+	if !safeNftQuotaToken(protocol) || groupID <= 0 || nasIdentity == "" || daemonSessionID == "" || sessionKey == "" {
+		return alias, false, ErrNftQuotaBindingInput
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	err = gdb.Transaction(func(tx *gorm.DB) error {
+		var session model.NftQuotaBindingSession
+		if err := tx.Where("session_key = ?", sessionKey).First(&session).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNftQuotaSessionAliasConflict
+			}
+			return err
+		}
+		if session.State != "active" {
+			return ErrNftQuotaSessionAliasConflict
+		}
+		var binding model.NftQuotaBinding
+		if err := tx.First(&binding, session.BindingID).Error; err != nil {
+			return err
+		}
+		if binding.State != "active" || binding.Protocol != protocol || binding.GroupID != groupID {
+			return ErrNftQuotaSessionAliasConflict
+		}
+
+		lookup := tx.Where("protocol = ? AND group_id = ? AND nas_identity = ? AND daemon_session_id = ?",
+			protocol, groupID, nasIdentity, daemonSessionID)
+		err := lookup.First(&alias).Error
+		if err == nil {
+			if alias.SessionKey != sessionKey {
+				return ErrNftQuotaSessionAliasConflict
+			}
+			return nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		alias = model.NftQuotaSessionAlias{
+			Protocol: protocol, GroupID: groupID, NASIdentity: nasIdentity,
+			DaemonSessionID: daemonSessionID, SessionKey: sessionKey,
+			State: "active", CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
+		}
+		if err := tx.Create(&alias).Error; err != nil {
+			return err
+		}
+		created = true
+		return nil
+	})
+	return alias, created, err
+}
+
+// ResolveNftQuotaSessionAlias returns only active daemon-to-lifetime mappings.
+func ResolveNftQuotaSessionAlias(gdb *gorm.DB, protocol string, groupID int, nasIdentity, daemonSessionID string) (model.NftQuotaSessionAlias, error) {
+	var alias model.NftQuotaSessionAlias
+	if gdb == nil || groupID <= 0 {
+		return alias, ErrNftQuotaBindingInput
+	}
+	protocol = strings.ToLower(strings.TrimSpace(protocol))
+	nasIdentity = strings.TrimSpace(nasIdentity)
+	daemonSessionID = strings.TrimSpace(daemonSessionID)
+	if !safeNftQuotaToken(protocol) || nasIdentity == "" || daemonSessionID == "" {
+		return alias, ErrNftQuotaBindingInput
+	}
+	err := gdb.Where("protocol = ? AND group_id = ? AND nas_identity = ? AND daemon_session_id = ? AND state = ?",
+		protocol, groupID, nasIdentity, daemonSessionID, "active").First(&alias).Error
+	return alias, err
+}
