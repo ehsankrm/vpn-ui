@@ -127,6 +127,11 @@ func ClassifyNftQuotaAllocationRuleListing(listing []byte, expected NftQuotaAllo
 		if rule.Family != expected.Family || rule.Table != expected.Table || rule.Chain != expected.Chain {
 			continue
 		}
+		// The caller must use nft -j -a. Without a handle or expression list,
+		// this is not a complete inspection and absence cannot be established.
+		if rule.Handle == 0 || rule.Expr == nil {
+			return NftQuotaAllocationRuleAmbiguous
+		}
 		hasIP, hasCounter, expressionValid := nftQuotaRuleHasExpectedMatch(rule.Expr, expected.MatchField, normalizedIP, expected.CounterName)
 		if !expressionValid {
 			return NftQuotaAllocationRuleAmbiguous
@@ -170,7 +175,7 @@ func nftQuotaRuleHasExpectedMatch(exprs []json.RawMessage, field, ip, counter st
 			}
 			var left map[string]json.RawMessage
 			if err := json.Unmarshal(match.Left, &left); err != nil {
-				continue
+				return false, false, false
 			}
 			if payloadRaw, ok := left["payload"]; ok {
 				var payload nftQuotaJSONPayload
