@@ -618,3 +618,67 @@ func TestNftQuotaAuthSessionRejectsReleasedKeyReuseAndMigrationIsIdempotent(t *t
 		t.Fatalf("repeated migration changed auth lifetime history: %+v", stored)
 	}
 }
+
+
+func TestAttachNftQuotaAuthenticatedSessionIsAtomicAndIdempotent(t *testing.T) {
+	db := nftBindingTestDB(t)
+	now := time.Unix(1800, 0)
+	auth := NftQuotaAuthSessionInput{
+		SessionKey: "oc-atomic-auth-01", Protocol: "openconnect", GroupID: 41,
+		NASIdentity: "openconnect-41", ClientIdentity: "email:atomic@example.test", MatchIP: "10.86.0.2",
+	}
+	binding := NftQuotaBindingInput{
+		GenerationKey: "gen-atomic-auth", Protocol: auth.Protocol, MatchIP: auth.MatchIP,
+		ClientIdentity: auth.ClientIdentity, GroupID: auth.GroupID,
+		UpCounterName: "atomic_up", DownCounterName: "atomic_down", SessionKey: auth.SessionKey,
+	}
+	attached, attachRule, err := AttachNftQuotaAuthenticatedSession(db, auth, binding, now)
+	if err != nil || attached.Id == 0 || !attachRule {
+		t.Fatalf("atomic attach: binding=%+v attachRule=%v err=%v", attached, attachRule, err)
+	}
+	resolved, err := ResolveNftQuotaAuthSession(db, auth.SessionKey)
+	if err != nil || resolved.MatchIP != auth.MatchIP || resolved.ClientIdentity != auth.ClientIdentity {
+		t.Fatalf("auth lifetime was not committed with binding: row=%+v err=%v", resolved, err)
+	}
+	again, attachRule, err := AttachNftQuotaAuthenticatedSession(db, auth, binding, now.Add(time.Second))
+	if err != nil || again.Id != attached.Id || attachRule {
+		t.Fatalf("retry was not idempotent: binding=%+v attachRule=%v err=%v", again, attachRule, err)
+	}
+	var authRows, bindingSessions int64
+	if err := db.Model(&model.NftQuotaAuthSession{}).Count(&authRows).Error; err != nil { t.Fatal(err) }
+	if err := db.Model(&model.NftQuotaBindingSession{}).Count(&bindingSessions).Error; err != nil { t.Fatal(err) }
+	if authRows != 1 || bindingSessions != 1 {
+		t.Fatalf("retry duplicated durable rows: auth=%d bindingSessions=%d", authRows, bindingSessions)
+	}
+}
+
+func TestAttachNftQuotaAuthenticatedSessionRejectsMismatchAndRollsBack(t *testing.T) {
+	db := nftBindingTestDB(t)
+	now := time.Unix(1900, 0)
+	baseAuth := NftQuotaAuthSessionInput{
+		SessionKey: "oc-atomic-reject-01", Protocol: "openconnect", GroupID: 42,
+		NASIdentity: "openconnect-42", ClientIdentity: "email:owner@example.test", MatchIP: "10.87.0.2",
+	}
+	baseBinding := NftQuotaBindingInput{
+		GenerationKey: "gen-atomic-reject", Protocol: baseAuth.Protocol, MatchIP: baseAuth.MatchIP,
+		ClientIdentity: baseAuth.ClientIdentity, GroupID: baseAuth.GroupID,
+		UpCounterName: "reject_up", DownCounterName: "reject_down", SessionKey: baseAuth.SessionKey,
+	}
+	mismatch := baseBinding
+	mismatch.ClientIdentity = "email:other@example.test"
+	if _, _, err := AttachNftQuotaAuthenticatedSession(db, baseAuth, mismatch, now); !errors.Is(err, ErrNftQuotaAuthSessionConflict) {
+		t.Fatalf("mismatched client identity accepted: %v", err)
+	}
+	invalidBinding := baseBinding
+	invalidBinding.UpCounterName = ""
+	if _, _, err := AttachNftQuotaAuthenticatedSession(db, baseAuth, invalidBinding, now); !errors.Is(err, ErrNftQuotaBindingInput) {
+		t.Fatalf("invalid binding should fail after auth preparation: %v", err)
+	}
+	var authRows, bindingRows, sessionRows int64
+	if err := db.Model(&model.NftQuotaAuthSession{}).Count(&authRows).Error; err != nil { t.Fatal(err) }
+	if err := db.Model(&model.NftQuotaBinding{}).Count(&bindingRows).Error; err != nil { t.Fatal(err) }
+	if err := db.Model(&model.NftQuotaBindingSession{}).Count(&sessionRows).Error; err != nil { t.Fatal(err) }
+	if authRows != 0 || bindingRows != 0 || sessionRows != 0 {
+		t.Fatalf("failed atomic attach left partial durable state: auth=%d bindings=%d sessions=%d", authRows, bindingRows, sessionRows)
+	}
+}
