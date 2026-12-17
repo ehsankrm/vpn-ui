@@ -56,3 +56,51 @@ func TestNftQuotaBindingRejectsIncompleteIdentity(t *testing.T) {
 	_, _, err := AttachNftQuotaBindingSession(db, NftQuotaBindingInput{SessionKey:"session"}, time.Now())
 	if !errors.Is(err, ErrNftQuotaBindingInput) { t.Fatalf("expected invalid input, got %v", err) }
 }
+
+
+func TestNftQuotaBindingCanonicalizesIPv4PrefixAndProtocol(t *testing.T) {
+	db := nftBindingTestDB(t)
+	now := time.Unix(200, 0)
+	first := NftQuotaBindingInput{
+		GenerationKey: "gen-a", Protocol: " WireGuard ", MatchIP: "10.10.0.2/24",
+		ClientIdentity: "account:42", GroupID: 7, UpCounterName: "q_up",
+		DownCounterName: "q_down", SessionKey: "canonical-a",
+	}
+	binding, attach, err := AttachNftQuotaBindingSession(db, first, now)
+	if err != nil || !attach { t.Fatalf("first canonical attach: attach=%v err=%v", attach, err) }
+	if binding.MatchIP != "10.10.0.0/24" || binding.Protocol != "wireguard" {
+		t.Fatalf("binding was not canonicalized: protocol=%q ip=%q", binding.Protocol, binding.MatchIP)
+	}
+	second := first
+	second.MatchIP = "10.10.0.0/24"
+	second.Protocol = "wireguard"
+	second.SessionKey = "canonical-b"
+	other, attach, err := AttachNftQuotaBindingSession(db, second, now.Add(time.Second))
+	if err != nil || attach { t.Fatalf("equivalent prefix should reuse binding: attach=%v err=%v", attach, err) }
+	if other.Id != binding.Id { t.Fatalf("equivalent prefix created another binding: %d != %d", other.Id, binding.Id) }
+}
+
+func TestNftQuotaBindingRejectsUnsafeOrNonIPv4Input(t *testing.T) {
+	db := nftBindingTestDB(t)
+	base := NftQuotaBindingInput{
+		GenerationKey: "gen-a", Protocol: "wireguard", MatchIP: "10.10.0.2",
+		ClientIdentity: "account:42", GroupID: 7, UpCounterName: "q_up",
+		DownCounterName: "q_down", SessionKey: "safe-input",
+	}
+	cases := []struct { name string; mutate func(*NftQuotaBindingInput) }{
+		{"ipv6", func(in *NftQuotaBindingInput) { in.MatchIP = "2001:db8::1" }},
+		{"malformed-prefix", func(in *NftQuotaBindingInput) { in.MatchIP = "10.10.0.1/not-a-prefix" }},
+		{"unsafe-counter", func(in *NftQuotaBindingInput) { in.UpCounterName = "q_up; flush ruleset" }},
+		{"unsafe-protocol", func(in *NftQuotaBindingInput) { in.Protocol = "wireguard/in" }},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := base
+			in.SessionKey = base.SessionKey + string(rune('a'+i))
+			tc.mutate(&in)
+			if _, _, err := AttachNftQuotaBindingSession(db, in, time.Now()); !errors.Is(err, ErrNftQuotaBindingInput) {
+				t.Fatalf("expected invalid binding input, got %v", err)
+			}
+		})
+	}
+}
