@@ -390,8 +390,13 @@ func TestAllocationReservationBookReassignmentClearsOldStationClaim(t *testing.T
 	ip := "10.4.1.2"
 	book.seedAllocatorState(ip, "old-station-key", ip, time.Time{})
 
+	oldSeen := time.Unix(1_800_000_010, 0)
+	newSeen := time.Unix(1_800_000_020, 0)
+	book.seedStationSeen("old-station-key", oldSeen)
+
 	plan := validAllocationPlan()
 	plan.StationKey = "new-station-key"
+	plan.NextStationSeen = newSeen
 	// The destination station key is currently unclaimed. The old key is a
 	// separate claim for the same IP and must be cleared during commit.
 	if _, err := book.reserve(plan); err != nil {
@@ -408,6 +413,12 @@ func TestAllocationReservationBookReassignmentClearsOldStationClaim(t *testing.T
 	}
 	if got := book.stationOwners["new-station-key"]; got != ip {
 		t.Fatalf("new station claim = %q, want %q", got, ip)
+	}
+	if _, exists := book.stationSeen["old-station-key"]; exists {
+		t.Fatal("old station timestamp survived stale-claim cleanup")
+	}
+	if got := book.stationSeen["new-station-key"]; !got.Equal(newSeen) {
+		t.Fatalf("new station timestamp = %v, want %v", got, newSeen)
 	}
 	for key, claimedIP := range book.stationOwners {
 		if claimedIP == ip && key != "new-station-key" {
@@ -506,6 +517,8 @@ func TestAllocationReservationBookSnapshotsAreDetachedFromCallers(t *testing.T) 
 	reservation.Plan.ExpectedOwner.ClientIdentity = "mutated-return@example.test"
 	reservation.Plan.Victim.ClientIdentity = "mutated-return-victim@example.test"
 	reservation.PriorStationClaims["old-station-key"] = "10.4.1.99"
+	reservation.PriorStationSeen["old-station-key"] = time.Unix(1, 0)
+	reservation.PriorStationSeen["injected-key"] = time.Unix(2, 0)
 	reservation.PriorStationClaims["injected-key"] = ip
 
 	if _, err := book.commit(plan.Token, ip); err != nil {
