@@ -1,0 +1,110 @@
+//go:build linux
+
+package service
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+)
+
+type fakeRadiusRetirementOperations struct {
+	applied map[string]bool
+	calls map[string]int
+	failFirstFoldAfterApply bool
+}
+
+func (f *fakeRadiusRetirementOperations) apply(step, key string) error {
+	if f.calls == nil { f.calls = map[string]int{} }
+	if f.applied == nil { f.applied = map[string]bool{} }
+	f.calls[step]++
+	if !f.applied[key] {
+		f.applied[key] = true
+		if step == "traffic_fold" && f.failFirstFoldAfterApply {
+			f.failFirstFoldAfterApply = false
+			return errors.New("simulated lost response after effect")
+		}
+	}
+	return nil
+}
+func (f *fakeRadiusRetirementOperations) FoldTraffic(_ context.Context, _ model.RadiusRetirementIntent, key string) error {
+	return f.apply("traffic_fold", key)
+}
+func (f *fakeRadiusRetirementOperations) DetachAccounting(_ context.Context, _ model.RadiusRetirementIntent, key string) error {
+	return f.apply("accounting_detach", key)
+}
+func (f *fakeRadiusRetirementOperations) TerminateTunnel(_ context.Context, _ model.RadiusRetirementIntent, key string) error {
+	return f.apply("tunnel_termination", key)
+}
+
+func openRadiusRetirementWorkerTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "radius-retirement-worker.db")
+	db, err := gorm.Open(sqlite.Open(path+"?_journal_mode=WAL&_busy_timeout=10000"), &gorm.Config{})
+	if err != nil { t.Fatal(err) }
+	sqlDB, err := db.DB()
+	if err != nil { t.Fatal(err) }
+	t.Cleanup(func(){ _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&model.RadiusRetirementIntent{}); err != nil { t.Fatal(err) }
+	return db
+}
+
+func TestRadiusRetirementWorkerReplaysAmbiguousEffectWithStableKey(t *testing.T) {
+	db := openRadiusRetirementWorkerTestDB(t)
+	now := time.Unix(1200, 0)
+	intent := model.RadiusRetirementIntent{
+		IntentKey: "worker-intent-a", VictimSessionKey: "worker-victim-a",
+		VictimOwnerVersion: 1, VictimIP: "10.10.1.20", Protocol: "openconnect",
+		GroupID: 12, NASIdentity: "nas-a", ClientIdentity: "client-a",
+		State: "pending", TrafficFoldState: "pending",
+		AccountingDetachState: "pending", TunnelTerminationState: "pending",
+	}
+	if err := db.Create(&intent).Error; err != nil { t.Fatal(err) }
+
+	ops := &fakeRadiusRetirementOperations{failFirstFoldAfterApply: true}
+	worker, err := NewRadiusRetirementWorker(RadiusRetirementWorkerConfig{
+		DB: db, WorkerID: "worker-test-a", Lease: 10*time.Second,
+		RetryDelay: time.Minute, Operations: ops, Now: func() time.Time { return now },
+	})
+	if err != nil { t.Fatal(err) }
+
+	worked, err := worker.RunOne(context.Background())
+	if !worked || err == nil { t.Fatalf("first run worked=%v err=%v; want applied-but-ambiguous failure", worked, err) }
+	var pending model.RadiusRetirementIntent
+	if err := db.First(&pending, intent.Id).Error; err != nil { t.Fatal(err) }
+	if pending.State != "pending" || pending.NextAttemptAt != now.Add(time.Minute).Unix() {
+		t.Fatalf("retry was not durably scheduled: %+v", pending)
+	}
+
+	now = now.Add(time.Minute)
+	worked, err = worker.RunOne(context.Background())
+	if !worked || err != nil { t.Fatalf("second run worked=%v err=%v", worked, err) }
+	var completed model.RadiusRetirementIntent
+	if err := db.First(&completed, intent.Id).Error; err != nil { t.Fatal(err) }
+	if completed.State != "completed" || completed.TrafficFoldState != "completed" ||
+		completed.AccountingDetachState != "completed" || completed.TunnelTerminationState != "completed" {
+		t.Fatalf("retirement did not complete all steps: %+v", completed)
+	}
+	if len(ops.applied) != 3 || ops.calls["traffic_fold"] != 2 ||
+		ops.calls["accounting_detach"] != 1 || ops.calls["tunnel_termination"] != 1 {
+		t.Fatalf("external effects were not deduplicated by stable key: applied=%v calls=%v", ops.applied, ops.calls)
+	}
+}
+
+func TestRadiusRetirementWorkerDoesNotClaimWhenQueueIsEmpty(t *testing.T) {
+	db := openRadiusRetirementWorkerTestDB(t)
+	ops := &fakeRadiusRetirementOperations{}
+	worker, err := NewRadiusRetirementWorker(RadiusRetirementWorkerConfig{
+		DB: db, WorkerID: "worker-empty", Lease: 10*time.Second,
+		RetryDelay: time.Minute, Operations: ops,
+	})
+	if err != nil { t.Fatal(err) }
+	worked, err := worker.RunOne(context.Background())
+	if err != nil || worked { t.Fatalf("empty queue worked=%v err=%v", worked, err) }
+}
