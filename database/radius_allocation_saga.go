@@ -221,10 +221,10 @@ func ClaimNextRadiusRetirement(gdb *gorm.DB, workerID, claimToken string, now ti
   if now.IsZero(){now=time.Now()}
   query:=gdb.Model(&model.RadiusRetirementIntent{}).Where("id = ? AND state = ? AND claimed_by = ? AND claim_token = ? AND lease_expires_at > ?",intentID,radiusRetirementProcessing,workerID,claimToken,now.Unix())
   switch step {
+  case "traffic_fold":
+   query=query.Where("tunnel_termination_state = ?","completed")
   case "accounting_detach":
    query=query.Where("traffic_fold_state = ?","completed")
-  case "tunnel_termination":
-   query=query.Where("accounting_detach_state = ?","completed")
   }
   updated:=query.Updates(map[string]any{field:"completed","updated_at":now.Unix()})
   if updated.Error!=nil{return updated.Error};if updated.RowsAffected!=1{return ErrRadiusAllocationState};return nil
