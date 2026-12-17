@@ -183,28 +183,14 @@ func TestNftQuotaBindingRevisionColumnsMigrateExistingDatabase(t *testing.T) {
 	sqlDB, err := db.DB()
 	if err != nil { t.Fatal(err) }
 	t.Cleanup(func() { _ = sqlDB.Close() })
+	bindingStmt := &gorm.Statement{DB: db}
+	if err := bindingStmt.Parse(&model.NftQuotaBinding{}); err != nil { t.Fatal(err) }
+	sessionStmt := &gorm.Statement{DB: db}
+	if err := sessionStmt.Parse(&model.NftQuotaBindingSession{}); err != nil { t.Fatal(err) }
+	bindingTable, sessionTable := bindingStmt.Schema.Table, sessionStmt.Schema.Table
 	legacy := []string{
-		`CREATE TABLE nft_quota_bindings (
-			id integer PRIMARY KEY AUTOINCREMENT,
-			generation_key text NOT NULL,
-			protocol text NOT NULL,
-			match_ip text NOT NULL,
-			client_identity text NOT NULL,
-			group_id integer NOT NULL,
-			up_counter_name text NOT NULL,
-			down_counter_name text NOT NULL,
-			state text NOT NULL DEFAULT 'active',
-			created_at integer NOT NULL DEFAULT 0,
-			updated_at integer NOT NULL DEFAULT 0
-		)`,
-		`CREATE TABLE nft_quota_binding_sessions (
-			id integer PRIMARY KEY AUTOINCREMENT,
-			session_key text NOT NULL,
-			binding_id integer NOT NULL,
-			state text NOT NULL DEFAULT 'active',
-			started_at integer NOT NULL DEFAULT 0,
-			ended_at integer NOT NULL DEFAULT 0
-		)`,
+		"CREATE TABLE " + bindingTable + " (id integer PRIMARY KEY AUTOINCREMENT, generation_key text NOT NULL, protocol text NOT NULL, match_ip text NOT NULL, client_identity text NOT NULL, group_id integer NOT NULL, up_counter_name text NOT NULL, down_counter_name text NOT NULL, state text NOT NULL DEFAULT 'active', created_at integer NOT NULL DEFAULT 0, updated_at integer NOT NULL DEFAULT 0)",
+		"CREATE TABLE " + sessionTable + " (id integer PRIMARY KEY AUTOINCREMENT, session_key text NOT NULL, binding_id integer NOT NULL, state text NOT NULL DEFAULT 'active', started_at integer NOT NULL DEFAULT 0, ended_at integer NOT NULL DEFAULT 0)",
 	}
 	for _, stmt := range legacy {
 		if err := db.Exec(stmt).Error; err != nil { t.Fatal(err) }
@@ -212,10 +198,10 @@ func TestNftQuotaBindingRevisionColumnsMigrateExistingDatabase(t *testing.T) {
 	if err := db.AutoMigrate(&model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}); err != nil {
 		t.Fatalf("migrate legacy binding schema: %v", err)
 	}
-	if !db.Migrator().HasColumn("nft_quota_bindings", "rule_desired_revision") ||
-		!db.Migrator().HasColumn("nft_quota_bindings", "rule_applied_revision") {
+	if !db.Migrator().HasColumn(&model.NftQuotaBinding{}, "RuleDesiredRevision") ||
+		!db.Migrator().HasColumn(&model.NftQuotaBinding{}, "RuleAppliedRevision") {
 		var columns []struct { Name string }
-		_ = db.Raw("PRAGMA table_info(nft_quota_bindings)").Scan(&columns).Error
+		_ = db.Raw("PRAGMA table_info(" + bindingTable + ")").Scan(&columns).Error
 		t.Fatalf("legacy binding schema did not gain durable revision columns; columns=%v", columns)
 	}
 	var row model.NftQuotaBinding
