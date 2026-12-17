@@ -339,8 +339,11 @@ func TestAllocateBlockIPConcurrentSingleSlotHasOneWinner(t *testing.T) {
 		t.Fatalf("concurrent allocation: winners=%d denied=%d; want 1 winner and %d denied",
 			wins, denied, contenders-1)
 	}
-	if got := len(s.pending); got != 1 || !s.pending[blockIPs[0]].IsZero() && s.pending[blockIPs[0]].IsZero() {
+	if got := len(s.pending); got != 1 {
 		t.Fatalf("pending leases after concurrent allocation = %v; want exactly the selected IP", s.pending)
+	}
+	if _, ok := s.pending[blockIPs[0]]; !ok {
+		t.Fatalf("selected IP %s has no pending lease: %v", blockIPs[0], s.pending)
 	}
 	if got := len(s.stationIP); got != 1 {
 		t.Fatalf("station claims after concurrent allocation = %d; want exactly 1", got)
