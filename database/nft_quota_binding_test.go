@@ -345,6 +345,88 @@ func TestNftQuotaSessionAliasRejectsRebindingAndUnknownLifetime(t *testing.T) {
 }
 
 
+
+func TestNftQuotaAuthSessionAliasRequiresMatchingDurableAuthAndBinding(t *testing.T) {
+	db := nftBindingTestDB(t)
+	now := time.Unix(1500, 0)
+	auth := NftQuotaAuthSessionInput{
+		SessionKey: "oc-auth-alias-atomic", Protocol: "openconnect", GroupID: 31,
+		NASIdentity: "ocserv-main", ClientIdentity: "email:alice@example.test", MatchIP: "10.84.0.2",
+	}
+	if _, created, err := CreateNftQuotaAuthSession(db, auth, now); err != nil || !created {
+		t.Fatalf("create auth lifetime: created=%v err=%v", created, err)
+	}
+	binding := NftQuotaBindingInput{
+		GenerationKey: "gen-auth-alias", Protocol: auth.Protocol, MatchIP: auth.MatchIP,
+		ClientIdentity: "email:alice@example.test", GroupID: auth.GroupID,
+		UpCounterName: "auth_alias_up", DownCounterName: "auth_alias_down", SessionKey: auth.SessionKey,
+	}
+	if _, _, err := AttachNftQuotaBindingSession(db, binding, now); err != nil {
+		t.Fatalf("attach matching binding session: %v", err)
+	}
+
+	alias, created, err := BindNftQuotaAuthSessionAlias(db, auth.Protocol, auth.GroupID, auth.NASIdentity, "daemon-lifetime-1", auth.SessionKey, now.Add(time.Second))
+	if err != nil || !created || alias.SessionKey != auth.SessionKey {
+		t.Fatalf("bind matching durable auth lifetime: alias=%+v created=%v err=%v", alias, created, err)
+	}
+	again, created, err := BindNftQuotaAuthSessionAlias(db, auth.Protocol, auth.GroupID, auth.NASIdentity, "daemon-lifetime-1", auth.SessionKey, now.Add(2*time.Second))
+	if err != nil || created || again.Id != alias.Id {
+		t.Fatalf("repeated adoption must be idempotent: alias=%+v created=%v err=%v", again, created, err)
+	}
+
+	if _, _, err := BindNftQuotaAuthSessionAlias(db, auth.Protocol, auth.GroupID, "ocserv-other", "daemon-wrong-nas", auth.SessionKey, now); !errors.Is(err, ErrNftQuotaAuthSessionConflict) {
+		t.Fatalf("mismatched NAS was accepted: %v", err)
+	}
+	if _, _, err := BindNftQuotaAuthSessionAlias(db, auth.Protocol, auth.GroupID+1, auth.NASIdentity, "daemon-wrong-group", auth.SessionKey, now); !errors.Is(err, ErrNftQuotaAuthSessionConflict) {
+		t.Fatalf("mismatched group was accepted: %v", err)
+	}
+	if _, _, err := BindNftQuotaAuthSessionAlias(db, auth.Protocol, auth.GroupID, auth.NASIdentity, "daemon-unknown-lifetime", "missing-lifetime", now); !errors.Is(err, ErrNftQuotaAuthSessionConflict) {
+		t.Fatalf("unknown auth lifetime was accepted: %v", err)
+	}
+	var aliases int64
+	if err := db.Model(&model.NftQuotaSessionAlias{}).Count(&aliases).Error; err != nil {
+		t.Fatal(err)
+	}
+	if aliases != 1 {
+		t.Fatalf("invalid attempts created aliases: got %d, want 1", aliases)
+	}
+}
+
+func TestNftQuotaAuthSessionAliasRejectsMissingOrMismatchedBinding(t *testing.T) {
+	db := nftBindingTestDB(t)
+	now := time.Unix(1600, 0)
+	auth := NftQuotaAuthSessionInput{
+		SessionKey: "oc-auth-no-binding", Protocol: "openconnect", GroupID: 32,
+		NASIdentity: "ocserv-main", ClientIdentity: "email:bob@example.test", MatchIP: "10.85.0.2",
+	}
+	if _, _, err := CreateNftQuotaAuthSession(db, auth, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := BindNftQuotaAuthSessionAlias(db, auth.Protocol, auth.GroupID, auth.NASIdentity, "daemon-no-binding", auth.SessionKey, now); !errors.Is(err, ErrNftQuotaAuthSessionConflict) {
+		t.Fatalf("auth lifetime without an active NFT binding was accepted: %v", err)
+	}
+
+	binding := NftQuotaBindingInput{
+		GenerationKey: "gen-auth-mismatch", Protocol: auth.Protocol, MatchIP: "10.85.0.9",
+		ClientIdentity: "email:bob@example.test", GroupID: auth.GroupID,
+		UpCounterName: "mismatch_up", DownCounterName: "mismatch_down", SessionKey: auth.SessionKey,
+	}
+	if _, _, err := AttachNftQuotaBindingSession(db, binding, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := BindNftQuotaAuthSessionAlias(db, auth.Protocol, auth.GroupID, auth.NASIdentity, "daemon-mismatch-ip", auth.SessionKey, now); !errors.Is(err, ErrNftQuotaAuthSessionConflict) {
+		t.Fatalf("binding with a different match IP was accepted: %v", err)
+	}
+	var aliases int64
+	if err := db.Model(&model.NftQuotaSessionAlias{}).Count(&aliases).Error; err != nil {
+		t.Fatal(err)
+	}
+	if aliases != 0 {
+		t.Fatalf("rejected adoption created %d alias rows", aliases)
+	}
+}
+
+
 // A daemon may recycle its Acct-Session-ID after the previous lifetime ends.
 // The alias table must retain history but enforce uniqueness only among live aliases.
 func TestNftQuotaSessionAliasAllowsDaemonIDReuseAfterRelease(t *testing.T) {
