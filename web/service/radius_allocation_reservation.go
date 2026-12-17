@@ -244,6 +244,38 @@ func stationClaimsMatchSnapshot(current map[string]string, ip string, expected m
 	return true
 }
 
+// cloneAllocationPlan detaches pointer fields so a caller cannot mutate a
+// reservation's captured owner or victim snapshot after reserve returns.
+func cloneAllocationPlan(plan allocationPlan) allocationPlan {
+	if plan.ExpectedOwner != nil {
+		owner := *plan.ExpectedOwner
+		plan.ExpectedOwner = &owner
+	}
+	if plan.Victim != nil {
+		victim := *plan.Victim
+		plan.Victim = &victim
+	}
+	return plan
+}
+
+func cloneStationClaims(claims map[string]string) map[string]string {
+	clone := make(map[string]string, len(claims))
+	for key, value := range claims {
+		clone[key] = value
+	}
+	return clone
+}
+
+func cloneAllocationReservation(reservation allocationReservation) allocationReservation {
+	reservation.Plan = cloneAllocationPlan(reservation.Plan)
+	reservation.PriorStationClaims = cloneStationClaims(reservation.PriorStationClaims)
+	if reservation.PriorSession != nil {
+		session := *reservation.PriorSession
+		reservation.PriorSession = &session
+	}
+	return reservation
+}
+
 // reserve atomically checks the planned owner snapshot and claims the IP with the
 // plan token. It performs no database, nftables, route, or daemon operations.
 func (b *allocationReservationBook) reserve(plan allocationPlan) (allocationReservation, error) {
@@ -271,13 +303,15 @@ func (b *allocationReservationBook) reserve(plan allocationPlan) (allocationRese
 		return allocationReservation{}, errAllocationOwnerChanged
 	}
 	reservation := allocationReservation{
-		Token: plan.Token, Plan: plan,
+		Token: plan.Token, Plan: cloneAllocationPlan(plan),
 		PriorStationOwner:  currentStationOwner,
 		PriorStationClaims: stationClaimsForIP(b.stationOwners, plan.IP),
 		PriorPendingLease:  currentPendingLease,
 	}
-	b.provisional[plan.IP] = reservation
-	return reservation, nil
+	b.provisional[plan.IP] = cloneAllocationReservation(reservation)
+	// Return a detached copy: callers may inspect it, but cannot mutate the
+	// internal CAS fence through shared maps or pointers.
+	return cloneAllocationReservation(reservation), nil
 }
 
 // commit publishes the new owner only while the same provisional token still
