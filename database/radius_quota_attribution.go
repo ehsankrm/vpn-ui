@@ -14,8 +14,8 @@ var (
 	ErrRadiusQuotaAttributionAmbiguous = errors.New("radius quota attribution: account identity is ambiguous")
 )
 
-// RadiusQuotaCandidate is a read-only candidate mapping from an authenticated
-// RADIUS client identity and its exact group to an account allocation. It does
+// RadiusQuotaCandidate is a read-only candidate mapping from the canonical Account
+// email resolved during RADIUS authentication and its exact group to an allocation. It does
 // not decide which of several quotas should consume traffic.
 type RadiusQuotaCandidate struct {
 	AllocationID int    `json:"allocationId" gorm:"column:allocation_id"`
@@ -58,8 +58,13 @@ func ListRadiusQuotaCandidates(db *gorm.DB, accountEmail string, groupID int, no
 		return nil, ErrRadiusQuotaAttributionAmbiguous
 	}
 
+	allocationSchema := &gorm.Statement{DB: db}
+	if err := allocationSchema.Parse(&model.QuotaAllocation{}); err != nil { return nil, err }
+	quotaSchema := &gorm.Statement{DB: db}
+	if err := quotaSchema.Parse(&model.Quota{}); err != nil { return nil, err }
+
 	var candidates []RadiusQuotaCandidate
-	err := db.Table("quota_allocations AS allocation").
+	err := db.Table(allocationSchema.Schema.Table + " AS allocation").
 		Select(`allocation.id AS allocation_id,
 			allocation.account_id AS account_id,
 			allocation.quota_id AS quota_id,
@@ -72,7 +77,7 @@ func ListRadiusQuotaCandidates(db *gorm.DB, accountEmail string, groupID int, no
 			allocation.state AS allocation_state,
 			quota.state AS quota_state,
 			allocation.expires_at AS expires_at`).
-		Joins("JOIN quotas AS quota ON quota.id = allocation.quota_id").
+		Joins("JOIN " + quotaSchema.Schema.Table + " AS quota ON quota.id = allocation.quota_id").
 		Where("allocation.account_id = ?", accounts[0].Id).
 		Where("allocation.group_id = ? AND quota.group_id = ?", groupID, groupID).
 		Where("allocation.state = ? AND quota.state = ?", "active", "active").
