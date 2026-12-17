@@ -30,8 +30,9 @@ func nftQuotaCounterNames(protocol, generationKey, clientIdentity string, groupI
 }
 
 func isNftAccountingProtocol(protocol string) bool {
+	normalized := strings.ReplaceAll(protocol, "-", "")
 	for _, candidate := range acctProtocols {
-		if protocol == candidate || protocol == "wg-"+candidate {
+		if normalized == candidate {
 			return true
 		}
 	}
@@ -80,8 +81,10 @@ func (s *NftService) AddQuotaClientAccounting(protocol, ipOrCIDR, generationKey,
 // RemoveQuotaClientAccounting detaches packet-matching rules but deliberately
 // retains named counters and their values for reconnects and collector recovery.
 func (s *NftService) RemoveQuotaClientAccounting(binding NftQuotaRuleBinding) error {
-	if _, _, err := nftQuotaCounterNames(binding.Protocol, binding.GenerationKey, binding.ClientIdentity, binding.GroupID); err != nil {
-		return err
+	up, down, err := nftQuotaCounterNames(binding.Protocol, binding.GenerationKey, binding.ClientIdentity, binding.GroupID)
+	if err != nil { return err }
+	if binding.UpCounterName != up || binding.DownCounterName != down {
+		return ErrNftQuotaCounterIdentity
 	}
 	for _, item := range []struct{ chain, counter string }{
 		{nftAcctChain(binding.Protocol, "in"), binding.UpCounterName},
@@ -112,11 +115,3 @@ func ensureNftQuotaRule(chain, counter, match, ipOrCIDR string, run func(string,
 	return run("nft", "add", "rule", "ip", "vpn", chain, "ip", match, ipOrCIDR, "counter", "name", counter)
 }
 
-// quotaRuleCounterNames exposes deterministic naming to focused unit tests.
-func quotaRuleCounterNames(protocol, generationKey, clientIdentity string, groupID int) (string, string, error) {
-	return nftQuotaCounterNames(protocol, generationKey, clientIdentity, groupID)
-}
-
-// Keep strings imported here as a compile-time guard against accidentally
-// switching the stable name format to a user-controlled, unbounded string.
-var _ = strings.Builder{}
