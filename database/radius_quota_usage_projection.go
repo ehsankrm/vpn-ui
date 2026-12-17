@@ -80,6 +80,10 @@ func prepareRadiusQuotaUsageProjection(tx *gorm.DB, events []QuotaBatchEvent) (*
 			}
 			seen[key] = struct{}{}
 		}
+		if event.Journal.Bytes > int64(^uint64(0)>>1)-projection.allocations[ledger.AllocationID] ||
+			event.Journal.Bytes > int64(^uint64(0)>>1)-projection.creditLots[ledger.CreditLotID] {
+			return nil, fmt.Errorf("%w: event %d aggregate usage overflows int64", ErrRadiusQuotaUsageProjection, i)
+		}
 		projection.allocations[ledger.AllocationID] += event.Journal.Bytes
 		projection.creditLots[ledger.CreditLotID] += event.Journal.Bytes
 	}
@@ -88,6 +92,10 @@ func prepareRadiusQuotaUsageProjection(tx *gorm.DB, events []QuotaBatchEvent) (*
 		var allocation model.QuotaAllocation
 		if err := tx.First(&allocation, id).Error; err != nil {
 			return nil, fmt.Errorf("%w: allocation %d: %v", ErrRadiusQuotaUsageProjection, id, err)
+		}
+		if allocation.ReservedBytes > allocation.AssignedBytes ||
+			allocation.ConsumedBytes > allocation.AssignedBytes-allocation.ReservedBytes {
+			return nil, fmt.Errorf("%w: allocation %d has inconsistent balance projections", ErrRadiusQuotaUsageProjection, id)
 		}
 		if allocation.AssignedBytes-allocation.ReservedBytes-allocation.ConsumedBytes < amount {
 			return nil, fmt.Errorf("%w: allocation %d has insufficient available bytes", ErrRadiusQuotaUsageProjection, id)
@@ -100,6 +108,9 @@ func prepareRadiusQuotaUsageProjection(tx *gorm.DB, events []QuotaBatchEvent) (*
 		}
 		if lot.AvailableBytes < amount {
 			return nil, fmt.Errorf("%w: credit lot %d has insufficient available bytes", ErrRadiusQuotaUsageProjection, id)
+		}
+		if lot.ConsumedBytes > int64(^uint64(0)>>1)-amount {
+			return nil, fmt.Errorf("%w: credit lot %d consumed balance would overflow", ErrRadiusQuotaUsageProjection, id)
 		}
 	}
 	return projection, nil
