@@ -7,6 +7,7 @@ on:
     paths:
       - "web/service/nft_quota_counter*.go"
       - "database/model/quota.go"
+      - "database/model/quota_test.go"
       - "database/db.go"
       - ".github/workflows/quota-stage-d-nftables.yml"
       - "go.mod"
