@@ -62,6 +62,19 @@ func TestNftQuotaAllocationCommentRejectsIncompleteIdentity(t *testing.T) {
 	}
 }
 
+func duplicateAllocationRuleFixture(expected NftQuotaAllocationRuleExpectation) string {
+	first := allocationRuleFixture(expected.Comment, expected.MatchIP, expected.CounterName, 21)
+	second := allocationRuleFixture(expected.Comment, expected.MatchIP, expected.CounterName, 22)
+	start := strings.Index(second, `{"rule"`)
+	end := strings.LastIndex(second, `]}`)
+	insertAt := strings.LastIndex(first, `]}`)
+	if start < 0 || end < 0 || insertAt < 0 {
+		return `{"nftables":[`
+	}
+	secondRule := second[start:end]
+	return first[:insertAt] + "," + secondRule + first[insertAt:]
+}
+
 func TestClassifyNftQuotaAllocationRuleListing(t *testing.T) {
 	expected := allocationRuleExpectation()
 	tests := []struct{
@@ -75,7 +88,8 @@ func TestClassifyNftQuotaAllocationRuleListing(t *testing.T) {
 		{"same tag but wrong IP", allocationRuleFixture(expected.Comment, "10.44.0.8", expected.CounterName, 19), NftQuotaAllocationRuleAmbiguous},
 		{"same tag but wrong counter", allocationRuleFixture(expected.Comment, expected.MatchIP, "other_counter", 20), NftQuotaAllocationRuleAmbiguous},
 		{"missing handle", allocationRuleFixture(expected.Comment, expected.MatchIP, expected.CounterName, 0), NftQuotaAllocationRuleAmbiguous},
-		{"duplicate exact rules", strings.Replace(allocationRuleFixture(expected.Comment, expected.MatchIP, expected.CounterName, 21), `}]}`, `},{`+allocationRuleFixture(expected.Comment, expected.MatchIP, expected.CounterName, 22)[strings.Index(allocationRuleFixture(expected.Comment, expected.MatchIP, expected.CounterName, 22), `{"rule"`):strings.LastIndex(allocationRuleFixture(expected.Comment, expected.MatchIP, expected.CounterName, 22), `]}`)] + `}]}`, NftQuotaAllocationRuleAmbiguous},
+		{"empty expression list", `{"nftables":[{"rule":{"family":"ip","table":"vpn","chain":"l2tp_acct_in","handle":23,"comment":"legacy","expr":[]}}]}`, NftQuotaAllocationRuleDefinitelyAbsent},
+		{"duplicate exact rules", duplicateAllocationRuleFixture(expected), NftQuotaAllocationRuleAmbiguous},
 		{"malformed JSON", `{"nftables":[`, NftQuotaAllocationRuleAmbiguous},
 		{"missing nftables list", `{}`, NftQuotaAllocationRuleAmbiguous},
 	}
