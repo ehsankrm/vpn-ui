@@ -1,0 +1,139 @@
+package database
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+var ErrRadiusQuotaUsageProjection = errors.New("radius quota usage projection rejected")
+
+type radiusQuotaProjectionKey struct {
+	AllocationID int
+	CreditLotID  int
+}
+
+type radiusQuotaUsageProjection struct {
+	allocations map[int]int64
+	creditLots  map[int]int64
+}
+
+// prepareRadiusQuotaUsageProjection validates exact allocation/lot attribution while
+// still inside CommitQuotaBatch's transaction. No quota selection or Priority policy
+// is performed here. Events without either reference remain legacy collector events;
+// a partially specified pair is always rejected.
+func prepareRadiusQuotaUsageProjection(tx *gorm.DB, events []QuotaBatchEvent) (*radiusQuotaUsageProjection, error) {
+	projection := &radiusQuotaUsageProjection{
+		allocations: make(map[int]int64),
+		creditLots:  make(map[int]int64),
+	}
+	seen := make(map[radiusQuotaProjectionKey]struct{})
+	now := time.Now().Unix()
+
+	for i, event := range events {
+		ledger := event.Ledger
+		if ledger.EntryType != "usage" {
+			continue
+		}
+		if ledger.AllocationID == 0 && ledger.CreditLotID == 0 {
+			continue
+		}
+		if ledger.AllocationID <= 0 || ledger.CreditLotID <= 0 || event.Journal.Bytes <= 0 ||
+			ledger.DeltaBytes != -event.Journal.Bytes {
+			return nil, fmt.Errorf("%w: event %d has incomplete debit identity or amount", ErrRadiusQuotaUsageProjection, i)
+		}
+
+		key := radiusQuotaProjectionKey{AllocationID: ledger.AllocationID, CreditLotID: ledger.CreditLotID}
+		if _, ok := seen[key]; !ok {
+			var allocation model.QuotaAllocation
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&allocation, ledger.AllocationID).Error; err != nil {
+				return nil, fmt.Errorf("%w: event %d allocation: %v", ErrRadiusQuotaUsageProjection, i, err)
+			}
+			var quota model.Quota
+			if err := tx.First(&quota, allocation.QuotaID).Error; err != nil {
+				return nil, fmt.Errorf("%w: event %d quota: %v", ErrRadiusQuotaUsageProjection, i, err)
+			}
+			var lot model.QuotaCreditLot
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&lot, ledger.CreditLotID).Error; err != nil {
+				return nil, fmt.Errorf("%w: event %d credit lot: %v", ErrRadiusQuotaUsageProjection, i, err)
+			}
+			observedAt := event.Journal.ObservedAt
+			if observedAt <= 0 {
+				observedAt = now
+			}
+			if allocation.QuotaID != ledger.QuotaID || allocation.AccountID != ledger.AccountID ||
+				allocation.GroupID <= 0 || allocation.GroupID != event.Journal.GroupID ||
+				allocation.State != "active" || (allocation.ExpiresAt != 0 && allocation.ExpiresAt <= observedAt) ||
+				quota.OwnerUserID != ledger.OwnerUserID || quota.GroupID != allocation.GroupID || quota.State != "active" ||
+				lot.QuotaID != quota.Id || lot.OwnerUserID != quota.OwnerUserID ||
+				lot.State != "available" || (lot.ExpiresAt != 0 && lot.ExpiresAt <= observedAt) {
+				return nil, fmt.Errorf("%w: event %d exact owner/account/group/quota/lot tuple mismatch", ErrRadiusQuotaUsageProjection, i)
+			}
+			if allocation.AssignedBytes < 0 || allocation.ReservedBytes < 0 || allocation.ConsumedBytes < 0 ||
+				lot.GrantedBytes < 0 || lot.AvailableBytes < 0 || lot.ReservedBytes < 0 ||
+				lot.ConsumedBytes < 0 || lot.RevokedBytes < 0 {
+				return nil, fmt.Errorf("%w: event %d has negative balance projection", ErrRadiusQuotaUsageProjection, i)
+			}
+			seen[key] = struct{}{}
+		}
+		projection.allocations[ledger.AllocationID] += event.Journal.Bytes
+		projection.creditLots[ledger.CreditLotID] += event.Journal.Bytes
+	}
+
+	for id, amount := range projection.allocations {
+		var allocation model.QuotaAllocation
+		if err := tx.First(&allocation, id).Error; err != nil {
+			return nil, fmt.Errorf("%w: allocation %d: %v", ErrRadiusQuotaUsageProjection, id, err)
+		}
+		if allocation.AssignedBytes-allocation.ReservedBytes-allocation.ConsumedBytes < amount {
+			return nil, fmt.Errorf("%w: allocation %d has insufficient available bytes", ErrRadiusQuotaUsageProjection, id)
+		}
+	}
+	for id, amount := range projection.creditLots {
+		var lot model.QuotaCreditLot
+		if err := tx.First(&lot, id).Error; err != nil {
+			return nil, fmt.Errorf("%w: credit lot %d: %v", ErrRadiusQuotaUsageProjection, id, err)
+		}
+		if lot.AvailableBytes < amount {
+			return nil, fmt.Errorf("%w: credit lot %d has insufficient available bytes", ErrRadiusQuotaUsageProjection, id)
+		}
+	}
+	return projection, nil
+}
+
+func applyRadiusQuotaUsageProjection(tx *gorm.DB, projection *radiusQuotaUsageProjection) error {
+	if projection == nil {
+		return nil
+	}
+	for id, amount := range projection.allocations {
+		result := tx.Model(&model.QuotaAllocation{}).
+			Where("id = ? AND state = ? AND assigned_bytes - reserved_bytes - consumed_bytes >= ?", id, "active", amount).
+			Update("consumed_bytes", gorm.Expr("consumed_bytes + ?", amount))
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return fmt.Errorf("%w: allocation %d changed during commit", ErrRadiusQuotaUsageProjection, id)
+		}
+	}
+	for id, amount := range projection.creditLots {
+		result := tx.Model(&model.QuotaCreditLot{}).
+			Where("id = ? AND state = ? AND available_bytes >= ? AND granted_bytes >= 0 AND reserved_bytes >= 0 AND consumed_bytes >= 0 AND revoked_bytes >= 0",
+				id, "available", amount).
+			Updates(map[string]any{
+				"available_bytes": gorm.Expr("available_bytes - ?", amount),
+				"consumed_bytes":  gorm.Expr("consumed_bytes + ?", amount),
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return fmt.Errorf("%w: credit lot %d changed during commit", ErrRadiusQuotaUsageProjection, id)
+		}
+	}
+	return nil
+}
