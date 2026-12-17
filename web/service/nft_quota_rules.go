@@ -26,7 +26,8 @@ func nftQuotaCounterNames(protocol, generationKey, clientIdentity string, groupI
 	if !isNftAccountingProtocol(protocol) || generationKey == "" || clientIdentity == "" || groupID <= 0 {
 		return "", "", fmt.Errorf("%w: invalid protocol or quota counter identity", ErrNftQuotaCounterIdentity)
 	}
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%s\x00%s", generationKey, groupID, clientIdentity, protocol)))
+	protocolKey := strings.ReplaceAll(protocol, "-", "")
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%s\x00%s", generationKey, groupID, clientIdentity, protocolKey)))
 	key := hex.EncodeToString(sum[:12])
 	return "q_" + key + "_up", "q_" + key + "_down", nil
 }
