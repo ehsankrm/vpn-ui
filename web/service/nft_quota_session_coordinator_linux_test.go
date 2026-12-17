@@ -87,3 +87,30 @@ func TestNftQuotaSessionCoordinatorRequiresGeneration(t *testing.T) {
 		t.Fatal("coordinator must require an explicit generation")
 	}
 }
+
+
+func TestNftQuotaSessionCoordinatorRetainsPendingDetachOnNFTFailure(t *testing.T) {
+	db := openNftQuotaReconcilerTestDB(t)
+	manager := &failingNftQuotaRuleManager{}
+	coordinator, err := NewNftQuotaSessionCoordinator(db, "radius-generation-b", filepath.Join(t.TempDir(), "coordinator.lock"), manager)
+	if err != nil { t.Fatal(err) }
+	binding, err := coordinator.Attach(context.Background(), "l2tp", "10.44.0.9", "email:carol@example.test", 9, "radius:l2tp:session-d")
+	if err != nil { t.Fatal(err) }
+
+	manager.fail = true
+	if err := coordinator.Release(context.Background(), "radius:l2tp:session-d"); err == nil {
+		t.Fatal("release must report failed nft detach")
+	}
+	var stored model.NftQuotaBinding
+	if err := db.First(&stored, binding.Id).Error; err != nil { t.Fatal(err) }
+	if stored.State != "inactive" || stored.RuleDesiredRevision != 2 || stored.RuleAppliedRevision != 1 {
+		t.Fatalf("failed detach must retain pending inactive revision: %+v", stored)
+	}
+
+	manager.fail = false
+	if err := coordinator.Reconcile(context.Background()); err != nil { t.Fatal(err) }
+	if err := db.First(&stored, binding.Id).Error; err != nil { t.Fatal(err) }
+	if stored.RuleAppliedRevision != 2 {
+		t.Fatalf("retry did not acknowledge inactive revision: %+v", stored)
+	}
+}
