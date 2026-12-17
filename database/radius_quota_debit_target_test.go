@@ -55,7 +55,8 @@ func TestInspectRadiusQuotaDebitTargetRejectsMismatchesAndInsufficientBalances(t
 		{name:"wrong account", accountID:99, groupID:8, bytes:1, want:ErrRadiusQuotaDebitTargetUnavailable},
 		{name:"wrong group", accountID:42, groupID:9, bytes:1, want:ErrRadiusQuotaDebitTargetUnavailable},
 		{name:"allocation insufficient", accountID:42, groupID:8, bytes:701, want:ErrRadiusQuotaDebitTargetInsufficient},
-		{name:"lot insufficient", accountID:42, groupID:8, bytes:701, mutate:func(db *gorm.DB, _ model.QuotaAllocation, lot model.QuotaCreditLot) {
+		{name:"lot insufficient", accountID:42, groupID:8, bytes:701, mutate:func(db *gorm.DB, allocation model.QuotaAllocation, lot model.QuotaCreditLot) {
+			db.Model(&model.QuotaAllocation{}).Where("id = ?", allocation.Id).Update("consumed_bytes", 0)
 			db.Model(&model.QuotaCreditLot{}).Where("id = ?", lot.Id).Update("available_bytes", 600)
 		}, want:ErrRadiusQuotaDebitTargetInsufficient},
 		{name:"expired allocation", accountID:42, groupID:8, bytes:1, mutate:func(db *gorm.DB, a model.QuotaAllocation, _ model.QuotaCreditLot) {
