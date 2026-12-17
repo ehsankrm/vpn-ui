@@ -39,11 +39,46 @@ type RadiusService struct {
 	pending     map[string]time.Time      // key: freshly allocated IP awaiting Acct-Start (User Limit blocks)
 	stationIP   map[string]string         // key: "proto:idx:Calling-Station-Id" -> its stable block IP
 	stationSeen map[string]time.Time      // last time each station authenticated (for pruning)
+	allocationReservations map[string]allocationReservation // provisional token fence, keyed by IP
 	secret      []byte
 	eapSessions map[string]*eapState // key: hex(State attr): in-flight EAP-MSCHAPv2 exchanges (IKEv2/strongSwan)
 	// ocActiveFn overrides the OpenConnect liveness probe (isIPActive) — set in unit
 	// tests where no real ocserv route table exists. nil in production.
 	ocActiveFn func(ip string) bool
+}
+
+// reserveRadiusAllocation installs an in-memory provisional fence for one IP.
+// It deliberately performs no owner mutation or external side effect. The live
+// auth path must not use it until durable prepare/commit/recovery is integrated.
+func (s *RadiusService) reserveRadiusAllocation(plan allocationPlan) error {
+	if err := validateAllocationPlan(plan); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.allocationReservations == nil {
+		s.allocationReservations = make(map[string]allocationReservation)
+	}
+	if _, exists := s.allocationReservations[plan.IP]; exists {
+		return errAllocationAlreadyReserved
+	}
+	s.allocationReservations[plan.IP] = allocationReservation{
+		Token: plan.Token,
+		Plan:  cloneAllocationPlan(plan),
+	}
+	return nil
+}
+
+// releaseRadiusAllocation removes only the provisional fence still owned by token.
+func (s *RadiusService) releaseRadiusAllocation(token, ip string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	reservation, exists := s.allocationReservations[ip]
+	if !exists || !allocationRollbackOwns(token, reservation.Token) {
+		return false
+	}
+	delete(s.allocationReservations, ip)
+	return true
 }
 
 // ocIsActive reports whether an OpenConnect tunnel IP is still live (routes via an
