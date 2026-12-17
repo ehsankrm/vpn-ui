@@ -153,6 +153,43 @@ func ReleaseNftQuotaAuthSession(gdb *gorm.DB, sessionKey string, now time.Time) 
 }
 
 
+// ReleaseNftQuotaAuthenticatedSession retires one authenticated lifetime and
+// its NFT binding/daemon aliases in the same transaction. The session key is the
+// sole release selector; a stale Stop cannot release a newer owner of the same IP.
+func ReleaseNftQuotaAuthenticatedSession(gdb *gorm.DB, sessionKey string, now time.Time) (detachRule bool, err error) {
+	if gdb == nil || strings.TrimSpace(sessionKey) == "" {
+		return false, ErrNftQuotaBindingInput
+	}
+	sessionKey = strings.TrimSpace(sessionKey)
+	if now.IsZero() {
+		now = time.Now()
+	}
+	err = gdb.Transaction(func(tx *gorm.DB) error {
+		var auth model.NftQuotaAuthSession
+		lookupErr := tx.Where("session_key = ?", sessionKey).First(&auth).Error
+		if lookupErr != nil && !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
+			return lookupErr
+		}
+		var releaseErr error
+		detachRule, releaseErr = ReleaseNftQuotaBindingSession(tx, sessionKey, now)
+		if releaseErr != nil {
+			return releaseErr
+		}
+		if lookupErr == nil && auth.State == "active" {
+			if err := tx.Model(&model.NftQuotaAuthSession{}).
+				Where("session_key = ? AND state = ?", sessionKey, "active").
+				Updates(map[string]any{"state": "released", "updated_at": now.Unix(), "ended_at": now.Unix()}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return detachRule, nil
+}
+
 // BindNftQuotaAuthSessionAlias adopts a daemon accounting ID only when the
 // durable panel-auth lifetime and its NFT binding session agree on protocol,
 // group, NAS, and tunnel IP. The outer transaction makes the identity check
