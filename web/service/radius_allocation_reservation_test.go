@@ -780,3 +780,54 @@ func TestRadiusServiceFreeSlotReservationAllowsUnchangedSnapshot(t *testing.T) {
 		t.Fatal("owning token should release the free-slot reservation")
 	}
 }
+
+
+func TestBuildDurableFreeSlotPrepareInput(t *testing.T) {
+	plan := validAllocationPlan()
+	now := time.Unix(900, 0)
+	input, err := buildDurableFreeSlotPrepareInput(plan, "l2tp-12", now)
+	if err != nil {
+		t.Fatalf("build durable free-slot input: %v", err)
+	}
+	if input.ReservationToken != plan.Token ||
+		input.NewSessionKey != allocationSessionKey(plan) ||
+		input.Protocol != plan.Protocol ||
+		input.GroupID != plan.GroupID ||
+		input.NASIdentity != "l2tp-12" ||
+		input.ClientIdentity != plan.ClientIdentity ||
+		input.MatchIP != plan.IP ||
+		!input.Now.Equal(now) {
+		t.Fatalf("durable prepare input = %+v", input)
+	}
+	if input.PriorSessionKey != "" || input.PriorOwnerVersion != 0 {
+		t.Fatalf("free-slot input unexpectedly references a prior owner: %+v", input)
+	}
+}
+
+func TestBuildDurableFreeSlotPrepareInputRejectsNonFreeOrIncompletePlans(t *testing.T) {
+	tests := []struct {
+		name       string
+		mutate     func(*allocationPlan)
+		nas        string
+	}{
+		{name: "prior owner", mutate: func(p *allocationPlan) {
+			p.ExpectedOwner = &allocationOwnerSnapshot{SessionKey: "old", IP: p.IP, Version: 2}
+		}, nas: "l2tp-12"},
+		{name: "victim", mutate: func(p *allocationPlan) {
+			p.Victim = &allocationOwnerSnapshot{SessionKey: "old", IP: p.IP, Version: 2}
+		}, nas: "l2tp-12"},
+		{name: "zero group", mutate: func(p *allocationPlan) { p.GroupID = 0 }, nas: "l2tp-12"},
+		{name: "missing NAS identity", nas: "  "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			plan := validAllocationPlan()
+			if tt.mutate != nil {
+				tt.mutate(&plan)
+			}
+			if _, err := buildDurableFreeSlotPrepareInput(plan, tt.nas, time.Unix(901, 0)); !errors.Is(err, errAllocationPlanIncomplete) {
+				t.Fatalf("build durable input err = %v, want %v", err, errAllocationPlanIncomplete)
+			}
+		})
+	}
+}
