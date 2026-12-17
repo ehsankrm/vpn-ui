@@ -20,6 +20,7 @@ type fakeRadiusRetirementOperations struct {
 	calls map[string]int
 	order []string
 	failFirstFoldAfterApply bool
+	failFirstTerminationAfterApply bool
 }
 
 func (f *fakeRadiusRetirementOperations) apply(step, key string) error {
@@ -32,6 +33,10 @@ func (f *fakeRadiusRetirementOperations) apply(step, key string) error {
 		if step == "traffic_fold" && f.failFirstFoldAfterApply {
 			f.failFirstFoldAfterApply = false
 			return errors.New("simulated lost response after effect")
+		}
+		if step == "tunnel_termination" && f.failFirstTerminationAfterApply {
+			f.failFirstTerminationAfterApply = false
+			return errors.New("simulated lost tunnel-termination response after effect")
 		}
 	}
 	return nil
@@ -102,6 +107,53 @@ func TestRadiusRetirementWorkerReplaysAmbiguousEffectWithStableKey(t *testing.T)
 		t.Fatalf("external effects were not deduplicated by stable key: applied=%v calls=%v", ops.applied, ops.calls)
 	}
 	if want := []string{"tunnel_termination", "traffic_fold", "traffic_fold", "accounting_detach"}; !reflect.DeepEqual(ops.order, want) {
+		t.Fatalf("full operation order=%v, want %v", ops.order, want)
+	}
+}
+
+
+func TestRadiusRetirementWorkerRecoversAmbiguousTunnelTerminationBeforeFolding(t *testing.T) {
+	db := openRadiusRetirementWorkerTestDB(t)
+	now := time.Unix(1300, 0)
+	intent := model.RadiusRetirementIntent{
+		IntentKey: "worker-intent-termination", VictimSessionKey: "worker-victim-termination",
+		VictimOwnerVersion: 2, VictimIP: "10.10.1.21", Protocol: "openconnect",
+		GroupID: 13, NASIdentity: "nas-b", ClientIdentity: "client-b",
+		State: "pending", TrafficFoldState: "pending",
+		AccountingDetachState: "pending", TunnelTerminationState: "pending",
+	}
+	if err := db.Create(&intent).Error; err != nil { t.Fatal(err) }
+
+	ops := &fakeRadiusRetirementOperations{failFirstTerminationAfterApply: true}
+	worker, err := NewRadiusRetirementWorker(RadiusRetirementWorkerConfig{
+		DB: db, WorkerID: "worker-termination", Lease: 10*time.Second,
+		RetryDelay: time.Minute, Operations: ops, Now: func() time.Time { return now },
+	})
+	if err != nil { t.Fatal(err) }
+
+	worked, err := worker.RunOne(context.Background())
+	if !worked || err == nil { t.Fatalf("first run worked=%v err=%v; want ambiguous termination failure", worked, err) }
+	var pending model.RadiusRetirementIntent
+	if err := db.First(&pending, intent.Id).Error; err != nil { t.Fatal(err) }
+	if pending.State != "pending" || pending.TunnelTerminationState != "pending" ||
+		pending.TrafficFoldState != "pending" || pending.AccountingDetachState != "pending" {
+		t.Fatalf("ambiguous termination should remain retryable without advancing DB steps: %+v", pending)
+	}
+	if want := []string{"tunnel_termination"}; !reflect.DeepEqual(ops.order, want) {
+		t.Fatalf("first attempt order=%v, want %v", ops.order, want)
+	}
+
+	now = now.Add(time.Minute)
+	worked, err = worker.RunOne(context.Background())
+	if !worked || err != nil { t.Fatalf("recovery run worked=%v err=%v", worked, err) }
+	var completed model.RadiusRetirementIntent
+	if err := db.First(&completed, intent.Id).Error; err != nil { t.Fatal(err) }
+	if completed.State != "completed" { t.Fatalf("retirement state=%s, want completed", completed.State) }
+	if ops.calls["tunnel_termination"] != 2 || ops.calls["traffic_fold"] != 1 ||
+		ops.calls["accounting_detach"] != 1 || len(ops.applied) != 3 {
+		t.Fatalf("ambiguous termination was not safely replayed: calls=%v applied=%v", ops.calls, ops.applied)
+	}
+	if want := []string{"tunnel_termination", "tunnel_termination", "traffic_fold", "accounting_detach"}; !reflect.DeepEqual(ops.order, want) {
 		t.Fatalf("full operation order=%v, want %v", ops.order, want)
 	}
 }
