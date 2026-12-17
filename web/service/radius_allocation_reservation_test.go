@@ -294,3 +294,17 @@ func TestAllocationReservationBookSessionKeyIsLifetimeUnique(t *testing.T) {
 		t.Fatalf("first session key = %q, want lifetime-fenced key", ownerA.SessionKey)
 	}
 }
+
+func TestAllocationSessionKeyIsAvailableBeforeCommitAndLifetimeScoped(t *testing.T) {
+	plan := validAllocationPlan()
+	plan.Token = "opaque-lifetime-a"
+	keyA := allocationSessionKey(plan)
+	if keyA == "" || keyA != plan.Protocol+":"+plan.IP+":"+plan.Token {
+		t.Fatalf("session key = %q, want protocol/IP/lifetime token key", keyA)
+	}
+	plan.Token = "opaque-lifetime-b"
+	keyB := allocationSessionKey(plan)
+	if keyA == keyB {
+		t.Fatalf("reused IP received same session key across lifetimes: %q", keyA)
+	}
+}
