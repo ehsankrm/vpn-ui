@@ -190,6 +190,8 @@ func ReleaseNftQuotaBindingSession(gdb *gorm.DB, sessionKey string, now time.Tim
 		if active != 0 { return nil }
 		if err := tx.Model(&model.NftQuotaBinding{}).Where("id = ?", session.BindingID).
 			Updates(map[string]any{"state": "inactive", "updated_at": now.Unix(), "rule_desired_revision": gorm.Expr("rule_desired_revision + 1")}).Error; err != nil { return err }
+		if err := tx.Model(&model.NftQuotaSessionAlias{}).Where("session_key = ? AND state = ?", sessionKey, "active").
+			Updates(map[string]any{"state": "released", "updated_at": now.Unix()}).Error; err != nil { return err }
 		detachRule = true
 		return nil
 	})
@@ -238,8 +240,8 @@ func BindNftQuotaSessionAlias(gdb *gorm.DB, protocol string, groupID int, nasIde
 			return ErrNftQuotaSessionAliasConflict
 		}
 
-		lookup := tx.Where("protocol = ? AND group_id = ? AND nas_identity = ? AND daemon_session_id = ?",
-			protocol, groupID, nasIdentity, daemonSessionID)
+		lookup := tx.Where("protocol = ? AND group_id = ? AND nas_identity = ? AND daemon_session_id = ? AND state = ?",
+			protocol, groupID, nasIdentity, daemonSessionID, "active")
 		err := lookup.First(&alias).Error
 		if err == nil {
 			if alias.SessionKey != sessionKey {
