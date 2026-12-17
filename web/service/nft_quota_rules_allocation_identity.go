@@ -43,6 +43,12 @@ type nftQuotaJSONListing struct {
 	NFTables []map[string]json.RawMessage `json:"nftables"`
 }
 
+type nftQuotaJSONChain struct {
+	Family string `json:"family"`
+	Table  string `json:"table"`
+	Name   string `json:"name"`
+}
+
 type nftQuotaJSONRule struct {
 	Family  string            `json:"family"`
 	Table   string            `json:"table"`
@@ -115,7 +121,17 @@ func ClassifyNftQuotaAllocationRuleListing(listing []byte, expected NftQuotaAllo
 
 	exactCount := 0
 	conflict := false
+	chainCount := 0
 	for _, object := range root.NFTables {
+		if rawChain, ok := object["chain"]; ok {
+			var chain nftQuotaJSONChain
+			if err := json.Unmarshal(rawChain, &chain); err != nil {
+				return NftQuotaAllocationRuleAmbiguous
+			}
+			if chain.Family == expected.Family && chain.Table == expected.Table && chain.Name == expected.Chain {
+				chainCount++
+			}
+		}
 		rawRule, ok := object["rule"]
 		if !ok {
 			continue
@@ -129,7 +145,7 @@ func ClassifyNftQuotaAllocationRuleListing(listing []byte, expected NftQuotaAllo
 		}
 		// The caller must use nft -j -a. Without a handle or expression list,
 		// this is not a complete inspection and absence cannot be established.
-		if rule.Handle == 0 || rule.Expr == nil {
+		if rule.Handle == 0 || len(rule.Expr) == 0 {
 			return NftQuotaAllocationRuleAmbiguous
 		}
 		hasIP, hasCounter, expressionValid := nftQuotaRuleHasExpectedMatch(rule.Expr, expected.MatchField, normalizedIP, expected.CounterName)
@@ -151,7 +167,7 @@ func ClassifyNftQuotaAllocationRuleListing(listing []byte, expected NftQuotaAllo
 			conflict = true
 		}
 	}
-	if conflict || exactCount > 1 {
+	if chainCount != 1 || conflict || exactCount > 1 {
 		return NftQuotaAllocationRuleAmbiguous
 	}
 	if exactCount == 1 {
