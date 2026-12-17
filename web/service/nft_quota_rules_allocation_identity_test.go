@@ -7,7 +7,7 @@ import (
 )
 
 func allocationRuleFixture(comment, ip, counter string, handle int) string {
-	return fmt.Sprintf(`{"nftables":[{"metainfo":{"json_schema_version":1}},{"rule":{"family":"ip","table":"vpn","chain":"l2tp_acct_in","handle":%d,"comment":%q,"expr":[{"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"saddr"}},"right":%q}},{"counter":{"name":%q}}]}}]}`,
+	return fmt.Sprintf(`{"nftables":[{"metainfo":{"json_schema_version":1}},{"chain":{"family":"ip","table":"vpn","name":"l2tp_acct_in","handle":3}},{"rule":{"family":"ip","table":"vpn","chain":"l2tp_acct_in","handle":%d,"comment":%q,"expr":[{"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"saddr"}},"right":%q}},{"counter":{"name":%q}}]}}]}`
 		handle, comment, ip, counter)
 }
 
