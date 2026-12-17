@@ -287,3 +287,30 @@ type NFTCollectorPendingBatch struct {
  CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`
 }
 
+
+// NftQuotaBinding is a durable owner of one generation/protocol/IP packet match.
+// It survives disconnects so cumulative named counters are never mistaken for a new client.
+type NftQuotaBinding struct {
+ Id int `json:"id" gorm:"primaryKey;autoIncrement"`
+ GenerationKey string `json:"generationKey" gorm:"not null;uniqueIndex:ux_nft_quota_binding_ip,priority:1;index"`
+ Protocol string `json:"protocol" gorm:"not null;uniqueIndex:ux_nft_quota_binding_ip,priority:2;index"`
+ MatchIP string `json:"matchIp" gorm:"not null;uniqueIndex:ux_nft_quota_binding_ip,priority:3"`
+ ClientIdentity string `json:"clientIdentity" gorm:"not null;index"`
+ GroupID int `json:"groupId" gorm:"not null;index"`
+ UpCounterName string `json:"upCounterName" gorm:"not null"`
+ DownCounterName string `json:"downCounterName" gorm:"not null"`
+ State string `json:"state" gorm:"not null;default:active;index"`
+ CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`
+ UpdatedAt int64 `json:"updatedAt" gorm:"not null;default:0"`
+}
+
+// NftQuotaBindingSession tracks authenticated live sessions using a durable IP binding.
+// Several sessions may share one binding; the nft rule is detached only after the last ends.
+type NftQuotaBindingSession struct {
+ Id int `json:"id" gorm:"primaryKey;autoIncrement"`
+ SessionKey string `json:"sessionKey" gorm:"not null;uniqueIndex"`
+ BindingID int `json:"bindingId" gorm:"not null;index"`
+ State string `json:"state" gorm:"not null;default:active;index"`
+ StartedAt int64 `json:"startedAt" gorm:"not null;default:0"`
+ EndedAt int64 `json:"endedAt" gorm:"not null;default:0"`
+}
