@@ -185,13 +185,13 @@ func ReleaseNftQuotaBindingSession(gdb *gorm.DB, sessionKey string, now time.Tim
 		if session.State != "active" { return nil }
 		session.State, session.EndedAt = "released", now.Unix()
 		if err := tx.Save(&session).Error; err != nil { return err }
+		if err := tx.Model(&model.NftQuotaSessionAlias{}).Where("session_key = ? AND state = ?", sessionKey, "active").
+			Updates(map[string]any{"state": "released", "updated_at": now.Unix()}).Error; err != nil { return err }
 		var active int64
 		if err := tx.Model(&model.NftQuotaBindingSession{}).Where("binding_id = ? AND state = ?", session.BindingID, "active").Count(&active).Error; err != nil { return err }
 		if active != 0 { return nil }
 		if err := tx.Model(&model.NftQuotaBinding{}).Where("id = ?", session.BindingID).
 			Updates(map[string]any{"state": "inactive", "updated_at": now.Unix(), "rule_desired_revision": gorm.Expr("rule_desired_revision + 1")}).Error; err != nil { return err }
-		if err := tx.Model(&model.NftQuotaSessionAlias{}).Where("session_key = ? AND state = ?", sessionKey, "active").
-			Updates(map[string]any{"state": "released", "updated_at": now.Unix()}).Error; err != nil { return err }
 		detachRule = true
 		return nil
 	})
