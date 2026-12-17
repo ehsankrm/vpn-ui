@@ -80,7 +80,8 @@ func (r *NftQuotaRuleReconciler) Reconcile(ctx context.Context) error {
 					}
 					if applied.UpCounterName != row.UpCounterName || applied.DownCounterName != row.DownCounterName ||
 						applied.MatchIP != row.MatchIP || applied.GenerationKey != row.GenerationKey ||
-						applied.ClientIdentity != row.ClientIdentity || applied.GroupID != row.GroupID {
+						applied.ClientIdentity != row.ClientIdentity || applied.GroupID != row.GroupID ||
+						applied.Protocol != row.Protocol {
 						return fmt.Errorf("nft quota reconciler: rule manager identity mismatch for binding %d", row.Id)
 					}
 				case "inactive":
