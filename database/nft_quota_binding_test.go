@@ -477,3 +477,44 @@ func TestNftQuotaAuthSessionRejectsInvalidIdentity(t *testing.T) {
 		t.Fatalf("empty authenticated client identity accepted: %v", err)
 	}
 }
+
+
+// A released authentication lifetime key is immutable: retries from a delayed
+// auth request must not resurrect it or silently bind it to a new IP/owner.
+func TestNftQuotaAuthSessionRejectsReleasedKeyReuseAndMigrationIsIdempotent(t *testing.T) {
+	db := nftBindingTestDB(t)
+	now := time.Unix(1400, 0)
+	input := NftQuotaAuthSessionInput{
+		SessionKey: "oc-auth-once-only", Protocol: "openconnect", GroupID: 23,
+		NASIdentity: "openconnect-23", ClientIdentity: "email:alice@example.test", MatchIP: "10.83.0.2",
+	}
+	first, created, err := CreateNftQuotaAuthSession(db, input, now)
+	if err != nil || !created {
+		t.Fatalf("initial lifetime: row=%+v created=%v err=%v", first, created, err)
+	}
+	if err := ReleaseNftQuotaAuthSession(db, input.SessionKey, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := CreateNftQuotaAuthSession(db, input, now.Add(2*time.Second)); !errors.Is(err, ErrNftQuotaAuthSessionConflict) {
+		t.Fatalf("released lifetime key was resurrected: %v", err)
+	}
+	rebound := input
+	rebound.MatchIP = "10.83.0.3"
+	rebound.ClientIdentity = "email:bob@example.test"
+	if _, _, err := CreateNftQuotaAuthSession(db, rebound, now.Add(3*time.Second)); !errors.Is(err, ErrNftQuotaAuthSessionConflict) {
+		t.Fatalf("released lifetime key was rebound to a different owner/IP: %v", err)
+	}
+
+	// Startup may execute schema/index migrations repeatedly. They must be
+	// idempotent and preserve the released lifetime history.
+	if err := migrateNftQuotaAuthSessionIndexes(db); err != nil {
+		t.Fatalf("second auth-session index migration: %v", err)
+	}
+	var stored model.NftQuotaAuthSession
+	if err := db.First(&stored, first.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.State != "released" || stored.SessionKey != input.SessionKey || stored.MatchIP != input.MatchIP {
+		t.Fatalf("repeated migration changed auth lifetime history: %+v", stored)
+	}
+}
