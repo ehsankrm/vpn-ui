@@ -16,6 +16,7 @@ func nftBindingTestDB(t *testing.T) *gorm.DB {
 	db := quotaTestDB(t, filepath.Join(t.TempDir(), "nft-binding.db"))
 	if err := db.AutoMigrate(&model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}, &model.NftQuotaSessionAlias{}); err != nil { t.Fatal(err) }
 	if err := migrateNftQuotaBindingIndexes(db); err != nil { t.Fatal(err) }
+	if err := migrateNftQuotaSessionAliasIndexes(db); err != nil { t.Fatal(err) }
 	return db
 }
 
