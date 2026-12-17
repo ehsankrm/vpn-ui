@@ -1,0 +1,145 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/mhsanaei/3x-ui/v2/database"
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"gorm.io/gorm"
+)
+
+const (
+	nftQuotaSourceKey = "nft:local"
+	nftQuotaStreamKey = "nft:cumulative"
+	nftQuotaSourceType = "nftables"
+)
+
+var (
+	ErrNftQuotaBaselineRequired = errors.New("nft quota collector: generation baseline must be committed before collection")
+	ErrNftQuotaPendingMismatch = errors.New("nft quota collector: pending batch identity mismatch")
+)
+
+// NftQuotaSnapshotReader is the read-only boundary to the kernel. Implementations
+// must use nft list (never reset), resolve identities from an authenticated registry,
+// and return exactly one snapshot for each provisioned client/group pair.
+type NftQuotaSnapshotReader interface {
+	ReadQuotaSnapshots(context.Context) ([]nftQuotaClientSnapshot, error)
+}
+
+// NftQuotaAdapter implements the CollectorAdapter durable hand-off contract.
+// The reader is injected so command execution and registry resolution remain separately
+// testable. Construction does not start a worker or enable quota billing.
+type NftQuotaAdapter struct {
+	db *gorm.DB
+	reader NftQuotaSnapshotReader
+	desc database.CollectorSourceDescriptor
+	mu sync.Mutex
+	ackFailure error
+}
+
+func NewNftQuotaAdapter(db *gorm.DB, desc database.CollectorSourceDescriptor, reader NftQuotaSnapshotReader) (*NftQuotaAdapter, error) {
+	if db == nil || reader == nil { return nil, errors.New("nft quota collector: database and snapshot reader are required") }
+	if desc.SourceKey == "" || desc.SourceType != nftQuotaSourceType || desc.GenerationKey == "" ||
+		desc.ProcessIdentity == "" || desc.StreamKey != nftQuotaStreamKey {
+		return nil, fmt.Errorf("%w: explicit source, generation, process and stream identity are required", database.ErrCollectorAdapterContract)
+	}
+	return &NftQuotaAdapter{db: db, reader: reader, desc: desc}, nil
+}
+
+func (a *NftQuotaAdapter) Descriptor() database.CollectorSourceDescriptor {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var pending model.NFTCollectorPendingBatch
+	err := a.db.Where("source_key = ? AND state = ?", a.desc.SourceKey, "pending").Order("id asc").First(&pending).Error
+	if err == nil {
+		d := a.desc
+		d.GenerationKey, d.ProcessIdentity, d.StreamKey = pending.GenerationKey, pending.ProcessIdentity, pending.StreamKey
+		return d
+	}
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return database.CollectorSourceDescriptor{}
+	}
+	return a.desc
+}
+
+func (a *NftQuotaAdapter) FetchBatch(ctx context.Context, cursor database.CollectorCursor) (database.CollectorSourceBatch, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	desc := a.desc
+	var pending model.NFTCollectorPendingBatch
+	err := a.db.WithContext(ctx).Where("source_key = ? AND generation_key = ? AND state = ?",
+		desc.SourceKey, desc.GenerationKey, "pending").Order("id asc").First(&pending).Error
+	if err == nil {
+		var batch database.CollectorSourceBatch
+		if err := json.Unmarshal([]byte(pending.PayloadJSON), &batch); err != nil {
+			return database.CollectorSourceBatch{}, fmt.Errorf("nft quota collector: decode staged batch: %w", err)
+		}
+		if batch.Batch.SourceID != cursor.SourceID || batch.Batch.GenerationID != cursor.GenerationID ||
+			batch.Batch.StreamKey != cursor.StreamKey || batch.Batch.BatchKey != pending.BatchKey ||
+			batch.Batch.FirstSequence != pending.FirstSequence || batch.Batch.LastSequence != pending.LastSequence {
+			return database.CollectorSourceBatch{}, ErrNftQuotaPendingMismatch
+		}
+		return batch, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) { return database.CollectorSourceBatch{}, err }
+
+	var checkpoint model.CollectorCheckpoint
+	err = a.db.WithContext(ctx).Where("source_id = ? AND generation_id = ? AND stream_key = ?",
+		cursor.SourceID, cursor.GenerationID, cursor.StreamKey).First(&checkpoint).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && checkpoint.SnapshotJSON == "") {
+		return database.CollectorSourceBatch{}, ErrNftQuotaBaselineRequired
+	}
+	if err != nil { return database.CollectorSourceBatch{}, err }
+	var previous nftQuotaCheckpoint
+	if err := json.Unmarshal([]byte(checkpoint.SnapshotJSON), &previous); err != nil || previous.Version != 1 {
+		return database.CollectorSourceBatch{}, fmt.Errorf("%w: stored checkpoint is invalid", ErrNftQuotaCounterIdentity)
+	}
+
+	current, err := a.reader.ReadQuotaSnapshots(ctx)
+	if err != nil { return database.CollectorSourceBatch{}, err }
+	if len(current) == 0 { return database.CollectorSourceBatch{}, ErrNftQuotaCounterMissing }
+	for _, item := range current {
+		id := item.Counters.Identity
+		if id.GenerationKey != desc.GenerationKey || id.KernelBootID == "" || id.RulesetIdentity == "" {
+			return database.CollectorSourceBatch{}, ErrNftQuotaCounterIdentity
+		}
+	}
+	token, err := sshQuotaToken()
+	if err != nil { return database.CollectorSourceBatch{}, err }
+	batch, err := buildNftQuotaSourceBatch(cursor, previous.Clients, current, token, time.Now())
+	if err != nil { return database.CollectorSourceBatch{}, err }
+	encoded, err := json.Marshal(batch)
+	if err != nil { return database.CollectorSourceBatch{}, err }
+	spool := model.NFTCollectorPendingBatch{
+		SourceKey: desc.SourceKey, GenerationKey: desc.GenerationKey, ProcessIdentity: desc.ProcessIdentity,
+		StreamKey: desc.StreamKey, BatchKey: batch.Batch.BatchKey, AckToken: token,
+		FirstSequence: batch.Batch.FirstSequence, LastSequence: batch.Batch.LastSequence,
+		PayloadJSON: string(encoded), State: "pending", CreatedAt: time.Now().Unix(),
+	}
+	if err := a.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return tx.Create(&spool).Error
+	}); err != nil { return database.CollectorSourceBatch{}, err }
+	return batch, nil
+}
+
+func (a *NftQuotaAdapter) Acknowledge(ctx context.Context, token string) error {
+	if token == "" { return errors.New("nft quota collector: acknowledgement token is required") }
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.ackFailure != nil { return a.ackFailure }
+	var pending model.NFTCollectorPendingBatch
+	err := a.db.WithContext(ctx).Where("ack_token = ?", token).First(&pending).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) { return nil }
+	if err != nil { return err }
+	if pending.SourceKey != a.desc.SourceKey || pending.State != "pending" {
+		return ErrNftQuotaPendingMismatch
+	}
+	return a.db.WithContext(ctx).Where("id = ? AND state = ?", pending.Id, "pending").
+		Delete(&model.NFTCollectorPendingBatch{}).Error
+}
