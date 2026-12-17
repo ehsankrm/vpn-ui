@@ -369,6 +369,9 @@ type RadiusAllocationTransaction struct {
 	PriorSessionKey string `json:"priorSessionKey" gorm:"not null;default:''"`
 	PriorOwnerVersion uint64 `json:"priorOwnerVersion" gorm:"not null;default:0"`
 	NewOwnerVersion uint64 `json:"newOwnerVersion" gorm:"not null;default:0"`
+	PriorTunnelTerminationState string `json:"priorTunnelTerminationState" gorm:"not null;default:pending"`
+	PriorTrafficFoldState string `json:"priorTrafficFoldState" gorm:"not null;default:pending"`
+	KernelRulesState string `json:"kernelRulesState" gorm:"not null;default:pending"`
 	State string `json:"state" gorm:"not null;default:prepared;index:idx_radius_allocation_tx_ip_state,priority:2"`
 	CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`
 	UpdatedAt int64 `json:"updatedAt" gorm:"not null;default:0"`
