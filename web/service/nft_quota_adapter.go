@@ -105,9 +105,14 @@ func (a *NftQuotaAdapter) FetchBatch(ctx context.Context, cursor database.Collec
 	current, err := a.reader.ReadQuotaSnapshots(ctx)
 	if err != nil { return database.CollectorSourceBatch{}, err }
 	if len(current) == 0 { return database.CollectorSourceBatch{}, ErrNftQuotaCounterMissing }
-	for _, item := range current {
+	var observedIdentity nftQuotaCounterIdentity
+	for i, item := range current {
 		id := item.Counters.Identity
 		if id.GenerationKey != desc.GenerationKey || id.KernelBootID == "" || id.RulesetIdentity == "" {
+			return database.CollectorSourceBatch{}, ErrNftQuotaCounterIdentity
+		}
+		if i == 0 { observedIdentity = id } else if id.KernelBootID != observedIdentity.KernelBootID ||
+			id.RulesetIdentity != observedIdentity.RulesetIdentity || id.GenerationKey != observedIdentity.GenerationKey {
 			return database.CollectorSourceBatch{}, ErrNftQuotaCounterIdentity
 		}
 	}
