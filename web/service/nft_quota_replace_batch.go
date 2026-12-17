@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"os/exec"
@@ -90,13 +91,15 @@ func validatedNftQuotaHandles(handles []string) ([]string, error) {
 // terminate/quiesce the old tunnel and fold its final counters before invoking it.
 // The method retains both old and new named counters; it changes packet rules only.
 func (s *NftService) ReplaceQuotaClientAccounting(oldBinding, newBinding NftQuotaRuleBinding) error {
-	return replaceNftQuotaClientAccounting(oldBinding, newBinding,
+	return withNftQuotaReconcileLock(context.Background(), defaultNftQuotaReconcileLockPath, func() error {
+		return replaceNftQuotaClientAccounting(oldBinding, newBinding,
 		func(chain, counter, direction, ip string) ([]string, error) {
 			return s.quotaRuleHandles(chain, counter, direction, ip)
 		},
 		func(name string) error { return ensureNftQuotaCounter(name, s.runCmd) },
-		runNftQuotaRuleBatch,
-	)
+			runNftQuotaRuleBatch,
+		)
+	})
 }
 
 func replaceNftQuotaClientAccounting(
