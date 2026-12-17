@@ -48,11 +48,32 @@ func (r *NftQuotaAllocationRuleReplacer) Replace(
 	if normalizeNftQuotaIP(prior.MatchIP) != normalizeNftQuotaIP(next.MatchIP) {
 		return errors.New("nft quota allocation replacer: prior and next owner must use the same IP")
 	}
+	if next.OwnerVersion <= prior.OwnerVersion {
+		return errors.New("nft quota allocation replacer: next owner version must increase")
+	}
+	priorComment, err := NftQuotaAllocationComment(prior)
+	if err != nil {
+		return err
+	}
+	nextComment, err := NftQuotaAllocationComment(next)
+	if err != nil {
+		return err
+	}
+	if priorComment == nextComment {
+		return errors.New("nft quota allocation replacer: prior and next allocation identities must differ")
+	}
 	if err := validateNftQuotaAllocationRulePair(prior, priorRules, "replacer"); err != nil {
 		return err
 	}
 	if err := validateNftQuotaAllocationRulePair(next, nextRules, "replacer"); err != nil {
 		return err
+	}
+	for _, priorRule := range priorRules {
+		for _, nextRule := range nextRules {
+			if priorRule.MatchField == nextRule.MatchField && priorRule.CounterName == nextRule.CounterName {
+				return errors.New("nft quota allocation replacer: successor must use fresh directional counters")
+			}
+		}
 	}
 
 	return withNftQuotaReconcileLock(ctx, r.lockPath, func() error {
