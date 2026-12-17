@@ -416,6 +416,42 @@ func TestAllocationReservationBookReassignmentClearsOldStationClaim(t *testing.T
 	}
 }
 
+func TestAllocationReservationBookFailedCommitPreservesOldStationClaims(t *testing.T) {
+	book := newAllocationReservationBook()
+	ip := "10.4.1.2"
+	book.seedAllocatorState(ip, "old-station-key", ip, time.Time{})
+	book.seedAllocatorState(ip, "new-station-key", "10.4.1.9", time.Time{})
+
+	plan := validAllocationPlan()
+	plan.StationKey = "new-station-key"
+	plan.ExpectedStationOwner = "10.4.1.9"
+	if _, err := book.reserve(plan); err != nil {
+		t.Fatalf("reserve reassignment: %v", err)
+	}
+
+	// A concurrent transition changes the destination claim after reserve.
+	// Failed commit and rollback must not clear the unrelated old claim.
+	book.seedAllocatorState(ip, "new-station-key", "10.4.1.10", time.Time{})
+	if _, err := book.commit(plan.Token, ip); !errors.Is(err, errAllocationOwnerChanged) {
+		t.Fatalf("commit after destination claim changed = %v, want %v", err, errAllocationOwnerChanged)
+	}
+	if !book.rollback(plan.Token, ip) {
+		t.Fatal("exact provisional token should remain rollbackable")
+	}
+
+	book.mu.Lock()
+	defer book.mu.Unlock()
+	if got := book.stationOwners["old-station-key"]; got != ip {
+		t.Fatalf("old station claim = %q, want preserved IP %q", got, ip)
+	}
+	if got := book.stationOwners["new-station-key"]; got != "10.4.1.10" {
+		t.Fatalf("concurrent destination claim = %q, want 10.4.1.10", got)
+	}
+	if _, exists := book.provisional[ip]; exists {
+		t.Fatal("provisional reservation should be removed after rollback")
+	}
+}
+
 func TestAllocationReservationBookRejectsStaleStationOrPendingPlanAtReserve(t *testing.T) {
 	book := newAllocationReservationBook()
 	actualPending := time.Unix(1_800_000_100, 0)
