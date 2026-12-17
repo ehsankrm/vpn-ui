@@ -30,6 +30,7 @@ on:
       - "database/model/quota_test.go"
       - "database/db.go"
       - "database/quota_collector.go"
+      - "database/radius_quota_usage_projection.go"
       - "database/quota_collector_test.go"
       - "database/nft_quota_binding.go"
       - "database/nft_quota_auth_session.go"
