@@ -474,3 +474,53 @@ func TestAllocationReservationBookRejectsStaleStationOrPendingPlanAtReserve(t *t
 		t.Fatalf("stale pending reserve error = %v, want %v", err, errAllocationOwnerChanged)
 	}
 }
+
+
+func TestAllocationReservationBookSnapshotsAreDetachedFromCallers(t *testing.T) {
+	book := newAllocationReservationBook()
+	ip := "10.4.1.2"
+	owner := allocationOwnerSnapshot{
+		SessionKey: "openconnect:" + ip + ":lifetime-a",
+		ReservationToken: "lifetime-a",
+		Protocol: "openconnect", GroupID: 12, ClientIdentity: "alice@example.test",
+		IP: ip, Version: 3,
+	}
+	book.seedOwner(owner)
+	book.seedAllocatorState(ip, "old-station-key", ip, time.Time{})
+
+	plan := validAllocationPlan()
+	plan.ExpectedOwner = &owner
+	plan.Victim = &allocationOwnerSnapshot{
+		SessionKey: "victim-session", Protocol: "openconnect", GroupID: 12,
+		ClientIdentity: "victim@example.test", IP: "10.4.1.9", Version: 1,
+	}
+	reservation, err := book.reserve(plan)
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+
+	// Mutating both the caller's inputs and the returned value must not mutate
+	// the snapshots held internally by the reservation book.
+	owner.ClientIdentity = "mutated-input@example.test"
+	plan.Victim.ClientIdentity = "mutated-victim@example.test"
+	reservation.Plan.ExpectedOwner.ClientIdentity = "mutated-return@example.test"
+	reservation.Plan.Victim.ClientIdentity = "mutated-return-victim@example.test"
+	reservation.PriorStationClaims["old-station-key"] = "10.4.1.99"
+	reservation.PriorStationClaims["injected-key"] = ip
+
+	if _, err := book.commit(plan.Token, ip); err != nil {
+		t.Fatalf("commit after external snapshot mutation: %v", err)
+	}
+	book.mu.Lock()
+	defer book.mu.Unlock()
+	committed := book.owners[ip]
+	if committed.ClientIdentity != plan.ClientIdentity {
+		t.Fatalf("committed identity = %q, want %q", committed.ClientIdentity, plan.ClientIdentity)
+	}
+	if got := book.stationOwners["old-station-key"]; got != "" {
+		t.Fatalf("old station claim = %q, want cleared", got)
+	}
+	if _, exists := book.stationOwners["injected-key"]; exists {
+		t.Fatal("caller-injected station claim leaked into internal state")
+	}
+}
