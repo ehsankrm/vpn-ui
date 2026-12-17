@@ -52,3 +52,24 @@ func TestBuildNftQuotaSourceBatchRejectsDuplicateClientBinding(t *testing.T) {
 	duplicate := []nftQuotaClientSnapshot{nftClient("a@example.test", 8, 100, 100), nftClient("a@example.test", 8, 200, 200)}
 	if _, err := buildNftQuotaSourceBatch(cursor, nil, duplicate, "ack", time.Unix(1, 0)); !errors.Is(err, ErrNftQuotaCounterDuplicate) { t.Fatalf("expected duplicate identity rejection, got %v", err) }
 }
+
+func TestBuildNftQuotaSourceBatchSettlesReleasedOwnerFinalDeltaOnce(t *testing.T) {
+	cursor := database.CollectorCursor{SourceID: 4, GenerationID: 9, StreamKey: "nft:traffic", LastSequence: 20}
+	// The owner has released its last IP and its packet rule is gone, but the
+	// named counters remain cumulative. The final sample must still be charged.
+	previous := []nftQuotaClientSnapshot{nftClient("released@example.test", 21, 1000, 2000)}
+	finalSnapshot := []nftQuotaClientSnapshot{nftClient("released@example.test", 21, 1350, 2600)}
+	finalBatch, err := buildNftQuotaSourceBatch(cursor, previous, finalSnapshot, "ack-final", time.Unix(300, 0))
+	if err != nil { t.Fatal(err) }
+	if len(finalBatch.Events) != 2 || finalBatch.Events[0].Bytes != 350 || finalBatch.Events[1].Bytes != 600 {
+		t.Fatalf("released owner's final delta was not fully represented: %+v", finalBatch.Events)
+	}
+	// After the final checkpoint is committed, replaying the same cumulative
+	// values must produce no financial events, preventing duplicate settlement.
+	nextCursor := cursor
+	nextCursor.LastSequence = finalBatch.Batch.LastSequence
+	_, err = buildNftQuotaSourceBatch(nextCursor, finalSnapshot, finalSnapshot, "ack-noop", time.Unix(301, 0))
+	if !errors.Is(err, ErrNftQuotaNoTraffic) {
+		t.Fatalf("unchanged released-owner counters must not be charged twice; got %v", err)
+	}
+}
