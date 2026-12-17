@@ -141,8 +141,15 @@ func quotaRuleHandlesFrom(listing, counter, match, normalizedIP string) []string
 func ensureNftQuotaRule(chain, counter, match, ipOrCIDR string, run func(string, ...string) error) error {
 	// A client can have concurrent sessions on different tunnel IPs. Each IP gets
 	// one rule feeding the same cumulative client counter; exact repeats are no-ops.
+	// A failed listing is NOT evidence that the rule is absent: adding in that case
+	// could create a duplicate and count the same packets twice.
 	listing, err := exec.Command("nft", "-a", "list", "chain", "ip", "vpn", chain).Output()
-	if err == nil && len(quotaRuleHandlesFrom(string(listing), counter, match, normalizeNftQuotaIP(ipOrCIDR))) > 0 { return nil }
+	if err != nil {
+		return fmt.Errorf("nft quota: inspect chain %s before adding %s rule: %w", chain, match, err)
+	}
+	if len(quotaRuleHandlesFrom(string(listing), counter, match, normalizeNftQuotaIP(ipOrCIDR))) > 0 {
+		return nil
+	}
 	return run("nft", "add", "rule", "ip", "vpn", chain, "ip", match, ipOrCIDR, "counter", "name", counter)
 }
 
