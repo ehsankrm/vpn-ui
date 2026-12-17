@@ -66,6 +66,37 @@ and ledger effects and a fold-proof record bound to the staged sample. The retir
 state transition must require that proof, not merely trust a caller-supplied
 "completed" flag.
 
+
+## Read-only RADIUS account-to-quota candidate resolver
+
+A read-only resolver now exists in `database/radius_quota_attribution.go`:
+
+- It resolves the authenticated `ClientIdentity` against `accounts.email` using
+  case-insensitive, trimmed matching, then uses the canonical `accounts.id` as
+  the allocation join key. The cached `QuotaAllocation.AccountEmail` is not
+  trusted as the account identity.
+- If normalized matching finds more than one Account row, it returns an explicit
+  ambiguity error. It never picks the first row.
+- It returns all active allocations whose allocation group and parent quota group
+  both equal the exact RADIUS `GroupID`; inactive allocations/quotas and expired
+  allocations are excluded.
+- Multiple matching quotas are preserved as multiple candidates. The existing
+  `Priority` field is returned as metadata only; no consumption-order semantics
+  have been inferred from it.
+- This resolver is read-only. It does not choose a quota, split bytes, allocate
+  across quotas, touch credit lots or balances, create journal/ledger entries, or
+  mark a retirement fold complete.
+
+Focused tests cover case/whitespace normalization, duplicate normalized Account
+identity rejection, exact group filtering, inactive/expired exclusions, and
+preserving multiple quota candidates.
+
+**Remaining policy gate:** before financial mapping, the quota project must define
+how one traffic delta is assigned when multiple active quota allocations exist
+for the same account and group (including priority semantics, split/sequence rules,
+and behavior for insufficient remaining allocation). The resolver intentionally
+does not invent that business rule.
+
 ## Required allocation-scoped final-fold identity
 
 A final sample must be bound to the exact retiring owner, never to IP alone:
