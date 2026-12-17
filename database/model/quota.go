@@ -353,3 +353,62 @@ type NftQuotaAuthSession struct {
 	UpdatedAt int64 `json:"updatedAt" gorm:"not null;default:0"`
 	EndedAt int64 `json:"endedAt" gorm:"not null;default:0"`
 }
+
+
+// RadiusAllocationTransaction is the durable prepare/commit envelope for one IP
+// ownership change. It stores immutable snapshots; it performs no daemon or nft I/O.
+type RadiusAllocationTransaction struct {
+	Id int `json:"id" gorm:"primaryKey;autoIncrement"`
+	ReservationToken string `json:"reservationToken" gorm:"not null;uniqueIndex"`
+	NewSessionKey string `json:"newSessionKey" gorm:"not null;uniqueIndex"`
+	IP string `json:"ip" gorm:"not null;index:idx_radius_allocation_tx_ip_state,priority:1"`
+	Protocol string `json:"protocol" gorm:"not null"`
+	GroupID int `json:"groupId" gorm:"not null;index"`
+	NASIdentity string `json:"nasIdentity" gorm:"not null"`
+	ClientIdentity string `json:"clientIdentity" gorm:"not null"`
+	PriorSessionKey string `json:"priorSessionKey" gorm:"not null;default:''"`
+	PriorOwnerVersion uint64 `json:"priorOwnerVersion" gorm:"not null;default:0"`
+	NewOwnerVersion uint64 `json:"newOwnerVersion" gorm:"not null;default:0"`
+	State string `json:"state" gorm:"not null;default:prepared;index:idx_radius_allocation_tx_ip_state,priority:2"`
+	CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`
+	UpdatedAt int64 `json:"updatedAt" gorm:"not null;default:0"`
+}
+
+// RadiusAllocationOwner is the durable compare-and-swap owner for an allocated IP.
+// One row per IP is retained and updated; transaction rows preserve the history.
+type RadiusAllocationOwner struct {
+	Id int `json:"id" gorm:"primaryKey;autoIncrement"`
+	IP string `json:"ip" gorm:"not null;uniqueIndex"`
+	SessionKey string `json:"sessionKey" gorm:"not null;uniqueIndex"`
+	Protocol string `json:"protocol" gorm:"not null"`
+	GroupID int `json:"groupId" gorm:"not null;index"`
+	NASIdentity string `json:"nasIdentity" gorm:"not null"`
+	ClientIdentity string `json:"clientIdentity" gorm:"not null"`
+	Version uint64 `json:"version" gorm:"not null;default:1"`
+	UpdatedAt int64 `json:"updatedAt" gorm:"not null;default:0"`
+}
+
+// RadiusRetirementIntent is a durable outbox item. It is created in prepared state
+// and becomes pending only when the replacement owner commits in SQLite.
+type RadiusRetirementIntent struct {
+	Id int `json:"id" gorm:"primaryKey;autoIncrement"`
+	IntentKey string `json:"intentKey" gorm:"not null;uniqueIndex"`
+	VictimSessionKey string `json:"victimSessionKey" gorm:"not null;uniqueIndex"`
+	VictimOwnerVersion uint64 `json:"victimOwnerVersion" gorm:"not null"`
+	VictimIP string `json:"victimIp" gorm:"not null;index"`
+	Protocol string `json:"protocol" gorm:"not null"`
+	GroupID int `json:"groupId" gorm:"not null;index"`
+	NASIdentity string `json:"nasIdentity" gorm:"not null"`
+	ClientIdentity string `json:"clientIdentity" gorm:"not null"`
+	CounterGeneration string `json:"counterGeneration" gorm:"not null;default:''"`
+	CounterSampleID string `json:"counterSampleId" gorm:"not null;default:''"`
+	TrafficFoldState string `json:"trafficFoldState" gorm:"not null;default:pending"`
+	AccountingDetachState string `json:"accountingDetachState" gorm:"not null;default:pending"`
+	TunnelTerminationState string `json:"tunnelTerminationState" gorm:"not null;default:pending"`
+	State string `json:"state" gorm:"not null;default:prepared;index"`
+	Attempts int `json:"attempts" gorm:"not null;default:0"`
+	LastError string `json:"lastError" gorm:"not null;default:''"`
+	CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`
+	UpdatedAt int64 `json:"updatedAt" gorm:"not null;default:0"`
+	CompletedAt int64 `json:"completedAt" gorm:"not null;default:0"`
+}
