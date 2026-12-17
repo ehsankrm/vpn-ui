@@ -448,6 +448,7 @@ func radiusProjectionBatch(batchKey string, allocation model.QuotaAllocation, lo
 	for i := range input.Events {
 		input.Events[i].Journal.GroupID = 8
 		input.Events[i].Journal.Direction = []string{"upload", "download"}[i]
+		input.Events[i].Ledger.QuotaID = allocation.QuotaID
 		input.Events[i].Ledger.AllocationID = allocation.Id
 		input.Events[i].Ledger.CreditLotID = lot.Id
 	}
