@@ -112,7 +112,11 @@ func applyRadiusQuotaUsageProjection(tx *gorm.DB, projection *radiusQuotaUsagePr
 	for id, amount := range projection.allocations {
 		result := tx.Model(&model.QuotaAllocation{}).
 			Where("id = ? AND state = ? AND assigned_bytes - reserved_bytes - consumed_bytes >= ?", id, "active", amount).
-			Update("consumed_bytes", gorm.Expr("consumed_bytes + ?", amount))
+			Updates(map[string]any{
+				"consumed_bytes": gorm.Expr("consumed_bytes + ?", amount),
+				"state": gorm.Expr("CASE WHEN assigned_bytes - reserved_bytes - consumed_bytes = ? THEN ? ELSE state END",
+					amount, model.QuotaAllocationExhausted),
+			})
 		if result.Error != nil {
 			return result.Error
 		}
@@ -126,7 +130,9 @@ func applyRadiusQuotaUsageProjection(tx *gorm.DB, projection *radiusQuotaUsagePr
 				id, "available", amount).
 			Updates(map[string]any{
 				"available_bytes": gorm.Expr("available_bytes - ?", amount),
-				"consumed_bytes":  gorm.Expr("consumed_bytes + ?", amount),
+				"consumed_bytes": gorm.Expr("consumed_bytes + ?", amount),
+				"state": gorm.Expr("CASE WHEN available_bytes - ? = 0 THEN ? ELSE state END",
+					amount, model.QuotaLotExhausted),
 			})
 		if result.Error != nil {
 			return result.Error
