@@ -46,7 +46,7 @@ func TestNftQuotaAdapterStagesAndReplaysDurableBatchUntilAck(t *testing.T) {
 	source := model.CollectorSource{SourceKey: nftQuotaSourceKey, SourceType: nftQuotaSourceType, InstanceKey: "local-panel", State: model.CollectorSourceActive}
 	if err := db.Create(&source).Error; err != nil { t.Fatal(err) }
 	gen := model.CollectorGeneration{SourceID: source.Id, GenerationKey: "generation-a", ProcessIdentity: "proc-a",
-		KernelBootID: "boot-a", RulesetIdentity: "ruleset-a", State: model.CollectorGenerationOpen}
+		KernelBootID: "boot-a", RulesetIdentity: "ruleset-a", State: model.CollectorGenerationReadyToActivate}
 	if err := db.Create(&gen).Error; err != nil { t.Fatal(err) }
 	cursor := database.CollectorCursor{SourceID: source.Id, GenerationID: gen.Id, StreamKey: nftQuotaStreamKey}
 	baseline := []nftQuotaClientSnapshot{nftAdapterClient("alice@example.test", 7, 100, 200)}
@@ -85,7 +85,7 @@ func TestInitializeNftQuotaBaselineRequiresMatchingOpenGeneration(t *testing.T) 
 	source := model.CollectorSource{SourceKey: nftQuotaSourceKey, SourceType: nftQuotaSourceType, InstanceKey: "local-panel"}
 	if err := db.Create(&source).Error; err != nil { t.Fatal(err) }
 	gen := model.CollectorGeneration{SourceID: source.Id, GenerationKey: "generation-a", ProcessIdentity: "proc-a",
-		KernelBootID: "wrong-boot", RulesetIdentity: "ruleset-a", State: model.CollectorGenerationOpen}
+		KernelBootID: "wrong-boot", RulesetIdentity: "ruleset-a", State: model.CollectorGenerationReadyToActivate}
 	if err := db.Create(&gen).Error; err != nil { t.Fatal(err) }
 	cursor := database.CollectorCursor{SourceID: source.Id, GenerationID: gen.Id, StreamKey: nftQuotaStreamKey}
 	err := InitializeNftQuotaBaseline(ctx, db, cursor,
@@ -112,7 +112,7 @@ func TestNftQuotaAdapterIngestsThroughCollectorEngine(t *testing.T) {
 	source := model.CollectorSource{SourceKey: nftQuotaSourceKey, SourceType: nftQuotaSourceType, InstanceKey: "local-panel"}
 	if err := db.Create(&source).Error; err != nil { t.Fatal(err) }
 	gen := model.CollectorGeneration{SourceID: source.Id, GenerationKey: "generation-a", ProcessIdentity: "proc-a",
-		KernelBootID: "boot-a", RulesetIdentity: "ruleset-a", State: model.CollectorGenerationOpen}
+		KernelBootID: "boot-a", RulesetIdentity: "ruleset-a", State: model.CollectorGenerationReadyToActivate}
 	if err := db.Create(&gen).Error; err != nil { t.Fatal(err) }
 	cursor := database.CollectorCursor{SourceID: source.Id, GenerationID: gen.Id, StreamKey: nftQuotaStreamKey}
 	if err := InitializeNftQuotaBaseline(ctx, db, cursor,
