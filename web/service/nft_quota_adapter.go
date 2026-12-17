@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"fmt"\n\t"math"
 	"sync"
 	"time"
 
@@ -140,7 +140,7 @@ func (a *NftQuotaAdapter) FetchBatch(ctx context.Context, cursor database.Collec
 // generation. It must run after the control plane has created and fenced the
 // source/generation rows, and before the first CollectorEngine ingest.
 func InitializeNftQuotaBaseline(ctx context.Context, db *gorm.DB, cursor database.CollectorCursor, snapshots []nftQuotaClientSnapshot, now time.Time) error {
-	if db == nil || cursor.SourceID <= 0 || cursor.GenerationID <= 0 || cursor.StreamKey != nftQuotaStreamKey || len(snapshots) == 0 {
+	if db == nil || cursor.SourceID <= 0 || cursor.GenerationID <= 0 || cursor.StreamKey != nftQuotaStreamKey || len(snapshots) == 0 || now.IsZero() {
 		return fmt.Errorf("%w: invalid baseline request", ErrNftQuotaCounterIdentity)
 	}
 	first := snapshots[0].Counters.Identity
@@ -150,39 +150,65 @@ func InitializeNftQuotaBaseline(ctx context.Context, db *gorm.DB, cursor databas
 	checkpoint, err := json.Marshal(nftQuotaCheckpoint{Version: 1, Clients: snapshots})
 	if err != nil { return err }
 	seenClients, seenCounters := map[string]bool{}, map[string]bool{}
+	var baselineUp, baselineDown uint64
 	for _, item := range snapshots {
 		id := item.Counters.Identity
 		key := fmt.Sprintf("%d:%s", item.GroupID, item.ClientIdentity)
 		if item.ClientIdentity == "" || item.GroupID <= 0 || id != first || seenClients[key] ||
 			id.UpCounterName == "" || id.DownCounterName == "" || id.UpCounterName == id.DownCounterName ||
-			seenCounters[id.UpCounterName] || seenCounters[id.DownCounterName] {
+			seenCounters[id.UpCounterName] || seenCounters[id.DownCounterName] ||
+			item.Counters.Up.Bytes > uint64(math.MaxInt64)-baselineUp ||
+			item.Counters.Down.Bytes > uint64(math.MaxInt64)-baselineDown {
 			return ErrNftQuotaCounterIdentity
 		}
 		seenClients[key], seenCounters[id.UpCounterName], seenCounters[id.DownCounterName] = true, true, true
+		baselineUp += item.Counters.Up.Bytes
+		baselineDown += item.Counters.Down.Bytes
 	}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var generation model.CollectorGeneration
 		if err := tx.Where("id = ? AND source_id = ?", cursor.GenerationID, cursor.SourceID).First(&generation).Error; err != nil { return err }
-		if generation.State != model.CollectorGenerationOpen || generation.GenerationKey != first.GenerationKey ||
-			generation.KernelBootID != first.KernelBootID || generation.RulesetIdentity != first.RulesetIdentity {
+		if generation.GenerationKey != first.GenerationKey || generation.KernelBootID != first.KernelBootID ||
+			generation.RulesetIdentity != first.RulesetIdentity {
 			return fmt.Errorf("%w: generation row is not fenced to this kernel/ruleset snapshot", ErrNftQuotaCounterIdentity)
 		}
 		var existing model.CollectorCheckpoint
 		err := tx.Where("source_id = ? AND generation_id = ? AND stream_key = ?", cursor.SourceID, cursor.GenerationID, cursor.StreamKey).First(&existing).Error
 		if err == nil {
-			if existing.LastSequence != 0 || existing.SnapshotJSON != string(checkpoint) {
-				return errors.New("nft quota collector: baseline already exists with different contents")
+			if existing.LastSequence != 0 || existing.SnapshotJSON != string(checkpoint) ||
+				generation.State != model.CollectorGenerationOpen ||
+				generation.BaselineUpBytes != int64(baselineUp) || generation.BaselineDownBytes != int64(baselineDown) ||
+				generation.BaselineCapturedAt <= 0 {
+				return errors.New("nft quota collector: baseline already exists with different or incomplete generation state")
 			}
 			return nil
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) { return err }
-		return tx.Create(&model.CollectorCheckpoint{
+		if generation.State != model.CollectorGenerationReadyToActivate {
+			return fmt.Errorf("%w: generation must be ready_to_activate before baseline capture", ErrNftQuotaCounterIdentity)
+		}
+		if generation.BaselineCapturedAt != 0 || generation.BaselineUpBytes != 0 || generation.BaselineDownBytes != 0 {
+			return fmt.Errorf("%w: generation already contains baseline metadata without its checkpoint", ErrNftQuotaCounterIdentity)
+		}
+		cp := model.CollectorCheckpoint{
 			SourceID: cursor.SourceID, GenerationID: cursor.GenerationID, StreamKey: cursor.StreamKey,
 			LastSequence: 0, SnapshotJSON: string(checkpoint), UpdatedAt: now.Unix(),
-		}).Error
+		}
+		if err := tx.Create(&cp).Error; err != nil { return err }
+		result := tx.Model(&model.CollectorGeneration{}).
+			Where("id = ? AND source_id = ? AND state = ?", cursor.GenerationID, cursor.SourceID, model.CollectorGenerationReadyToActivate).
+			Updates(map[string]any{
+				"baseline_up_bytes": int64(baselineUp),
+				"baseline_down_bytes": int64(baselineDown),
+				"baseline_captured_at": now.Unix(),
+				"started_at": now.Unix(),
+				"state": model.CollectorGenerationOpen,
+			})
+		if result.Error != nil { return result.Error }
+		if result.RowsAffected != 1 { return fmt.Errorf("%w: generation activation raced with another transition", ErrNftQuotaCounterIdentity) }
+		return nil
 	})
 }
-
 func (a *NftQuotaAdapter) Acknowledge(ctx context.Context, token string) error {
 	if token == "" { return errors.New("nft quota collector: acknowledgement token is required") }
 	a.mu.Lock()
