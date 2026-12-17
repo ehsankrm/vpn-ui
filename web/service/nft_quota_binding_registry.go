@@ -27,9 +27,13 @@ func (r *GormNftQuotaBindingRegistry) QuotaCounterBindings(ctx context.Context) 
 		ctx = context.Background()
 	}
 	var rows []model.NftQuotaBinding
+	// Keep settled inactive owners in the cumulative snapshot too. Removing
+	// their packet rule does not remove their named counters; retaining them here
+	// lets the collector ingest the final delta after an IP is released/reassigned.
+	// Pending revisions remain excluded until the reconciler confirms kernel state.
 	err := r.DB.WithContext(ctx).
-		Where("generation_key = ? AND protocol = ? AND state = ? AND rule_desired_revision = rule_applied_revision",
-			r.GenerationKey, r.Protocol, "active").
+		Where("generation_key = ? AND protocol = ? AND rule_desired_revision = rule_applied_revision",
+			r.GenerationKey, r.Protocol).
 		Order("group_id ASC, client_identity ASC, id ASC").
 		Find(&rows).Error
 	if err != nil {
