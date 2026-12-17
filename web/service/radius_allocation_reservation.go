@@ -132,6 +132,21 @@ func validateAllocationCommit(plan allocationPlan, currentReservationToken strin
 	return nil
 }
 
+
+// validateAllocationCommitState extends the IP-owner CAS fence to the other
+// mutable allocator inputs captured during planning. The station claim and
+// pending lease must still match exactly before the selected IP can be published.
+func validateAllocationCommitState(plan allocationPlan, currentReservationToken string, currentOwner *allocationOwnerSnapshot, currentStationOwner string, currentPendingLeaseUntil time.Time) error {
+	if err := validateAllocationCommit(plan, currentReservationToken, currentOwner); err != nil {
+		return err
+	}
+	if plan.ExpectedStationOwner != currentStationOwner ||
+		!plan.ExpectedPendingLeaseUntil.Equal(currentPendingLeaseUntil) {
+		return errAllocationOwnerChanged
+	}
+	return nil
+}
+
 // allocationRollbackOwns reports whether rollback is still allowed to remove a
 // provisional reservation. It never authorizes touching a different token.
 func allocationRollbackOwns(reservationToken, currentReservationToken string) bool {
