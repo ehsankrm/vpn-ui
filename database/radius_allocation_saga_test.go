@@ -120,3 +120,32 @@ func TestPrepareRadiusAllocationConcurrentSameIPHasSingleWinner(t *testing.T) {
  if err:=g.Model(&model.NftQuotaAuthSession{}).Where("match_ip = ? AND state = ?", "10.10.0.44", "prepared").Count(&sessionCount).Error; err!=nil { t.Fatal(err) }
  if txCount != 1 || sessionCount != 1 { t.Fatalf("prepared tx=%d sessions=%d; want one each", txCount, sessionCount) }
 }
+
+func TestPreparedRadiusAllocationSurvivesDatabaseReopenAndCanBeRecovered(t *testing.T) {
+ path := filepath.Join(t.TempDir(), "radius-restart.db")
+ open := func() *gorm.DB {
+  g, err := gorm.Open(sqlite.Open(path+sqliteDSNParams), &gorm.Config{})
+  if err != nil { t.Fatal(err) }
+  if err := g.AutoMigrate(&model.NftQuotaAuthSession{}, &model.RadiusAllocationTransaction{}, &model.RadiusAllocationOwner{}, &model.RadiusRetirementIntent{}); err != nil { t.Fatal(err) }
+  if err := migrateNftQuotaAuthSessionIndexes(g); err != nil { t.Fatal(err) }
+  if err := migrateRadiusAllocationIndexes(g); err != nil { t.Fatal(err) }
+  return g
+ }
+ g := open()
+ input := RadiusAllocationPrepareInput{ReservationToken:"restart-reserve", NewSessionKey:"restart-session", Protocol:"openconnect", GroupID:7, NASIdentity:"nas-a", ClientIdentity:"alice", MatchIP:"10.10.0.45", Now:time.Unix(500,0)}
+ if _, created, err := PrepareRadiusAllocation(g,input); err != nil || !created { t.Fatalf("prepare created=%v err=%v",created,err) }
+ sqlDB, err := g.DB(); if err != nil { t.Fatal(err) }
+ if err := sqlDB.Close(); err != nil { t.Fatal(err) }
+
+ reopened := open()
+ prepared, err := ListPreparedRadiusAllocations(reopened,10)
+ if err != nil { t.Fatal(err) }
+ if len(prepared)!=1 || prepared[0].ReservationToken!="restart-reserve" || prepared[0].NewSessionKey!="restart-session" {
+  t.Fatalf("prepared recovery rows=%+v",prepared)
+ }
+ committed, err := CommitRadiusAllocation(reopened,"restart-reserve",time.Unix(501,0))
+ if err != nil { t.Fatal(err) }
+ if committed.State!=radiusAllocationCommitted { t.Fatalf("recovered transaction state=%s",committed.State) }
+ again, err := ListPreparedRadiusAllocations(reopened,10)
+ if err != nil || len(again)!=0 { t.Fatalf("prepared rows after commit=%+v err=%v",again,err) }
+}
