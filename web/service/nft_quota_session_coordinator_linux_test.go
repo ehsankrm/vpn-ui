@@ -6,7 +6,6 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 )
@@ -47,7 +46,7 @@ func TestNftQuotaSessionCoordinatorAttachesAndReleasesAuthenticatedSessions(t *t
 
 func TestNftQuotaSessionCoordinatorKeepsPendingIntentWhenNFTApplyFails(t *testing.T) {
 	db := openNftQuotaReconcilerTestDB(t)
-	manager := &failingNftQuotaRuleManager{}
+	manager := &failingNftQuotaRuleManager{fail: true}
 	coordinator, err := NewNftQuotaSessionCoordinator(db, "radius-generation-a", filepath.Join(t.TempDir(), "coordinator.lock"), manager)
 	if err != nil { t.Fatal(err) }
 
@@ -87,5 +86,4 @@ func TestNftQuotaSessionCoordinatorRequiresGeneration(t *testing.T) {
 	if _, err := NewNftQuotaSessionCoordinator(db, " ", filepath.Join(t.TempDir(), "lock"), &fakeNftQuotaRuleManager{}); err == nil {
 		t.Fatal("coordinator must require an explicit generation")
 	}
-	_ = time.Second
 }
