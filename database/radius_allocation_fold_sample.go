@@ -89,17 +89,19 @@ func StageRadiusAllocationFoldSample(gdb *gorm.DB, input RadiusAllocationFoldSam
 	return gdb.Transaction(func(tx *gorm.DB) error {
 		var intent model.RadiusRetirementIntent
 		if err := tx.Where("id = ?", input.IntentID).First(&intent).Error; err != nil { return err }
-		if intent.VictimSessionKey != input.VictimSessionKey ||
-			intent.VictimOwnerVersion != input.VictimOwnerVersion ||
-			(intent.CounterGeneration != "" && intent.CounterGeneration != input.CounterGeneration) ||
-			(intent.CounterSampleID != "" && intent.CounterSampleID != input.SampleID) {
-			return ErrRadiusAllocationConflict
-		}
+		// Validate the retirement/time fence before checking sample ownership so
+		// malformed timestamps fail closed with a state error, independent of IDs.
 		// The final sample must follow the durable tunnel-stop marker and cannot
 		// claim a timestamp later than the caller's observation time.
 		if intent.TunnelTerminationState != "completed" || intent.TunnelTerminatedAt <= 0 ||
 			payload.SampledAt < intent.TunnelTerminatedAt || payload.SampledAt > input.Now.Unix() {
 			return ErrRadiusAllocationState
+		}
+		if intent.VictimSessionKey != input.VictimSessionKey ||
+			intent.VictimOwnerVersion != input.VictimOwnerVersion ||
+			(intent.CounterGeneration != "" && intent.CounterGeneration != input.CounterGeneration) ||
+			(intent.CounterSampleID != "" && intent.CounterSampleID != input.SampleID) {
+			return ErrRadiusAllocationConflict
 		}
 		var existing model.RadiusAllocationFoldSample
 		err := tx.Where("intent_id = ? AND sample_id = ?", input.IntentID, input.SampleID).First(&existing).Error
