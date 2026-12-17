@@ -229,7 +229,7 @@ func TestNftQuotaAllocationRuleReplacerRetiresOldBeforeInstallingNew(t *testing.
 	nextComment, err := NftQuotaAllocationComment(next)
 	if err != nil { t.Fatal(err) }
 	nextRules := append([]NftQuotaAllocationRuleExpectation(nil), priorRules...)
-	for i := range nextRules { nextRules[i].Comment = nextComment }
+	for i := range nextRules { nextRules[i].Comment = nextComment; nextRules[i].CounterName += "_next" }
 	active := map[string]string{priorRules[0].Chain:"prior", priorRules[1].Chain:"prior"}
 	events := []string{}
 	run := func(_ context.Context, args ...string) ([]byte, error) {
@@ -284,7 +284,7 @@ func TestNftQuotaAllocationRuleReplacerRetriesPartialPriorRetirement(t *testing.
 	nextComment, err := NftQuotaAllocationComment(next)
 	if err != nil { t.Fatal(err) }
 	nextRules := append([]NftQuotaAllocationRuleExpectation(nil), priorRules...)
-	for i := range nextRules { nextRules[i].Comment = nextComment }
+	for i := range nextRules { nextRules[i].Comment = nextComment; nextRules[i].CounterName += "_next" }
 	active := map[string]string{priorRules[0].Chain:"prior", priorRules[1].Chain:"prior"}
 	failOnce := true
 	run := func(_ context.Context, args ...string) ([]byte, error) {
@@ -340,7 +340,7 @@ func TestNftQuotaAllocationRuleReplacerRejectsDifferentIPAndAmbiguousPrior(t *te
 	next.OwnerVersion++
 	nextComment,err=NftQuotaAllocationComment(next);if err!=nil{t.Fatal(err)}
 	nextRules=append([]NftQuotaAllocationRuleExpectation(nil),priorRules...)
-	for i:=range nextRules {nextRules[i].Comment=nextComment}
+	for i:=range nextRules {nextRules[i].Comment=nextComment; nextRules[i].CounterName += "_next"}
 	calls=0
 	replacer.run=func(_ context.Context,args ...string)([]byte,error){
 		calls++
