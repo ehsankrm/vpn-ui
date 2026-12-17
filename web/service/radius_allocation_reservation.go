@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"strings"
 	"time"
+
+	"github.com/mhsanaei/3x-ui/v2/database"
 )
 
 var (
@@ -436,4 +439,29 @@ func (b *allocationReservationBook) rollback(token string, ip string) bool {
 	}
 	delete(b.provisional, ip)
 	return true
+}
+
+
+// buildDurableFreeSlotPrepareInput translates a validated free-slot proposal into
+// the SQLite saga's durable prepare request. It is deliberately not called by the
+// live RADIUS path yet: callers must first complete the external-effect/recovery
+// protocol before allowing an Access-Accept.
+func buildDurableFreeSlotPrepareInput(plan allocationPlan, nasIdentity string, now time.Time) (database.RadiusAllocationPrepareInput, error) {
+	if err := validateAllocationPlan(plan); err != nil {
+		return database.RadiusAllocationPrepareInput{}, err
+	}
+	if plan.GroupID <= 0 || plan.ExpectedOwner != nil || plan.Victim != nil ||
+		strings.TrimSpace(nasIdentity) == "" {
+		return database.RadiusAllocationPrepareInput{}, errAllocationPlanIncomplete
+	}
+	return database.RadiusAllocationPrepareInput{
+		ReservationToken: plan.Token,
+		NewSessionKey:    allocationSessionKey(plan),
+		Protocol:         plan.Protocol,
+		GroupID:          plan.GroupID,
+		NASIdentity:      strings.TrimSpace(nasIdentity),
+		ClientIdentity:   plan.ClientIdentity,
+		MatchIP:          plan.IP,
+		Now:              now,
+	}, nil
 }
