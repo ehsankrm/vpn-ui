@@ -53,6 +53,7 @@ type allocationReservation struct {
 	Plan                 allocationPlan
 	PriorStationOwner    string
 	PriorStationSeen     time.Time
+	PriorStationClaims   map[string]string
 	PriorPendingLease    time.Time
 	PriorSession         *allocationOwnerSnapshot
 }
@@ -218,6 +219,31 @@ func (b *allocationReservationBook) seedAllocatorState(ip, stationKey, stationOw
 	}
 }
 
+// stationClaimsForIP snapshots every station key currently claiming ip. The full
+// set is part of the CAS fence because commit may remove stale claims for that IP.
+func stationClaimsForIP(stationOwners map[string]string, ip string) map[string]string {
+	claims := make(map[string]string)
+	for stationKey, claimedIP := range stationOwners {
+		if claimedIP == ip {
+			claims[stationKey] = claimedIP
+		}
+	}
+	return claims
+}
+
+func stationClaimsMatchSnapshot(current map[string]string, ip string, expected map[string]string) bool {
+	actual := stationClaimsForIP(current, ip)
+	if len(actual) != len(expected) {
+		return false
+	}
+	for stationKey, claimedIP := range expected {
+		if actual[stationKey] != claimedIP {
+			return false
+		}
+	}
+	return true
+}
+
 // reserve atomically checks the planned owner snapshot and claims the IP with the
 // plan token. It performs no database, nftables, route, or daemon operations.
 func (b *allocationReservationBook) reserve(plan allocationPlan) (allocationReservation, error) {
@@ -246,8 +272,9 @@ func (b *allocationReservationBook) reserve(plan allocationPlan) (allocationRese
 	}
 	reservation := allocationReservation{
 		Token: plan.Token, Plan: plan,
-		PriorStationOwner: currentStationOwner,
-		PriorPendingLease: currentPendingLease,
+		PriorStationOwner:  currentStationOwner,
+		PriorStationClaims: stationClaimsForIP(b.stationOwners, plan.IP),
+		PriorPendingLease:  currentPendingLease,
 	}
 	b.provisional[plan.IP] = reservation
 	return reservation, nil
@@ -273,6 +300,9 @@ func (b *allocationReservationBook) commit(token string, ip string) (allocationO
 		b.stationOwners[reservation.Plan.StationKey], b.pendingLeases[ip],
 	); err != nil {
 		return allocationOwnerSnapshot{}, err
+	}
+	if !stationClaimsMatchSnapshot(b.stationOwners, ip, reservation.PriorStationClaims) {
+		return allocationOwnerSnapshot{}, errAllocationOwnerChanged
 	}
 	version := uint64(1)
 	if current != nil {
