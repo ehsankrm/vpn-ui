@@ -98,3 +98,18 @@ The implementation audit confirms that the current generic quota rule manager is
 This means the existing generic API must not be retrofitted with a single allocation token: doing so would break its deliberate shared-counter/multi-session semantics. The safer future design is a separate allocation-scoped rule API, or an explicitly optional allocation identity with carefully preserved generic behavior. Its inspector must parse structured nft output and verify both the exact tag and the expected packet expression (IP, direction, and counter); checking a comment alone is insufficient if the rule body can differ.
 
 The current CI workflow runs on Ubuntu 24.04 and already selects `nft_quota_rules*.go`, RADIUS allocation saga files, and their tests. New isolated parser/identity tests can therefore be included in the existing targeted workflow without adding a separate CI pipeline.
+
+
+## Allocation-scoped nft rule implementation checkpoint
+
+The branch now contains an isolated Linux-only allocation rule API, still disconnected from live RADIUS authentication and the generic shared-counter manager:
+
+- NftQuotaAllocationIdentity derives an opaque deterministic comment from reservation token, session key, owner version, protocol, group ID, and IPv4 host address. Raw tokens and session keys are not written into nftables comments.
+- The strict JSON classifier and read-only inspector distinguish exact match, definitely absent, and ambiguous/unavailable. Exact matching validates the comment and packet expression (IP, direction, named counter), not the comment alone.
+- The installer adds the two directional rules only after a complete inspection proves absence. It fails closed on command errors, conflicting same-IP rules, or incomplete output.
+- The remover deletes only a handle obtained after exact identity verification. It never deletes by IP or comment alone.
+- The replacer retires both prior-owner rules before installing either successor rule. It holds the same host-wide reconciliation lock for the entire old-to-new transition. Partial progress is retryable; ambiguous prior ownership blocks the transition.
+
+The allocation-scoped installer/remover/replacer do not create, reset, or delete cumulative counters. They remain separate from the generic client/group API so concurrent sessions continue to share their intended cumulative counters.
+
+These helpers are currently verified with fake-runner tests only. They are not yet wired into the durable RADIUS saga, and fake nft output does not replace a real Linux/nftables integration test. Before live integration, add kernel-backed tests for supported nft versions, counter object lifecycle, chain topology, and crash recovery at every transition boundary.
