@@ -385,6 +385,37 @@ func TestAllocationReservationBookFencesStationAndPendingLeaseAtCommit(t *testin
 	}
 }
 
+func TestAllocationReservationBookReassignmentClearsOldStationClaim(t *testing.T) {
+	book := newAllocationReservationBook()
+	ip := "10.4.1.2"
+	book.seedAllocatorState(ip, "old-station-key", ip, time.Time{})
+
+	plan := validAllocationPlan()
+	plan.StationKey = "new-station-key"
+	// The destination station key is currently unclaimed. The old key is a
+	// separate claim for the same IP and must be cleared during commit.
+	if _, err := book.reserve(plan); err != nil {
+		t.Fatalf("reserve reassignment: %v", err)
+	}
+	if _, err := book.commit(plan.Token, ip); err != nil {
+		t.Fatalf("commit reassignment: %v", err)
+	}
+
+	book.mu.Lock()
+	defer book.mu.Unlock()
+	if got := book.stationOwners["old-station-key"]; got != "" {
+		t.Fatalf("old station claim still points to IP: %q", got)
+	}
+	if got := book.stationOwners["new-station-key"]; got != ip {
+		t.Fatalf("new station claim = %q, want %q", got, ip)
+	}
+	for key, claimedIP := range book.stationOwners {
+		if claimedIP == ip && key != "new-station-key" {
+			t.Fatalf("stale station claim %q still points to reassigned IP", key)
+		}
+	}
+}
+
 func TestAllocationReservationBookRejectsStaleStationOrPendingPlanAtReserve(t *testing.T) {
 	book := newAllocationReservationBook()
 	actualPending := time.Unix(1_800_000_100, 0)
