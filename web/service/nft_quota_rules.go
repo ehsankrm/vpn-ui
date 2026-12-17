@@ -17,6 +17,7 @@ type NftQuotaRuleBinding struct {
 	GroupID int
 	GenerationKey string
 	Protocol string
+	MatchIP string
 	UpCounterName string
 	DownCounterName string
 }
@@ -64,7 +65,7 @@ func (s *NftService) AddQuotaClientAccounting(protocol, ipOrCIDR, generationKey,
 		return NftQuotaRuleBinding{}, err
 	}
 	binding := NftQuotaRuleBinding{ClientIdentity: clientIdentity, GroupID: groupID, GenerationKey: generationKey,
-		Protocol: protocol, UpCounterName: up, DownCounterName: down}
+		Protocol: protocol, MatchIP: ipOrCIDR, UpCounterName: up, DownCounterName: down}
 	for _, name := range []string{up, down} {
 		if err := ensureNftQuotaCounter(name, s.runCmd); err != nil {
 			return NftQuotaRuleBinding{}, err
@@ -81,20 +82,19 @@ func (s *NftService) AddQuotaClientAccounting(protocol, ipOrCIDR, generationKey,
 
 // RemoveQuotaClientAccounting detaches packet-matching rules but deliberately
 // retains named counters and their values for reconnects and collector recovery.
+// The caller must invoke this only after the registry confirms no other live session
+// for this client/generation still uses MatchIP.
 func (s *NftService) RemoveQuotaClientAccounting(binding NftQuotaRuleBinding) error {
 	up, down, err := nftQuotaCounterNames(binding.Protocol, binding.GenerationKey, binding.ClientIdentity, binding.GroupID)
 	if err != nil { return err }
-	if binding.UpCounterName != up || binding.DownCounterName != down {
-		return ErrNftQuotaCounterIdentity
-	}
-	for _, item := range []struct{ chain, counter string }{
-		{nftAcctChain(binding.Protocol, "in"), binding.UpCounterName},
-		{nftAcctChain(binding.Protocol, "out"), binding.DownCounterName},
+	if binding.UpCounterName != up || binding.DownCounterName != down { return ErrNftQuotaCounterIdentity }
+	if err := validateNftQuotaMatchIP(binding.MatchIP); err != nil { return err }
+	for _, item := range []struct{ chain, counter, direction string }{
+		{nftAcctChain(binding.Protocol, "in"), binding.UpCounterName, "saddr"},
+		{nftAcctChain(binding.Protocol, "out"), binding.DownCounterName, "daddr"},
 	} {
-		for _, handle := range s.acctRuleHandles(item.chain, item.counter) {
-			if err := s.runCmd("nft", "delete", "rule", "ip", "vpn", item.chain, "handle", handle); err != nil {
-				return err
-			}
+		for _, handle := range s.quotaRuleHandles(item.chain, item.counter, item.direction, binding.MatchIP) {
+			if err := s.runCmd("nft", "delete", "rule", "ip", "vpn", item.chain, "handle", handle); err != nil { return err }
 		}
 	}
 	return nil
@@ -107,12 +107,35 @@ func ensureNftQuotaCounter(name string, run func(string, ...string) error) error
 	return run("nft", "add", "counter", "ip", "vpn", name)
 }
 
-func ensureNftQuotaRule(chain, counter, match, ipOrCIDR string, run func(string, ...string) error) error {
-	// Existing quota rules are keyed by their generation-specific counter. Do not
-	// append another copy on periodic reconciliation (which would double-count).
-	if len((&NftService{}).acctRuleHandles(chain, counter)) > 0 {
-		return nil
+func (s *NftService) quotaRuleHandles(chain, counter, match, ipOrCIDR string) []string {
+	out, err := exec.Command("nft", "-a", "list", "chain", "ip", "vpn", chain).Output()
+	if err != nil { return nil }
+	return quotaRuleHandlesFrom(string(out), counter, match, normalizeNftQuotaIP(ipOrCIDR))
+}
+
+func normalizeNftQuotaIP(value string) string {
+	if ip := net.ParseIP(value); ip != nil { return ip.To4().String() }
+	ip, network, err := net.ParseCIDR(value)
+	if err != nil { return value }
+	if ones, bits := network.Mask.Size(); bits == 32 && ones == 32 { return ip.To4().String() }
+	return network.String()
+}
+
+func quotaRuleHandlesFrom(listing, counter, match, normalizedIP string) []string {
+	needle := `counter name "` + counter + `"`
+	var handles []string
+	for _, line := range strings.Split(listing, "\\n") {
+		if !strings.Contains(line, needle) || !strings.Contains(line, "ip "+match+" "+normalizedIP+" ") { continue }
+		if idx := strings.Index(line, "# handle "); idx >= 0 { handles = append(handles, strings.TrimSpace(line[idx+len("# handle "):])) }
 	}
+	return handles
+}
+
+func ensureNftQuotaRule(chain, counter, match, ipOrCIDR string, run func(string, ...string) error) error {
+	// A client can have concurrent sessions on different tunnel IPs. Each IP gets
+	// one rule feeding the same cumulative client counter; exact repeats are no-ops.
+	listing, err := exec.Command("nft", "-a", "list", "chain", "ip", "vpn", chain).Output()
+	if err == nil && len(quotaRuleHandlesFrom(string(listing), counter, match, normalizeNftQuotaIP(ipOrCIDR))) > 0 { return nil }
 	return run("nft", "add", "rule", "ip", "vpn", chain, "ip", match, ipOrCIDR, "counter", "name", counter)
 }
 
