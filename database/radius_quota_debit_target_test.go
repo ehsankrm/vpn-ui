@@ -65,6 +65,18 @@ func TestInspectRadiusQuotaDebitTargetRejectsMismatchesAndInsufficientBalances(t
 		{name:"wrong owner lot", accountID:42, groupID:8, bytes:1, mutate:func(db *gorm.DB, _ model.QuotaAllocation, lot model.QuotaCreditLot) {
 			db.Model(&model.QuotaCreditLot{}).Where("id = ?", lot.Id).Update("owner_user_id", 72)
 		}, want:ErrRadiusQuotaDebitTargetUnavailable},
+		{name:"negative granted projection", accountID:42, groupID:8, bytes:1, mutate:func(db *gorm.DB, _ model.QuotaAllocation, lot model.QuotaCreditLot) {
+			db.Model(&model.QuotaCreditLot{}).Where("id = ?", lot.Id).Update("granted_bytes", -1)
+		}, want:ErrRadiusQuotaDebitTargetUnavailable},
+		{name:"negative reserved projection", accountID:42, groupID:8, bytes:1, mutate:func(db *gorm.DB, _ model.QuotaAllocation, lot model.QuotaCreditLot) {
+			db.Model(&model.QuotaCreditLot{}).Where("id = ?", lot.Id).Update("reserved_bytes", -1)
+		}, want:ErrRadiusQuotaDebitTargetUnavailable},
+		{name:"negative consumed projection", accountID:42, groupID:8, bytes:1, mutate:func(db *gorm.DB, _ model.QuotaAllocation, lot model.QuotaCreditLot) {
+			db.Model(&model.QuotaCreditLot{}).Where("id = ?", lot.Id).Update("consumed_bytes", -1)
+		}, want:ErrRadiusQuotaDebitTargetUnavailable},
+		{name:"negative revoked projection", accountID:42, groupID:8, bytes:1, mutate:func(db *gorm.DB, _ model.QuotaAllocation, lot model.QuotaCreditLot) {
+			db.Model(&model.QuotaCreditLot{}).Where("id = ?", lot.Id).Update("revoked_bytes", -1)
+		}, want:ErrRadiusQuotaDebitTargetUnavailable},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
