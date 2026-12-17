@@ -38,6 +38,7 @@ type NftQuotaAdapter struct {
 	db *gorm.DB
 	reader NftQuotaSnapshotReader
 	desc database.CollectorSourceDescriptor
+	baseDesc database.CollectorSourceDescriptor
 	mu sync.Mutex
 	ackFailure error
 }
@@ -48,7 +49,7 @@ func NewNftQuotaAdapter(db *gorm.DB, desc database.CollectorSourceDescriptor, re
 		desc.ProcessIdentity == "" || desc.StreamKey != nftQuotaStreamKey {
 		return nil, fmt.Errorf("%w: explicit source, generation, process and stream identity are required", database.ErrCollectorAdapterContract)
 	}
-	return &NftQuotaAdapter{db: db, reader: reader, desc: desc}, nil
+	return &NftQuotaAdapter{db: db, reader: reader, desc: desc, baseDesc: desc}, nil
 }
 
 func (a *NftQuotaAdapter) Descriptor() database.CollectorSourceDescriptor {
@@ -63,6 +64,7 @@ func (a *NftQuotaAdapter) Descriptor() database.CollectorSourceDescriptor {
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return database.CollectorSourceDescriptor{}
 	}
+	a.desc = a.baseDesc
 	return a.desc
 }
 
@@ -188,6 +190,8 @@ func (a *NftQuotaAdapter) Acknowledge(ctx context.Context, token string) error {
 	if pending.SourceKey != a.desc.SourceKey || pending.State != "pending" {
 		return ErrNftQuotaPendingMismatch
 	}
-	return a.db.WithContext(ctx).Where("id = ? AND state = ?", pending.Id, "pending").
-		Delete(&model.NFTCollectorPendingBatch{}).Error
+	if err := a.db.WithContext(ctx).Where("id = ? AND state = ?", pending.Id, "pending").
+		Delete(&model.NFTCollectorPendingBatch{}).Error; err != nil { return err }
+	a.desc = a.baseDesc
+	return nil
 }
