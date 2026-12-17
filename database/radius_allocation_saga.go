@@ -175,6 +175,7 @@ func ListPendingRadiusRetirements(gdb *gorm.DB,limit int)([]model.RadiusRetireme
   workerID = strings.TrimSpace(workerID); claimToken = strings.TrimSpace(claimToken)
   if gdb == nil || !safeNftQuotaToken(workerID) || !safeNftQuotaToken(claimToken) || lease <= 0 { return result, false, ErrRadiusAllocationInput }
   if now.IsZero() { now = time.Now() }
+  if lease < time.Second { return result, false, ErrRadiusAllocationInput }
   radiusAllocationTransitionMu.Lock(); defer radiusAllocationTransitionMu.Unlock()
   err := gdb.Transaction(func(tx *gorm.DB) error {
    e := tx.Where("claim_token = ? AND claimed_by = ? AND state = ? AND lease_expires_at > ?", claimToken, workerID, radiusRetirementProcessing, now.Unix()).First(&result).Error
@@ -208,8 +209,14 @@ func ListPendingRadiusRetirements(gdb *gorm.DB,limit int)([]model.RadiusRetireme
   field,ok:=fields[step]
   if gdb==nil || intentID<=0 || !ok || !safeNftQuotaToken(workerID) || !safeNftQuotaToken(claimToken) { return ErrRadiusAllocationInput }
   if now.IsZero(){now=time.Now()}
-  updated:=gdb.Model(&model.RadiusRetirementIntent{}).Where("id = ? AND state = ? AND claimed_by = ? AND claim_token = ? AND lease_expires_at > ?",intentID,radiusRetirementProcessing,workerID,claimToken,now.Unix()).
-   Updates(map[string]any{field:"completed","updated_at":now.Unix()})
+  query:=gdb.Model(&model.RadiusRetirementIntent{}).Where("id = ? AND state = ? AND claimed_by = ? AND claim_token = ? AND lease_expires_at > ?",intentID,radiusRetirementProcessing,workerID,claimToken,now.Unix())
+  switch step {
+  case "accounting_detach":
+   query=query.Where("traffic_fold_state = ?","completed")
+  case "tunnel_termination":
+   query=query.Where("accounting_detach_state = ?","completed")
+  }
+  updated:=query.Updates(map[string]any{field:"completed","updated_at":now.Unix()})
   if updated.Error!=nil{return updated.Error};if updated.RowsAffected!=1{return ErrRadiusAllocationState};return nil
  }
 
@@ -235,6 +242,7 @@ func migrateRadiusAllocationIndexes(gdb *gorm.DB)error{
   "CREATE UNIQUE INDEX IF NOT EXISTS ux_radius_allocation_prepared_ip ON radius_allocation_transactions(ip) WHERE state = 'prepared'",
   "CREATE INDEX IF NOT EXISTS idx_radius_retirement_pending ON radius_retirement_intents(state, id)",
   "CREATE INDEX IF NOT EXISTS idx_radius_retirement_claimable ON radius_retirement_intents(state, next_attempt_at, lease_expires_at, id)",
+  "CREATE UNIQUE INDEX IF NOT EXISTS ux_radius_retirement_claim_token ON radius_retirement_intents(claim_token) WHERE claim_token <> ''",
  }{if err:=gdb.Exec(sql).Error;err!=nil{return fmt.Errorf("migrate radius allocation indexes: %w",err)}}
  return nil
 }
