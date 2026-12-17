@@ -555,3 +555,76 @@ func TestAllocationReservationBookSnapshotsAreDetachedFromCallers(t *testing.T) 
 		t.Fatal("caller-injected station claim leaked into internal state")
 	}
 }
+
+
+func TestAllocationReservationBookReserveAndRollbackPreserveCommittedOwnerAndLeases(t *testing.T) {
+	book := newAllocationReservationBook()
+	ip := "10.4.1.2"
+	pendingUntil := time.Unix(1_800_000_100, 0)
+	stationSeen := time.Unix(1_800_000_050, 0)
+	owner := allocationOwnerSnapshot{
+		SessionKey: "openconnect:" + ip + ":lifetime-a",
+		ReservationToken: "lifetime-a",
+		Protocol: "openconnect", GroupID: 12, ClientIdentity: "alice@example.test",
+		IP: ip, Version: 7,
+	}
+	book.seedOwner(owner)
+	book.seedAllocatorState(ip, "old-station-key", ip, pendingUntil)
+	book.seedStationSeen("old-station-key", stationSeen)
+
+	plan := validAllocationPlan()
+	plan.Token = "lifetime-b"
+	plan.ClientIdentity = "bob@example.test"
+	plan.StationKey = "new-station-key"
+	plan.ExpectedOwner = &owner
+	plan.ExpectedPendingLeaseUntil = pendingUntil
+	plan.NextPendingLeaseUntil = time.Time{}
+	plan.NextStationSeen = time.Unix(1_800_000_200, 0)
+
+	if _, err := book.reserve(plan); err != nil {
+		t.Fatalf("reserve replacement lifetime: %v", err)
+	}
+
+	// Reserving is only a provisional CAS claim. It must not publish the new
+	// owner, transfer station ownership, or clear the previous pending lease.
+	book.mu.Lock()
+	gotOwner := book.owners[ip]
+	gotStation := book.stationOwners["old-station-key"]
+	gotSeen := book.stationSeen["old-station-key"]
+	gotPending := book.pendingLeases[ip]
+	_, newStationPublished := book.stationOwners[plan.StationKey]
+	book.mu.Unlock()
+	if gotOwner != owner {
+		t.Fatalf("owner changed during reserve: got %+v, want %+v", gotOwner, owner)
+	}
+	if gotStation != ip || !gotSeen.Equal(stationSeen) {
+		t.Fatalf("prior station lease changed during reserve: owner=%q seen=%v", gotStation, gotSeen)
+	}
+	if !gotPending.Equal(pendingUntil) {
+		t.Fatalf("pending lease changed during reserve: got %v, want %v", gotPending, pendingUntil)
+	}
+	if newStationPublished {
+		t.Fatal("new station claim was published before commit")
+	}
+
+	if !book.rollback(plan.Token, ip) {
+		t.Fatal("exact provisional token should rollback")
+	}
+	book.mu.Lock()
+	defer book.mu.Unlock()
+	if got := book.owners[ip]; got != owner {
+		t.Fatalf("owner changed after rollback: got %+v, want %+v", got, owner)
+	}
+	if got := book.stationOwners["old-station-key"]; got != ip {
+		t.Fatalf("prior station claim after rollback = %q, want %q", got, ip)
+	}
+	if got := book.stationSeen["old-station-key"]; !got.Equal(stationSeen) {
+		t.Fatalf("prior station timestamp after rollback = %v, want %v", got, stationSeen)
+	}
+	if got := book.pendingLeases[ip]; !got.Equal(pendingUntil) {
+		t.Fatalf("pending lease after rollback = %v, want %v", got, pendingUntil)
+	}
+	if _, exists := book.provisional[ip]; exists {
+		t.Fatal("provisional reservation remains after rollback")
+	}
+}
