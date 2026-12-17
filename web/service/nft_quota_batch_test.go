@@ -73,3 +73,14 @@ func TestBuildNftQuotaSourceBatchSettlesReleasedOwnerFinalDeltaOnce(t *testing.T
 		t.Fatalf("unchanged released-owner counters must not be charged twice; got %v", err)
 	}
 }
+
+func TestBuildNftQuotaSourceBatchFailsClosedWhenPreviouslyProvisionedOwnerDisappears(t *testing.T) {
+	cursor := database.CollectorCursor{SourceID: 4, GenerationID: 9, StreamKey: "nft:traffic", LastSequence: 30}
+	previous := []nftQuotaClientSnapshot{nftClient("released@example.test", 21, 1000, 2000)}
+	// If a historical owner vanishes from the registry before its final sample,
+	// silently advancing the checkpoint would discard unbilled traffic.
+	_, err := buildNftQuotaSourceBatch(cursor, previous, nil, "ack-missing", time.Unix(400, 0))
+	if !errors.Is(err, ErrNftQuotaCounterMissing) {
+		t.Fatalf("expected fail-closed missing-owner error, got %v", err)
+	}
+}
