@@ -170,3 +170,52 @@ func pendingNftRuleCount(db *gorm.DB) (int64, error) {
 	err := db.Model(&model.NftQuotaBinding{}).Where("rule_desired_revision > rule_applied_revision").Count(&count).Error
 	return count, err
 }
+
+
+func TestNftQuotaBindingRevisionColumnsMigrateExistingDatabase(t *testing.T) {
+	db := quotaTestDB(t, filepath.Join(t.TempDir(), "nft-binding-legacy.db"))
+	legacy := []string{
+		`CREATE TABLE nft_quota_bindings (
+			id integer PRIMARY KEY AUTOINCREMENT,
+			generation_key text NOT NULL,
+			protocol text NOT NULL,
+			match_ip text NOT NULL,
+			client_identity text NOT NULL,
+			group_id integer NOT NULL,
+			up_counter_name text NOT NULL,
+			down_counter_name text NOT NULL,
+			state text NOT NULL DEFAULT 'active',
+			created_at integer NOT NULL DEFAULT 0,
+			updated_at integer NOT NULL DEFAULT 0
+		)`,
+		`CREATE TABLE nft_quota_binding_sessions (
+			id integer PRIMARY KEY AUTOINCREMENT,
+			session_key text NOT NULL,
+			binding_id integer NOT NULL,
+			state text NOT NULL DEFAULT 'active',
+			started_at integer NOT NULL DEFAULT 0,
+			ended_at integer NOT NULL DEFAULT 0
+		)`,
+	}
+	for _, stmt := range legacy {
+		if err := db.Exec(stmt).Error; err != nil { t.Fatal(err) }
+	}
+	if err := db.AutoMigrate(&model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}); err != nil {
+		t.Fatalf("migrate legacy binding schema: %v", err)
+	}
+	if !db.Migrator().HasColumn(&model.NftQuotaBinding{}, "RuleDesiredRevision") ||
+		!db.Migrator().HasColumn(&model.NftQuotaBinding{}, "RuleAppliedRevision") {
+		t.Fatal("legacy binding schema did not gain durable revision columns")
+	}
+	var row model.NftQuotaBinding
+	if err := db.Create(&model.NftQuotaBinding{
+		GenerationKey: "legacy-gen", Protocol: "wireguard", MatchIP: "10.30.0.2",
+		ClientIdentity: "legacy-client", GroupID: 2, UpCounterName: "legacy_up",
+		DownCounterName: "legacy_down", State: "inactive",
+	}).Error; err != nil { t.Fatalf("insert migrated legacy binding: %v", err) }
+	if err := db.Where("generation_key = ?", "legacy-gen").First(&row).Error; err != nil { t.Fatal(err) }
+	if row.RuleDesiredRevision != 0 || row.RuleAppliedRevision != 0 {
+		t.Fatalf("legacy rows must migrate without inventing rule changes: desired/applied=%d/%d",
+			row.RuleDesiredRevision, row.RuleAppliedRevision)
+	}
+}
