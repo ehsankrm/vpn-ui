@@ -32,16 +32,17 @@ type allocationOwnerSnapshot struct {
 // allocationPlan is a read-only proposal. Constructing or validating it has no
 // side effects on RadiusService maps, nftables, accounting, or daemons.
 type allocationPlan struct {
-	Token                    string
-	Protocol                 string
-	GroupID                  int
-	ClientIdentity           string
-	IP                       string
-	StationKey               string
-	ExpectedOwner            *allocationOwnerSnapshot
-	ExpectedStationOwner     string
+	Token                     string
+	Protocol                  string
+	GroupID                   int
+	ClientIdentity            string
+	IP                        string
+	StationKey                string
+	ExpectedOwner             *allocationOwnerSnapshot
+	ExpectedStationOwner      string
 	ExpectedPendingLeaseUntil time.Time
-	Victim                   *allocationOwnerSnapshot
+	NextPendingLeaseUntil     time.Time
+	Victim                    *allocationOwnerSnapshot
 }
 
 // allocationReservation records the exact token and prior state needed by a
@@ -165,9 +166,11 @@ func allocationSessionKey(plan allocationPlan) string {
 // intentionally independent of RadiusService and external effects so its
 // concurrency and rollback guarantees can be proven before allocator integration.
 type allocationReservationBook struct {
-	mu           sync.Mutex
-	provisional  map[string]allocationReservation // keyed by IP
-	owners       map[string]allocationOwnerSnapshot
+	mu            sync.Mutex
+	provisional   map[string]allocationReservation // keyed by IP
+	owners        map[string]allocationOwnerSnapshot
+	stationOwners map[string]string                // station key -> IP
+	pendingLeases map[string]time.Time             // IP -> lease deadline
 }
 
 // newAllocationReservationToken returns an unpredictable per-auth-lifetime token.
@@ -183,9 +186,11 @@ func newAllocationReservationToken() (string, error) {
 
 func newAllocationReservationBook() *allocationReservationBook {
 	return &allocationReservationBook{
-		provisional: make(map[string]allocationReservation),
-		owners:      make(map[string]allocationOwnerSnapshot),
-	}
+		provisional:   make(map[string]allocationReservation),
+		owners:        make(map[string]allocationOwnerSnapshot),
+		stationOwners: make(map[string]string),
+		pendingLeases: make(map[string]time.Time),
+}
 }
 
 // seedOwner installs a known owner for tests/recovery initialization. Production
@@ -196,7 +201,23 @@ func (b *allocationReservationBook) seedOwner(owner allocationOwnerSnapshot) {
 	b.owners[owner.IP] = owner
 }
 
-// reserve atomically checks the planned owner snapshot and claims the IP with the
+
+ // seedAllocatorState installs the station and pending-lease snapshots observed
+ // by a read-only planner. It is intentionally a test/recovery seam, not a live
+ // allocator API.
+func (b *allocationReservationBook) seedAllocatorState(ip, stationKey, stationOwner string, pendingUntil time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if stationKey != "" && stationOwner != "" {
+		b.stationOwners[stationKey] = stationOwner
+	}
+	if pendingUntil.IsZero() {
+		delete(b.pendingLeases, ip)
+	} else {
+		b.pendingLeases[ip] = pendingUntil
+	}
+}
+\n// reserve atomically checks the planned owner snapshot and claims the IP with the
 // plan token. It performs no database, nftables, route, or daemon operations.
 func (b *allocationReservationBook) reserve(plan allocationPlan) (allocationReservation, error) {
 	if err := validateAllocationPlan(plan); err != nil {
@@ -216,7 +237,17 @@ func (b *allocationReservationBook) reserve(plan allocationPlan) (allocationRese
 	if !allocationOwnerMatches(plan.ExpectedOwner, current) {
 		return allocationReservation{}, errAllocationOwnerChanged
 	}
-	reservation := allocationReservation{Token: plan.Token, Plan: plan}
+	currentStationOwner := b.stationOwners[plan.StationKey]
+	currentPendingLease := b.pendingLeases[plan.IP]
+	if plan.ExpectedStationOwner != currentStationOwner ||
+		!plan.ExpectedPendingLeaseUntil.Equal(currentPendingLease) {
+		return allocationReservation{}, errAllocationOwnerChanged
+	}
+	reservation := allocationReservation{
+		Token: plan.Token, Plan: plan,
+		PriorStationOwner: currentStationOwner,
+		PriorPendingLease: currentPendingLease,
+	}
 	b.provisional[plan.IP] = reservation
 	return reservation, nil
 }
@@ -236,7 +267,10 @@ func (b *allocationReservationBook) commit(token string, ip string) (allocationO
 		copy := owner
 		current = &copy
 	}
-	if err := validateAllocationCommit(reservation.Plan, token, current); err != nil {
+	if err := validateAllocationCommitState(
+		reservation.Plan, token, current,
+		b.stationOwners[reservation.Plan.StationKey], b.pendingLeases[ip],
+	); err != nil {
 		return allocationOwnerSnapshot{}, err
 	}
 	version := uint64(1)
@@ -253,6 +287,14 @@ func (b *allocationReservationBook) commit(token string, ip string) (allocationO
 		Version:          version,
 	}
 	b.owners[ip] = owner
+	if reservation.Plan.StationKey != "" {
+		b.stationOwners[reservation.Plan.StationKey] = ip
+	}
+	if reservation.Plan.NextPendingLeaseUntil.IsZero() {
+		delete(b.pendingLeases, ip)
+	} else {
+		b.pendingLeases[ip] = reservation.Plan.NextPendingLeaseUntil
+	}
 	delete(b.provisional, ip)
 	return owner, nil
 }
