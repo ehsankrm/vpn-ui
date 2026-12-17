@@ -269,3 +269,21 @@ type SSHCollectorPendingBatch struct {
 	State string `json:"state" gorm:"not null;default:pending;index:idx_ssh_collector_pending,priority:3"`
 	CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`
 }
+ 
+// NFTCollectorPendingBatch is an immutable source-side spool for cumulative NFT
+// snapshots. It is intentionally separate from SSH collector state.
+type NFTCollectorPendingBatch struct {
+ Id int `json:"id" gorm:"primaryKey;autoIncrement"`
+ SourceKey string `json:"sourceKey" gorm:"not null;index:idx_nft_collector_pending,priority:1"`
+ GenerationKey string `json:"generationKey" gorm:"not null;index:idx_nft_collector_pending,priority:2"`
+ ProcessIdentity string `json:"processIdentity" gorm:"not null"`
+ StreamKey string `json:"streamKey" gorm:"not null"`
+ BatchKey string `json:"batchKey" gorm:"not null;uniqueIndex"`
+ AckToken string `json:"ackToken" gorm:"not null;uniqueIndex"`
+ FirstSequence int64 `json:"firstSequence" gorm:"not null"`
+ LastSequence int64 `json:"lastSequence" gorm:"not null"`
+ PayloadJSON string `json:"payloadJson" gorm:"not null"`
+ State string `json:"state" gorm:"not null;default:pending;index:idx_nft_collector_pending,priority:3"`
+ CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`
+}
+
