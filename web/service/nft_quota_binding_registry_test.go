@@ -29,6 +29,11 @@ func TestGormNftQuotaBindingRegistryCollapsesSessionsToOneCounterPair(t *testing
 		{GenerationKey:"gen-a", Protocol:"l2tp", MatchIP:"10.0.0.4", ClientIdentity:"account:2", GroupID:7, UpCounterName:"up_b", DownCounterName:"down_b", State:"active", RuleDesiredRevision:1, RuleAppliedRevision:1},
 		// Not yet installed in the kernel: it must not enter the snapshot.
 		{GenerationKey:"gen-a", Protocol:"l2tp", MatchIP:"10.0.0.5", ClientIdentity:"account:3", GroupID:7, UpCounterName:"up_c", DownCounterName:"down_c", State:"active", RuleDesiredRevision:2, RuleAppliedRevision:1},
+		// Released owner: its packet rule is gone, but its cumulative counters
+		// remain available and must be sampled for final settlement.
+		{GenerationKey:"gen-a", Protocol:"l2tp", MatchIP:"10.0.0.8", ClientIdentity:"account:6", GroupID:7, UpCounterName:"up_f", DownCounterName:"down_f", State:"inactive", RuleDesiredRevision:3, RuleAppliedRevision:3},
+		// A released row with pending kernel removal must remain hidden until settled.
+		{GenerationKey:"gen-a", Protocol:"l2tp", MatchIP:"10.0.0.9", ClientIdentity:"account:7", GroupID:7, UpCounterName:"up_g", DownCounterName:"down_g", State:"inactive", RuleDesiredRevision:3, RuleAppliedRevision:2},
 		// Different protocol and generation belong to other collectors.
 		{GenerationKey:"gen-b", Protocol:"l2tp", MatchIP:"10.0.0.6", ClientIdentity:"account:4", GroupID:7, UpCounterName:"up_d", DownCounterName:"down_d", State:"active", RuleDesiredRevision:1, RuleAppliedRevision:1},
 		{GenerationKey:"gen-a", Protocol:"pptp", MatchIP:"10.0.0.7", ClientIdentity:"account:5", GroupID:7, UpCounterName:"up_e", DownCounterName:"down_e", State:"active", RuleDesiredRevision:1, RuleAppliedRevision:1},
@@ -37,10 +42,13 @@ func TestGormNftQuotaBindingRegistryCollapsesSessionsToOneCounterPair(t *testing
 	registry := &GormNftQuotaBindingRegistry{DB:db, GenerationKey:"gen-a", Protocol:"l2tp"}
 	got, err := registry.QuotaCounterBindings(context.Background())
 	if err != nil { t.Fatal(err) }
-	if len(got) != 2 { t.Fatalf("got %d bindings, want 2: %+v", len(got), got) }
+	if len(got) != 3 { t.Fatalf("got %d bindings, want 3 including settled released owner: %+v", len(got), got) }
 	if got[0].ClientIdentity != "account:1" || got[0].UpCounterName != "up_a" ||
 		got[1].ClientIdentity != "account:2" || got[1].DownCounterName != "down_b" {
 		t.Fatalf("unexpected deterministic bindings: %+v", got)
+	}
+	if got[2].ClientIdentity != "account:6" || got[2].UpCounterName != "up_f" || got[2].DownCounterName != "down_f" {
+		t.Fatalf("settled released owner missing from final snapshot: %+v", got)
 	}
 }
 
