@@ -1,6 +1,10 @@
 package service
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestNftQuotaCounterNamesAreStableAndGenerationScoped(t *testing.T) {
 	upA, downA, err := nftQuotaCounterNames("wg-c", "generation-a", "alice@example.test", 9)
@@ -33,5 +37,25 @@ func TestValidateNftQuotaMatchIP(t *testing.T) {
 	}
 	for _, invalid := range []string{"", "example.com", "2001:db8::1", "10.0.0.999", "10.0.0.1/99"} {
 		if err := validateNftQuotaMatchIP(invalid); err == nil { t.Errorf("%s unexpectedly accepted", invalid) }
+	}
+}
+
+func TestRemoveNftQuotaClientAccountingFailsClosedWhenChainCannotBeRead(t *testing.T) {
+	dir := t.TempDir()
+	nftPath := filepath.Join(dir, "nft")
+	if err := os.WriteFile(nftPath, []byte("#!/bin/sh\nexit 42\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+
+	up, down, err := nftQuotaCounterNames("l2tp", "generation-a", "alice", 1)
+	if err != nil { t.Fatal(err) }
+	binding := NftQuotaRuleBinding{
+		ClientIdentity: "alice", GroupID: 1, GenerationKey: "generation-a",
+		Protocol: "l2tp", MatchIP: "10.1.0.2", UpCounterName: up, DownCounterName: down,
+	}
+	err = (&NftService{}).RemoveQuotaClientAccounting(binding)
+	if err == nil {
+		t.Fatal("removal must fail when nft cannot list the accounting chain; a missing listing is not proof that the rule is absent")
 	}
 }
