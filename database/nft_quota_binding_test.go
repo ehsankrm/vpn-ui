@@ -14,7 +14,7 @@ import (
 func nftBindingTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := quotaTestDB(t, filepath.Join(t.TempDir(), "nft-binding.db"))
-	if err := db.AutoMigrate(&model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}); err != nil { t.Fatal(err) }
+	if err := db.AutoMigrate(&model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}, &model.NftQuotaSessionAlias{}); err != nil { t.Fatal(err) }
 	if err := migrateNftQuotaBindingIndexes(db); err != nil { t.Fatal(err) }
 	return db
 }
@@ -284,5 +284,60 @@ func TestNftQuotaBindingRevisionColumnsMigrateExistingDatabase(t *testing.T) {
 	if row.RuleDesiredRevision != 0 || row.RuleAppliedRevision != 0 {
 		t.Fatalf("legacy rows must migrate without inventing rule changes: desired/applied=%d/%d",
 			row.RuleDesiredRevision, row.RuleAppliedRevision)
+	}
+}
+
+
+// OpenConnect's daemon ID arrives after auth. The alias must bind to the
+// already-persisted auth lifetime and remain stable across repeated Interim packets.
+func TestNftQuotaSessionAliasAdoptsDaemonIdentityIdempotently(t *testing.T) {
+	db := nftBindingTestDB(t)
+	now := time.Unix(900, 0)
+	input := NftQuotaBindingInput{
+		GenerationKey: "gen-oc", Protocol: "openconnect", MatchIP: "10.77.0.4",
+		ClientIdentity: "account:oc", GroupID: 12, UpCounterName: "oc_up",
+		DownCounterName: "oc_down", SessionKey: "oc-auth-lifetime-001",
+	}
+	if _, _, err := AttachNftQuotaBindingSession(db, input, now); err != nil {
+		t.Fatal(err)
+	}
+	alias, created, err := BindNftQuotaSessionAlias(db, " OpenConnect ", 12, "ocserv-main", "daemon-session-77", input.SessionKey, now.Add(time.Second))
+	if err != nil || !created || alias.Id == 0 {
+		t.Fatalf("first daemon-ID adoption: alias=%+v created=%v err=%v", alias, created, err)
+	}
+	again, created, err := BindNftQuotaSessionAlias(db, "openconnect", 12, "ocserv-main", "daemon-session-77", input.SessionKey, now.Add(2*time.Second))
+	if err != nil || created || again.Id != alias.Id {
+		t.Fatalf("repeated Interim must be idempotent: alias=%+v created=%v err=%v", again, created, err)
+	}
+	resolved, err := ResolveNftQuotaSessionAlias(db, "openconnect", 12, "ocserv-main", "daemon-session-77")
+	if err != nil || resolved.SessionKey != input.SessionKey {
+		t.Fatalf("durable alias lookup failed: alias=%+v err=%v", resolved, err)
+	}
+}
+
+func TestNftQuotaSessionAliasRejectsRebindingAndUnknownLifetime(t *testing.T) {
+	db := nftBindingTestDB(t)
+	now := time.Unix(950, 0)
+	base := NftQuotaBindingInput{
+		GenerationKey: "gen-oc-alias", Protocol: "openconnect", MatchIP: "10.77.0.5",
+		ClientIdentity: "account:first", GroupID: 12, UpCounterName: "first_up",
+		DownCounterName: "first_down", SessionKey: "oc-first-lifetime",
+	}
+	if _, _, err := AttachNftQuotaBindingSession(db, base, now); err != nil { t.Fatal(err) }
+	if _, _, err := BindNftQuotaSessionAlias(db, "openconnect", 12, "ocserv-main", "daemon-88", base.SessionKey, now); err != nil { t.Fatal(err) }
+
+	other := base
+	other.MatchIP, other.ClientIdentity = "10.77.0.6", "account:second"
+	other.UpCounterName, other.DownCounterName, other.SessionKey = "second_up", "second_down", "oc-second-lifetime"
+	if _, _, err := AttachNftQuotaBindingSession(db, other, now.Add(time.Second)); err != nil { t.Fatal(err) }
+	if _, _, err := BindNftQuotaSessionAlias(db, "openconnect", 12, "ocserv-main", "daemon-88", other.SessionKey, now.Add(2*time.Second)); !errors.Is(err, ErrNftQuotaSessionAliasConflict) {
+		t.Fatalf("same daemon identity rebound to another lifetime: %v", err)
+	}
+	if _, _, err := BindNftQuotaSessionAlias(db, "openconnect", 12, "ocserv-main", "daemon-unknown", "missing-lifetime", now); !errors.Is(err, ErrNftQuotaSessionAliasConflict) {
+		t.Fatalf("unknown lifetime accepted: %v", err)
+	}
+	// The same daemon ID in another NAS namespace is a distinct identity.
+	if _, _, err := BindNftQuotaSessionAlias(db, "openconnect", 12, "ocserv-backup", "daemon-88", other.SessionKey, now.Add(3*time.Second)); err != nil {
+		t.Fatalf("different NAS namespace should be independent: %v", err)
 	}
 }
