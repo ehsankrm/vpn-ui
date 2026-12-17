@@ -12,6 +12,8 @@ on:
       - "web/service/nft_quota_rules*.go"
       - "web/service/nft_quota_reconcile_lock_linux.go"
       - "web/service/nft_quota_reconcile_lock_linux_test.go"
+      - "web/service/nft_quota_reconciler_linux.go"
+      - "web/service/nft_quota_reconciler_linux_test.go"
       - "database/model/quota.go"
       - "database/model/quota_test.go"
       - "database/db.go"
@@ -40,9 +42,9 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Test cumulative NFT counter parsing, identity and LOST detection
-        run: go test ./web/service -run 'Test(ParseNftQuotaCounter|NftQuotaCounterDelta|BuildNftQuotaSourceBatch|NftQuotaAdapter|InitializeNftQuotaBaseline|LinuxNftQuotaSnapshotReader|NftQuotaRulesetIdentity|NftQuotaCounterNames|ValidateNftQuotaMatchIP|NftQuotaRuleHandles|NormalizeNftQuotaIPv4HostPrefix|NftQuotaReconcileLock)' -count=1 -timeout 10m
+        run: go test ./web/service -run 'Test(ParseNftQuotaCounter|NftQuotaCounterDelta|BuildNftQuotaSourceBatch|NftQuotaAdapter|InitializeNftQuotaBaseline|LinuxNftQuotaSnapshotReader|NftQuotaRulesetIdentity|NftQuotaCounterNames|ValidateNftQuotaMatchIP|NftQuotaRuleHandles|NormalizeNftQuotaIPv4HostPrefix|NftQuotaReconcileLock|NftQuotaRuleReconciler)' -count=1 -timeout 10m
       - name: Run NFT quota counter race tests
-        run: go test -race ./web/service -run 'Test(ParseNftQuotaCounter|NftQuotaCounterDelta|BuildNftQuotaSourceBatch|NftQuotaAdapter|InitializeNftQuotaBaseline|LinuxNftQuotaSnapshotReader|NftQuotaRulesetIdentity)' -count=1 -timeout 10m
+        run: go test -race ./web/service -run 'Test(ParseNftQuotaCounter|NftQuotaCounterDelta|BuildNftQuotaSourceBatch|NftQuotaAdapter|InitializeNftQuotaBaseline|LinuxNftQuotaSnapshotReader|NftQuotaRulesetIdentity|NftQuotaRuleReconciler)' -count=1 -timeout 10m
       - name: Test SQLite collector atomicity, crash recovery and idempotent replay
         run: go test ./database -run 'Test(CommitQuotaBatch|CollectorEngine|QuotaSQLiteProductionPragmas|QuotaLedgerDatabaseGuards|NftQuotaBinding)' -count=1 -timeout 15m
       - name: Run SQLite collector concurrency and crash recovery race tests
