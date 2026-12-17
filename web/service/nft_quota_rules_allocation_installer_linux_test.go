@@ -160,3 +160,61 @@ func TestNftQuotaAllocationRuleInstallerCanRetryPartialInstall(t *testing.T) {
 		t.Fatalf("retry did not converge both directions: %+v", installed)
 	}
 }
+
+func TestNftQuotaAllocationRuleRemoverDeletesOnlyVerifiedHandlesAndIsIdempotent(t *testing.T) {
+	rules := installerTestRules(t)
+	installed := map[string]bool{rules[0].Chain: true, rules[1].Chain: true}
+	deletes := []string{}
+	run := func(_ context.Context, args ...string) ([]byte, error) {
+		if len(args) >= 6 && args[0] == "-j" && args[1] == "-a" && args[2] == "list" {
+			chain := args[len(args)-1]
+			if !installed[chain] {
+				return installerListing(chain, nil, "", "", ""), nil
+			}
+			for idx, rule := range rules {
+				if rule.Chain == chain {
+					return installerListing(rule.Chain, &rule, rule.Comment, rule.MatchIP, rule.CounterName), nil
+				}
+				_ = idx
+			}
+		}
+		if len(args) == 7 && args[0] == "delete" && args[1] == "rule" && args[5] == "handle" {
+			deletes = append(deletes, args[4]+":"+args[6])
+			installed[args[4]] = false
+			return nil, nil
+		}
+		return nil, fmt.Errorf("unexpected nft args: %v", args)
+	}
+	remover := &NftQuotaAllocationRuleRemover{run: run, lockPath: t.TempDir() + "/quota.lock"}
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := remover.Remove(context.Background(), installerTestIdentity(), rules); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(deletes) != 2 || deletes[0] != rules[0].Chain+":21" || deletes[1] != rules[1].Chain+":21" {
+		t.Fatalf("deleted handles=%v; want exactly the two verified handles", deletes)
+	}
+}
+
+func TestNftQuotaAllocationRuleRemoverDoesNotDeleteAmbiguousRule(t *testing.T) {
+	rules := installerTestRules(t)
+	calls := 0
+	remover := &NftQuotaAllocationRuleRemover{
+		lockPath: t.TempDir() + "/quota.lock",
+		run: func(_ context.Context, args ...string) ([]byte, error) {
+			calls++
+			if len(args) >= 6 && args[0] == "-j" {
+				return []byte(fmt.Sprintf(`{"nftables":[{"chain":{"family":"ip","table":"vpn","name":%q,"handle":3}},{"rule":{"family":"ip","table":"vpn","chain":%q,"handle":44,"comment":"other-owner","expr":[{"match":{"op":"==","left":{"payload":{"protocol":"ip","field":%q}},"right":%q}},{"counter":{"name":"other_counter"}}]}}]}`,
+					rules[0].Chain, rules[0].Chain, rules[0].MatchField, rules[0].MatchIP)), nil
+			}
+			t.Fatalf("ambiguous state must not issue delete: %v", args)
+			return nil, nil
+		},
+	}
+	if err := remover.Remove(context.Background(), installerTestIdentity(), rules); err == nil {
+		t.Fatal("ambiguous same-IP rule was accepted for removal")
+	}
+	if calls != 1 {
+		t.Fatalf("runner calls=%d; want one inspection and no delete", calls)
+	}
+}
