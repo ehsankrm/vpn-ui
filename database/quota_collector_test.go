@@ -536,11 +536,22 @@ func TestCommitQuotaBatchRejectsInsufficientRadiusProjectionWithoutPartialCommit
 	}
 }
 
+func TestCommitQuotaBatchRejectsPerEventRadiusAllocationMismatch(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "radius-projection-account-mismatch.db"))
+	allocation, lot := seedRadiusQuotaUsageProjection(t, gdb, 1000, 1000)
+	input := radiusProjectionBatch("radius-projection-account-mismatch", allocation, lot)
+	input.Events[1].Ledger.AccountID = allocation.AccountID + 1
+	if err := CommitQuotaBatch(gdb, input); !errors.Is(err, ErrRadiusQuotaUsageProjection) {
+		t.Fatalf("error=%v want ErrRadiusQuotaUsageProjection", err)
+	}
+	assertQuotaCounts(t, gdb, 0, 0, 0, 0)
+}
+
 func TestCommitQuotaBatchRejectsRadiusProjectionGroupMismatch(t *testing.T) {
 	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "radius-projection-group.db"))
 	allocation, lot := seedRadiusQuotaUsageProjection(t, gdb, 1000, 1000)
 	input := radiusProjectionBatch("radius-projection-group", allocation, lot)
-	input.Events[0].Journal.GroupID = 9
+	input.Events[1].Journal.GroupID = 9
 	if err := CommitQuotaBatch(gdb, input); !errors.Is(err, ErrRadiusQuotaUsageProjection) {
 		t.Fatalf("error=%v want ErrRadiusQuotaUsageProjection", err)
 	}
