@@ -324,6 +324,8 @@ func TestCollectorEngineCommitsBeforeAckAndReplaysAfterAckFailure(t *testing.T) 
 	adapter := &testCollectorAdapter{descriptor: CollectorSourceDescriptor{SourceKey: "test-source", SourceType: "test", NodeID: 2,
 		InstanceKey: "instance-1", GenerationKey: "generation-1", ProcessIdentity: "pid-1", StreamKey: "client-a"},
 		envelope: testSourceBatch("adapter-batch"), ackErr: errors.New("source temporarily unavailable")}
+	if err := gdb.Create(&model.CollectorSource{SourceKey: "test-source", SourceType: "test", NodeID: 2, InstanceKey: "instance-1", State: model.CollectorSourceActive}).Error; err != nil { t.Fatal(err) }
+	if err := gdb.Create(&model.CollectorGeneration{SourceID: 1, GenerationKey: "generation-1", ProcessIdentity: "pid-1", State: model.CollectorGenerationOpen}).Error; err != nil { t.Fatal(err) }
 	engine := CollectorEngine{DB: gdb, Adapter: adapter, Mapper: testCollectorMapper{}}
 	if err := engine.IngestOnce(context.Background()); !errors.Is(err, ErrCollectorAckPending) { t.Fatalf("first ingest error=%v want ack pending", err) }
 	assertQuotaCounts(t, gdb, 1, 2, 1, 2)
@@ -335,8 +337,10 @@ func TestCollectorEngineCommitsBeforeAckAndReplaysAfterAckFailure(t *testing.T) 
 
 func TestCollectorEngineRejectsMismatchedAdapterIdentity(t *testing.T) {
 	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "adapter-mismatch.db"))
-	adapter := &testCollectorAdapter{descriptor: CollectorSourceDescriptor{SourceKey: "source-a", SourceType: "test", GenerationKey: "gen-a", StreamKey: "stream-a"},
+	adapter := &testCollectorAdapter{descriptor: CollectorSourceDescriptor{SourceKey: "source-a", SourceType: "test", GenerationKey: "gen-a", ProcessIdentity: "pid-a", StreamKey: "stream-a"},
 		envelope: testSourceBatch("bad-adapter"), mismatch: true}
+	if err := gdb.Create(&model.CollectorSource{SourceKey: "source-a", SourceType: "test", State: model.CollectorSourceActive}).Error; err != nil { t.Fatal(err) }
+	if err := gdb.Create(&model.CollectorGeneration{SourceID: 1, GenerationKey: "gen-a", ProcessIdentity: "pid-a", State: model.CollectorGenerationOpen}).Error; err != nil { t.Fatal(err) }
 	if err := (&CollectorEngine{DB: gdb, Adapter: adapter, Mapper: testCollectorMapper{}}).IngestOnce(context.Background()); !errors.Is(err, ErrCollectorAdapterContract) {
 		t.Fatalf("error=%v want adapter contract violation", err)
 	}
@@ -347,6 +351,8 @@ func TestCollectorEngineRejectsMapperChangingSourceFacts(t *testing.T) {
 	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "mapper-tamper.db"))
 	adapter := &testCollectorAdapter{descriptor: CollectorSourceDescriptor{SourceKey: "source-b", SourceType: "test", GenerationKey: "gen-b", ProcessIdentity: "pid-b", StreamKey: "client-a"},
 		envelope: testSourceBatch("mapper-tamper")}
+	if err := gdb.Create(&model.CollectorSource{SourceKey: "source-b", SourceType: "test", State: model.CollectorSourceActive}).Error; err != nil { t.Fatal(err) }
+	if err := gdb.Create(&model.CollectorGeneration{SourceID: 1, GenerationKey: "gen-b", ProcessIdentity: "pid-b", State: model.CollectorGenerationOpen}).Error; err != nil { t.Fatal(err) }
 	engine := CollectorEngine{DB: gdb, Adapter: adapter, Mapper: testCollectorMapper{mutate: true}}
 	if err := engine.IngestOnce(context.Background()); !errors.Is(err, ErrCollectorAdapterContract) { t.Fatalf("error=%v want mapper contract violation", err) }
 	assertQuotaCounts(t, gdb, 0, 0, 0, 0)
