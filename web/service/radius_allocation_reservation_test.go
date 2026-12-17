@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"regexp"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -259,4 +260,37 @@ func TestAllocationReservationBookRejectsStaleOwnerPlanAfterIPReuse(t *testing.T
 	// The committed owner remains A until a fresh plan observes A and reserves
 	// the address for B; this book never allows a stale plan to overwrite it.
 	_ = ownerB
+}
+
+func TestNewAllocationReservationTokenIsUniqueAndOpaque(t *testing.T) {
+	first, err := newAllocationReservationToken()
+	if err != nil {
+		t.Fatalf("newAllocationReservationToken: %v", err)
+	}
+	second, err := newAllocationReservationToken()
+	if err != nil {
+		t.Fatalf("newAllocationReservationToken second: %v", err)
+	}
+	if !regexp.MustCompile(`^[a-f0-9]{32}$`).MatchString(first) {
+		t.Fatalf("token has unexpected format: %q", first)
+	}
+	if first == second {
+		t.Fatal("independent allocation lifetimes received the same token")
+	}
+}
+
+func TestAllocationReservationBookSessionKeyIsLifetimeUnique(t *testing.T) {
+	book := newAllocationReservationBook()
+	first := validAllocationPlan()
+	first.Token = "lifetime-token-a"
+	if _, err := book.reserve(first); err != nil {
+		t.Fatalf("reserve first lifetime: %v", err)
+	}
+	ownerA, err := book.commit(first.Token, first.IP)
+	if err != nil {
+		t.Fatalf("commit first lifetime: %v", err)
+	}
+	if ownerA.SessionKey != first.Protocol+":"+first.IP+":"+first.Token {
+		t.Fatalf("first session key = %q, want lifetime-fenced key", ownerA.SessionKey)
+	}
 }
