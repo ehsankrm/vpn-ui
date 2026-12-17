@@ -1616,13 +1616,15 @@ func (s *RadiusService) allocateBlockIP(inboundId, accountSlot int, blockIPs []s
 		used[ip] = true
 	}
 
-	// (1) A free slot for this new device.
+	// (1) A free slot for this new device. Selection is a read-only operation:
+	// keep the complete block set for the later eviction decision, and only publish
+	// the chosen station/pending/session state through assign after selection returns.
 	blockSet := make(map[string]bool, len(blockIPs))
 	for _, ip := range blockIPs {
 		blockSet[ip] = true
-		if !used[ip] {
-			return assign(ip)
-		}
+	}
+	if freeIP := firstFreeBlockIP(blockIPs, used); freeIP != "" {
+		return assign(freeIP)
 	}
 
 	// (2) Reclaim the OLDEST abandoned gap-lease (pending older than the grace) before
@@ -1694,6 +1696,18 @@ func (s *RadiusService) allocateBlockIP(inboundId, accountSlot int, blockIPs []s
 
 	// "reject" (default) or nothing evictable: deny the dial.
 	return nil, true
+}
+
+// firstFreeBlockIP returns the first unoccupied address in block order.
+// It is deliberately pure: it does not prune leases, mutate ownership maps, or
+// publish a station claim. Callers must revalidate and reserve before assign.
+func firstFreeBlockIP(blockIPs []string, used map[string]bool) string {
+	for _, ip := range blockIPs {
+		if ip != "" && !used[ip] {
+			return ip
+		}
+	}
+	return ""
 }
 
 // oldestBlockSession returns the (session id, IP) of the longest-connected live
