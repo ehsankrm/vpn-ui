@@ -12,11 +12,6 @@ import (
 
 var ErrRadiusQuotaUsageProjection = errors.New("radius quota usage projection rejected")
 
-type radiusQuotaProjectionKey struct {
-	AllocationID int
-	CreditLotID  int
-}
-
 type radiusQuotaUsageProjection struct {
 	allocations map[int]int64
 	creditLots  map[int]int64
@@ -31,7 +26,9 @@ func prepareRadiusQuotaUsageProjection(tx *gorm.DB, events []QuotaBatchEvent) (*
 		allocations: make(map[int]int64),
 		creditLots:  make(map[int]int64),
 	}
-	seen := make(map[radiusQuotaProjectionKey]struct{})
+	allocations := make(map[int]model.QuotaAllocation)
+	quotas := make(map[int]model.Quota)
+	creditLots := make(map[int]model.QuotaCreditLot)
 	now := time.Now().Unix()
 
 	for i, event := range events {
@@ -47,38 +44,43 @@ func prepareRadiusQuotaUsageProjection(tx *gorm.DB, events []QuotaBatchEvent) (*
 			return nil, fmt.Errorf("%w: event %d has incomplete debit identity or amount", ErrRadiusQuotaUsageProjection, i)
 		}
 
-		key := radiusQuotaProjectionKey{AllocationID: ledger.AllocationID, CreditLotID: ledger.CreditLotID}
-		if _, ok := seen[key]; !ok {
-			var allocation model.QuotaAllocation
+		allocation, ok := allocations[ledger.AllocationID]
+		if !ok {
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&allocation, ledger.AllocationID).Error; err != nil {
 				return nil, fmt.Errorf("%w: event %d allocation: %v", ErrRadiusQuotaUsageProjection, i, err)
 			}
-			var quota model.Quota
+			allocations[ledger.AllocationID] = allocation
+		}
+		quota, ok := quotas[allocation.QuotaID]
+		if !ok {
 			if err := tx.First(&quota, allocation.QuotaID).Error; err != nil {
 				return nil, fmt.Errorf("%w: event %d quota: %v", ErrRadiusQuotaUsageProjection, i, err)
 			}
-			var lot model.QuotaCreditLot
+			quotas[allocation.QuotaID] = quota
+		}
+		lot, ok := creditLots[ledger.CreditLotID]
+		if !ok {
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&lot, ledger.CreditLotID).Error; err != nil {
 				return nil, fmt.Errorf("%w: event %d credit lot: %v", ErrRadiusQuotaUsageProjection, i, err)
 			}
-			observedAt := event.Journal.ObservedAt
-			if observedAt <= 0 {
-				observedAt = now
-			}
-			if allocation.QuotaID != ledger.QuotaID || allocation.AccountID != ledger.AccountID ||
-				allocation.GroupID <= 0 || allocation.GroupID != event.Journal.GroupID ||
-				allocation.State != "active" || (allocation.ExpiresAt != 0 && allocation.ExpiresAt <= observedAt) ||
-				quota.OwnerUserID != ledger.OwnerUserID || quota.GroupID != allocation.GroupID || quota.State != "active" ||
-				lot.QuotaID != quota.Id || lot.OwnerUserID != quota.OwnerUserID ||
-				lot.State != "available" || (lot.ExpiresAt != 0 && lot.ExpiresAt <= observedAt) {
-				return nil, fmt.Errorf("%w: event %d exact owner/account/group/quota/lot tuple mismatch", ErrRadiusQuotaUsageProjection, i)
-			}
-			if allocation.AssignedBytes < 0 || allocation.ReservedBytes < 0 || allocation.ConsumedBytes < 0 ||
-				lot.GrantedBytes < 0 || lot.AvailableBytes < 0 || lot.ReservedBytes < 0 ||
-				lot.ConsumedBytes < 0 || lot.RevokedBytes < 0 {
-				return nil, fmt.Errorf("%w: event %d has negative balance projection", ErrRadiusQuotaUsageProjection, i)
-			}
-			seen[key] = struct{}{}
+			creditLots[ledger.CreditLotID] = lot
+		}
+		observedAt := event.Journal.ObservedAt
+		if observedAt <= 0 {
+			observedAt = now
+		}
+		if allocation.QuotaID != ledger.QuotaID || allocation.AccountID != ledger.AccountID ||
+			allocation.GroupID <= 0 || allocation.GroupID != event.Journal.GroupID ||
+			allocation.State != model.QuotaAllocationActive || (allocation.ExpiresAt != 0 && allocation.ExpiresAt <= observedAt) ||
+			quota.OwnerUserID != ledger.OwnerUserID || quota.GroupID != allocation.GroupID || quota.State != model.QuotaStateActive ||
+			lot.QuotaID != quota.Id || lot.OwnerUserID != quota.OwnerUserID ||
+			lot.State != model.QuotaLotAvailable || (lot.ExpiresAt != 0 && lot.ExpiresAt <= observedAt) {
+			return nil, fmt.Errorf("%w: event %d exact owner/account/group/quota/lot tuple mismatch", ErrRadiusQuotaUsageProjection, i)
+		}
+		if allocation.AssignedBytes < 0 || allocation.ReservedBytes < 0 || allocation.ConsumedBytes < 0 ||
+			lot.GrantedBytes < 0 || lot.AvailableBytes < 0 || lot.ReservedBytes < 0 ||
+			lot.ConsumedBytes < 0 || lot.RevokedBytes < 0 {
+			return nil, fmt.Errorf("%w: event %d has negative balance projection", ErrRadiusQuotaUsageProjection, i)
 		}
 		if event.Journal.Bytes > int64(^uint64(0)>>1)-projection.allocations[ledger.AllocationID] ||
 			event.Journal.Bytes > int64(^uint64(0)>>1)-projection.creditLots[ledger.CreditLotID] {
