@@ -69,7 +69,7 @@ state transition must require that proof, not merely trust a caller-supplied
 
 ## Read-only RADIUS account-to-quota candidate resolver
 
-A read-only resolver now exists in `database/radius_quota_attribution.go`:
+A read-only resolver now exists in `database/radius_quota_attribution.go`. Its input must be the canonical account email returned by the existing `RadiusService.lookupEmailInInbound` resolution for the exact authenticated group—not the raw RADIUS username, NAS identity, or IP. The resolver is not wired into the live RADIUS path:
 
 - It resolves the authenticated `ClientIdentity` against `accounts.email` using
   case-insensitive, trimmed matching, then uses the canonical `accounts.id` as
