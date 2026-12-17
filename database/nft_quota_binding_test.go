@@ -379,3 +379,28 @@ func TestNftQuotaSessionAliasAllowsDaemonIDReuseAfterRelease(t *testing.T) {
 		"openconnect", 13, "ocserv-main", "recycled-id", "active").Count(&active).Error; err != nil { t.Fatal(err) }
 	if active != 1 { t.Fatalf("active aliases for recycled daemon ID = %d, want 1", active) }
 }
+
+
+func TestNftQuotaSessionAliasReleasesBeforeSharedBindingDetaches(t *testing.T) {
+	db := nftBindingTestDB(t)
+	now := time.Unix(1100, 0)
+	first := NftQuotaBindingInput{
+		GenerationKey: "gen-oc-shared", Protocol: "openconnect", MatchIP: "10.79.0.2",
+		ClientIdentity: "account:shared", GroupID: 14, UpCounterName: "shared_up",
+		DownCounterName: "shared_down", SessionKey: "oc-shared-first",
+	}
+	if _, _, err := AttachNftQuotaBindingSession(db, first, now); err != nil { t.Fatal(err) }
+	second := first
+	second.SessionKey = "oc-shared-second"
+	if _, _, err := AttachNftQuotaBindingSession(db, second, now.Add(time.Second)); err != nil { t.Fatal(err) }
+	if _, _, err := BindNftQuotaSessionAlias(db, "openconnect", 14, "ocserv-main", "daemon-first", first.SessionKey, now); err != nil { t.Fatal(err) }
+
+	detach, err := ReleaseNftQuotaBindingSession(db, first.SessionKey, now.Add(2*time.Second))
+	if err != nil || detach { t.Fatalf("first of two sessions must not detach shared packet match: detach=%v err=%v", detach, err) }
+	if _, err := ResolveNftQuotaSessionAlias(db, "openconnect", 14, "ocserv-main", "daemon-first"); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("released session alias remained resolvable: %v", err)
+	}
+	var binding model.NftQuotaBinding
+	if err := db.First(&binding).Error; err != nil { t.Fatal(err) }
+	if binding.State != "active" { t.Fatalf("shared binding detached while second session is active: %+v", binding) }
+}
