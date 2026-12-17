@@ -21,7 +21,7 @@ func radiusQuotaAttributionTestDB(t *testing.T) *gorm.DB {
 	return db
 }
 
-func TestListRadiusQuotaCandidatesResolvesAccountAndExactGroup(t *testing.T) {
+func TestRadiusQuotaAttributionResolvesAccountAndExactGroup(t *testing.T) {
 	db := radiusQuotaAttributionTestDB(t)
 	now := time.Unix(2000, 0)
 	account := model.Account{Email:"Alice@example.com"}
@@ -57,7 +57,7 @@ func TestListRadiusQuotaCandidatesResolvesAccountAndExactGroup(t *testing.T) {
 	}
 }
 
-func TestListRadiusQuotaCandidatesDoesNotGuessOrPickAmongMultipleQuotas(t *testing.T) {
+func TestRadiusQuotaAttributionPreservesMultipleQuotaCandidates(t *testing.T) {
 	db := radiusQuotaAttributionTestDB(t)
 	now := time.Unix(3000, 0)
 	account := model.Account{Email:"multi@example.com"}
@@ -76,7 +76,7 @@ func TestListRadiusQuotaCandidatesDoesNotGuessOrPickAmongMultipleQuotas(t *testi
 	if len(none) != 0 { t.Fatalf("wrong-group allocations leaked into result: %+v", none) }
 }
 
-func TestListRadiusQuotaCandidatesRejectsIncompleteIdentity(t *testing.T) {
+func TestRadiusQuotaAttributionRejectsIncompleteIdentity(t *testing.T) {
 	db := radiusQuotaAttributionTestDB(t)
 	if _, err := ListRadiusQuotaCandidates(db, "", 7, time.Now()); err != ErrRadiusQuotaAttributionInput {
 		t.Fatalf("empty identity error=%v", err)
@@ -86,5 +86,16 @@ func TestListRadiusQuotaCandidatesRejectsIncompleteIdentity(t *testing.T) {
 	}
 	if _, err := ListRadiusQuotaCandidates(nil, "client@example.com", 7, time.Now()); err != ErrRadiusQuotaAttributionInput {
 		t.Fatalf("nil DB error=%v", err)
+	}
+}
+
+func TestRadiusQuotaAttributionRejectsCaseFoldedDuplicateAccounts(t *testing.T) {
+	db := radiusQuotaAttributionTestDB(t)
+	first := model.Account{Email:"duplicate@example.com"}
+	second := model.Account{Email:"DUPLICATE@example.com"}
+	if err := db.Create(&first).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&second).Error; err != nil { t.Fatal(err) }
+	if _, err := ListRadiusQuotaCandidates(db, "duplicate@example.com", 7, time.Unix(4000, 0)); err != ErrRadiusQuotaAttributionAmbiguous {
+		t.Fatalf("ambiguous account mapping error=%v", err)
 	}
 }
