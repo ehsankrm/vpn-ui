@@ -149,3 +149,15 @@ and release that exact lifetime, never the current IP owner.
 - No changes to the RADIUS production path in this design checkpoint.
 - No changes to live VPSs, daemon configuration, nftables rules, or public releases.
 - No new admin/reseller-facing inbound layer; group ID remains the existing inbound ID.
+
+
+## Implementation checkpoint — read-only free-slot selector
+
+The live allocator now delegates only the free-slot choice to the pure
+`firstFreeBlockIP` helper. It preserves the configured block order and reads the
+occupied-IP snapshot without changing it. The existing `assign` closure remains the
+only publisher of station claims, pending leases, and OpenConnect auth sessions.
+This is intentionally a narrow behavior-preserving seam: it does not yet provide
+reservation/CAS against concurrent live RADIUS requests, and it does not alter
+idempotent redial, ghost reclaim, stale OpenConnect reclaim, or accept-eviction.
+Focused tests verify first-free ordering, no-slot behavior, and input immutability.
