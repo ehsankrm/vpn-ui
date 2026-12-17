@@ -498,6 +498,27 @@ func TestCommitQuotaBatchMarksExactlyDepletedRadiusBalancesExhausted(t *testing.
 	}
 }
 
+func TestCommitQuotaBatchRejectsOverflowingRadiusUsageAggregate(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "radius-projection-overflow.db"))
+	allocation, lot := seedRadiusQuotaUsageProjection(t, gdb, int64(^uint64(0)>>1), int64(^uint64(0)>>1))
+	input := radiusProjectionBatch("radius-projection-overflow", allocation, lot)
+	input.Events[0].Journal.Bytes = int64(^uint64(0) >> 1)
+	input.Events[0].Ledger.DeltaBytes = -input.Events[0].Journal.Bytes
+	input.Events[1].Journal.Bytes = 1
+	input.Events[1].Ledger.DeltaBytes = -1
+	if err := CommitQuotaBatch(gdb, input); !errors.Is(err, ErrRadiusQuotaUsageProjection) {
+		t.Fatalf("error=%v want ErrRadiusQuotaUsageProjection", err)
+	}
+	assertQuotaCounts(t, gdb, 0, 0, 0, 0)
+	var gotAllocation model.QuotaAllocation
+	var gotLot model.QuotaCreditLot
+	if err := gdb.First(&gotAllocation, allocation.Id).Error; err != nil { t.Fatal(err) }
+	if err := gdb.First(&gotLot, lot.Id).Error; err != nil { t.Fatal(err) }
+	if gotAllocation.ConsumedBytes != 0 || gotLot.AvailableBytes != int64(^uint64(0)>>1) || gotLot.ConsumedBytes != 0 {
+		t.Fatalf("overflowing transaction changed projections: allocation=%+v lot=%+v", gotAllocation, gotLot)
+	}
+}
+
 func TestCommitQuotaBatchRejectsInsufficientRadiusProjectionWithoutPartialCommit(t *testing.T) {
 	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "radius-projection-insufficient.db"))
 	allocation, lot := seedRadiusQuotaUsageProjection(t, gdb, 1000, 250)
