@@ -37,7 +37,7 @@ jobs:
       - name: Test cumulative NFT counter parsing, identity and LOST detection
         run: go test ./web/service -run 'Test(ParseNftQuotaCounter|NftQuotaCounterDelta|BuildNftQuotaSourceBatch|NftQuotaAdapter|InitializeNftQuotaBaseline|LinuxNftQuotaSnapshotReader|NftQuotaRulesetIdentity)' -count=1 -timeout 10m
       - name: Run NFT quota counter race tests
-        run: go test -race ./web/service -run 'Test(ParseNftQuotaCounter|NftQuotaCounterDelta|BuildNftQuotaSourceBatch)' -count=1 -timeout 10m
+        run: go test -race ./web/service -run 'Test(ParseNftQuotaCounter|NftQuotaCounterDelta|BuildNftQuotaSourceBatch|NftQuotaAdapter|InitializeNftQuotaBaseline|LinuxNftQuotaSnapshotReader|NftQuotaRulesetIdentity)' -count=1 -timeout 10m
       - name: Test SQLite collector atomicity, crash recovery and idempotent replay
         run: go test ./database -run 'Test(CommitQuotaBatch|CollectorEngine|QuotaSQLiteProductionPragmas|QuotaLedgerDatabaseGuards)' -count=1 -timeout 15m
       - name: Run SQLite collector concurrency and crash recovery race tests
