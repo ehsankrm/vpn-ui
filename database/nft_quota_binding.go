@@ -106,25 +106,34 @@ func AttachNftQuotaBindingSession(gdb *gorm.DB, in NftQuotaBindingInput, now tim
 			return nil
 		}
 
-		err := tx.Where("generation_key = ? AND protocol = ? AND match_ip = ?",
-			in.GenerationKey, in.Protocol, in.MatchIP).First(&binding).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			binding = model.NftQuotaBinding{GenerationKey: in.GenerationKey, Protocol: in.Protocol, MatchIP: in.MatchIP,
-				ClientIdentity: in.ClientIdentity, GroupID: in.GroupID, UpCounterName: in.UpCounterName,
-				DownCounterName: in.DownCounterName, State: "active", RuleDesiredRevision: 1, RuleAppliedRevision: 0, CreatedAt: now.Unix(), UpdatedAt: now.Unix()}
-			if err := tx.Create(&binding).Error; err != nil { return err }
-		} else if err != nil { return err
-		} else {
-			if binding.State == "active" && (binding.ClientIdentity != in.ClientIdentity || binding.GroupID != in.GroupID ||
-				binding.UpCounterName != in.UpCounterName || binding.DownCounterName != in.DownCounterName) {
+		// Only an active row owns the IP. Released rows remain immutable history.
+		err := tx.Where("generation_key = ? AND protocol = ? AND match_ip = ? AND state = ?",
+			in.GenerationKey, in.Protocol, in.MatchIP, "active").First(&binding).Error
+		if err == nil {
+			if binding.ClientIdentity != in.ClientIdentity || binding.GroupID != in.GroupID ||
+				binding.UpCounterName != in.UpCounterName || binding.DownCounterName != in.DownCounterName {
 				return ErrNftQuotaBindingConflict
 			}
-			if binding.State != "active" {
-				binding.ClientIdentity, binding.GroupID = in.ClientIdentity, in.GroupID
-				binding.UpCounterName, binding.DownCounterName = in.UpCounterName, in.DownCounterName
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		} else {
+			// Reuse a released row only for the same owner and the same cumulative
+			// counter pair. A different owner always receives a new history row.
+			err = tx.Where("generation_key = ? AND protocol = ? AND match_ip = ? AND state = ? AND client_identity = ? AND group_id = ? AND up_counter_name = ? AND down_counter_name = ?",
+				in.GenerationKey, in.Protocol, in.MatchIP, "inactive", in.ClientIdentity, in.GroupID,
+				in.UpCounterName, in.DownCounterName).Order("id DESC").First(&binding).Error
+			if err == nil {
 				binding.State, binding.UpdatedAt = "active", now.Unix()
 				binding.RuleDesiredRevision++
 				if err := tx.Save(&binding).Error; err != nil { return err }
+			} else if errors.Is(err, gorm.ErrRecordNotFound) {
+				binding = model.NftQuotaBinding{GenerationKey: in.GenerationKey, Protocol: in.Protocol, MatchIP: in.MatchIP,
+					ClientIdentity: in.ClientIdentity, GroupID: in.GroupID, UpCounterName: in.UpCounterName,
+					DownCounterName: in.DownCounterName, State: "active", RuleDesiredRevision: 1, RuleAppliedRevision: 0,
+					CreatedAt: now.Unix(), UpdatedAt: now.Unix()}
+				if err := tx.Create(&binding).Error; err != nil { return err }
+			} else {
+				return err
 			}
 		}
 
