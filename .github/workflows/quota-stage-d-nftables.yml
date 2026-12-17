@@ -8,6 +8,7 @@ on:
       - "web/service/nft_quota_counter*.go"
       - "web/service/nft_quota_batch*.go"
       - "web/service/nft_quota_adapter*.go"
+      - "web/service/nft_quota_linux_reader*.go"
       - "database/model/quota.go"
       - "database/model/quota_test.go"
       - "database/db.go"
@@ -34,7 +35,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Test cumulative NFT counter parsing, identity and LOST detection
-        run: go test ./web/service -run 'Test(ParseNftQuotaCounter|NftQuotaCounterDelta|BuildNftQuotaSourceBatch|NftQuotaAdapter|InitializeNftQuotaBaseline)' -count=1 -timeout 10m
+        run: go test ./web/service -run 'Test(ParseNftQuotaCounter|NftQuotaCounterDelta|BuildNftQuotaSourceBatch|NftQuotaAdapter|InitializeNftQuotaBaseline|LinuxNftQuotaSnapshotReader|NftQuotaRulesetIdentity)' -count=1 -timeout 10m
       - name: Run NFT quota counter race tests
         run: go test -race ./web/service -run 'Test(ParseNftQuotaCounter|NftQuotaCounterDelta|BuildNftQuotaSourceBatch)' -count=1 -timeout 10m
       - name: Test SQLite collector atomicity, crash recovery and idempotent replay
