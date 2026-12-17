@@ -139,6 +139,13 @@ func allocationRollbackOwns(reservationToken, currentReservationToken string) bo
 }
 
 
+// allocationSessionKey is stable for one authenticated lifetime and changes whenever
+// the same protocol/IP is assigned a new token. The key can be persisted before the
+// in-memory owner commit, allowing DB durability to precede Access-Accept.
+func allocationSessionKey(plan allocationPlan) string {
+	return plan.Protocol + ":" + plan.IP + ":" + plan.Token
+}
+
 // allocationReservationBook is a small in-memory compare-and-swap ledger. It is
 // intentionally independent of RadiusService and external effects so its
 // concurrency and rollback guarantees can be proven before allocator integration.
@@ -222,7 +229,7 @@ func (b *allocationReservationBook) commit(token string, ip string) (allocationO
 		version = current.Version + 1
 	}
 	owner := allocationOwnerSnapshot{
-		SessionKey:       reservation.Plan.Protocol + ":" + reservation.Plan.IP + ":" + token,
+		SessionKey:       allocationSessionKey(reservation.Plan),
 		ReservationToken: token,
 		Protocol:         reservation.Plan.Protocol,
 		GroupID:          reservation.Plan.GroupID,
