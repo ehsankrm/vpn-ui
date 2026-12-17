@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 type fakeRadiusRetirementOperations struct {
 	applied map[string]bool
 	calls map[string]int
+	order []string
 	failFirstFoldAfterApply bool
 }
 
@@ -24,6 +26,7 @@ func (f *fakeRadiusRetirementOperations) apply(step, key string) error {
 	if f.calls == nil { f.calls = map[string]int{} }
 	if f.applied == nil { f.applied = map[string]bool{} }
 	f.calls[step]++
+	f.order = append(f.order, step)
 	if !f.applied[key] {
 		f.applied[key] = true
 		if step == "traffic_fold" && f.failFirstFoldAfterApply {
@@ -81,6 +84,9 @@ func TestRadiusRetirementWorkerReplaysAmbiguousEffectWithStableKey(t *testing.T)
 	if pending.State != "pending" || pending.NextAttemptAt != now.Add(time.Minute).Unix() {
 		t.Fatalf("retry was not durably scheduled: %+v", pending)
 	}
+	if want := []string{"tunnel_termination", "traffic_fold"}; !reflect.DeepEqual(ops.order, want) {
+		t.Fatalf("first attempt order=%v, want %v", ops.order, want)
+	}
 
 	now = now.Add(time.Minute)
 	worked, err = worker.RunOne(context.Background())
@@ -94,6 +100,9 @@ func TestRadiusRetirementWorkerReplaysAmbiguousEffectWithStableKey(t *testing.T)
 	if len(ops.applied) != 3 || ops.calls["traffic_fold"] != 2 ||
 		ops.calls["accounting_detach"] != 1 || ops.calls["tunnel_termination"] != 1 {
 		t.Fatalf("external effects were not deduplicated by stable key: applied=%v calls=%v", ops.applied, ops.calls)
+	}
+	if want := []string{"tunnel_termination", "traffic_fold", "traffic_fold", "accounting_detach"}; !reflect.DeepEqual(ops.order, want) {
+		t.Fatalf("full operation order=%v, want %v", ops.order, want)
 	}
 }
 
