@@ -53,6 +53,7 @@ type allocationReservation struct {
 	Plan                 allocationPlan
 	PriorStationOwner    string
 	PriorStationSeen     time.Time
+	// PriorStationClaims is a detached snapshot of every station key claiming the IP.
 	PriorStationClaims   map[string]string
 	PriorPendingLease    time.Time
 	PriorSession         *allocationOwnerSnapshot
