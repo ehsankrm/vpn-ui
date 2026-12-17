@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -71,4 +72,60 @@ func TestBuildNftQuotaReplaceBatchNoopsForSameCounterIdentity(t *testing.T) {
 	script, err := buildNftQuotaReplaceBatch(binding,binding,[]string{"1"},[]string{"2"},false,false)
 	if err != nil { t.Fatal(err) }
 	if script != "" { t.Fatalf("same binding should be a no-op, got %q",script) }
+}
+
+func TestReplaceNftQuotaClientAccountingInspectsBothDirectionsAndAppliesOneBatch(t *testing.T) {
+	oldBinding := quotaRuleBindingForReplace("openconnect","generation-old","old-client",8,"10.10.0.12")
+	newBinding := quotaRuleBindingForReplace("openconnect","generation-new","new-client",8,"10.10.0.12")
+	inspected := 0
+	ensured := []string{}
+	applied := ""
+	inspect := func(chain,counter,direction,ip string)([]string,error) {
+		inspected++
+		switch {
+		case counter==oldBinding.UpCounterName: return []string{"31"},nil
+		case counter==oldBinding.DownCounterName: return []string{"32"},nil
+		case counter==newBinding.UpCounterName: return nil,nil
+		case counter==newBinding.DownCounterName: return []string{"44"},nil
+		default: t.Fatalf("unexpected inspected counter %s",counter); return nil,nil
+		}
+	}
+	ensure := func(name string)error { ensured=append(ensured,name); return nil }
+	apply := func(script string)error { if applied!="" { t.Fatal("batch applied more than once") }; applied=script; return nil }
+	if err:=replaceNftQuotaClientAccounting(oldBinding,newBinding,inspect,ensure,apply);err!=nil { t.Fatal(err) }
+	if inspected!=4 || len(ensured)!=2 || ensured[0]!=newBinding.UpCounterName || ensured[1]!=newBinding.DownCounterName {
+		t.Fatalf("inspect=%d ensured=%v",inspected,ensured)
+	}
+	if !strings.Contains(applied,"delete rule ip vpn "+nftAcctChain("openconnect","in")+" handle 31") ||
+		!strings.Contains(applied,"delete rule ip vpn "+nftAcctChain("openconnect","out")+" handle 32") ||
+		!strings.Contains(applied,"add rule ip vpn "+nftAcctChain("openconnect","in")+" ip saddr 10.10.0.12 counter name "+newBinding.UpCounterName) ||
+		strings.Contains(applied,"add rule ip vpn "+nftAcctChain("openconnect","out")+" ip daddr") {
+		t.Fatalf("unexpected single-batch replacement script: %s",applied)
+	}
+}
+
+func TestReplaceNftQuotaClientAccountingFailsClosedBeforeApplyingOnInspectionError(t *testing.T) {
+	oldBinding := quotaRuleBindingForReplace("openconnect","generation-old","old-client",8,"10.10.0.13")
+	newBinding := quotaRuleBindingForReplace("openconnect","generation-new","new-client",8,"10.10.0.13")
+	ensured, applied := 0, 0
+	inspect := func(chain,counter,direction,ip string)([]string,error) {
+		if counter==newBinding.DownCounterName { return nil,errors.New("simulated nft list failure") }
+		return nil,nil
+	}
+	err:=replaceNftQuotaClientAccounting(oldBinding,newBinding,inspect,
+		func(string)error{ensured++;return nil},
+		func(string)error{applied++;return nil})
+	if err==nil { t.Fatal("expected inspection error") }
+	if ensured!=0 || applied!=0 { t.Fatalf("must fail closed before mutation: ensured=%d applied=%d",ensured,applied) }
+}
+
+func TestReplaceNftQuotaClientAccountingDoesNotApplyWhenBindingAlreadyMatches(t *testing.T) {
+	binding:=quotaRuleBindingForReplace("openconnect","generation-same","same-client",8,"10.10.0.14")
+	calls:=0
+	err:=replaceNftQuotaClientAccounting(binding,binding,
+		func(string,string,string,string)([]string,error){calls++;return nil,nil},
+		func(string)error{calls++;return nil},
+		func(string)error{calls++;return nil})
+	if err!=nil { t.Fatal(err) }
+	if calls!=0 { t.Fatalf("identical binding should not inspect or mutate, calls=%d",calls) }
 }
