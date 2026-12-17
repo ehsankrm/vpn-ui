@@ -335,3 +335,21 @@ type NftQuotaSessionAlias struct {
 	CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`
 	UpdatedAt int64 `json:"updatedAt" gorm:"not null;default:0"`
 }
+
+
+// NftQuotaAuthSession records the panel-authenticated lifetime before a daemon
+// accounting ID exists. OpenConnect creates this row at successful auth, then
+// adopts ocserv's later Acct-Session-ID through NftQuotaSessionAlias.
+type NftQuotaAuthSession struct {
+	Id int `json:"id" gorm:"primaryKey;autoIncrement"`
+	SessionKey string `json:"sessionKey" gorm:"not null;uniqueIndex"`
+	Protocol string `json:"protocol" gorm:"not null;index:idx_nft_quota_auth_session_ip,priority:1"`
+	GroupID int `json:"groupId" gorm:"not null;index:idx_nft_quota_auth_session_ip,priority:2"`
+	NASIdentity string `json:"nasIdentity" gorm:"not null;index:idx_nft_quota_auth_session_ip,priority:3"`
+	ClientIdentity string `json:"clientIdentity" gorm:"not null;index"`
+	MatchIP string `json:"matchIp" gorm:"not null;index:idx_nft_quota_auth_session_ip,priority:4"`
+	State string `json:"state" gorm:"not null;default:active;index"`
+	CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`
+	UpdatedAt int64 `json:"updatedAt" gorm:"not null;default:0"`
+	EndedAt int64 `json:"endedAt" gorm:"not null;default:0"`
+}
