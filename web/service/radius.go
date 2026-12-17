@@ -550,12 +550,15 @@ func (s *RadiusService) handleAcct(w radius.ResponseWriter, r *radius.Request) {
 		}
 
 	case rfc2866.AcctStatusType_Value_InterimUpdate:
-		// For L2TP/PPTP we use nft counters, so interim updates are logged but not processed
+		// For L2TP/PPTP we use nft counters, so interim updates are logged but not processed.
 		logger.Debugf("RADIUS: acct-interim user=%s session=%s", username, sessionID)
 
-		// Re-add session if missing (e.g. after panel restart)
+		// Check the in-memory map under lock, but do all database and pool resolution
+		// outside it. A missing session can be adopted after a panel restart.
 		s.mu.Lock()
-		if _, ok := s.sessions[sessionID]; !ok {
+		_, exists := s.sessions[sessionID]
+		s.mu.Unlock()
+		if !exists {
 			ip := framedIP.String()
 			if ip != "<nil>" && ip != "" {
 				inboundId := nasInboundId
@@ -564,23 +567,23 @@ func (s *RadiusService) handleAcct(w radius.ResponseWriter, r *radius.Request) {
 				}
 				email := s.lookupEmailInInbound(protocol, inboundId, username)
 				if email != "" {
-					s.sessions[sessionID] = &radiusSession{
-						email:     email,
-						ip:        ip,
-						protocol:  protocol,
-						inboundId: inboundId,
-						started:   time.Now(),
-						sourceIP:  sourceIP,
-						observed:  true,
+					adopted := false
+					s.mu.Lock()
+					if _, exists := s.sessions[sessionID]; !exists {
+						s.sessions[sessionID] = &radiusSession{
+							email: email, ip: ip, protocol: protocol, inboundId: inboundId,
+							started: time.Now(), sourceIP: sourceIP, observed: true,
+						}
+						adopted = true
 					}
 					s.mu.Unlock()
-					s.nftService.AddClientAccounting(protocol, ip)
-					logger.Infof("RADIUS: re-added session from interim user=%s email=%s ip=%s", username, email, ip)
-					return
+					if adopted {
+						s.nftService.AddClientAccounting(protocol, ip)
+						logger.Infof("RADIUS: re-added session from interim user=%s email=%s ip=%s", username, email, ip)
+					}
 				}
 			}
 		}
-		s.mu.Unlock()
 	}
 }
 
