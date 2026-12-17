@@ -62,6 +62,14 @@ func (s *RadiusService) reserveRadiusAllocation(plan allocationPlan) error {
 	if _, exists := s.allocationReservations[plan.IP]; exists {
 		return errAllocationAlreadyReserved
 	}
+	// A free-slot plan has no expected owner or victim. Revalidate every live
+	// in-memory claim before installing its fence; the snapshot may have gone
+	// stale between read-only planning and this lock acquisition.
+	if plan.ExpectedOwner == nil && plan.Victim == nil {
+		if err := s.validateFreeSlotAllocationPlanLocked(plan); err != nil {
+			return err
+		}
+	}
 	s.allocationReservations[plan.IP] = allocationReservation{
 		Token: plan.Token,
 		Plan:  cloneAllocationPlan(plan),
@@ -79,6 +87,30 @@ func (s *RadiusService) releaseRadiusAllocation(token, ip string) bool {
 	}
 	delete(s.allocationReservations, ip)
 	return true
+}
+
+
+// validateFreeSlotAllocationPlanLocked rechecks the mutable allocator state for
+// a free-slot plan. The caller must hold s.mu. It is intentionally limited to
+// free slots; reclaim and eviction require their own durable lifetime protocol.
+func (s *RadiusService) validateFreeSlotAllocationPlanLocked(plan allocationPlan) error {
+	if s.stationIP[plan.StationKey] != plan.ExpectedStationOwner {
+		return errAllocationOwnerChanged
+	}
+	if !s.pending[plan.IP].Equal(plan.ExpectedPendingLeaseUntil) {
+		return errAllocationOwnerChanged
+	}
+	for _, claimedIP := range s.stationIP {
+		if claimedIP == plan.IP {
+			return errAllocationOwnerChanged
+		}
+	}
+	for _, session := range s.sessions {
+		if session != nil && session.ip == plan.IP {
+			return errAllocationOwnerChanged
+		}
+	}
+	return nil
 }
 
 // ocIsActive reports whether an OpenConnect tunnel IP is still live (routes via an
