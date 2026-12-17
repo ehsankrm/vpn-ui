@@ -1,0 +1,60 @@
+package database
+
+import (
+ "errors"
+ "path/filepath"
+ "testing"
+ "time"
+
+ "github.com/mhsanaei/3x-ui/v2/database/model"
+ "gorm.io/driver/sqlite"
+ "gorm.io/gorm"
+)
+func radiusSagaTestDB(t *testing.T)*gorm.DB{
+ t.Helper();gdb,err:=gorm.Open(sqlite.Open(filepath.Join(t.TempDir(),"radius-saga.db")+sqliteDSNParams),&gorm.Config{});if err!=nil{t.Fatal(err)}
+ if err:=gdb.AutoMigrate(&model.NftQuotaAuthSession{},&model.RadiusAllocationTransaction{},&model.RadiusAllocationOwner{},&model.RadiusRetirementIntent{});err!=nil{t.Fatal(err)}
+ if err:=migrateNftQuotaAuthSessionIndexes(gdb);err!=nil{t.Fatal(err)};if err:=migrateRadiusAllocationIndexes(gdb);err!=nil{t.Fatal(err)};return gdb
+}
+func TestPrepareRadiusAllocationIsAtomicAndIdempotent(t *testing.T){
+ g:=radiusSagaTestDB(t);now:=time.Unix(100,0);in:=RadiusAllocationPrepareInput{ReservationToken:"reserve-a",NewSessionKey:"session-new",Protocol:"openconnect",GroupID:7,NASIdentity:"nas-a",ClientIdentity:"alice",MatchIP:"10.10.0.4",Now:now}
+ first,created,err:=PrepareRadiusAllocation(g,in);if err!=nil||!created{t.Fatalf("first prepare created=%v err=%v",created,err)}
+ second,created,err:=PrepareRadiusAllocation(g,in);if err!=nil||created||second.Id!=first.Id{t.Fatalf("retry created=%v row=%+v err=%v",created,second,err)}
+ for table,want:=range map[string]int64{"nft_quota_auth_sessions":1,"radius_allocation_transactions":1,"radius_retirement_intents":0}{var n int64;if err:=g.Table(table).Count(&n).Error;err!=nil{t.Fatal(err)};if n!=want{t.Fatalf("%s=%d want %d",table,n,want)}}
+ changed:=in;changed.ClientIdentity="mallory";if _,_,err:=PrepareRadiusAllocation(g,changed);!errors.Is(err,ErrRadiusAllocationConflict){t.Fatalf("mutated retry err=%v",err)}
+}
+func TestPrepareRadiusAllocationAtomicRollbackOnIntentCollision(t *testing.T){
+ g:=radiusSagaTestDB(t);victim:=model.NftQuotaAuthSession{SessionKey:"victim",Protocol:"openconnect",GroupID:7,NASIdentity:"nas-a",ClientIdentity:"old",MatchIP:"10.10.0.5",State:"active"}
+ if err:=g.Create(&victim).Error;err!=nil{t.Fatal(err)};if err:=g.Create(&model.RadiusAllocationOwner{IP:victim.MatchIP,SessionKey:victim.SessionKey,Protocol:victim.Protocol,GroupID:7,NASIdentity:"nas-a",ClientIdentity:"old",Version:3}).Error;err!=nil{t.Fatal(err)}
+ if err:=g.Create(&model.RadiusRetirementIntent{IntentKey:"reserve-b-retire",VictimSessionKey:"victim",VictimOwnerVersion:3,VictimIP:victim.MatchIP,Protocol:"openconnect",GroupID:7,NASIdentity:"nas-a",ClientIdentity:"old",State:"prepared"}).Error;err!=nil{t.Fatal(err)}
+ in:=RadiusAllocationPrepareInput{ReservationToken:"reserve-b",NewSessionKey:"session-b",Protocol:"openconnect",GroupID:7,NASIdentity:"nas-a",ClientIdentity:"new",MatchIP:victim.MatchIP,PriorSessionKey:"victim",PriorOwnerVersion:3}
+ if _,_,err:=PrepareRadiusAllocation(g,in);err==nil{t.Fatal("expected collision")}
+ for table,want:=range map[string]int64{"nft_quota_auth_sessions":1,"radius_allocation_transactions":0}{var n int64;if err:=g.Table(table).Count(&n).Error;err!=nil{t.Fatal(err)};if n!=want{t.Fatalf("%s=%d want %d",table,n,want)}}
+}
+func TestCommitRadiusAllocationActivatesIntentAndIsIdempotent(t *testing.T){
+ g:=radiusSagaTestDB(t);now:=time.Unix(200,0);v:=model.NftQuotaAuthSession{SessionKey:"victim-c",Protocol:"openconnect",GroupID:7,NASIdentity:"nas-a",ClientIdentity:"old",MatchIP:"10.10.0.6",State:"active"}
+ if err:=g.Create(&v).Error;err!=nil{t.Fatal(err)};if err:=g.Create(&model.RadiusAllocationOwner{IP:v.MatchIP,SessionKey:v.SessionKey,Protocol:v.Protocol,GroupID:7,NASIdentity:v.NASIdentity,ClientIdentity:v.ClientIdentity,Version:9}).Error;err!=nil{t.Fatal(err)}
+ in:=RadiusAllocationPrepareInput{ReservationToken:"reserve-c",NewSessionKey:"session-c",Protocol:"openconnect",GroupID:7,NASIdentity:"nas-a",ClientIdentity:"new",MatchIP:v.MatchIP,PriorSessionKey:v.SessionKey,PriorOwnerVersion:9,Now:now}
+ if _,created,err:=PrepareRadiusAllocation(g,in);err!=nil||!created{t.Fatalf("prepare created=%v err=%v",created,err)}
+ row,err:=CommitRadiusAllocation(g,"reserve-c",now.Add(time.Second));if err!=nil{t.Fatal(err)};if row.State!=radiusAllocationCommitted||row.NewOwnerVersion!=10{t.Fatalf("row=%+v",row)}
+ var owner model.RadiusAllocationOwner;if err:=g.Where("ip = ?",v.MatchIP).First(&owner).Error;err!=nil{t.Fatal(err)};if owner.SessionKey!="session-c"||owner.Version!=10{t.Fatalf("owner=%+v",owner)}
+ var oldS,newS model.NftQuotaAuthSession;_ = g.Where("session_key = ?",v.SessionKey).First(&oldS).Error;_ = g.Where("session_key = ?","session-c").First(&newS).Error
+ if oldS.State!="retiring"||newS.State!="active"{t.Fatalf("states old=%s new=%s",oldS.State,newS.State)}
+ pending,err:=ListPendingRadiusRetirements(g,10);if err!=nil||len(pending)!=1||pending[0].VictimSessionKey!=v.SessionKey{t.Fatalf("pending=%+v err=%v",pending,err)}
+ if _,err:=CommitRadiusAllocation(g,"reserve-c",now.Add(2*time.Second));err!=nil{t.Fatal(err)}
+ var count int64;if err:=g.Model(&model.RadiusRetirementIntent{}).Count(&count).Error;err!=nil||count!=1{t.Fatalf("intent count=%d err=%v",count,err)}
+}
+func TestCommitRadiusAllocationRejectsStaleOwner(t *testing.T){
+ g:=radiusSagaTestDB(t);v:=model.NftQuotaAuthSession{SessionKey:"victim-d",Protocol:"openconnect",GroupID:7,NASIdentity:"nas-a",ClientIdentity:"old",MatchIP:"10.10.0.7",State:"active"}
+ if err:=g.Create(&v).Error;err!=nil{t.Fatal(err)};if err:=g.Create(&model.RadiusAllocationOwner{IP:v.MatchIP,SessionKey:v.SessionKey,Protocol:v.Protocol,GroupID:7,NASIdentity:v.NASIdentity,ClientIdentity:v.ClientIdentity,Version:4}).Error;err!=nil{t.Fatal(err)}
+ in:=RadiusAllocationPrepareInput{ReservationToken:"reserve-d",NewSessionKey:"session-d",Protocol:"openconnect",GroupID:7,NASIdentity:"nas-a",ClientIdentity:"new",MatchIP:v.MatchIP,PriorSessionKey:v.SessionKey,PriorOwnerVersion:4}
+ if _,_,err:=PrepareRadiusAllocation(g,in);err!=nil{t.Fatal(err)};if err:=g.Model(&model.RadiusAllocationOwner{}).Where("ip = ?",v.MatchIP).Update("version",5).Error;err!=nil{t.Fatal(err)}
+ if _,err:=CommitRadiusAllocation(g,"reserve-d",time.Now());!errors.Is(err,ErrRadiusAllocationConflict){t.Fatalf("stale commit err=%v",err)}
+ var row model.RadiusAllocationTransaction;if err:=g.Where("reservation_token = ?","reserve-d").First(&row).Error;err!=nil{t.Fatal(err)};if row.State!="prepared"{t.Fatalf("state=%s",row.State)}
+}
+func TestAbortRadiusAllocationOnlyBeforeCommit(t *testing.T){
+ g:=radiusSagaTestDB(t);in:=RadiusAllocationPrepareInput{ReservationToken:"reserve-e",NewSessionKey:"session-e",Protocol:"openconnect",GroupID:7,NASIdentity:"nas-a",ClientIdentity:"alice",MatchIP:"10.10.0.8"}
+ if _,_,err:=PrepareRadiusAllocation(g,in);err!=nil{t.Fatal(err)}
+ if err:=AbortRadiusAllocation(g,"reserve-e",time.Unix(300,0));err!=nil{t.Fatal(err)};if err:=AbortRadiusAllocation(g,"reserve-e",time.Unix(301,0));err!=nil{t.Fatalf("retry abort: %v",err)}
+ if _,err:=CommitRadiusAllocation(g,"reserve-e",time.Now());!errors.Is(err,ErrRadiusAllocationState){t.Fatalf("commit aborted err=%v",err)}
+ var s model.NftQuotaAuthSession;if err:=g.Where("session_key = ?","session-e").First(&s).Error;err!=nil{t.Fatal(err)};if s.State!="aborted"{t.Fatalf("session state=%s",s.State)}
+}
