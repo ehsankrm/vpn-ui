@@ -131,3 +131,38 @@ func TestReplaceNftQuotaClientAccountingDoesNotApplyWhenBindingAlreadyMatches(t 
 	if err!=nil { t.Fatal(err) }
 	if calls!=0 { t.Fatalf("identical binding should not inspect or mutate, calls=%d",calls) }
 }
+
+func TestReplaceNftQuotaClientAccountingRecoversLostBatchResponseAfterKernelApply(t *testing.T) {
+	oldBinding:=quotaRuleBindingForReplace("openconnect","generation-old","old-client",8,"10.10.0.15")
+	newBinding:=quotaRuleBindingForReplace("openconnect","generation-new","new-client",8,"10.10.0.15")
+	oldUp,oldDown,newUp,newDown:=true,true,false,false
+	applyCalls:=0
+	inspect:=func(chain,counter,direction,ip string)([]string,error){
+		switch counter {
+		case oldBinding.UpCounterName: if oldUp{return []string{"51"},nil};return nil,nil
+		case oldBinding.DownCounterName: if oldDown{return []string{"52"},nil};return nil,nil
+		case newBinding.UpCounterName: if newUp{return []string{"61"},nil};return nil,nil
+		case newBinding.DownCounterName: if newDown{return []string{"62"},nil};return nil,nil
+		default: t.Fatalf("unexpected counter %s",counter);return nil,nil
+		}
+	}
+	ensure:=func(string)error{return nil}
+	apply:=func(script string)error{
+		applyCalls++
+		if applyCalls==1 {
+			if !strings.Contains(script,"delete rule")||!strings.Contains(script,"add rule") { t.Fatalf("expected replacement batch, got %s",script) }
+			// Model nft applying the full atomic transaction before its response is lost.
+			oldUp,oldDown,newUp,newDown=false,false,true,true
+			return errors.New("simulated lost nft command response after kernel commit")
+		}
+		t.Fatalf("recovery should detect the already-applied rules and not submit a second batch")
+		return nil
+	}
+	err:=replaceNftQuotaClientAccounting(oldBinding,newBinding,inspect,ensure,apply)
+	if err==nil { t.Fatal("expected ambiguous response error") }
+	if !newUp||!newDown||oldUp||oldDown { t.Fatal("fake kernel did not apply the atomic transition") }
+	// Retry uses the same durable identities. Inspection proves the new pair exists
+	// and the old pair is absent, so no duplicate rule or second batch is emitted.
+	if err:=replaceNftQuotaClientAccounting(oldBinding,newBinding,inspect,ensure,apply);err!=nil { t.Fatalf("idempotent recovery failed: %v",err) }
+	if applyCalls!=1 { t.Fatalf("batch submissions=%d, want exactly one",applyCalls) }
+}
