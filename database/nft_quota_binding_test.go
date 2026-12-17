@@ -341,3 +341,40 @@ func TestNftQuotaSessionAliasRejectsRebindingAndUnknownLifetime(t *testing.T) {
 		t.Fatalf("different NAS namespace should be independent: %v", err)
 	}
 }
+
+
+// A daemon may recycle its Acct-Session-ID after the previous lifetime ends.
+// The alias table must retain history but enforce uniqueness only among live aliases.
+func TestNftQuotaSessionAliasAllowsDaemonIDReuseAfterRelease(t *testing.T) {
+	db := nftBindingTestDB(t)
+	now := time.Unix(1000, 0)
+	first := NftQuotaBindingInput{
+		GenerationKey: "gen-oc-reuse", Protocol: "openconnect", MatchIP: "10.78.0.2",
+		ClientIdentity: "account:old", GroupID: 13, UpCounterName: "old_up",
+		DownCounterName: "old_down", SessionKey: "oc-old-lifetime",
+	}
+	if _, _, err := AttachNftQuotaBindingSession(db, first, now); err != nil { t.Fatal(err) }
+	oldAlias, created, err := BindNftQuotaSessionAlias(db, "openconnect", 13, "ocserv-main", "recycled-id", first.SessionKey, now)
+	if err != nil || !created { t.Fatalf("first alias: created=%v err=%v", created, err) }
+	if _, err := ReleaseNftQuotaBindingSession(db, first.SessionKey, now.Add(time.Second)); err != nil { t.Fatal(err) }
+
+	second := NftQuotaBindingInput{
+		GenerationKey: first.GenerationKey, Protocol: first.Protocol, MatchIP: "10.78.0.3",
+		ClientIdentity: "account:new", GroupID: first.GroupID, UpCounterName: "new_up",
+		DownCounterName: "new_down", SessionKey: "oc-new-lifetime",
+	}
+	if _, _, err := AttachNftQuotaBindingSession(db, second, now.Add(2*time.Second)); err != nil { t.Fatal(err) }
+	newAlias, created, err := BindNftQuotaSessionAlias(db, "openconnect", 13, "ocserv-main", "recycled-id", second.SessionKey, now.Add(3*time.Second))
+	if err != nil || !created || newAlias.Id == oldAlias.Id {
+		t.Fatalf("recycled daemon ID did not create a new alias history row: old=%+v new=%+v created=%v err=%v", oldAlias, newAlias, created, err)
+	}
+	var oldStored model.NftQuotaSessionAlias
+	if err := db.First(&oldStored, oldAlias.Id).Error; err != nil { t.Fatal(err) }
+	if oldStored.State != "released" || oldStored.SessionKey != first.SessionKey {
+		t.Fatalf("old alias history not retained/released: %+v", oldStored)
+	}
+	var active int64
+	if err := db.Model(&model.NftQuotaSessionAlias{}).Where("protocol = ? AND group_id = ? AND nas_identity = ? AND daemon_session_id = ? AND state = ?",
+		"openconnect", 13, "ocserv-main", "recycled-id", "active").Count(&active).Error; err != nil { t.Fatal(err) }
+	if active != 1 { t.Fatalf("active aliases for recycled daemon ID = %d, want 1", active) }
+}
