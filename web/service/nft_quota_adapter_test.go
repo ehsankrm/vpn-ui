@@ -24,7 +24,7 @@ func openNftQuotaAdapterTestDB(t *testing.T) *gorm.DB {
 	if err != nil { t.Fatal(err) }
 	for _, item := range []any{
 		&model.CollectorSource{}, &model.CollectorGeneration{}, &model.CollectorBatch{},
-		&model.CollectorJournal{}, &model.CollectorCheckpoint{}, &model.NFTCollectorPendingBatch{},
+		&model.CollectorJournal{}, &model.CollectorCheckpoint{}, &model.QuotaLedgerEntry{}, &model.NFTCollectorPendingBatch{},
 	} {
 		if err := gdb.AutoMigrate(item); err != nil { t.Fatalf("migrate %T: %v", item, err) }
 	}
