@@ -57,6 +57,15 @@ type CollectorGeneration struct {
 	SourceID int `json:"sourceId" gorm:"not null;uniqueIndex:ux_collector_generation_key,priority:1;index"`
 	GenerationKey string `json:"generationKey" gorm:"not null;uniqueIndex:ux_collector_generation_key,priority:2"`
 	ProcessIdentity string `json:"processIdentity" gorm:"not null;default:''"`
+	// KernelBootID and RulesetIdentity fence volatile kernel state. Counter names
+	// bind this generation to its two independent cumulative directions.
+	KernelBootID string `json:"kernelBootId" gorm:"not null;default:'';index"`
+	RulesetIdentity string `json:"rulesetIdentity" gorm:"not null;default:''"`
+	UpCounterName string `json:"upCounterName" gorm:"not null;default:''"`
+	DownCounterName string `json:"downCounterName" gorm:"not null;default:''"`
+	BaselineUpBytes int64 `json:"baselineUpBytes" gorm:"not null;default:0"`
+	BaselineDownBytes int64 `json:"baselineDownBytes" gorm:"not null;default:0"`
+	BaselineCapturedAt int64 `json:"baselineCapturedAt" gorm:"not null;default:0"`
 	StartedAt int64 `json:"startedAt" gorm:"not null;default:0"`
 	EndedAt int64 `json:"endedAt" gorm:"not null;default:0"`
 	State string `json:"state" gorm:"not null;default:open;index"`
