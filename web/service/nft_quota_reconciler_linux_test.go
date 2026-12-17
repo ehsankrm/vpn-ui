@@ -54,7 +54,7 @@ func openNftQuotaReconcilerTestDB(t *testing.T) *gorm.DB {
 	sqlDB, err := db.DB()
 	if err != nil { t.Fatal(err) }
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}); err != nil { t.Fatal(err) }
+	if err := db.AutoMigrate(&model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}, &model.NftQuotaSessionAlias{}); err != nil { t.Fatal(err) }
 	return db
 }
 
