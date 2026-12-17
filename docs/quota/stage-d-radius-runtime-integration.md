@@ -17,8 +17,11 @@ The IP address is a packet-match locator, never an identity source.
 For RADIUS-backed protocols, the integration must carry all of:
 
 - Protocol, normalized to the quota source's supported protocol name.
-- The exact inbound ID resolved for that authenticated session. In this project,
-  inbound ID is the canonical group ID; do not introduce a second group hierarchy.
+- The exact **group ID** resolved for that authenticated session. Admins and resellers
+  operate on groups only; they must not be exposed to or asked to manage a separate
+  "inbound" concept. In the implementation, the group's ID is stored in the technical
+  `inboundId` field because each group maps to one inbound. Do not introduce a second
+  group hierarchy or a second permission/assignment layer for inbounds.
 - Client identity resolved from the same inbound's authenticated client record.
   A protocol-wide username lookup is insufficient because usernames may repeat
   across inbounds.
