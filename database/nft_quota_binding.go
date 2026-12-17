@@ -95,8 +95,11 @@ func AttachNftQuotaBindingSession(gdb *gorm.DB, in NftQuotaBindingInput, now tim
 			var active int64
 			if err := tx.Model(&model.NftQuotaBindingSession{}).Where("binding_id = ? AND state = ?", binding.Id, "active").Count(&active).Error; err != nil { return err }
 			session.State, session.StartedAt, session.EndedAt = "active", now.Unix(), 0
-			binding.State, binding.UpdatedAt = "active", now.Unix()
+			binding.UpdatedAt = now.Unix()
+			if active == 0 {
+				binding.State = "active"
 				binding.RuleDesiredRevision++
+			}
 			if err := tx.Save(&binding).Error; err != nil { return err }
 			if err := tx.Save(&session).Error; err != nil { return err }
 			attachRule = active == 0
