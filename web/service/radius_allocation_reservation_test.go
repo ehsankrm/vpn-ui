@@ -333,3 +333,74 @@ func TestValidateAllocationCommitStateFencesStationAndPendingLease(t *testing.T)
 		t.Fatalf("stale reservation error = %v, want %v", err, errAllocationReservationLost)
 	}
 }
+
+func TestAllocationReservationBookFencesStationAndPendingLeaseAtCommit(t *testing.T) {
+	book := newAllocationReservationBook()
+	oldPending := time.Unix(1_800_000_000, 0)
+	book.seedAllocatorState("10.4.1.2", "station-a", "10.4.1.2", oldPending)
+
+	plan := validAllocationPlan()
+	plan.StationKey = "station-a"
+	plan.ExpectedStationOwner = "10.4.1.2"
+	plan.ExpectedPendingLeaseUntil = oldPending
+	plan.NextPendingLeaseUntil = time.Unix(1_800_000_090, 0)
+	if _, err := book.reserve(plan); err != nil {
+		t.Fatalf("reserve with matching snapshots: %v", err)
+	}
+
+	// Another allocator transition changes the station claim and lease after
+	// planning. The old reservation must not publish ownership over that state.
+	newPending := oldPending.Add(30 * time.Second)
+	book.seedAllocatorState("10.4.1.2", "station-a", "10.4.1.9", newPending)
+	if _, err := book.commit(plan.Token, plan.IP); !errors.Is(err, errAllocationOwnerChanged) {
+		t.Fatalf("commit after station/lease change = %v, want %v", err, errAllocationOwnerChanged)
+	}
+	if !book.rollback(plan.Token, plan.IP) {
+		t.Fatal("exact provisional token should still be rollbackable")
+	}
+
+	// A fresh plan that observes the new state may reserve and commit.
+	fresh := validAllocationPlan()
+	fresh.Token = "reservation-fresh"
+	fresh.StationKey = "station-a"
+	fresh.ExpectedStationOwner = "10.4.1.9"
+	fresh.ExpectedPendingLeaseUntil = newPending
+	fresh.NextPendingLeaseUntil = time.Time{}
+	if _, err := book.reserve(fresh); err != nil {
+		t.Fatalf("fresh reserve: %v", err)
+	}
+	if _, err := book.commit(fresh.Token, fresh.IP); err != nil {
+		t.Fatalf("fresh commit: %v", err)
+	}
+
+	book.mu.Lock()
+	gotStation := book.stationOwners["station-a"]
+	gotPending := book.pendingLeases[fresh.IP]
+	book.mu.Unlock()
+	if gotStation != fresh.IP {
+		t.Fatalf("station owner = %q, want %q", gotStation, fresh.IP)
+	}
+	if !gotPending.IsZero() {
+		t.Fatalf("pending lease = %v, want cleared lease", gotPending)
+	}
+}
+
+func TestAllocationReservationBookRejectsStaleStationOrPendingPlanAtReserve(t *testing.T) {
+	book := newAllocationReservationBook()
+	actualPending := time.Unix(1_800_000_100, 0)
+	book.seedAllocatorState("10.4.1.2", "station-a", "10.4.1.9", actualPending)
+
+	plan := validAllocationPlan()
+	plan.StationKey = "station-a"
+	plan.ExpectedStationOwner = "10.4.1.2" // stale station snapshot
+	plan.ExpectedPendingLeaseUntil = actualPending
+	if _, err := book.reserve(plan); !errors.Is(err, errAllocationOwnerChanged) {
+		t.Fatalf("stale station reserve error = %v, want %v", err, errAllocationOwnerChanged)
+	}
+
+	plan.ExpectedStationOwner = "10.4.1.9"
+	plan.ExpectedPendingLeaseUntil = actualPending.Add(-time.Second) // stale lease snapshot
+	if _, err := book.reserve(plan); !errors.Is(err, errAllocationOwnerChanged) {
+		t.Fatalf("stale pending reserve error = %v, want %v", err, errAllocationOwnerChanged)
+	}
+}
