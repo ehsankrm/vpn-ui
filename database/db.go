@@ -693,3 +693,18 @@ func migratePanelOwner() {
 		log.Printf("owner migration failed: %v", err)
 	}
 }
+
+
+// migrateNftQuotaSessionAliasIndexes retains released daemon-ID history while
+// allowing the daemon to reuse an Acct-Session-ID for a later lifetime.
+func migrateNftQuotaSessionAliasIndexes(gdb *gorm.DB) error {
+	for _, statement := range []string{
+		"CREATE INDEX IF NOT EXISTS idx_nft_quota_session_alias_lookup ON nft_quota_session_aliases(protocol, group_id, nas_identity, daemon_session_id)",
+		"CREATE UNIQUE INDEX IF NOT EXISTS ux_nft_quota_session_alias_active ON nft_quota_session_aliases(protocol, group_id, nas_identity, daemon_session_id) WHERE state = 'active'",
+	} {
+		if err := gdb.Exec(statement).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
