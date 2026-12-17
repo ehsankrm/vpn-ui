@@ -100,6 +100,7 @@ func initModels() error {
 		&model.RadiusAllocationTransaction{},
 		&model.RadiusAllocationOwner{},
 		&model.RadiusRetirementIntent{},
+		&model.RadiusAllocationFoldSample{},
 	}
 	for _, model := range models {
 		if err := db.AutoMigrate(model); err != nil {
