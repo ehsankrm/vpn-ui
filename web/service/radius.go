@@ -1247,20 +1247,10 @@ func (s *RadiusService) findClientInbound(protocol, username string) (*model.Inb
 	return nil, fmt.Errorf("client %s not found in any %s inbound", username, protocol)
 }
 
-// sessionInboundByIP resolves a tunnel address to the inbound whose address pool it
-// was handed out of. Returns 0 when nothing owns it.
-//
-// This is how l2tp, pptp and ikev2 sessions learn their inbound. All three share one
-// daemon and send a bare protocol name as their NAS-Identifier, which
-// parseNASIdentifier resolves to 0, while openvpn, openconnect and sstp name theirs
-// outright ("<proto>-<inboundId>") and never come here.
-//
-// Deliberately NOT findClientInbound or lookupEmail. Both answer "the first inbound
-// of this protocol holding a client with that name", by ascending id, which is a
-// first-match-wins guess of exactly the kind that produced the bug this attribution
-// exists to fix: it would file every membership's bytes under the lowest-id inbound
-// and look entirely plausible doing it. The address is a fact - the panel allocated
-// it from one specific inbound's pool in getClientIP - so it is matched instead.
+// sessionInboundByIP resolves a tunnel address to its owning group (inbound).
+// Address-based resolution is only accepted when exactly one inbound pool matches.
+// Overlapping pools are ambiguous and must fail closed instead of assigning traffic
+// to whichever inbound happens to sort first.
 func (s *RadiusService) sessionInboundByIP(protocol, ip string) int {
 	if ip == "" || ip == "<nil>" {
 		return 0
@@ -1274,20 +1264,36 @@ func (s *RadiusService) sessionInboundByIP(protocol, ip string) int {
 		return 0
 	}
 	var inbounds []*model.Inbound
-	// Ascending, so a pool an operator has configured to overlap another resolves
-	// the same way every tick rather than flapping between two inbounds.
 	if err := db.Where("protocol = ?", protocol).Order("id ASC").Find(&inbounds).Error; err != nil {
-		logger.Debug("RADIUS: cannot resolve the session inbound for ", protocol, ": ", err)
+		logger.Debug("RADIUS: cannot resolve the session group for ", protocol, ": ", err)
 		return 0
 	}
+	var matches []int
 	for _, inbound := range inbounds {
 		for _, subnet := range vpnSubnetsForInbound(protocol, inbound) {
 			if subnetHoldsIP(subnet, addr) {
-				return inbound.Id
+				matches = append(matches, inbound.Id)
+				break // Multiple subnets in one group still represent one group match.
 			}
 		}
 	}
-	return 0
+	return uniqueInboundID(matches)
+}
+
+// uniqueInboundID returns the sole positive group ID in matches. No match or
+// conflicting group IDs are deliberately represented by 0 (unresolved).
+func uniqueInboundID(matches []int) int {
+	resolved := 0
+	for _, id := range matches {
+		if id <= 0 {
+			continue
+		}
+		if resolved != 0 && resolved != id {
+			return 0
+		}
+		resolved = id
+	}
+	return resolved
 }
 
 // vpnSubnetsForInbound is the per-protocol GetSubnetsForInbound, chosen by name.
