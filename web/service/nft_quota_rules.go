@@ -94,7 +94,11 @@ func (s *NftService) RemoveQuotaClientAccounting(binding NftQuotaRuleBinding) er
 		{nftAcctChain(binding.Protocol, "in"), binding.UpCounterName, "saddr"},
 		{nftAcctChain(binding.Protocol, "out"), binding.DownCounterName, "daddr"},
 	} {
-		for _, handle := range s.quotaRuleHandles(item.chain, item.counter, item.direction, binding.MatchIP) {
+		handles, err := s.quotaRuleHandles(item.chain, item.counter, item.direction, binding.MatchIP)
+		if err != nil {
+			return fmt.Errorf("nft quota: inspect chain %s before removing %s rule: %w", item.chain, item.direction, err)
+		}
+		for _, handle := range handles {
 			if err := s.runCmd("nft", "delete", "rule", "ip", "vpn", item.chain, "handle", handle); err != nil { return err }
 		}
 	}
@@ -108,10 +112,12 @@ func ensureNftQuotaCounter(name string, run func(string, ...string) error) error
 	return run("nft", "add", "counter", "ip", "vpn", name)
 }
 
-func (s *NftService) quotaRuleHandles(chain, counter, match, ipOrCIDR string) []string {
+func (s *NftService) quotaRuleHandles(chain, counter, match, ipOrCIDR string) ([]string, error) {
 	out, err := exec.Command("nft", "-a", "list", "chain", "ip", "vpn", chain).Output()
-	if err != nil { return nil }
-	return quotaRuleHandlesFrom(string(out), counter, match, normalizeNftQuotaIP(ipOrCIDR))
+	if err != nil {
+		return nil, fmt.Errorf("nft list chain %s: %w", chain, err)
+	}
+	return quotaRuleHandlesFrom(string(out), counter, match, normalizeNftQuotaIP(ipOrCIDR)), nil
 }
 
 func normalizeNftQuotaIP(value string) string {
