@@ -31,6 +31,7 @@ on:
       - "database/nft_quota_auth_session.go"
       - "database/nft_quota_binding_test.go"
       - "database/quota_schema_test.go"
+      - "database/radius_allocation_saga*.go"
       - ".github/workflows/quota-stage-d-nftables.yml"
       - "go.mod"
       - "go.sum"
@@ -55,8 +56,8 @@ jobs:
       - name: Run NFT quota counter race tests
         run: go test -race ./web/service -run 'Test(ParseNftQuotaCounter|NftQuotaCounterDelta|BuildNftQuotaSourceBatch|NftQuotaAdapter|InitializeNftQuotaBaseline|LinuxNftQuotaSnapshotReader|NftQuotaRulesetIdentity|NftQuotaRuleReconciler|GormNftQuotaBindingRegistry|AllocationReservationBook)' -count=1 -timeout 10m
       - name: Test SQLite collector atomicity, crash recovery and idempotent replay
-        run: go test ./database -run 'Test(CommitQuotaBatch|CollectorEngine|QuotaSQLiteProductionPragmas|QuotaLedgerDatabaseGuards|NftQuotaBinding|NftQuotaSessionAlias|NftQuotaAuthSession)' -count=1 -timeout 15m
+        run: go test ./database -run 'Test(CommitQuotaBatch|CollectorEngine|QuotaSQLiteProductionPragmas|QuotaLedgerDatabaseGuards|NftQuotaBinding|NftQuotaSessionAlias|NftQuotaAuthSession|RadiusAllocation)' -count=1 -timeout 15m
       - name: Run SQLite collector concurrency and crash recovery race tests
-        run: go test -race ./database -run 'Test(CommitQuotaBatchConcurrent|CommitQuotaBatchProcessCrashRecovery|CollectorEngine|NftQuotaBinding|NftQuotaSessionAlias|NftQuotaAuthSession)' -count=1 -timeout 20m
+        run: go test -race ./database -run 'Test(CommitQuotaBatchConcurrent|CommitQuotaBatchProcessCrashRecovery|CollectorEngine|NftQuotaBinding|NftQuotaSessionAlias|NftQuotaAuthSession|RadiusAllocation)' -count=1 -timeout 20m
       - name: Run full Go test suite
         run: go test -p 2 ./... -count=1 -timeout 20m
