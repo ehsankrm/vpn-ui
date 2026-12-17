@@ -56,6 +56,6 @@ jobs:
       - name: Test SQLite collector atomicity, crash recovery and idempotent replay
         run: go test ./database -run 'Test(CommitQuotaBatch|CollectorEngine|QuotaSQLiteProductionPragmas|QuotaLedgerDatabaseGuards|NftQuotaBinding|NftQuotaSessionAlias|NftQuotaAuthSession)' -count=1 -timeout 15m
       - name: Run SQLite collector concurrency and crash recovery race tests
-        run: go test -race ./database -run 'Test(CommitQuotaBatchConcurrent|CommitQuotaBatchProcessCrashRecovery|CollectorEngine|NftQuotaBinding|NftQuotaSessionAlias)' -count=1 -timeout 20m
+        run: go test -race ./database -run 'Test(CommitQuotaBatchConcurrent|CommitQuotaBatchProcessCrashRecovery|CollectorEngine|NftQuotaBinding|NftQuotaSessionAlias|NftQuotaAuthSession)' -count=1 -timeout 20m
       - name: Run full Go test suite
         run: go test -p 2 ./... -count=1 -timeout 20m
