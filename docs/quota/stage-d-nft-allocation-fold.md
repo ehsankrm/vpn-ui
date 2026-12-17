@@ -214,6 +214,30 @@ Consequences for the RADIUS fold design:
 This is a repository-code audit only. No accounting behavior or runtime integration
 was changed by this checkpoint.
 
+## Read-only debit target validation
+
+A RADIUS-specific preflight helper, `InspectRadiusQuotaDebitTarget`, now validates
+an explicitly supplied tuple of allocation ID, account ID, group ID, credit-lot ID,
+and positive byte amount. It verifies:
+
+- the allocation belongs to the exact account and group, is active, and has not expired;
+- the quota belongs to that allocation, is active, and is configured for the same group;
+- the quota owner is present and the allocation has enough unreserved, unconsumed bytes;
+- the selected credit lot belongs to the exact quota and owner, is available, has not
+  expired, and has enough available bytes.
+
+The helper is deliberately read-only. It does not choose among allocations or lots,
+interpret `Priority`, reserve bytes, change balances, or write ledger rows. Because
+this is only a preflight read, any eventual debit must repeat the validation and
+apply both allocation/lot balance projections and immutable ledger effects inside
+one database transaction. A successful preflight is not a reservation and does not
+protect against concurrent changes.
+
+Focused tests cover exact tuple acceptance, account/group mismatch, expired allocation,
+owner mismatch, insufficient allocation/lot balances, invalid input, and verify that
+the inspection does not mutate balances. The Stage D workflow now includes these tests
+in both the database functional and race-test filters.
+
 ## Scope guard
 
 This checkpoint changes documentation only. No schema migration, collector activation,
