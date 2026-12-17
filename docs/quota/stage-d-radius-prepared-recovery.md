@@ -85,3 +85,16 @@ Use a fake kernel inspector/manager with explicit identity records, then add a L
 - No changes to production VPSs, daemon configuration, or live nftables rules.
 - No release or change to `main`.
 - Admins and resellers continue to operate through groups; the existing inbound/group ID remains the same concept.
+## Source audit: existing rule manager boundary
+
+The implementation audit confirms that the current generic quota rule manager is intentionally client/group scoped, not RADIUS-allocation scoped:
+
+- `NftQuotaRuleBinding` contains client identity, group, generation, protocol, IP, and the two cumulative counter names; it has no reservation token, session key, or owner version.
+- `AddQuotaClientAccounting` creates/reuses shared generation-scoped counters and installs one packet match per tunnel IP. Concurrent sessions for one client/group intentionally feed the same cumulative counter pair.
+- `ensureNftQuotaRule` installs a plain IP-match + named-counter rule. It does not attach a transaction-specific comment or metadata tag.
+- `quotaRuleHandlesFrom` locates rules by textual counter name + IP/direction and returns handles; it cannot establish which RADIUS allocation created a matching rule.
+- The session coordinator persists authenticated session keys in SQLite and reconciles desired revisions, but the kernel rule itself is still not correlated to that immutable session key.
+
+This means the existing generic API must not be retrofitted with a single allocation token: doing so would break its deliberate shared-counter/multi-session semantics. The safer future design is a separate allocation-scoped rule API, or an explicitly optional allocation identity with carefully preserved generic behavior. Its inspector must parse structured nft output and verify both the exact tag and the expected packet expression (IP, direction, and counter); checking a comment alone is insufficient if the rule body can differ.
+
+The current CI workflow runs on Ubuntu 24.04 and already selects `nft_quota_rules*.go`, RADIUS allocation saga files, and their tests. New isolated parser/identity tests can therefore be included in the existing targeted workflow without adding a separate CI pipeline.
