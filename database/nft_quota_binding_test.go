@@ -15,6 +15,7 @@ func nftBindingTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := quotaTestDB(t, filepath.Join(t.TempDir(), "nft-binding.db"))
 	if err := db.AutoMigrate(&model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}); err != nil { t.Fatal(err) }
+	if err := migrateNftQuotaBindingIndexes(db); err != nil { t.Fatal(err) }
 	return db
 }
 
@@ -50,6 +51,47 @@ func TestNftQuotaBindingSessionLifecycle(t *testing.T) {
 	other.ClientIdentity, other.SessionKey = "account:99", "session-other"
 	_, _, err = AttachNftQuotaBindingSession(db, other, now.Add(7*time.Second))
 	if !errors.Is(err, ErrNftQuotaBindingConflict) { t.Fatalf("cross-client IP reuse must be rejected, got %v", err) }
+}
+
+
+// A released address may be reassigned, but the previous owner's row and
+// counter names must remain untouched for audit and final accounting.
+func TestNftQuotaBindingReassignsReleasedIPWithoutOverwritingHistory(t *testing.T) {
+	db := nftBindingTestDB(t)
+	now := time.Unix(500, 0)
+	oldInput := NftQuotaBindingInput{GenerationKey:"gen-reassign", Protocol:"wireguard", MatchIP:"10.44.0.10",
+		ClientIdentity:"account:old", GroupID:7, UpCounterName:"old_up", DownCounterName:"old_down", SessionKey:"old-session"}
+	oldBinding, attach, err := AttachNftQuotaBindingSession(db, oldInput, now)
+	if err != nil || !attach { t.Fatalf("old owner attach: attach=%v err=%v", attach, err) }
+	if _, err := MarkNftQuotaRuleRevisionApplied(db, oldBinding.Id, oldBinding.RuleDesiredRevision, now.Add(time.Second)); err != nil { t.Fatal(err) }
+	if detach, err := ReleaseNftQuotaBindingSession(db, oldInput.SessionKey, now.Add(2*time.Second)); err != nil || !detach {
+		t.Fatalf("old owner release: detach=%v err=%v", detach, err)
+	}
+	newInput := NftQuotaBindingInput{GenerationKey:oldInput.GenerationKey, Protocol:oldInput.Protocol, MatchIP:oldInput.MatchIP,
+		ClientIdentity:"account:new", GroupID:9, UpCounterName:"new_up", DownCounterName:"new_down", SessionKey:"new-session"}
+	newBinding, attach, err := AttachNftQuotaBindingSession(db, newInput, now.Add(3*time.Second))
+	if err != nil || !attach { t.Fatalf("new owner attach: attach=%v err=%v", attach, err) }
+	if newBinding.Id == oldBinding.Id { t.Fatalf("IP reassignment reused historical row %d", oldBinding.Id) }
+	var storedOld model.NftQuotaBinding
+	if err := db.First(&storedOld, oldBinding.Id).Error; err != nil { t.Fatal(err) }
+	if storedOld.State != "inactive" || storedOld.ClientIdentity != oldInput.ClientIdentity ||
+		storedOld.UpCounterName != oldInput.UpCounterName || storedOld.DownCounterName != oldInput.DownCounterName {
+		t.Fatalf("old owner history was overwritten: %+v", storedOld)
+	}
+	if newBinding.ClientIdentity != newInput.ClientIdentity || newBinding.UpCounterName != newInput.UpCounterName ||
+		newBinding.DownCounterName != newInput.DownCounterName || newBinding.State != "active" {
+		t.Fatalf("new owner binding is incorrect: %+v", newBinding)
+	}
+	var active int64
+	if err := db.Model(&model.NftQuotaBinding{}).Where("generation_key = ? AND protocol = ? AND match_ip = ? AND state = ?",
+		newInput.GenerationKey, newInput.Protocol, newInput.MatchIP, "active").Count(&active).Error; err != nil { t.Fatal(err) }
+	if active != 1 { t.Fatalf("active owners for reassigned IP = %d, want 1", active) }
+	// The partial unique index is the final guard against concurrent double ownership.
+	duplicate := newBinding
+	duplicate.Id = 0
+	duplicate.ClientIdentity = "account:third"
+	duplicate.UpCounterName, duplicate.DownCounterName = "third_up", "third_down"
+	if err := db.Create(&duplicate).Error; err == nil { t.Fatal("duplicate active IP owner unexpectedly inserted") }
 }
 
 func TestNftQuotaBindingRejectsIncompleteIdentity(t *testing.T) {
