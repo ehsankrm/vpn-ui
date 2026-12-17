@@ -100,6 +100,7 @@ func initModels() error {
 		&model.RadiusAllocationTransaction{},
 		&model.RadiusAllocationOwner{},
 		&model.RadiusRetirementIntent{},
+		// Durable source samples are inert until a retirement worker applies the fold.
 		&model.RadiusAllocationFoldSample{},
 	}
 	for _, model := range models {
