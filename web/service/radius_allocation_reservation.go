@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 )
 
@@ -133,4 +134,103 @@ func validateAllocationCommit(plan allocationPlan, currentReservationToken strin
 // provisional reservation. It never authorizes touching a different token.
 func allocationRollbackOwns(reservationToken, currentReservationToken string) bool {
 	return reservationToken != "" && reservationToken == currentReservationToken
+}
+
+
+// allocationReservationBook is a small in-memory compare-and-swap ledger. It is
+// intentionally independent of RadiusService and external effects so its
+// concurrency and rollback guarantees can be proven before allocator integration.
+type allocationReservationBook struct {
+	mu           sync.Mutex
+	provisional  map[string]allocationReservation // keyed by IP
+	owners       map[string]allocationOwnerSnapshot
+}
+
+func newAllocationReservationBook() *allocationReservationBook {
+	return &allocationReservationBook{
+		provisional: make(map[string]allocationReservation),
+		owners:      make(map[string]allocationOwnerSnapshot),
+	}
+}
+
+// seedOwner installs a known owner for tests/recovery initialization. Production
+// integration will populate this from the authoritative RadiusService state.
+func (b *allocationReservationBook) seedOwner(owner allocationOwnerSnapshot) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.owners[owner.IP] = owner
+}
+
+// reserve atomically checks the planned owner snapshot and claims the IP with the
+// plan token. It performs no database, nftables, route, or daemon operations.
+func (b *allocationReservationBook) reserve(plan allocationPlan) (allocationReservation, error) {
+	if err := validateAllocationPlan(plan); err != nil {
+		return allocationReservation{}, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if _, exists := b.provisional[plan.IP]; exists {
+		return allocationReservation{}, errAllocationAlreadyReserved
+	}
+	var current *allocationOwnerSnapshot
+	if owner, ok := b.owners[plan.IP]; ok {
+		copy := owner
+		current = &copy
+	}
+	if !allocationOwnerMatches(plan.ExpectedOwner, current) {
+		return allocationReservation{}, errAllocationOwnerChanged
+	}
+	reservation := allocationReservation{Token: plan.Token, Plan: plan}
+	b.provisional[plan.IP] = reservation
+	return reservation, nil
+}
+
+// commit publishes the new owner only while the same provisional token still
+// owns the IP and the prior owner snapshot remains unchanged.
+func (b *allocationReservationBook) commit(token string, ip string) (allocationOwnerSnapshot, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	reservation, ok := b.provisional[ip]
+	if !ok || token == "" || reservation.Token != token {
+		return allocationOwnerSnapshot{}, errAllocationReservationLost
+	}
+	var current *allocationOwnerSnapshot
+	if owner, exists := b.owners[ip]; exists {
+		copy := owner
+		current = &copy
+	}
+	if err := validateAllocationCommit(reservation.Plan, token, current); err != nil {
+		return allocationOwnerSnapshot{}, err
+	}
+	version := uint64(1)
+	if current != nil {
+		version = current.Version + 1
+	}
+	owner := allocationOwnerSnapshot{
+		SessionKey:       reservation.Plan.Protocol + ":" + reservation.Plan.IP,
+		ReservationToken: token,
+		Protocol:         reservation.Plan.Protocol,
+		GroupID:          reservation.Plan.GroupID,
+		ClientIdentity:   reservation.Plan.ClientIdentity,
+		IP:               reservation.Plan.IP,
+		Version:          version,
+	}
+	b.owners[ip] = owner
+	delete(b.provisional, ip)
+	return owner, nil
+}
+
+// rollback removes only the provisional reservation carrying token. It never
+// modifies the committed owner, including a newer owner that reused the IP.
+func (b *allocationReservationBook) rollback(token string, ip string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	reservation, ok := b.provisional[ip]
+	if !ok || !allocationRollbackOwns(token, reservation.Token) {
+		return false
+	}
+	delete(b.provisional, ip)
+	return true
 }
