@@ -134,6 +134,31 @@ func AttachNftQuotaBindingSession(gdb *gorm.DB, in NftQuotaBindingInput, now tim
 	return binding, attachRule, err
 }
 
+// ListPendingNftQuotaRuleReconciliations returns durable desired-state changes in
+// deterministic order. A caller must hold the process-wide single-writer lock while
+// applying these rows to nft; this query alone is not an execution lock.
+func ListPendingNftQuotaRuleReconciliations(gdb *gorm.DB, limit int) ([]model.NftQuotaBinding, error) {
+	if gdb == nil { return nil, ErrNftQuotaBindingInput }
+	if limit <= 0 { limit = 100 }
+	var rows []model.NftQuotaBinding
+	err := gdb.Where("rule_desired_revision > rule_applied_revision").
+		Order("id ASC").Limit(limit).Find(&rows).Error
+	return rows, err
+}
+
+// MarkNftQuotaRuleRevisionApplied acknowledges only the exact desired revision
+// observed by the reconciler. If a newer transition committed while the command
+// was running, the compare-and-swap fails and the newer revision remains pending.
+func MarkNftQuotaRuleRevisionApplied(gdb *gorm.DB, bindingID int, revision int64, now time.Time) (bool, error) {
+	if gdb == nil || bindingID <= 0 || revision <= 0 { return false, ErrNftQuotaBindingInput }
+	if now.IsZero() { now = time.Now() }
+	result := gdb.Model(&model.NftQuotaBinding{}).
+		Where("id = ? AND rule_desired_revision = ? AND rule_applied_revision < ?", bindingID, revision, revision).
+		Updates(map[string]any{"rule_applied_revision": revision, "updated_at": now.Unix()})
+	if result.Error != nil { return false, result.Error }
+	return result.RowsAffected == 1, nil
+}
+
 // ReleaseNftQuotaBindingSession is idempotent. Its bool is informational only;
 // callers must reconcile current desired state under a single serialized writer.
 func ReleaseNftQuotaBindingSession(gdb *gorm.DB, sessionKey string, now time.Time) (detachRule bool, err error) {
