@@ -1,6 +1,8 @@
 package service
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"sync"
@@ -146,6 +148,17 @@ type allocationReservationBook struct {
 	owners       map[string]allocationOwnerSnapshot
 }
 
+// newAllocationReservationToken returns an unpredictable per-auth-lifetime token.
+// It is distinct from the stable IP/session alias so a reused address can never
+// accidentally reuse the previous lifetime's durable session key.
+func newAllocationReservationToken() (string, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", fmt.Errorf("generate allocation reservation token: %w", err)
+	}
+	return hex.EncodeToString(raw[:]), nil
+}
+
 func newAllocationReservationBook() *allocationReservationBook {
 	return &allocationReservationBook{
 		provisional: make(map[string]allocationReservation),
@@ -209,7 +222,7 @@ func (b *allocationReservationBook) commit(token string, ip string) (allocationO
 		version = current.Version + 1
 	}
 	owner := allocationOwnerSnapshot{
-		SessionKey:       reservation.Plan.Protocol + ":" + reservation.Plan.IP,
+		SessionKey:       reservation.Plan.Protocol + ":" + reservation.Plan.IP + ":" + token,
 		ReservationToken: token,
 		Protocol:         reservation.Plan.Protocol,
 		GroupID:          reservation.Plan.GroupID,
