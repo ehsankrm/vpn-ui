@@ -59,3 +59,27 @@ func TestRemoveNftQuotaClientAccountingFailsClosedWhenChainCannotBeRead(t *testi
 		t.Fatal("removal must fail when nft cannot list the accounting chain; a missing listing is not proof that the rule is absent")
 	}
 }
+
+
+func TestEnsureNftQuotaRuleFailsClosedWhenChainCannotBeRead(t *testing.T) {
+	dir := t.TempDir()
+	nftPath := filepath.Join(dir, "nft")
+	if err := os.WriteFile(nftPath, []byte("#!/bin/sh\nexit 42\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+
+	addCalls := 0
+	err := ensureNftQuotaRule("l2tp_acct_in", "q_counter_up", "saddr", "10.1.0.2",
+		func(string, ...string) error {
+			addCalls++
+			return nil
+		},
+	)
+	if err == nil {
+		t.Fatal("adding must fail when nft cannot list the chain; an unreadable chain is not proof that the rule is absent")
+	}
+	if addCalls != 0 {
+		t.Fatalf("must not add a possibly duplicate rule after list failure; add calls=%d", addCalls)
+	}
+}
