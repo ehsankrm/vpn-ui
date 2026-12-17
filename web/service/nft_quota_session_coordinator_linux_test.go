@@ -5,6 +5,9 @@ package service
 import (
 	"context"
 	"path/filepath"
+	"errors"
+
+	"github.com/mhsanaei/3x-ui/v2/database"
 	"testing"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
@@ -142,5 +145,63 @@ func TestNftQuotaSessionCoordinatorReassignsReleasedIPWithoutSharingCounters(t *
 	}
 	if newStored.State != "active" || newStored.RuleAppliedRevision != newStored.RuleDesiredRevision {
 		t.Fatalf("new owner was not fully attached: %+v", newStored)
+	}
+}
+
+
+
+func TestNftQuotaSessionCoordinatorAttachesDurableAuthenticatedLifetime(t *testing.T) {
+	db := openNftQuotaReconcilerTestDB(t)
+	if err := db.AutoMigrate(&model.NftQuotaAuthSession{}); err != nil { t.Fatal(err) }
+	manager := &fakeNftQuotaRuleManager{}
+	coordinator, err := NewNftQuotaSessionCoordinator(db, "radius-generation-auth", filepath.Join(t.TempDir(), "auth-coordinator.lock"), manager)
+	if err != nil { t.Fatal(err) }
+	auth := database.NftQuotaAuthSessionInput{
+		SessionKey: "oc-auth-coordinator-01", Protocol: "openconnect", GroupID: 51,
+		NASIdentity: "openconnect-51", ClientIdentity: "email:coordinator@example.test", MatchIP: "10.88.0.2",
+	}
+	binding, err := coordinator.AttachAuthenticated(context.Background(), auth)
+	if err != nil { t.Fatalf("attach authenticated session: %v", err) }
+	if binding.State != "active" || binding.ClientIdentity != auth.ClientIdentity || binding.MatchIP != auth.MatchIP {
+		t.Fatalf("unexpected attached binding: %+v", binding)
+	}
+	var stored model.NftQuotaAuthSession
+	if err := db.Where("session_key = ?", auth.SessionKey).First(&stored).Error; err != nil {
+		t.Fatalf("durable auth lifetime missing after attach: %v", err)
+	}
+	if stored.State != "active" || stored.NASIdentity != auth.NASIdentity || stored.GroupID != auth.GroupID {
+		t.Fatalf("durable auth identity mismatch: %+v", stored)
+	}
+	if manager.addCalls != 1 {
+		t.Fatalf("expected one nft rule apply after durable attach, got %d", manager.addCalls)
+	}
+	if _, err := coordinator.AttachAuthenticated(context.Background(), auth); err != nil {
+		t.Fatalf("idempotent authenticated retry: %v", err)
+	}
+	if manager.addCalls != 1 {
+		t.Fatalf("idempotent retry unexpectedly re-applied nft rule: %d", manager.addCalls)
+	}
+}
+
+func TestNftQuotaSessionCoordinatorRejectsAuthenticatedIdentityMismatch(t *testing.T) {
+	db := openNftQuotaReconcilerTestDB(t)
+	if err := db.AutoMigrate(&model.NftQuotaAuthSession{}); err != nil { t.Fatal(err) }
+	manager := &fakeNftQuotaRuleManager{}
+	coordinator, err := NewNftQuotaSessionCoordinator(db, "radius-generation-auth", filepath.Join(t.TempDir(), "auth-reject.lock"), manager)
+	if err != nil { t.Fatal(err) }
+	auth := database.NftQuotaAuthSessionInput{
+		SessionKey: "oc-auth-coordinator-reject", Protocol: "openconnect", GroupID: 52,
+		NASIdentity: "openconnect-52", ClientIdentity: "email:owner@example.test", MatchIP: "10.89.0.2",
+	}
+	if _, err := coordinator.AttachAuthenticated(context.Background(), auth); err != nil {
+		t.Fatalf("initial authenticated attach: %v", err)
+	}
+	mismatch := auth
+	mismatch.ClientIdentity = "email:other@example.test"
+	if _, err := coordinator.AttachAuthenticated(context.Background(), mismatch); !errors.Is(err, database.ErrNftQuotaAuthSessionConflict) {
+		t.Fatalf("mismatched authenticated identity accepted: %v", err)
+	}
+	if manager.addCalls != 1 {
+		t.Fatalf("mismatched retry changed kernel state: addCalls=%d", manager.addCalls)
 	}
 }
