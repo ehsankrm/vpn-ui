@@ -300,6 +300,11 @@ type NftQuotaBinding struct {
  UpCounterName string `json:"upCounterName" gorm:"not null"`
  DownCounterName string `json:"downCounterName" gorm:"not null"`
  State string `json:"state" gorm:"not null;default:active;index"`
+ // RuleDesiredRevision is incremented transactionally whenever the desired kernel
+ // rule state changes. RuleAppliedRevision is advanced only after a serialized
+ // reconciler confirms that exact revision was applied.
+ RuleDesiredRevision int64 `json:"ruleDesiredRevision" gorm:"not null;default:0"`
+ RuleAppliedRevision int64 `json:"ruleAppliedRevision" gorm:"not null;default:0"`
  CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`
  UpdatedAt int64 `json:"updatedAt" gorm:"not null;default:0"`
 }
