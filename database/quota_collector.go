@@ -228,6 +228,14 @@ func commitQuotaBatchWithHook(gdb *gorm.DB, input QuotaBatchCommit, hook func(st
 			return errors.New("quota batch: sequence overlaps or precedes committed checkpoint")
 		}
 
+		// RADIUS usage events that carry exact allocation and credit-lot IDs update
+		// their balance projections in this same transaction. Legacy collectors that
+		// omit both IDs retain their existing journal/ledger-only behavior.
+		radiusProjection, err := prepareRadiusQuotaUsageProjection(tx, input.Events)
+		if err != nil {
+			return err
+		}
+
 		batch := input.Batch
 		batch.Id = 0
 		batch.State = model.CollectorBatchPending
@@ -262,6 +270,8 @@ func commitQuotaBatchWithHook(gdb *gorm.DB, input QuotaBatchCommit, hook func(st
 			return err
 		}
 		if err := runHook("checkpoint_updated"); err != nil { return err }
+		if err := applyRadiusQuotaUsageProjection(tx, radiusProjection); err != nil { return err }
+		if err := runHook("radius_quota_projection_applied"); err != nil { return err }
 		if err := tx.Model(&model.CollectorBatch{}).Where("id = ?", batch.Id).
 			Updates(map[string]any{"state": model.CollectorBatchApplied, "applied_at": batch.AppliedAt}).Error; err != nil { return err }
 		if err := runHook("batch_applied"); err != nil { return err }
