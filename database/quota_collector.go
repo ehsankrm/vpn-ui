@@ -99,8 +99,8 @@ func (e *CollectorEngine) IngestOnce(ctx context.Context) error {
 	var generation model.CollectorGeneration
 	err = e.DB.WithContext(ctx).Where("source_id = ? AND generation_key = ?", source.Id, descriptor.GenerationKey).First(&generation).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		generation = model.CollectorGeneration{SourceID: source.Id, GenerationKey: descriptor.GenerationKey, ProcessIdentity: descriptor.ProcessIdentity, State: model.CollectorGenerationOpen}
-		if err = e.DB.WithContext(ctx).Create(&generation).Error; err != nil { return err }
+		return fmt.Errorf("%w: collector generation must be explicitly prepared before ingestion (source=%s generation=%s)",
+			ErrCollectorAdapterContract, descriptor.SourceKey, descriptor.GenerationKey)
 	} else if err != nil { return err
 	} else if generation.State != model.CollectorGenerationOpen || generation.ProcessIdentity != descriptor.ProcessIdentity {
 		return fmt.Errorf("%w: generation is closed or process identity differs", ErrCollectorAdapterContract)
