@@ -269,3 +269,63 @@ OpenConnect auth path still records `oc:<ip>` in memory and starts legacy
 The latest CI run for the database foundation passed the focused NFT/race/SQLite
 checks and the full Go test suite. This does not satisfy the runtime integration or
 cutover gate above.
+
+
+## Runtime call-graph audit — OpenConnect PAP and RADIUS lifecycle (2026-12-17)
+
+A focused read of the current `web/service/radius.go` confirms the integration
+boundary and several hazards that must be handled together:
+
+- `RadiusService` currently has no injected DB handle or Stage D coordinator.
+  `Start` initializes the in-memory maps; `listen` binds handlers and stores
+  `runningRadius`. `RestartRadius` preserves the in-memory map but does not rebuild
+  it from durable authenticated lifetimes. A process restart therefore loses the
+  current OpenConnect owner map.
+- OpenConnect PAP currently calls `getClientIP`; its allocator records an
+  `oc:<ip>` entry in `s.sessions` while holding `s.mu`. The auth branch then adds
+  legacy NFT accounting and returns Access-Accept. It does not write
+  `NftQuotaAuthSession`.
+- The allocator also has side effects beyond the map: station claims, pending leases,
+  stale-session reclamation, eviction and legacy counter folding. Therefore rejecting
+  after allocation because a later DB write failed is NOT safe unless a precise
+  rollback/compensation path is designed and tested. A simple `delete(s.sessions)`
+  would leak or corrupt those other state transitions.
+- `handleOcservAcct` currently keys Interim/Stop by IP. Interim assigns
+  `acctID` in memory; an unknown Interim may adopt a session after resolving email
+  in the exact inbound. Stop checks the in-memory `acctID`, then destructively calls
+  `ReadAndResetClientCounters`, folds traffic and removes legacy accounting.
+- The current exact-inbound identity lookup returns email only. Inbound ID is the
+  existing group ID; there must not be a second admin/reseller-facing inbound layer.
+
+### Safe integration design constraints
+
+1. Do not insert database I/O into `allocateBlockIP` or while `s.mu` is held.
+2. Refactor allocation into an explicit reservation/result object so the auth handler
+   can identify the exact allocation transition and compensate it if durable identity
+   creation fails. Compensation must be conditional on the same allocation/lifetime
+   token; never undo an IP that has since been reassigned.
+3. Generate an opaque per-auth lifetime token using a cryptographically secure random
+   source. Do not use IP, username, Calling-Station-ID, or timestamp as the lifetime
+   key.
+4. Resolve and retain the exact client identity and group before allocation. A
+   duplicate username in another group must never be selected by a protocol-wide query.
+5. Persist the auth lifetime before Access-Accept. The durable record and the in-memory
+   owner must refer to the same token. If persistence fails, compensate the reservation
+   and reject; if compensation cannot be proven safe, fail closed and retain a
+   quarantined reservation rather than handing the IP to another owner.
+6. Make first Interim alias adoption conditional on an exact active auth lifetime.
+   If a process restarted after auth but before Interim, recovery must restore the
+   active lifetime before accepting new allocations. If the mapping is ambiguous,
+   do not adopt by IP alone.
+7. Make Stop resolve the exact alias and retire only that lifetime. The existing
+   destructive legacy counter path remains in force until a separate, generation-fenced
+   accounting cutover is fully designed and verified.
+8. Add concurrency tests for two simultaneous auths competing for one IP, persistence
+   failure during allocation, auth->restart->Interim, alias creation->restart->Stop,
+   stale Stop after IP reuse, and compensation racing with a newer owner.
+
+This audit intentionally makes no runtime code change: the existing allocator's
+multi-map and accounting side effects mean a narrow persistence call in the PAP
+branch would create an unsafe partial integration. The next code change should
+introduce the reservation/compensation boundary and its tests before wiring durable
+auth records into production flow.
