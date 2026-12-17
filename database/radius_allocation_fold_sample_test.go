@@ -43,7 +43,7 @@ func radiusFoldSampleTestInput(now time.Time) RadiusAllocationFoldSampleInput {
 	}
 }
 
-func TestStageRadiusAllocationFoldSampleIsImmutableAndIdempotent(t *testing.T) {
+func TestRadiusAllocationFoldSampleIsImmutableAndIdempotent(t *testing.T) {
 	gdb, now := radiusFoldSampleTestDB(t)
 	input := radiusFoldSampleTestInput(now)
 	if err := StageRadiusAllocationFoldSample(gdb, input); err != nil { t.Fatal(err) }
@@ -67,7 +67,7 @@ func TestStageRadiusAllocationFoldSampleIsImmutableAndIdempotent(t *testing.T) {
 	if ledgerCount != 0 { t.Fatalf("staging source sample created %d ledger rows", ledgerCount) }
 }
 
-func TestStageRadiusAllocationFoldSampleRejectsChangedPayloadAndIdentity(t *testing.T) {
+func TestRadiusAllocationFoldSampleRejectsChangedPayloadAndIdentity(t *testing.T) {
 	gdb, now := radiusFoldSampleTestDB(t)
 	input := radiusFoldSampleTestInput(now)
 	if err := StageRadiusAllocationFoldSample(gdb, input); err != nil { t.Fatal(err) }
@@ -91,7 +91,7 @@ func TestStageRadiusAllocationFoldSampleRejectsChangedPayloadAndIdentity(t *test
 	}
 }
 
-func TestStageRadiusAllocationFoldSampleRequiresLiveFenceAndExactVictim(t *testing.T) {
+func TestRadiusAllocationFoldSampleRequiresLiveFenceAndExactVictim(t *testing.T) {
 	t.Run("stale_claim", func(t *testing.T) {
 		gdb, now := radiusFoldSampleTestDB(t)
 		input := radiusFoldSampleTestInput(now)
@@ -118,7 +118,7 @@ func TestStageRadiusAllocationFoldSampleRequiresLiveFenceAndExactVictim(t *testi
 	})
 }
 
-func TestStageRadiusAllocationFoldSampleConcurrentIdenticalRetries(t *testing.T) {
+func TestRadiusAllocationFoldSampleConcurrentIdenticalRetries(t *testing.T) {
 	gdb, now := radiusFoldSampleTestDB(t)
 	input := radiusFoldSampleTestInput(now)
 	const workers = 8
