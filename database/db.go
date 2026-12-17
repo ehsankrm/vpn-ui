@@ -116,6 +116,9 @@ func initModels() error {
 	if err := migrateNftQuotaAuthSessionIndexes(db); err != nil {
 		return err
 	}
+	if err := migrateRadiusAllocationIndexes(db); err != nil {
+		return err
+	}
 	if err := initAccountHistory(db); err != nil {
 		return err
 	}
