@@ -81,8 +81,8 @@ func TestCommitRadiusAllocationRollsBackWhenRetirementIntentMissing(t *testing.T
  if err := g.Create(&model.RadiusAllocationOwner{IP:victim.MatchIP, SessionKey:victim.SessionKey, Protocol:victim.Protocol, GroupID:victim.GroupID, NASIdentity:victim.NASIdentity, ClientIdentity:victim.ClientIdentity, Version:11}).Error; err != nil { t.Fatal(err) }
  in := RadiusAllocationPrepareInput{ReservationToken:"reserve-rollback", NewSessionKey:"session-rollback", Protocol:"openconnect", GroupID:7, NASIdentity:"nas-a", ClientIdentity:"new", MatchIP:victim.MatchIP, PriorSessionKey:victim.SessionKey, PriorOwnerVersion:11, Now:time.Unix(400,0)}
  if _, created, err := PrepareRadiusAllocation(g,in); err != nil || !created { t.Fatalf("prepare created=%v err=%v",created,err) }
- if err := g.Where("intent_key = ?", "reserve-rollback-retire").Delete(&model.RadiusRetirementIntent{}).Error; err != nil { t.Fatal(err) }
  markRadiusAllocationReady(t,g,"reserve-rollback",true,time.Unix(400,0))
+ if err := g.Where("intent_key = ?", "reserve-rollback-retire").Delete(&model.RadiusRetirementIntent{}).Error; err != nil { t.Fatal(err) }
  if _, err := CommitRadiusAllocation(g,"reserve-rollback",time.Unix(401,0)); !errors.Is(err,ErrRadiusAllocationConflict) { t.Fatalf("commit err=%v",err) }
  var owner model.RadiusAllocationOwner
  if err := g.Where("ip = ?",victim.MatchIP).First(&owner).Error; err != nil { t.Fatal(err) }
