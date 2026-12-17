@@ -1,0 +1,136 @@
+package database
+
+import (
+	"errors"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+)
+
+func radiusFoldSampleTestDB(t *testing.T) (*gorm.DB, time.Time) {
+	t.Helper()
+	now := time.Now().UTC().Truncate(time.Second)
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "radius-fold-sample.db"))
+	if err := gdb.AutoMigrate(&model.RadiusRetirementIntent{}, &model.RadiusAllocationFoldSample{}); err != nil {
+		t.Fatal(err)
+	}
+	intent := model.RadiusRetirementIntent{
+		IntentKey: "reservation-retire-1", VictimSessionKey: "victim-session-1",
+		VictimOwnerVersion: 4, VictimIP: "192.0.2.10", Protocol: "wireguard",
+		GroupID: 12, NASIdentity: "nas-1", ClientIdentity: "client-1",
+		State: radiusRetirementProcessing, ClaimToken: "claim-token-1",
+		ClaimedBy: "worker-1", LeaseExpiresAt: now.Add(time.Hour).Unix(),
+		TrafficFoldState: "pending", AccountingDetachState: "pending",
+		TunnelTerminationState: "completed", CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
+	}
+	if err := gdb.Create(&intent).Error; err != nil { t.Fatal(err) }
+	return gdb, now
+}
+
+func radiusFoldSampleTestInput(now time.Time) RadiusAllocationFoldSampleInput {
+	return RadiusAllocationFoldSampleInput{
+		IntentID: 1, WorkerID: "worker-1", ClaimToken: "claim-token-1",
+		SampleID: "sample-001", VictimSessionKey: "victim-session-1",
+		VictimOwnerVersion: 4, CounterGeneration: "alloc-gen-4",
+		KernelBootID: "boot-abc", RulesetIdentity: "ruleset-hash",
+		UpCounterName: "qa_123_up", DownCounterName: "qa_123_down",
+		UpBytes: 12345, DownBytes: 67890,
+		SampledAt: now, Now: now,
+	}
+}
+
+func TestStageRadiusAllocationFoldSampleIsImmutableAndIdempotent(t *testing.T) {
+	gdb, now := radiusFoldSampleTestDB(t)
+	input := radiusFoldSampleTestInput(now)
+	if err := StageRadiusAllocationFoldSample(gdb, input); err != nil { t.Fatal(err) }
+	if err := StageRadiusAllocationFoldSample(gdb, input); err != nil { t.Fatalf("identical retry failed: %v", err) }
+	var samples []model.RadiusAllocationFoldSample
+	if err := gdb.Find(&samples).Error; err != nil { t.Fatal(err) }
+	if len(samples) != 1 { t.Fatalf("samples=%d want 1", len(samples)) }
+	if samples[0].UpBytes != input.UpBytes || samples[0].DownBytes != input.DownBytes || samples[0].PayloadHash == "" {
+		t.Fatalf("stored sample differs from input: %+v", samples[0])
+	}
+	var intent model.RadiusRetirementIntent
+	if err := gdb.First(&intent, input.IntentID).Error; err != nil { t.Fatal(err) }
+	if intent.CounterGeneration != input.CounterGeneration || intent.CounterSampleID != input.SampleID {
+		t.Fatalf("intent not bound to staged sample: %+v", intent)
+	}
+	if intent.TrafficFoldState != "pending" {
+		t.Fatalf("staging sample incorrectly completed traffic fold: %q", intent.TrafficFoldState)
+	}
+	var ledgerCount int64
+	if err := gdb.Model(&model.QuotaLedgerEntry{}).Count(&ledgerCount).Error; err != nil { t.Fatal(err) }
+	if ledgerCount != 0 { t.Fatalf("staging source sample created %d ledger rows", ledgerCount) }
+}
+
+func TestStageRadiusAllocationFoldSampleRejectsChangedPayloadAndIdentity(t *testing.T) {
+	gdb, now := radiusFoldSampleTestDB(t)
+	input := radiusFoldSampleTestInput(now)
+	if err := StageRadiusAllocationFoldSample(gdb, input); err != nil { t.Fatal(err) }
+	cases := []struct{name string; mutate func(*RadiusAllocationFoldSampleInput)}{
+		{"up_bytes", func(v *RadiusAllocationFoldSampleInput) { v.UpBytes++ }},
+		{"down_bytes", func(v *RadiusAllocationFoldSampleInput) { v.DownBytes++ }},
+		{"generation", func(v *RadiusAllocationFoldSampleInput) { v.CounterGeneration = "other-generation" }},
+		{"boot_id", func(v *RadiusAllocationFoldSampleInput) { v.KernelBootID = "other-boot" }},
+		{"ruleset", func(v *RadiusAllocationFoldSampleInput) { v.RulesetIdentity = "other-ruleset" }},
+		{"counter_name", func(v *RadiusAllocationFoldSampleInput) { v.UpCounterName = "other-counter" }},
+		{"owner_version", func(v *RadiusAllocationFoldSampleInput) { v.VictimOwnerVersion++ }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			changed := input
+			tc.mutate(&changed)
+			if err := StageRadiusAllocationFoldSample(gdb, changed); !errors.Is(err, ErrRadiusAllocationConflict) {
+				t.Fatalf("error=%v want allocation conflict", err)
+			}
+		})
+	}
+}
+
+func TestStageRadiusAllocationFoldSampleRequiresLiveFenceAndExactVictim(t *testing.T) {
+	t.Run("stale_claim", func(t *testing.T) {
+		gdb, now := radiusFoldSampleTestDB(t)
+		input := radiusFoldSampleTestInput(now)
+		input.ClaimToken = "stale-claim"
+		if err := StageRadiusAllocationFoldSample(gdb, input); !errors.Is(err, ErrRadiusAllocationState) {
+			t.Fatalf("error=%v want state error", err)
+		}
+	})
+	t.Run("wrong_victim", func(t *testing.T) {
+		gdb, now := radiusFoldSampleTestDB(t)
+		input := radiusFoldSampleTestInput(now)
+		input.VictimSessionKey = "different-session"
+		if err := StageRadiusAllocationFoldSample(gdb, input); !errors.Is(err, ErrRadiusAllocationConflict) {
+			t.Fatalf("error=%v want conflict", err)
+		}
+	})
+	t.Run("expired_lease", func(t *testing.T) {
+		gdb, now := radiusFoldSampleTestDB(t)
+		input := radiusFoldSampleTestInput(now)
+		input.Now = now.Add(2 * time.Hour)
+		if err := StageRadiusAllocationFoldSample(gdb, input); !errors.Is(err, ErrRadiusAllocationState) {
+			t.Fatalf("error=%v want state error", err)
+		}
+	})
+}
+
+func TestStageRadiusAllocationFoldSampleConcurrentIdenticalRetries(t *testing.T) {
+	gdb, now := radiusFoldSampleTestDB(t)
+	input := radiusFoldSampleTestInput(now)
+	const workers = 8
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); errs <- StageRadiusAllocationFoldSample(gdb, input) }()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs { if err != nil { t.Errorf("concurrent identical retry failed: %v", err) } }
+	var count int64
+	if err := gdb.Model(&model.RadiusAllocationFoldSample{}).Count(&count).Error; err != nil { t.Fatal(err) }
+	if count != 1 { t.Fatalf("sample rows=%d want 1", count) }
+}
