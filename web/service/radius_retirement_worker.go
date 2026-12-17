@@ -1,0 +1,118 @@
+//go:build linux
+
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/mhsanaei/3x-ui/v2/database"
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"gorm.io/gorm"
+)
+
+// RadiusRetirementOperations is the idempotent external-effect boundary for a
+// retirement. Implementations MUST persist/deduplicate each idempotencyKey and
+// return success when the same completed effect is requested again. This is
+// essential for a crash after the external effect but before its DB acknowledgement.
+type RadiusRetirementOperations interface {
+	FoldTraffic(ctx context.Context, intent model.RadiusRetirementIntent, idempotencyKey string) error
+	DetachAccounting(ctx context.Context, intent model.RadiusRetirementIntent, idempotencyKey string) error
+	TerminateTunnel(ctx context.Context, intent model.RadiusRetirementIntent, idempotencyKey string) error
+}
+
+// RadiusRetirementWorkerConfig configures one explicitly invoked worker. Creating
+// a worker does not start a goroutine, connect to RADIUS, or perform side effects.
+type RadiusRetirementWorkerConfig struct {
+	DB *gorm.DB
+	WorkerID string
+	Lease time.Duration
+	RetryDelay time.Duration
+	Operations RadiusRetirementOperations
+	Now func() time.Time
+}
+
+// RadiusRetirementWorker processes at most one durable retirement intent per call.
+type RadiusRetirementWorker struct {
+	db *gorm.DB
+	workerID string
+	lease time.Duration
+	retryDelay time.Duration
+	operations RadiusRetirementOperations
+	now func() time.Time
+}
+
+func NewRadiusRetirementWorker(cfg RadiusRetirementWorkerConfig) (*RadiusRetirementWorker, error) {
+	cfg.WorkerID = strings.TrimSpace(cfg.WorkerID)
+	if cfg.DB == nil || cfg.WorkerID == "" || cfg.Lease < time.Second ||
+		cfg.RetryDelay <= 0 || cfg.Operations == nil {
+		return nil, errors.New("radius retirement worker: invalid configuration")
+	}
+	if cfg.Now == nil { cfg.Now = time.Now }
+	return &RadiusRetirementWorker{
+		db: cfg.DB, workerID: cfg.WorkerID, lease: cfg.Lease,
+		retryDelay: cfg.RetryDelay, operations: cfg.Operations, now: cfg.Now,
+	}, nil
+}
+
+// RunOne claims and processes at most one intent. The stable per-step idempotency
+// key is derived from the durable IntentKey, never from a lease or worker token.
+// No production operations are wired in this change; callers must supply adapters
+// that satisfy RadiusRetirementOperations' replay contract.
+func (w *RadiusRetirementWorker) RunOne(ctx context.Context) (bool, error) {
+	if w == nil || w.db == nil || w.operations == nil {
+		return false, errors.New("radius retirement worker: not initialized")
+	}
+	if err := ctx.Err(); err != nil { return false, err }
+	claimToken, err := newAllocationReservationToken()
+	if err != nil { return false, err }
+	now := w.now()
+	intent, claimed, err := database.ClaimNextRadiusRetirement(w.db, w.workerID, claimToken, now, w.lease)
+	if err != nil || !claimed { return claimed, err }
+
+	if err := w.runStep(ctx, intent, claimToken, "traffic_fold", intent.TrafficFoldState, w.operations.FoldTraffic); err != nil {
+		return true, err
+	}
+	if err := w.runStep(ctx, intent, claimToken, "accounting_detach", intent.AccountingDetachState, w.operations.DetachAccounting); err != nil {
+		return true, err
+	}
+	if err := w.runStep(ctx, intent, claimToken, "tunnel_termination", intent.TunnelTerminationState, w.operations.TerminateTunnel); err != nil {
+		return true, err
+	}
+	if err := database.CompleteRadiusRetirement(w.db, intent.Id, w.workerID, claimToken, w.now()); err != nil {
+		return true, fmt.Errorf("complete RADIUS retirement %d: %w", intent.Id, err)
+	}
+	return true, nil
+}
+
+type radiusRetirementOperation func(context.Context, model.RadiusRetirementIntent, string) error
+
+func (w *RadiusRetirementWorker) runStep(
+	ctx context.Context,
+	intent model.RadiusRetirementIntent,
+	claimToken, step, state string,
+	operation radiusRetirementOperation,
+) error {
+	if state == "completed" { return nil }
+	now := w.now()
+	if err := database.RenewRadiusRetirementLease(w.db, intent.Id, w.workerID, claimToken, now, w.lease); err != nil {
+		return fmt.Errorf("renew RADIUS retirement lease before %s: %w", step, err)
+	}
+	// The operation key is stable across worker takeover and retry. An adapter
+	// must make replay a no-op after the first successful external effect.
+	effectKey := intent.IntentKey + ":" + step
+	if err := operation(ctx, intent, effectKey); err != nil {
+		retryAt := w.now().Add(w.retryDelay)
+		retryErr := database.RetryRadiusRetirement(w.db, intent.Id, w.workerID, claimToken, err.Error(), w.now(), retryAt)
+		if retryErr != nil { return fmt.Errorf("%s failed (%v); retry scheduling failed: %w", step, err, retryErr) }
+		return fmt.Errorf("RADIUS retirement %s failed; retry scheduled: %w", step, err)
+	}
+	if err := database.MarkRadiusRetirementStep(w.db, intent.Id, w.workerID, claimToken, step, w.now()); err != nil {
+		// Leave the lease to expire. A new worker will replay this exact idempotency key.
+		return fmt.Errorf("persist RADIUS retirement %s completion: %w", step, err)
+	}
+	return nil
+}
