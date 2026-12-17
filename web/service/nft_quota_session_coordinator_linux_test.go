@@ -114,3 +114,33 @@ func TestNftQuotaSessionCoordinatorRetainsPendingDetachOnNFTFailure(t *testing.T
 		t.Fatalf("retry did not acknowledge inactive revision: %+v", stored)
 	}
 }
+
+
+func TestNftQuotaSessionCoordinatorReassignsReleasedIPWithoutSharingCounters(t *testing.T) {
+	db := openNftQuotaReconcilerTestDB(t)
+	manager := &fakeNftQuotaRuleManager{}
+	coordinator, err := NewNftQuotaSessionCoordinator(db, "radius-generation-c", filepath.Join(t.TempDir(), "coordinator.lock"), manager)
+	if err != nil { t.Fatal(err) }
+
+	oldBinding, err := coordinator.Attach(context.Background(), "l2tp", "10.44.0.10", "email:old@example.test", 9, "radius:l2tp:old")
+	if err != nil { t.Fatal(err) }
+	if err := coordinator.Release(context.Background(), "radius:l2tp:old"); err != nil { t.Fatal(err) }
+
+	newBinding, err := coordinator.Attach(context.Background(), "l2tp", "10.44.0.10", "email:new@example.test", 9, "radius:l2tp:new")
+	if err != nil { t.Fatal(err) }
+	if oldBinding.UpCounterName == newBinding.UpCounterName || oldBinding.DownCounterName == newBinding.DownCounterName {
+		t.Fatal("reassigned IP must not inherit the previous client's cumulative counters")
+	}
+	if newBinding.ClientIdentity != "email:new@example.test" || newBinding.MatchIP != oldBinding.MatchIP {
+		t.Fatalf("new IP owner was not bound independently: old=%+v new=%+v", oldBinding, newBinding)
+	}
+	var oldStored, newStored model.NftQuotaBinding
+	if err := db.First(&oldStored, oldBinding.Id).Error; err != nil { t.Fatal(err) }
+	if err := db.First(&newStored, newBinding.Id).Error; err != nil { t.Fatal(err) }
+	if oldStored.State != "inactive" || oldStored.RuleAppliedRevision != oldStored.RuleDesiredRevision {
+		t.Fatalf("previous owner was not fully detached before reassignment: %+v", oldStored)
+	}
+	if newStored.State != "active" || newStored.RuleAppliedRevision != newStored.RuleDesiredRevision {
+		t.Fatalf("new owner was not fully attached: %+v", newStored)
+	}
+}
