@@ -38,9 +38,9 @@ type RadiusQuotaCandidate struct {
 // AccountEmail is a display/cache field; it is deliberately not used as the join
 // key. Multiple matching quotas are returned rather than silently selecting one.
 // Priority is exposed as policy metadata, not interpreted as consumption order.
-func ListRadiusQuotaCandidates(db *gorm.DB, clientIdentity string, groupID int, now time.Time) ([]RadiusQuotaCandidate, error) {
-	clientIdentity = strings.TrimSpace(clientIdentity)
-	if db == nil || clientIdentity == "" || groupID <= 0 {
+func ListRadiusQuotaCandidates(db *gorm.DB, accountEmail string, groupID int, now time.Time) ([]RadiusQuotaCandidate, error) {
+	accountEmail = strings.TrimSpace(accountEmail)
+	if db == nil || accountEmail == "" || groupID <= 0 {
 		return nil, ErrRadiusQuotaAttributionInput
 	}
 	if now.IsZero() {
@@ -48,7 +48,7 @@ func ListRadiusQuotaCandidates(db *gorm.DB, clientIdentity string, groupID int, 
 	}
 
 	var accounts []model.Account
-	if err := db.Where("LOWER(TRIM(email)) = LOWER(TRIM(?))", clientIdentity).Limit(2).Find(&accounts).Error; err != nil {
+	if err := db.Where("LOWER(TRIM(email)) = LOWER(TRIM(?))", accountEmail).Limit(2).Find(&accounts).Error; err != nil {
 		return nil, err
 	}
 	if len(accounts) == 0 {
