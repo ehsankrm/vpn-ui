@@ -175,6 +175,7 @@ func MarkNftQuotaRuleRevisionApplied(gdb *gorm.DB, bindingID int, revision int64
 // callers must reconcile current desired state under a single serialized writer.
 func ReleaseNftQuotaBindingSession(gdb *gorm.DB, sessionKey string, now time.Time) (detachRule bool, err error) {
 	if gdb == nil || strings.TrimSpace(sessionKey) == "" { return false, ErrNftQuotaBindingInput }
+	sessionKey = strings.TrimSpace(sessionKey)
 	if now.IsZero() { now = time.Now() }
 	err = gdb.Transaction(func(tx *gorm.DB) error {
 		var session model.NftQuotaBindingSession
