@@ -86,7 +86,7 @@ func StageRadiusAllocationFoldSample(gdb *gorm.DB, input RadiusAllocationFoldSam
 	hash := hex.EncodeToString(sum[:])
 	radiusAllocationTransitionMu.Lock()
 	defer radiusAllocationTransitionMu.Unlock()
-	return gdb.WithContext(gorm.Expr("1")).Transaction(func(tx *gorm.DB) error {
+	return gdb.Transaction(func(tx *gorm.DB) error {
 		var intent model.RadiusRetirementIntent
 		if err := tx.Where("id = ?", input.IntentID).First(&intent).Error; err != nil { return err }
 		if intent.VictimSessionKey != input.VictimSessionKey ||
