@@ -114,6 +114,7 @@ func StageRadiusAllocationFoldSample(gdb *gorm.DB, input RadiusAllocationFoldSam
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) { return err }
 		if intent.State != radiusRetirementProcessing ||
+			intent.TunnelTerminationState != "completed" ||
 			intent.ClaimedBy != input.WorkerID || intent.ClaimToken != input.ClaimToken ||
 			intent.LeaseExpiresAt <= input.Now.Unix() {
 			return ErrRadiusAllocationState
