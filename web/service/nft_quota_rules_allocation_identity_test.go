@@ -85,6 +85,7 @@ func TestClassifyNftQuotaAllocationRuleListing(t *testing.T) {
 		{"exact tagged rule", allocationRuleFixture(expected.Comment, expected.MatchIP, expected.CounterName, 17), NftQuotaAllocationRuleExactMatch},
 		{"no matching rule in complete chain", `{"nftables":[{"metainfo":{"json_schema_version":1}},{"chain":{"family":"ip","table":"vpn","name":"l2tp_acct_in","handle":3}}]}`, NftQuotaAllocationRuleDefinitelyAbsent},
 		{"missing chain object", `{"nftables":[{"metainfo":{"json_schema_version":1}}]}`, NftQuotaAllocationRuleAmbiguous},
+		{"chain without handle", `{"nftables":[{"chain":{"family":"ip","table":"vpn","name":"l2tp_acct_in"}}]}`, NftQuotaAllocationRuleAmbiguous},
 		{"same IP with another counter", allocationRuleFixture("legacy", expected.MatchIP, "old_counter", 18), NftQuotaAllocationRuleAmbiguous},
 		{"same tag but wrong IP", allocationRuleFixture(expected.Comment, "10.44.0.8", expected.CounterName, 19), NftQuotaAllocationRuleAmbiguous},
 		{"same tag but wrong counter", allocationRuleFixture(expected.Comment, expected.MatchIP, "other_counter", 20), NftQuotaAllocationRuleAmbiguous},
