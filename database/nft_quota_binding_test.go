@@ -104,3 +104,69 @@ func TestNftQuotaBindingRejectsUnsafeOrNonIPv4Input(t *testing.T) {
 		})
 	}
 }
+
+
+func TestNftQuotaRuleDesiredRevisionIsDurableAndCompareAndSwap(t *testing.T) {
+	db := nftBindingTestDB(t)
+	now := time.Unix(300, 0)
+	input := NftQuotaBindingInput{
+		GenerationKey: "gen-reconcile", Protocol: "wireguard", MatchIP: "10.20.0.2",
+		ClientIdentity: "account:77", GroupID: 8, UpCounterName: "q77_up",
+		DownCounterName: "q77_down", SessionKey: "reconcile-a",
+	}
+	binding, attach, err := AttachNftQuotaBindingSession(db, input, now)
+	if err != nil || !attach { t.Fatalf("initial attach: attach=%v err=%v", attach, err) }
+	if binding.RuleDesiredRevision != 1 || binding.RuleAppliedRevision != 0 {
+		t.Fatalf("initial desired/applied revisions = %d/%d, want 1/0", binding.RuleDesiredRevision, binding.RuleAppliedRevision)
+	}
+	pending, err := ListPendingNftQuotaRuleReconciliations(db, 10)
+	if err != nil || len(pending) != 1 || pending[0].Id != binding.Id {
+		t.Fatalf("initial pending queue = %+v, err=%v", pending, err)
+	}
+	if ok, err := MarkNftQuotaRuleRevisionApplied(db, binding.Id, 1, now.Add(time.Second)); err != nil || !ok {
+		t.Fatalf("ack revision 1: ok=%v err=%v", ok, err)
+	}
+
+	second := input
+	second.SessionKey = "reconcile-b"
+	if _, attach, err := AttachNftQuotaBindingSession(db, second, now.Add(2*time.Second)); err != nil || attach {
+		t.Fatalf("second shared session: attach=%v err=%v", attach, err)
+	}
+	if _, err := ReleaseNftQuotaBindingSession(db, input.SessionKey, now.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ListPendingNftQuotaRuleReconciliations(db, 10); err != nil {
+		t.Fatal(err)
+	} else if lenMustPending, _ := pendingNftRuleCount(db); lenMustPending != 0 {
+		t.Fatalf("non-final session transition unexpectedly queued a rule change: %d", lenMustPending)
+	}
+	if detach, err := ReleaseNftQuotaBindingSession(db, second.SessionKey, now.Add(4*time.Second)); err != nil || !detach {
+		t.Fatalf("last session release: detach=%v err=%v", detach, err)
+	}
+	pending, err = ListPendingNftQuotaRuleReconciliations(db, 10)
+	if err != nil || len(pending) != 1 || pending[0].RuleDesiredRevision != 2 || pending[0].State != "inactive" {
+		t.Fatalf("release desired state = %+v, err=%v", pending, err)
+	}
+	if ok, err := MarkNftQuotaRuleRevisionApplied(db, binding.Id, 1, now.Add(5*time.Second)); err != nil || ok {
+		t.Fatalf("stale revision acknowledgement must fail: ok=%v err=%v", ok, err)
+	}
+	if ok, err := MarkNftQuotaRuleRevisionApplied(db, binding.Id, 2, now.Add(6*time.Second)); err != nil || !ok {
+		t.Fatalf("ack revision 2: ok=%v err=%v", ok, err)
+	}
+
+	reconnect := input
+	reconnect.SessionKey = "reconcile-c"
+	if _, attach, err := AttachNftQuotaBindingSession(db, reconnect, now.Add(7*time.Second)); err != nil || !attach {
+		t.Fatalf("reactivation: attach=%v err=%v", attach, err)
+	}
+	pending, err = ListPendingNftQuotaRuleReconciliations(db, 10)
+	if err != nil || len(pending) != 1 || pending[0].RuleDesiredRevision != 3 || pending[0].RuleAppliedRevision != 2 {
+		t.Fatalf("reactivation revision = %+v, err=%v", pending, err)
+	}
+}
+
+func pendingNftRuleCount(db *gorm.DB) (int64, error) {
+	var count int64
+	err := db.Model(&model.NftQuotaBinding{}).Where("rule_desired_revision > rule_applied_revision").Count(&count).Error
+	return count, err
+}
