@@ -1612,6 +1612,35 @@ func (s *ResellerService) UpdateReseller(caller *model.User, id int, spec Resell
 	return err
 }
 
+// QuotaCreditRenewalSpec identifies the source credit and the existing reseller quota to renew.
+type QuotaCreditRenewalSpec struct {
+	OperationKey       string
+	SourceQuotaID      int
+	DestinationQuotaID int
+	SourceCreditLotID  int
+	AmountBytes        int64
+}
+
+// RenewQuotaCredit grants a provenance-linked lot into the named reseller quota.
+// The legacy Recharge path remains separate and never mutates the quota ledger.
+func (s *ResellerService) RenewQuotaCredit(caller *model.User, resellerID int, spec QuotaCreditRenewalSpec) (database.QuotaCreditTransferResult, error) {
+	if caller == nil || caller.Id <= 0 {
+		return database.QuotaCreditTransferResult{}, ErrResellerNotFound
+	}
+	if _, _, err := s.manageable(caller, resellerID); err != nil {
+		return database.QuotaCreditTransferResult{}, err
+	}
+	var destination model.Quota
+	if err := database.GetDB().First(&destination, spec.DestinationQuotaID).Error; err != nil || destination.OwnerUserID != resellerID {
+		return database.QuotaCreditTransferResult{}, ErrResellerNotFound
+	}
+	return database.RenewQuotaCredit(database.GetDB(), database.QuotaCreditTransferRequest{
+		OperationKey: spec.OperationKey, ActorUserID: caller.Id,
+		SourceQuotaID: spec.SourceQuotaID, DestinationQuotaID: spec.DestinationQuotaID,
+		SourceCreditLotID: spec.SourceCreditLotID, AmountBytes: spec.AmountBytes,
+	})
+}
+
 // Recharge moves a reseller's allowance. Positive tops them up; negative takes
 // back, clamped so an allowance never goes below zero.
 func (s *ResellerService) Recharge(caller *model.User, id int, deltaBytes int64) error {
