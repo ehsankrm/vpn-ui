@@ -259,6 +259,59 @@ func (c *NftQuotaSessionCoordinator) extendOpenGenerationBaseline(ctx context.Co
 	return ExtendOpenNftQuotaBaseline(ctx, c.db, cursor, snapshots, time.Now())
 }
 
+
+ // CommitNoTrafficRetirementCheckpoint performs the final, zero-delta retirement
+ // transition while holding the same lifecycle lock used by collector ingestion
+ // and authenticated binding changes. The database transaction updates the
+ // checkpoint and traffic_fold marker together.
+ func (c *NftQuotaSessionCoordinator) CommitNoTrafficRetirementCheckpoint(
+	ctx context.Context,
+	intentID int,
+	sampleID, workerID, claimToken string,
+	now time.Time,
+ ) error {
+	if c == nil || c.db == nil || c.reconciler == nil || intentID <= 0 {
+		return errors.New("nft quota session coordinator: retirement dependencies are required")
+	}
+	if now.IsZero() { now = time.Now() }
+	return c.withLifecycleLock(ctx, func() error {
+		intent, sample, err := database.LoadRadiusAllocationFoldSample(c.db, intentID, sampleID, workerID, claimToken, now)
+		if err != nil { return err }
+		if intent.CounterGeneration != c.generation {
+			return ErrNftQuotaCounterIdentity
+		}
+		var source model.CollectorSource
+		if err := c.db.WithContext(ctx).Where("source_key = ?", nftQuotaSourceKey).First(&source).Error; err != nil { return err }
+		var generation model.CollectorGeneration
+		if err := c.db.WithContext(ctx).Where("source_id = ? AND generation_key = ?", source.Id, c.generation).First(&generation).Error; err != nil { return err }
+		if generation.State != model.CollectorGenerationOpen { return ErrNftQuotaCounterIdentity }
+		var checkpoint model.CollectorCheckpoint
+		if err := c.db.WithContext(ctx).Where("source_id = ? AND generation_id = ? AND stream_key = ?",
+			source.Id, generation.Id, nftQuotaStreamKey).First(&checkpoint).Error; err != nil { return err }
+		var previous nftQuotaCheckpoint
+		if err := json.Unmarshal([]byte(checkpoint.SnapshotJSON), &previous); err != nil || previous.Version != 1 {
+			return ErrNftQuotaCounterIdentity
+		}
+		reader := c.snapshotReader
+		if reader == nil {
+			reader = &LinuxNftQuotaSnapshotReader{
+				Registry: &GormNftQuotaBindingRegistry{DB:c.db, GenerationKey:c.generation, IncludePending:true},
+			}
+		}
+		current, err := reader.ReadQuotaSnapshots(ctx)
+		if err != nil { return err }
+		final, err := nftQuotaRetirementFinalSampleFromStored(intent, sample)
+		if err != nil { return err }
+		cursor := database.CollectorCursor{SourceID:source.Id, GenerationID:generation.Id, StreamKey:nftQuotaStreamKey, LastSequence:checkpoint.LastSequence}
+		next, err := buildNftQuotaRetirementCheckpoint(cursor, previous.Clients, current, final, now)
+		if err != nil { return err }
+		return database.CommitRadiusRetirementNoTrafficCheckpoint(c.db, database.RadiusRetirementNoTrafficCheckpointInput{
+			IntentID:intentID, WorkerID:workerID, ClaimToken:claimToken,
+			ExpectedCheckpoint:checkpoint, NextCheckpoint:next, Now:now,
+		})
+	})
+}
+
 func (c *NftQuotaSessionCoordinator) Reconcile(ctx context.Context) error {
 	if c == nil || c.reconciler == nil {
 		return errors.New("nft quota session coordinator: not initialized")
