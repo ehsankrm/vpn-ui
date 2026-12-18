@@ -12,6 +12,11 @@ func TestNftQuotaCounterNamesAreStableAndGenerationScoped(t *testing.T) {
 	upAgain, downAgain, err := nftQuotaCounterNames("wgc", "generation-a", "alice@example.test", 9)
 	if err != nil { t.Fatal(err) }
 	if upA != upAgain || downA != downAgain { t.Fatalf("protocol aliases produced different counters: %s/%s vs %s/%s", upA, downA, upAgain, downAgain) }
+	upOtherProtocol, downOtherProtocol, err := nftQuotaCounterNames("l2tp", "generation-a", "alice@example.test", 9)
+	if err != nil { t.Fatal(err) }
+	if upA != upOtherProtocol || downA != downOtherProtocol {
+		t.Fatalf("same client/group must share counters across protocols: %s/%s vs %s/%s", upA, downA, upOtherProtocol, downOtherProtocol)
+	}
 	upB, downB, err := nftQuotaCounterNames("wg-c", "generation-b", "alice@example.test", 9)
 	if err != nil { t.Fatal(err) }
 	if upA == upB || downA == downB { t.Fatal("different generations reused counter names") }
