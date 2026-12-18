@@ -140,6 +140,28 @@ func (e *CollectorEngine) IngestOnce(ctx context.Context) error {
 		return fmt.Errorf("%w: source events do not match batch sequence range", ErrCollectorAdapterContract)
 	}
 
+	// If the source replays a batch whose commit already completed (for example
+	// because the previous ACK was lost), verify its immutable source facts before
+	// mapping. Mapping again could fail because the original debit exhausted the
+	// allocation, even though this is a harmless replay.
+	var committed model.CollectorBatch
+	lookupErr := e.DB.WithContext(ctx).Where("batch_key = ?", sourceBatch.Batch.BatchKey).First(&committed).Error
+	if lookupErr == nil {
+		if committed.State != model.CollectorBatchApplied || !sameAdapterBatch(committed, sourceBatch.Batch) ||
+			committed.CheckpointHash != checkpointSnapshotHash(sourceBatch.Checkpoint.SnapshotJSON) {
+			return errors.New("quota batch: committed replay identity or checkpoint differs")
+		}
+		var storedEvents []model.CollectorJournal
+		if err := e.DB.WithContext(ctx).Where("batch_id = ?", committed.Id).Order("sequence asc").Find(&storedEvents).Error; err != nil { return err }
+		if len(storedEvents) != len(sourceBatch.Events) { return errors.New("quota batch: committed replay event count differs") }
+		for i := range sourceBatch.Events {
+			want := sourceBatch.Events[i]
+			if !sameSourceEvent(storedEvents[i], want) { return fmt.Errorf("quota batch: committed replay event %d differs", i) }
+		}
+		if err := e.Adapter.Acknowledge(ctx, sourceBatch.AckToken); err != nil { return fmt.Errorf("%w: %v", ErrCollectorAckPending, err) }
+		return nil
+	} else if !errors.Is(lookupErr, gorm.ErrRecordNotFound) { return lookupErr }
+
 	commit, err := e.Mapper.MapBatch(ctx, descriptor, sourceBatch)
 	if err != nil { return err }
 	if !sameAdapterBatch(commit.Batch, sourceBatch.Batch) || commit.Checkpoint.SourceID != sourceBatch.Checkpoint.SourceID ||
