@@ -16,6 +16,7 @@ on:
       - "web/service/nft_quota_binding_registry*.go"
       - "web/service/nft_quota_session_coordinator_linux*.go"
       - "web/service/nft_quota_collector_lifecycle_linux*.go"
+      - "web/service/nft_quota_runtime_linux.go"
       - "web/service/nft_quota_rules*.go"
       - "web/service/nft_quota_replace_batch*.go"
       - "web/service/nft_quota_reconcile_lock_linux.go"
