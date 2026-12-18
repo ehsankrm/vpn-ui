@@ -124,3 +124,78 @@ func nftQuotaRetirementFinalSampleFromStored(
 		DownBytes: uint64(sample.DownBytes),
 	}, nil
 }
+
+
+// buildNftQuotaRetirementCheckpoint handles a valid final sample that contains
+// no new bytes since the last committed checkpoint. There is no financial batch
+// to emit in this case; the caller must persist this checkpoint and mark the
+// retirement fold in one database transaction before detaching accounting.
+func buildNftQuotaRetirementCheckpoint(
+	cursor database.CollectorCursor,
+	previous, current []nftQuotaClientSnapshot,
+	final nftQuotaRetirementFinalSample,
+	observedAt time.Time,
+) (model.CollectorCheckpoint, error) {
+	if cursor.SourceID <= 0 || cursor.GenerationID <= 0 || cursor.StreamKey == "" ||
+		observedAt.IsZero() || final.ClientIdentity == "" || final.GroupID <= 0 ||
+		final.GenerationKey == "" || final.KernelBootID == "" || final.RulesetIdentity == "" ||
+		final.UpCounterName == "" || final.DownCounterName == "" || final.UpCounterName == final.DownCounterName {
+		return model.CollectorCheckpoint{}, fmt.Errorf("%w: incomplete no-traffic retirement identity", ErrNftQuotaCounterIdentity)
+	}
+	previousByKey := make(map[string]nftQuotaClientSnapshot, len(previous))
+	for _, item := range previous {
+		key := fmt.Sprintf("%d:%s", item.GroupID, item.ClientIdentity)
+		if item.GroupID <= 0 || item.ClientIdentity == "" {
+			return model.CollectorCheckpoint{}, ErrNftQuotaCounterIdentity
+		}
+		if _, exists := previousByKey[key]; exists {
+			return model.CollectorCheckpoint{}, ErrNftQuotaCounterDuplicate
+		}
+		previousByKey[key] = item
+	}
+	verified := append([]nftQuotaClientSnapshot(nil), current...)
+	seen := make(map[string]bool, len(verified))
+	matchedRetired := 0
+	for _, item := range verified {
+		key := fmt.Sprintf("%d:%s", item.GroupID, item.ClientIdentity)
+		if item.GroupID <= 0 || item.ClientIdentity == "" || seen[key] {
+			return model.CollectorCheckpoint{}, ErrNftQuotaCounterDuplicate
+		}
+		seen[key] = true
+		prior, ok := previousByKey[key]
+		if !ok {
+			return model.CollectorCheckpoint{}, fmt.Errorf("%w: client %s has no committed baseline", ErrNftQuotaCounterMissing, key)
+		}
+		if _, _, err := nftQuotaCounterDelta(prior.Counters, item.Counters); err != nil {
+			return model.CollectorCheckpoint{}, err
+		}
+		if item.ClientIdentity == final.ClientIdentity && item.GroupID == final.GroupID {
+			matchedRetired++
+			id := item.Counters.Identity
+			if id.GenerationKey != final.GenerationKey || id.KernelBootID != final.KernelBootID ||
+				id.RulesetIdentity != final.RulesetIdentity || id.UpCounterName != final.UpCounterName ||
+				id.DownCounterName != final.DownCounterName ||
+				item.Counters.Up.Bytes != final.UpBytes || item.Counters.Down.Bytes != final.DownBytes {
+				return model.CollectorCheckpoint{}, fmt.Errorf("%w: final sample differs from no-traffic snapshot", ErrNftQuotaCounterIdentity)
+			}
+		}
+	}
+	if matchedRetired != 1 || len(seen) != len(previousByKey) {
+		return model.CollectorCheckpoint{}, fmt.Errorf("%w: no-traffic retirement snapshot is incomplete", ErrNftQuotaCounterMissing)
+	}
+	remaining := make([]nftQuotaClientSnapshot, 0, len(verified)-1)
+	for _, item := range verified {
+		if item.ClientIdentity == final.ClientIdentity && item.GroupID == final.GroupID {
+			continue
+		}
+		remaining = append(remaining, item)
+	}
+	encoded, err := json.Marshal(nftQuotaCheckpoint{Version: 1, Clients: remaining})
+	if err != nil {
+		return model.CollectorCheckpoint{}, err
+	}
+	return model.CollectorCheckpoint{
+		SourceID: cursor.SourceID, GenerationID: cursor.GenerationID, StreamKey: cursor.StreamKey,
+		LastSequence: cursor.LastSequence, SnapshotJSON: string(encoded), UpdatedAt: observedAt.Unix(),
+	}, nil
+}
