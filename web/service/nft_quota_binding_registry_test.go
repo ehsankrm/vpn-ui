@@ -39,7 +39,7 @@ func TestGormNftQuotaBindingRegistryCollapsesSessionsToOneCounterPair(t *testing
 		{GenerationKey:"gen-a", Protocol:"l2tp", MatchIP:"10.0.0.10", ClientIdentity:"account:1", GroupID:7, UpCounterName:"up_a", DownCounterName:"down_a", State:"active", RuleDesiredRevision:2, RuleAppliedRevision:2},
 		// Different protocol and generation belong to other collectors.
 		{GenerationKey:"gen-b", Protocol:"l2tp", MatchIP:"10.0.0.6", ClientIdentity:"account:4", GroupID:7, UpCounterName:"up_d", DownCounterName:"down_d", State:"active", RuleDesiredRevision:1, RuleAppliedRevision:1},
-		{GenerationKey:"gen-a", Protocol:"pptp", MatchIP:"10.0.0.7", ClientIdentity:"account:5", GroupID:7, UpCounterName:"up_e", DownCounterName:"down_e", State:"active", RuleDesiredRevision:1, RuleAppliedRevision:1},
+		{GenerationKey:"gen-b", Protocol:"pptp", MatchIP:"10.0.0.7", ClientIdentity:"account:5", GroupID:7, UpCounterName:"up_e", DownCounterName:"down_e", State:"active", RuleDesiredRevision:1, RuleAppliedRevision:1},
 	}
 	if err := db.Create(&rows).Error; err != nil { t.Fatal(err) }
 	registry := &GormNftQuotaBindingRegistry{DB:db, GenerationKey:"gen-a"}
