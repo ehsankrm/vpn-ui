@@ -23,7 +23,7 @@ type GormNftQuotaBindingRegistry struct {
 }
 
 func (r *GormNftQuotaBindingRegistry) QuotaCounterBindings(ctx context.Context) ([]NftQuotaCounterBinding, error) {
-	if r == nil || r.DB == nil || r.GenerationKey == "" || r.Protocol == "" {
+	if r == nil || r.DB == nil || r.GenerationKey == "" {
 		return nil, errors.New("nft quota binding registry: database, generation and protocol are required")
 	}
 	if ctx == nil {
@@ -35,16 +35,16 @@ func (r *GormNftQuotaBindingRegistry) QuotaCounterBindings(ctx context.Context) 
 	// lets the collector ingest the final delta after an IP is released/reassigned.
 	// Initial baseline capture opts into pending desired bindings because their
 	// counters exist before packet rules are installed.
-	var err error
-	if !r.IncludePending {
-		err = r.DB.WithContext(ctx).Where("generation_key = ? AND protocol = ? AND rule_desired_revision = rule_applied_revision",
-			r.GenerationKey, r.Protocol).
-			Order("group_id ASC, client_identity ASC, id ASC").Find(&rows).Error
-	} else {
-		err = r.DB.WithContext(ctx).Where("generation_key = ? AND protocol = ? AND (state = ? OR rule_desired_revision = rule_applied_revision)",
-			r.GenerationKey, r.Protocol, "active").
-			Order("group_id ASC, client_identity ASC, id ASC").Find(&rows).Error
+	query := r.DB.WithContext(ctx).Where("generation_key = ?", r.GenerationKey)
+	if r.Protocol != "" {
+		query = query.Where("protocol = ?", r.Protocol)
 	}
+	if !r.IncludePending {
+		query = query.Where("rule_desired_revision = rule_applied_revision")
+	} else {
+		query = query.Where("(state = ? OR rule_desired_revision = rule_applied_revision)", "active")
+	}
+	err := query.Order("group_id ASC, client_identity ASC, id ASC").Find(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("nft quota binding registry: load settled bindings: %w", err)
 	}
@@ -55,7 +55,7 @@ func (r *GormNftQuotaBindingRegistry) QuotaCounterBindings(ctx context.Context) 
 	}
 	byClient := make(map[clientGroup]NftQuotaCounterBinding, len(rows))
 	for _, row := range rows {
-		if row.GenerationKey != r.GenerationKey || row.Protocol != r.Protocol ||
+		if row.GenerationKey != r.GenerationKey || (r.Protocol != "" && row.Protocol != r.Protocol) ||
 			row.ClientIdentity == "" || row.GroupID <= 0 ||
 			row.UpCounterName == "" || row.DownCounterName == "" ||
 			row.UpCounterName == row.DownCounterName {
