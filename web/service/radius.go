@@ -34,8 +34,9 @@ type RadiusService struct {
 	nftService  NftService
 	authServer  *radius.PacketServer
 	acctServer  *radius.PacketServer
-	mu          sync.Mutex
-	sessions    map[string]*radiusSession // key: Acct-Session-Id
+	mu                 sync.Mutex
+	localReconcileMu   sync.Mutex // serializes rbridge session retirement and activation
+	sessions           map[string]*radiusSession // key: Acct-Session-Id
 	pending     map[string]time.Time      // key: freshly allocated IP awaiting Acct-Start (User Limit blocks)
 	stationIP   map[string]string         // key: "proto:idx:Calling-Station-Id" -> its stable block IP
 	stationSeen map[string]time.Time      // last time each station authenticated (for pruning)
@@ -815,16 +816,20 @@ func localSessionOwnershipChanged(existing *radiusSession, next rbridge.Reconcil
 // "cp:<proto>:"-keyed sessions, so it never disturbs RADIUS-tracked sessions (e.g. ikev2
 // eap-mschapv2, keyed by Acct-Session-Id).
 func (s *RadiusService) ReconcileLocalSessions(protocol string, desired map[string]rbridge.Reconciled) {
-	// The inbound id travels with a departing session because it is needed AFTER the
-	// session has been deleted from the map, to attribute its final bytes.
-	type kv struct {
+	// A protocol sweep must be one ordered accounting transition. In particular,
+	// an IP changing owner/group must have its previous counter finalized and
+	// removed before the replacement lifetime is published or its counter added.
+	s.localReconcileMu.Lock()
+	defer s.localReconcileMu.Unlock()
+
+	type retiredSession struct {
 		email     string
 		ip        string
 		inboundId int
 		activity  *nativeClientActivity
 	}
-	var gone []kv
-	var added []string
+	var gone []retiredSession
+	var additions []rbridge.Reconciled
 	prefix := "cp:" + protocol + ":"
 
 	s.mu.Lock()
@@ -839,34 +844,54 @@ func (s *RadiusService) ReconcileLocalSessions(protocol string, desired map[stri
 		ownershipChanged := ok && localSessionOwnershipChanged(sess, next)
 		deviceChanged := ok && next.DeviceKey != "" && protocol == "ikev2" && next.DeviceKey != sess.deviceKey
 		if !ok || ownershipChanged || deviceChanged {
-			gone = append(gone, kv{sess.email, sess.ip, sess.inboundId, sess.activity})
+			gone = append(gone, retiredSession{sess.email, sess.ip, sess.inboundId, sess.activity})
 			delete(s.sessions, sid)
-			sess.activity.invalidateTunnel()
+			if sess.activity != nil {
+				sess.activity.invalidateTunnel()
+			}
 		}
 	}
 	for ip, want := range desired {
-		sid := localSessionKey(protocol, ip)
-		if _, ok := s.sessions[sid]; ok {
+		if _, ok := s.sessions[localSessionKey(protocol, ip)]; ok {
 			// Ownership changes were removed above, so a surviving session is the
 			// same account/group lifetime and needs no in-place reassignment.
 			continue
 		}
-		s.sessions[sid] = &radiusSession{email: want.Email, ip: ip, protocol: protocol, inboundId: want.InboundID,
-			started: time.Now(), deviceKey: want.DeviceKey, sourceIP: want.SourceIP, observed: true}
-		added = append(added, ip)
+		additions = append(additions, want)
 	}
 	s.mu.Unlock()
 
-	// Fold + remove counters for vanished IPs OFF the lock (slow nft/db work), same
-	// as the Acct-Stop path.
-	for _, g := range gone {
-		up, down := s.nftService.ReadAndResetClientCounters(protocol, g.ip)
-		g.activity.reportObservedEnd(up, down)
-		foldClientTraffic(g.email, protocol, g.inboundId, up, down)
-		_ = s.nftService.RemoveClientAccounting(protocol, g.ip)
+	// Retire every old lifetime before installing any replacement. This keeps
+	// final bytes attributed to the old account/group and prevents a reused IP
+	// from inheriting the predecessor's legacy counters.
+	for _, old := range gone {
+		up, down := s.nftService.ReadAndResetClientCounters(protocol, old.ip)
+		if old.activity != nil {
+			old.activity.reportObservedEnd(up, down)
+		}
+		foldClientTraffic(old.email, protocol, old.inboundId, up, down)
+		if err := s.nftService.RemoveClientAccounting(protocol, old.ip); err != nil {
+			logger.Warning("rbridge: failed to remove retired nft accounting:", err)
+		}
 	}
-	for _, ip := range added {
-		_ = s.nftService.AddClientAccounting(protocol, ip)
+
+	// Only publish a replacement session after its legacy counters/rules have
+	// been provisioned. If provisioning fails, leave it absent so the next
+	// sweep can retry instead of exposing an unaccounted live session.
+	for _, next := range additions {
+		if err := s.nftService.AddClientAccounting(protocol, next.IP); err != nil {
+			logger.Warning("rbridge: failed to add nft accounting:", err)
+			continue
+		}
+		s.mu.Lock()
+		sid := localSessionKey(protocol, next.IP)
+		if _, exists := s.sessions[sid]; !exists {
+			s.sessions[sid] = &radiusSession{
+				email: next.Email, ip: next.IP, protocol: protocol, inboundId: next.InboundID,
+				started: time.Now(), deviceKey: next.DeviceKey, sourceIP: next.SourceIP, observed: true,
+			}
+		}
+		s.mu.Unlock()
 	}
 }
 
