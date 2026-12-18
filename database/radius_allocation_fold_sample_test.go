@@ -258,6 +258,5 @@ func TestRadiusAllocationFoldSampleNoTrafficCheckpointRejectsPendingBatchAndStal
 			if err:=gdb.First(&intent,input.IntentID).Error;err!=nil{t.Fatal(err)}
 			if intent.TrafficFoldState!="pending"{t.Fatalf("traffic fold unexpectedly completed: %q",intent.TrafficFoldState)}
 		})
-		}
 	}
 }
