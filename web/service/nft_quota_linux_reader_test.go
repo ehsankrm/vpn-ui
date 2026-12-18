@@ -42,6 +42,39 @@ func TestLinuxNftQuotaSnapshotReaderUsesReadOnlyCommandsAndAuthenticatedBindings
 	if runner.calls != 2 { t.Fatalf("expected exactly two read-only nft commands, got %d", runner.calls) }
 }
 
+
+func TestNftQuotaRulesetIdentityIgnoresDynamicSessionRulesAndCounters(t *testing.T) {
+	a := []byte(`{"nftables":[
+		{"table":{"family":"ip","name":"vpn"}},
+		{"chain":{"family":"ip","table":"vpn","name":"input","hook":"input","prio":0,"policy":"accept"}},
+		{"rule":{"family":"ip","table":"vpn","chain":"input","expr":[{"counter":{"packets":1,"bytes":100}},{"accept":null}]}},
+		{"counter":{"family":"ip","table":"vpn","name":"quota-a-up","packets":1,"bytes":100}}
+	]}`)
+	b := []byte(`{"nftables":[
+		{"table":{"family":"ip","name":"vpn"}},
+		{"chain":{"family":"ip","table":"vpn","name":"input","hook":"input","prio":0,"policy":"accept"}},
+		{"rule":{"family":"ip","table":"vpn","chain":"input","expr":[{"counter":{"packets":99,"bytes":9999}},{"accept":null}]}},
+		{"rule":{"family":"ip","table":"vpn","chain":"input","expr":[{"counter":{"packets":2,"bytes":200}},{"accept":null}]}},
+		{"counter":{"family":"ip","table":"vpn","name":"quota-a-up","packets":99,"bytes":9999}},
+		{"counter":{"family":"ip","table":"vpn","name":"quota-b-up","packets":2,"bytes":200}}
+	]}`)
+	ha, err := nftQuotaRulesetIdentity(a)
+	if err != nil { t.Fatal(err) }
+	hb, err := nftQuotaRulesetIdentity(b)
+	if err != nil { t.Fatal(err) }
+	if ha != hb { t.Fatalf("dynamic session rule/counter changed generation identity: %s != %s", ha, hb) }
+}
+
+func TestNftQuotaRulesetIdentityChangesWhenChainPolicyChanges(t *testing.T) {
+	a := []byte(`{"nftables":[{"table":{"family":"ip","name":"vpn"}},{"chain":{"family":"ip","table":"vpn","name":"input","hook":"input","prio":0,"policy":"accept"}}]}`)
+	b := []byte(`{"nftables":[{"table":{"family":"ip","name":"vpn"}},{"chain":{"family":"ip","table":"vpn","name":"input","hook":"input","prio":0,"policy":"drop"}}]}`)
+	ha, err := nftQuotaRulesetIdentity(a)
+	if err != nil { t.Fatal(err) }
+	hb, err := nftQuotaRulesetIdentity(b)
+	if err != nil { t.Fatal(err) }
+	if ha == hb { t.Fatal("chain policy change must alter the structural ruleset identity") }
+}
+
 func TestNftQuotaRulesetIdentityIgnoresCumulativeCounterValues(t *testing.T) {
 	a := []byte(`{"nftables":[{"counter":{"family":"ip","table":"vpn","name":"up","packets":10,"bytes":100}},{"rule":{"chain":"input","expr":[{"counter":{"packets":2,"bytes":20}}]}}]}`)
 	b := []byte(`{"nftables":[{"counter":{"family":"ip","table":"vpn","name":"up","packets":99,"bytes":9999}},{"rule":{"chain":"input","expr":[{"counter":{"packets":88,"bytes":8800}}]}}]}`)
