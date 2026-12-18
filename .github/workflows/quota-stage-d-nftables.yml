@@ -52,6 +52,7 @@ on:
       - "database/radius_allocation_fold_sample*.go"
       - "database/radius_quota_attribution*.go"
       - "database/radius_quota_debit_target*.go"
+      - "database/radius_quota_debit_plan*.go"
       - ".github/workflows/quota-stage-d-nftables.yml"
       - "go.mod"
       - "go.sum"
