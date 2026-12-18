@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -226,4 +227,111 @@ func LoadRadiusAllocationFoldSample(
 	})
 	if err != nil { return model.RadiusRetirementIntent{}, model.RadiusAllocationFoldSample{}, err }
 	return intent, sample, nil
+}
+
+
+// RadiusRetirementNoTrafficCheckpointInput atomically removes a retired client's
+// unchanged counter pair from the durable checkpoint and completes traffic_fold.
+type RadiusRetirementNoTrafficCheckpointInput struct {
+	IntentID int
+	WorkerID string
+	ClaimToken string
+	ExpectedCheckpoint model.CollectorCheckpoint
+	NextCheckpoint model.CollectorCheckpoint
+	Now time.Time
+}
+
+// CommitRadiusRetirementNoTrafficCheckpoint is the no-ledger counterpart to a
+// final collector batch. It requires an exact immutable final sample, no pending
+// source batch, and an unchanged checkpoint. The checkpoint CAS and traffic_fold
+// completion share one transaction, so a crash cannot leave half-completed work.
+func CommitRadiusRetirementNoTrafficCheckpoint(gdb *gorm.DB, input RadiusRetirementNoTrafficCheckpointInput) error {
+	if gdb == nil || input.IntentID <= 0 ||
+		!safeNftQuotaToken(strings.TrimSpace(input.WorkerID)) ||
+		!safeNftQuotaToken(strings.TrimSpace(input.ClaimToken)) {
+		return ErrRadiusAllocationInput
+	}
+	if input.Now.IsZero() { input.Now = time.Now() }
+	expected, next := input.ExpectedCheckpoint, input.NextCheckpoint
+	if expected.Id <= 0 || expected.SourceID <= 0 || expected.GenerationID <= 0 || expected.StreamKey == "" ||
+		next.SourceID != expected.SourceID || next.GenerationID != expected.GenerationID ||
+		next.StreamKey != expected.StreamKey || next.LastSequence != expected.LastSequence ||
+		next.SnapshotJSON == "" || !json.Valid([]byte(next.SnapshotJSON)) ||
+		next.SnapshotJSON == expected.SnapshotJSON {
+		return ErrRadiusAllocationInput
+	}
+	radiusAllocationTransitionMu.Lock()
+	defer radiusAllocationTransitionMu.Unlock()
+	return gdb.Transaction(func(tx *gorm.DB) error {
+		var intent model.RadiusRetirementIntent
+		if err := tx.Where("id = ?", input.IntentID).First(&intent).Error; err != nil { return err }
+		if intent.State != radiusRetirementProcessing || intent.ClaimedBy != input.WorkerID ||
+			intent.ClaimToken != input.ClaimToken || intent.LeaseExpiresAt <= input.Now.Unix() ||
+			intent.TunnelTerminationState != "completed" || intent.TunnelTerminatedAt <= 0 ||
+			intent.CounterGeneration == "" || intent.CounterSampleID == "" {
+			return ErrRadiusAllocationState
+		}
+		var sample model.RadiusAllocationFoldSample
+		if err := tx.Where("intent_id = ? AND sample_id = ?", intent.Id, intent.CounterSampleID).First(&sample).Error; err != nil { return err }
+		if sample.VictimSessionKey != intent.VictimSessionKey ||
+			sample.VictimOwnerVersion != intent.VictimOwnerVersion ||
+			sample.CounterGeneration != intent.CounterGeneration ||
+			sample.SampledAt < intent.TunnelTerminatedAt ||
+			sample.UpBytes < 0 || sample.DownBytes < 0 ||
+			sample.KernelBootID == "" || sample.RulesetIdentity == "" ||
+			sample.UpCounterName == "" || sample.DownCounterName == "" ||
+			sample.UpCounterName == sample.DownCounterName {
+			return ErrRadiusAllocationConflict
+		}
+		payload := radiusAllocationFoldSamplePayload{
+			IntentID: sample.IntentID, SampleID: sample.SampleID,
+			VictimSessionKey: sample.VictimSessionKey, VictimOwnerVersion: sample.VictimOwnerVersion,
+			CounterGeneration: sample.CounterGeneration, KernelBootID: sample.KernelBootID,
+			RulesetIdentity: sample.RulesetIdentity, UpCounterName: sample.UpCounterName,
+			DownCounterName: sample.DownCounterName, UpBytes: sample.UpBytes,
+			DownBytes: sample.DownBytes, SampledAt: sample.SampledAt,
+		}
+		encoded, err := json.Marshal(payload)
+		if err != nil { return err }
+		sum := sha256.Sum256(encoded)
+		if sample.PayloadHash != hex.EncodeToString(sum[:]) { return ErrRadiusAllocationConflict }
+
+		var source model.CollectorSource
+		if err := tx.Where("source_key = ?", "nft:local").First(&source).Error; err != nil { return err }
+		var generation model.CollectorGeneration
+		if err := tx.Where("id = ? AND source_id = ? AND generation_key = ?",
+			expected.GenerationID, source.Id, intent.CounterGeneration).First(&generation).Error; err != nil { return err }
+		if generation.State != model.CollectorGenerationOpen { return ErrRadiusAllocationState }
+		var pending int64
+		if err := tx.Model(&model.NFTCollectorPendingBatch{}).
+			Where("source_key = ? AND generation_key = ? AND state = ?", "nft:local", intent.CounterGeneration, "pending").
+			Count(&pending).Error; err != nil { return err }
+		if pending != 0 { return ErrRadiusAllocationPendingCollectorBatch }
+
+		var checkpoint model.CollectorCheckpoint
+		if err := tx.Where("id = ? AND source_id = ? AND generation_id = ? AND stream_key = ?",
+			expected.Id, expected.SourceID, expected.GenerationID, expected.StreamKey).First(&checkpoint).Error; err != nil { return err }
+		if intent.TrafficFoldState == "completed" {
+			if checkpoint.LastSequence == next.LastSequence && checkpoint.SnapshotJSON == next.SnapshotJSON {
+				return nil
+			}
+			return ErrRadiusAllocationConflict
+		}
+		if intent.TrafficFoldState != "pending" || checkpoint.LastSequence != expected.LastSequence ||
+			checkpoint.SnapshotJSON != expected.SnapshotJSON {
+			return ErrRadiusAllocationState
+		}
+		updatedCheckpoint := tx.Model(&model.CollectorCheckpoint{}).
+			Where("id = ? AND last_sequence = ? AND snapshot_json = ?", expected.Id, expected.LastSequence, expected.SnapshotJSON).
+			Updates(map[string]any{"snapshot_json": next.SnapshotJSON, "updated_at": next.UpdatedAt})
+		if updatedCheckpoint.Error != nil { return updatedCheckpoint.Error }
+		if updatedCheckpoint.RowsAffected != 1 { return ErrRadiusAllocationState }
+		updatedIntent := tx.Model(&model.RadiusRetirementIntent{}).
+			Where("id = ? AND state = ? AND claimed_by = ? AND claim_token = ? AND lease_expires_at > ? AND traffic_fold_state = ?",
+				intent.Id, radiusRetirementProcessing, input.WorkerID, input.ClaimToken, input.Now.Unix(), "pending").
+			Updates(map[string]any{"traffic_fold_state": "completed", "updated_at": input.Now.Unix()})
+		if updatedIntent.Error != nil { return updatedIntent.Error }
+		if updatedIntent.RowsAffected != 1 { return ErrRadiusAllocationState }
+		return nil
+	})
 }

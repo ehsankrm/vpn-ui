@@ -15,7 +15,7 @@ func radiusFoldSampleTestDB(t *testing.T) (*gorm.DB, time.Time) {
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Second)
 	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "radius-fold-sample.db"))
-	if err := gdb.AutoMigrate(&model.RadiusRetirementIntent{}, &model.RadiusAllocationFoldSample{}, &model.NFTCollectorPendingBatch{}); err != nil {
+	if err := gdb.AutoMigrate(&model.RadiusRetirementIntent{}, &model.RadiusAllocationFoldSample{}, &model.NFTCollectorPendingBatch{}, &model.CollectorSource{}, &model.CollectorGeneration{}, &model.CollectorCheckpoint{}); err != nil {
 		t.Fatal(err)
 	}
 	intent := model.RadiusRetirementIntent{
@@ -197,5 +197,67 @@ func TestLoadRadiusAllocationFoldSampleRequiresExactLiveClaimAndValidPayload(t *
 		input.UpBytes+1, input.IntentID, input.SampleID).Error; err != nil { t.Fatal(err) }
 	if _, _, err := LoadRadiusAllocationFoldSample(gdb, input.IntentID, input.SampleID, input.WorkerID, input.ClaimToken, now); !errors.Is(err, ErrRadiusAllocationConflict) {
 		t.Fatalf("tampered immutable payload error=%v want conflict", err)
+	}
+}
+
+
+func TestRadiusAllocationFoldSampleCommitsNoTrafficCheckpointAtomically(t *testing.T) {
+	gdb, now := radiusFoldSampleTestDB(t)
+	input := radiusFoldSampleTestInput(now)
+	if err := StageRadiusAllocationFoldSample(gdb, input); err != nil { t.Fatal(err) }
+	var source model.CollectorSource
+	if err := gdb.Create(&model.CollectorSource{SourceKey:"nft:local", SourceType:"nftables", State:model.CollectorSourceActive}).Error; err != nil { t.Fatal(err) }
+	if err := gdb.First(&source, "source_key = ?", "nft:local").Error; err != nil { t.Fatal(err) }
+	var generation model.CollectorGeneration
+	generation = model.CollectorGeneration{SourceID:source.Id, GenerationKey:input.CounterGeneration, State:model.CollectorGenerationOpen}
+	if err := gdb.Create(&generation).Error; err != nil { t.Fatal(err) }
+	previousJSON := `{"version":1,"clients":[{"clientIdentity":"client-1","groupId":12}]}`
+	nextJSON := `{"version":1,"clients":[]}`
+	checkpoint := model.CollectorCheckpoint{SourceID:source.Id, GenerationID:generation.Id, StreamKey:"nft:cumulative", LastSequence:17, SnapshotJSON:previousJSON, UpdatedAt:now.Unix()}
+	if err := gdb.Create(&checkpoint).Error; err != nil { t.Fatal(err) }
+	args := RadiusRetirementNoTrafficCheckpointInput{
+		IntentID:input.IntentID, WorkerID:input.WorkerID, ClaimToken:input.ClaimToken,
+		ExpectedCheckpoint:checkpoint,
+		NextCheckpoint:model.CollectorCheckpoint{SourceID:source.Id, GenerationID:generation.Id, StreamKey:checkpoint.StreamKey, LastSequence:checkpoint.LastSequence, SnapshotJSON:nextJSON, UpdatedAt:now.Add(time.Second).Unix()},
+		Now:now.Add(time.Second),
+	}
+	if err := CommitRadiusRetirementNoTrafficCheckpoint(gdb,args); err != nil { t.Fatal(err) }
+	var got model.CollectorCheckpoint
+	if err := gdb.First(&got,checkpoint.Id).Error; err != nil { t.Fatal(err) }
+	if got.SnapshotJSON != nextJSON || got.LastSequence != checkpoint.LastSequence { t.Fatalf("checkpoint=%+v",got) }
+	var intent model.RadiusRetirementIntent
+	if err := gdb.First(&intent,input.IntentID).Error; err != nil { t.Fatal(err) }
+	if intent.TrafficFoldState != "completed" { t.Fatalf("traffic fold state=%q",intent.TrafficFoldState) }
+	// Simulate a lost response: exact replay remains a no-op after both writes committed.
+	if err := CommitRadiusRetirementNoTrafficCheckpoint(gdb,args); err != nil { t.Fatalf("idempotent replay failed: %v",err) }
+}
+
+func TestRadiusAllocationFoldSampleNoTrafficCheckpointRejectsPendingBatchAndStaleCursor(t *testing.T) {
+	for _, tc := range []string{"pending_batch","stale_cursor"} {
+		t.Run(tc,func(t *testing.T){
+			gdb,now:=radiusFoldSampleTestDB(t); input:=radiusFoldSampleTestInput(now)
+			if err:=StageRadiusAllocationFoldSample(gdb,input);err!=nil{t.Fatal(err)}
+			var source model.CollectorSource
+			if err:=gdb.Create(&model.CollectorSource{SourceKey:"nft:local",SourceType:"nftables",State:model.CollectorSourceActive}).Error;err!=nil{t.Fatal(err)}
+			if err:=gdb.First(&source,"source_key = ?","nft:local").Error;err!=nil{t.Fatal(err)}
+			var generation model.CollectorGeneration
+			generation=model.CollectorGeneration{SourceID:source.Id,GenerationKey:input.CounterGeneration,State:model.CollectorGenerationOpen}
+			if err:=gdb.Create(&generation).Error;err!=nil{t.Fatal(err)}
+			checkpoint:=model.CollectorCheckpoint{SourceID:source.Id,GenerationID:generation.Id,StreamKey:"nft:cumulative",LastSequence:17,SnapshotJSON:`{"version":1,"clients":[{"clientIdentity":"client-1","groupId":12}]}`,UpdatedAt:now.Unix()}
+			if err:=gdb.Create(&checkpoint).Error;err!=nil{t.Fatal(err)}
+			if tc=="pending_batch"{
+				pending:=model.NFTCollectorPendingBatch{SourceKey:"nft:local",GenerationKey:input.CounterGeneration,ProcessIdentity:"proc",StreamKey:"nft:cumulative",BatchKey:"pending",AckToken:"ack",FirstSequence:18,LastSequence:18,PayloadJSON:"{}",State:"pending",CreatedAt:now.Unix()}
+				if err:=gdb.Create(&pending).Error;err!=nil{t.Fatal(err)}
+			}
+			args:=RadiusRetirementNoTrafficCheckpointInput{IntentID:input.IntentID,WorkerID:input.WorkerID,ClaimToken:input.ClaimToken,ExpectedCheckpoint:checkpoint,NextCheckpoint:model.CollectorCheckpoint{SourceID:source.Id,GenerationID:generation.Id,StreamKey:checkpoint.StreamKey,LastSequence:checkpoint.LastSequence,SnapshotJSON:`{"version":1,"clients":[]}`,UpdatedAt:now.Add(time.Second).Unix()},Now:now.Add(time.Second)}
+			if tc=="stale_cursor"{if err:=gdb.Model(&model.CollectorCheckpoint{}).Where("id = ?",checkpoint.Id).Update("snapshot_json",`{"version":1,"clients":[{"clientIdentity":"other","groupId":99}]}`).Error;err!=nil{t.Fatal(err)}}
+			err:=CommitRadiusRetirementNoTrafficCheckpoint(gdb,args)
+			if tc=="pending_batch" && !errors.Is(err,ErrRadiusAllocationPendingCollectorBatch){t.Fatalf("err=%v",err)}
+			if tc=="stale_cursor" && !errors.Is(err,ErrRadiusAllocationState){t.Fatalf("err=%v",err)}
+			var intent model.RadiusRetirementIntent
+			if err:=gdb.First(&intent,input.IntentID).Error;err!=nil{t.Fatal(err)}
+			if intent.TrafficFoldState!="pending"{t.Fatalf("traffic fold unexpectedly completed: %q",intent.TrafficFoldState)}
+		})
+		}
 	}
 }
