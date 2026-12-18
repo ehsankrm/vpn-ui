@@ -38,6 +38,7 @@ on:
       - "database/quota_collector_test.go"
       - "database/nft_quota_binding.go"
       - "database/nft_quota_auth_session.go"
+      - "database/nft_quota_generation*.go"
       - "database/nft_quota_binding_test.go"
       - "database/quota_schema_test.go"
       - "web/service/reseller.go"
