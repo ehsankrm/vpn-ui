@@ -536,5 +536,5 @@ func verifyRadiusRetirementBatchFold(tx *gorm.DB, fold *RadiusRetirementBatchFol
 	var intent model.RadiusRetirementIntent
 	if err := tx.Where("id = ?", fold.IntentID).First(&intent).Error; err != nil { return err }
 	if intent.TrafficFoldState != "completed" { return ErrRadiusAllocationState }
-	return completeRadiusRetirementBatchFold(tx, fold, checkpoint, events)
+	return completeRadiusRetirementBatchFold(tx, fold, checkpoint, model.CollectorCheckpoint{}, model.CollectorBatch{}, events)
 }

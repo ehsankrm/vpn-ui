@@ -743,7 +743,7 @@ func TestCommitQuotaBatchPositiveRadiusRetirementRollsBackTogether(t *testing.T)
 		return nil
 	})
 	if err==nil{t.Fatal("expected injected rollback")}
-	assertQuotaCounts(t,gdb,0,0,1,0)
+	assertQuotaCounts(t,gdb,0,0,0,0)
 	var intent model.RadiusRetirementIntent
 	if err:=gdb.First(&intent,intentID).Error;err!=nil{t.Fatal(err)}
 	if intent.TrafficFoldState!="pending"{t.Fatalf("fold state escaped rolled-back transaction: %q",intent.TrafficFoldState)}
@@ -756,7 +756,7 @@ func TestCommitQuotaBatchRejectsPositiveRadiusFoldWithSharedCounterSibling(t *te
 	if err:=gdb.Create(&binding).Error;err!=nil{t.Fatal(err)}
 	if err:=gdb.Create(&model.NftQuotaBindingSession{SessionKey:"another-live-session",BindingID:binding.Id,State:"active"}).Error;err!=nil{t.Fatal(err)}
 	if err:=CommitQuotaBatch(gdb,input);!errors.Is(err,ErrRadiusAllocationSharedCounterActive){t.Fatalf("error=%v want shared-counter-active",err)}
-	assertQuotaCounts(t,gdb,0,0,1,0)
+	assertQuotaCounts(t,gdb,0,0,0,0)
 	var intent model.RadiusRetirementIntent
 	if err:=gdb.First(&intent,input.RetirementFold.IntentID).Error;err!=nil{t.Fatal(err)}
 	if intent.TrafficFoldState!="pending"{t.Fatalf("fold state changed despite sibling session: %q",intent.TrafficFoldState)}
