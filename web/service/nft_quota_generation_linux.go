@@ -51,7 +51,7 @@ func PrepareLocalNftQuotaGeneration(ctx context.Context, gdb *gorm.DB, runner nf
 	if err != nil {
 		return emptySource, emptyGeneration, err
 	}
-	return database.PrepareNftQuotaGeneration(gdb, database.NftQuotaGenerationInput{
+	source, generation, _, err := database.PrepareNftQuotaGeneration(gdb, database.NftQuotaGenerationInput{
 		SourceKey: nftQuotaSourceKey,
 		SourceType: nftQuotaSourceType,
 		NodeID: 0,
@@ -60,4 +60,5 @@ func PrepareLocalNftQuotaGeneration(ctx context.Context, gdb *gorm.DB, runner nf
 		KernelBootID: bootID,
 		RulesetIdentity: rulesetIdentity,
 	}, now)
+	return source, generation, err
 }
