@@ -17,6 +17,9 @@ type GormNftQuotaBindingRegistry struct {
 	DB           *gorm.DB
 	GenerationKey string
 	Protocol      string
+	// IncludePending is used only while capturing the first baseline, before
+	// packet rules are installed and desired/applied revisions intentionally differ.
+	IncludePending bool
 }
 
 func (r *GormNftQuotaBindingRegistry) QuotaCounterBindings(ctx context.Context) ([]NftQuotaCounterBinding, error) {
@@ -32,10 +35,19 @@ func (r *GormNftQuotaBindingRegistry) QuotaCounterBindings(ctx context.Context) 
 	// lets the collector ingest the final delta after an IP is released/reassigned.
 	// Pending revisions remain excluded until the reconciler confirms kernel state.
 	err := r.DB.WithContext(ctx).
-		Where("generation_key = ? AND protocol = ? AND rule_desired_revision = rule_applied_revision",
+		Where("generation_key = ? AND protocol = ?", r.GenerationKey, r.Protocol)
+	if !r.IncludePending {
+		err = r.DB.WithContext(ctx).Where("generation_key = ? AND protocol = ? AND rule_desired_revision = rule_applied_revision",
 			r.GenerationKey, r.Protocol).
+			Order("group_id ASC, client_identity ASC, id ASC").Find(&rows).Error
+	} else {
+		err = r.DB.WithContext(ctx).Where("generation_key = ? AND protocol = ?", r.GenerationKey, r.Protocol).
+			Order("group_id ASC, client_identity ASC, id ASC").Find(&rows).Error
+	}
+	/*.
 		Order("group_id ASC, client_identity ASC, id ASC").
 		Find(&rows).Error
+	*/
 	if err != nil {
 		return nil, fmt.Errorf("nft quota binding registry: load settled bindings: %w", err)
 	}
