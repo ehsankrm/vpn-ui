@@ -829,7 +829,8 @@ func (s *RadiusService) ReconcileLocalSessions(protocol string, desired map[stri
 		activity  *nativeClientActivity
 	}
 	var gone []retiredSession
-	var additions []rbridge.Reconciled
+	type pendingLocalSession struct { ip string; session rbridge.Reconciled }
+	var additions []pendingLocalSession
 	prefix := "cp:" + protocol + ":"
 
 	s.mu.Lock()
@@ -857,7 +858,7 @@ func (s *RadiusService) ReconcileLocalSessions(protocol string, desired map[stri
 			// same account/group lifetime and needs no in-place reassignment.
 			continue
 		}
-		additions = append(additions, want)
+		additions = append(additions, pendingLocalSession{ip: ip, session: want})
 	}
 	s.mu.Unlock()
 
@@ -879,16 +880,16 @@ func (s *RadiusService) ReconcileLocalSessions(protocol string, desired map[stri
 	// been provisioned. If provisioning fails, leave it absent so the next
 	// sweep can retry instead of exposing an unaccounted live session.
 	for _, next := range additions {
-		if err := s.nftService.AddClientAccounting(protocol, next.IP); err != nil {
+		if err := s.nftService.AddClientAccounting(protocol, next.ip); err != nil {
 			logger.Warning("rbridge: failed to add nft accounting:", err)
 			continue
 		}
 		s.mu.Lock()
-		sid := localSessionKey(protocol, next.IP)
+		sid := localSessionKey(protocol, next.ip)
 		if _, exists := s.sessions[sid]; !exists {
 			s.sessions[sid] = &radiusSession{
-				email: next.Email, ip: next.IP, protocol: protocol, inboundId: next.InboundID,
-				started: time.Now(), deviceKey: next.DeviceKey, sourceIP: next.SourceIP, observed: true,
+				email: next.session.Email, ip: next.ip, protocol: protocol, inboundId: next.session.InboundID,
+				started: time.Now(), deviceKey: next.session.DeviceKey, sourceIP: next.session.SourceIP, observed: true,
 			}
 		}
 		s.mu.Unlock()
