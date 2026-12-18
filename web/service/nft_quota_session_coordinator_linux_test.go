@@ -12,10 +12,29 @@ import (
 	"testing"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"gorm.io/gorm"
 )
+
+
+func seedOpenCoordinatorTestGeneration(t *testing.T, db *gorm.DB, generationKey string) {
+	t.Helper()
+	var source model.CollectorSource
+	err := db.Where("source_key = ?", nftQuotaSourceKey).First(&source).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		source = model.CollectorSource{SourceKey: nftQuotaSourceKey, SourceType: nftQuotaSourceType, InstanceKey: "local", State: model.CollectorSourceActive}
+		if err := db.Create(&source).Error; err != nil { t.Fatal(err) }
+	} else if err != nil { t.Fatal(err) }
+	generation := model.CollectorGeneration{SourceID: source.Id, GenerationKey: generationKey,
+		State: model.CollectorGenerationOpen, BaselineCapturedAt: 50}
+	if err := db.Create(&generation).Error; err != nil { t.Fatal(err) }
+	checkpoint := model.CollectorCheckpoint{SourceID: source.Id, GenerationID: generation.Id,
+		StreamKey: nftQuotaStreamKey, LastSequence: 0, SnapshotJSON: "{}", UpdatedAt: 50}
+	if err := db.Create(&checkpoint).Error; err != nil { t.Fatal(err) }
+}
 
 func TestNftQuotaSessionCoordinatorAttachesAndReleasesAuthenticatedSessions(t *testing.T) {
 	db := openNftQuotaReconcilerTestDB(t)
+	seedOpenCoordinatorTestGeneration(t, db, "radius-generation-a")
 	manager := &fakeNftQuotaRuleManager{}
 	coordinator, err := NewNftQuotaSessionCoordinator(db, "radius-generation-a", filepath.Join(t.TempDir(), "coordinator.lock"), manager)
 	if err != nil { t.Fatal(err) }
@@ -50,6 +69,7 @@ func TestNftQuotaSessionCoordinatorAttachesAndReleasesAuthenticatedSessions(t *t
 
 func TestNftQuotaSessionCoordinatorKeepsPendingIntentWhenNFTApplyFails(t *testing.T) {
 	db := openNftQuotaReconcilerTestDB(t)
+	seedOpenCoordinatorTestGeneration(t, db, "radius-generation-a")
 	manager := &failingNftQuotaRuleManager{fail: true}
 	coordinator, err := NewNftQuotaSessionCoordinator(db, "radius-generation-a", filepath.Join(t.TempDir(), "coordinator.lock"), manager)
 	if err != nil { t.Fatal(err) }
@@ -95,6 +115,7 @@ func TestNftQuotaSessionCoordinatorRequiresGeneration(t *testing.T) {
 
 func TestNftQuotaSessionCoordinatorRetainsPendingDetachOnNFTFailure(t *testing.T) {
 	db := openNftQuotaReconcilerTestDB(t)
+	seedOpenCoordinatorTestGeneration(t, db, "radius-generation-b")
 	manager := &failingNftQuotaRuleManager{}
 	coordinator, err := NewNftQuotaSessionCoordinator(db, "radius-generation-b", filepath.Join(t.TempDir(), "coordinator.lock"), manager)
 	if err != nil { t.Fatal(err) }
@@ -122,6 +143,7 @@ func TestNftQuotaSessionCoordinatorRetainsPendingDetachOnNFTFailure(t *testing.T
 
 func TestNftQuotaSessionCoordinatorReassignsReleasedIPWithoutSharingCounters(t *testing.T) {
 	db := openNftQuotaReconcilerTestDB(t)
+	seedOpenCoordinatorTestGeneration(t, db, "radius-generation-c")
 	manager := &fakeNftQuotaRuleManager{}
 	coordinator, err := NewNftQuotaSessionCoordinator(db, "radius-generation-c", filepath.Join(t.TempDir(), "coordinator.lock"), manager)
 	if err != nil { t.Fatal(err) }
@@ -153,6 +175,7 @@ func TestNftQuotaSessionCoordinatorReassignsReleasedIPWithoutSharingCounters(t *
 
 func TestNftQuotaSessionCoordinatorAttachesDurableAuthenticatedLifetime(t *testing.T) {
 	db := openNftQuotaReconcilerTestDB(t)
+	seedOpenCoordinatorTestGeneration(t, db, "radius-generation-auth")
 	if err := db.AutoMigrate(&model.NftQuotaAuthSession{}); err != nil { t.Fatal(err) }
 	manager := &fakeNftQuotaRuleManager{}
 	coordinator, err := NewNftQuotaSessionCoordinator(db, "radius-generation-auth", filepath.Join(t.TempDir(), "auth-coordinator.lock"), manager)
@@ -186,6 +209,7 @@ func TestNftQuotaSessionCoordinatorAttachesDurableAuthenticatedLifetime(t *testi
 
 func TestNftQuotaSessionCoordinatorRejectsAuthenticatedIdentityMismatch(t *testing.T) {
 	db := openNftQuotaReconcilerTestDB(t)
+	seedOpenCoordinatorTestGeneration(t, db, "radius-generation-auth")
 	if err := db.AutoMigrate(&model.NftQuotaAuthSession{}); err != nil { t.Fatal(err) }
 	manager := &fakeNftQuotaRuleManager{}
 	coordinator, err := NewNftQuotaSessionCoordinator(db, "radius-generation-auth", filepath.Join(t.TempDir(), "auth-reject.lock"), manager)
@@ -211,6 +235,7 @@ func TestNftQuotaSessionCoordinatorRejectsAuthenticatedIdentityMismatch(t *testi
 
 func TestNftQuotaSessionCoordinatorReleasesAuthenticatedLifetimeAndAlias(t *testing.T) {
 	db := openNftQuotaReconcilerTestDB(t)
+	seedOpenCoordinatorTestGeneration(t, db, "radius-generation-release")
 	if err := db.AutoMigrate(&model.NftQuotaAuthSession{}); err != nil { t.Fatal(err) }
 	manager := &fakeNftQuotaRuleManager{}
 	coordinator, err := NewNftQuotaSessionCoordinator(db, "radius-generation-release", filepath.Join(t.TempDir(), "release-coordinator.lock"), manager)
