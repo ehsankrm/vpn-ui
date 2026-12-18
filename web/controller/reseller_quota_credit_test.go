@@ -2,7 +2,7 @@ package controller
 
 import "testing"
 
-func TestQuotaCreditRenewalFormValidation(t *testing.T) {
+// This request validation runs before any quota lookup or ledger mutation.\nfunc TestQuotaCreditRenewalFormValidation(t *testing.T) {
 	valid := quotaCreditRenewalForm{
 		OperationKey: "renewal:manager:reseller:001",
 		SourceQuotaID: 1, DestinationQuotaID: 2, SourceCreditLotID: 3, AmountBytes: 1024,
