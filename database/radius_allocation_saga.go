@@ -370,14 +370,59 @@ func ClaimNextRadiusRetirement(gdb *gorm.DB, workerID, claimToken string, now ti
 
  // CompleteRadiusRetirement requires all persisted substeps and the current live fencing token.
  func CompleteRadiusRetirement(gdb *gorm.DB, intentID int, workerID, claimToken string, now time.Time) error {
-  if gdb==nil || intentID<=0 || !safeNftQuotaToken(workerID) || !safeNftQuotaToken(claimToken){return ErrRadiusAllocationInput}
-  if now.IsZero(){now=time.Now()}
-  updated:=gdb.Model(&model.RadiusRetirementIntent{}).Where("id = ? AND state = ? AND claimed_by = ? AND claim_token = ? AND lease_expires_at > ? AND traffic_fold_state = ? AND accounting_detach_state = ? AND tunnel_termination_state = ?",intentID,radiusRetirementProcessing,workerID,claimToken,now.Unix(),"completed","completed","completed").
-   Updates(map[string]any{"state":radiusRetirementCompleted,"completed_at":now.Unix(),"updated_at":now.Unix(),"claim_token":"","claimed_by":"","lease_expires_at":0})
-  if updated.Error!=nil{return updated.Error};if updated.RowsAffected!=1{return ErrRadiusAllocationState};return nil
- }
+	if gdb == nil || intentID <= 0 || !safeNftQuotaToken(workerID) || !safeNftQuotaToken(claimToken) {
+		return ErrRadiusAllocationInput
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	radiusAllocationTransitionMu.Lock()
+	defer radiusAllocationTransitionMu.Unlock()
 
- // RetryRadiusRetirement releases the claim and persists a backoff deadline.
+	return gdb.Transaction(func(tx *gorm.DB) error {
+		var intent model.RadiusRetirementIntent
+		if err := tx.Where("id = ? AND state = ? AND claimed_by = ? AND claim_token = ? AND lease_expires_at > ?",
+			intentID, radiusRetirementProcessing, workerID, claimToken, now.Unix()).First(&intent).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrRadiusAllocationState
+			}
+			return err
+		}
+		if intent.TrafficFoldState != "completed" || intent.AccountingDetachState != "completed" ||
+			intent.TunnelTerminationState != "completed" {
+			return ErrRadiusAllocationState
+		}
+		if intent.CounterGeneration != "" {
+			if intent.CounterSampleID == "" || intent.TunnelTerminatedAt <= 0 {
+				return ErrRadiusAllocationState
+			}
+			var sample model.RadiusAllocationFoldSample
+			err := tx.Where("intent_id = ? AND sample_id = ? AND counter_generation = ? AND victim_session_key = ? AND victim_owner_version = ? AND sampled_at >= ?",
+				intent.Id, intent.CounterSampleID, intent.CounterGeneration, intent.VictimSessionKey,
+				intent.VictimOwnerVersion, intent.TunnelTerminatedAt).First(&sample).Error
+			if err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrRadiusAllocationState
+				}
+				return err
+			}
+		}
+		updated := tx.Model(&model.RadiusRetirementIntent{}).
+			Where("id = ? AND state = ? AND claimed_by = ? AND claim_token = ? AND lease_expires_at > ?",
+				intentID, radiusRetirementProcessing, workerID, claimToken, now.Unix()).
+			Updates(map[string]any{"state": radiusRetirementCompleted, "completed_at": now.Unix(),
+				"updated_at": now.Unix(), "claim_token": "", "claimed_by": "", "lease_expires_at": 0})
+		if updated.Error != nil {
+			return updated.Error
+		}
+		if updated.RowsAffected != 1 {
+			return ErrRadiusAllocationState
+		}
+		return nil
+	})
+}
+
+// RetryRadiusRetirement releases the claim and persists a backoff deadline.
  func RetryRadiusRetirement(gdb *gorm.DB, intentID int, workerID, claimToken, lastError string, now, nextAttempt time.Time) error {
   if gdb==nil || intentID<=0 || !safeNftQuotaToken(workerID) || !safeNftQuotaToken(claimToken) || nextAttempt.IsZero(){return ErrRadiusAllocationInput}
   if now.IsZero(){now=time.Now()}

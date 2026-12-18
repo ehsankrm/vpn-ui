@@ -432,6 +432,9 @@ func TestQuotaAwareRetirementRequiresExactFinalSampleBeforeFoldAndDetach(t *test
 	if err := MarkRadiusRetirementStep(g, intent.Id, "sample-worker", "sample-fence", "accounting_detach", now); err != nil {
 		t.Fatalf("detach with exact final sample: %v", err)
 	}
+	if err := CompleteRadiusRetirement(g, intent.Id, "sample-worker", "sample-fence", now); err != nil {
+		t.Fatalf("complete with exact final sample: %v", err)
+	}
 	// Replays remain safe and do not rewrite the immutable termination timestamp.
 	if err := MarkRadiusRetirementStep(g, intent.Id, "sample-worker", "sample-fence", "traffic_fold", now.Add(time.Second)); err != nil {
 		t.Fatalf("idempotent fold replay: %v", err)
