@@ -104,6 +104,8 @@ func (sw *Sweeper) Tick() {
 			continue
 		}
 		desired := make(map[string]Reconciled, len(live))
+		ownersByIP := make(map[string]Live, len(live))
+		conflictedIPs := make(map[string]bool)
 		var survivorsForActivity []Live
 		for key, group := range groupByAccount(live) {
 			// 1. Disabled (in settings) or over-quota account: evict every tunnel, bill
@@ -124,10 +126,30 @@ func (sw *Sweeper) Tick() {
 			}
 			// 3. Survivors -> session registry + accounting.
 			for _, s := range survivors {
+				if conflictedIPs[s.IP] {
+					_ = a.Evict(s)
+					continue
+				}
+				if previous, exists := ownersByIP[s.IP]; exists {
+					// One packet-accounting key must never be attributed to two accounts
+					// or groups. Remove the ambiguous key and evict both tunnels rather
+					// than letting map iteration order decide who gets billed.
+					if previous.Email != s.Email || previous.InboundID != s.InboundID {
+						_ = a.Evict(previous)
+						_ = a.Evict(s)
+						delete(desired, s.IP)
+						delete(ownersByIP, s.IP)
+						conflictedIPs[s.IP] = true
+					}
+					// Multiple devices of the same account/group intentionally share
+					// one account CIDR and therefore one accounting session.
+					continue
+				}
 				membership := Reconciled{Email: s.Email, InboundID: s.InboundID}
 				if a.Protocol() == "ikev2" {
 					membership.SourceIP, membership.DeviceKey = s.SourceIP, s.DeviceKey
 				}
+				ownersByIP[s.IP] = s
 				desired[s.IP] = membership
 				survivorsForActivity = append(survivorsForActivity, s)
 			}
