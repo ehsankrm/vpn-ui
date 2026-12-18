@@ -36,7 +36,7 @@ func TestGormNftQuotaBindingRegistryCollapsesSessionsToOneCounterPair(t *testing
 		// A released row with pending kernel removal must remain hidden until settled.
 		{GenerationKey:"gen-a", Protocol:"l2tp", MatchIP:"10.0.0.9", ClientIdentity:"account:7", GroupID:7, UpCounterName:"up_g", DownCounterName:"down_g", State:"inactive", RuleDesiredRevision:3, RuleAppliedRevision:2},
 		// Another protocol for the same client/group feeds the same shared counter pair.
-		{GenerationKey:"gen-a", Protocol:"l2tp", MatchIP:"10.0.0.10", ClientIdentity:"account:1", GroupID:7, UpCounterName:"up_a", DownCounterName:"down_a", State:"active", RuleDesiredRevision:2, RuleAppliedRevision:2},
+		{GenerationKey:"gen-a", Protocol:"openvpn", MatchIP:"10.0.0.10", ClientIdentity:"account:1", GroupID:7, UpCounterName:"up_a", DownCounterName:"down_a", State:"active", RuleDesiredRevision:2, RuleAppliedRevision:2},
 		// Different protocol and generation belong to other collectors.
 		{GenerationKey:"gen-b", Protocol:"l2tp", MatchIP:"10.0.0.6", ClientIdentity:"account:4", GroupID:7, UpCounterName:"up_d", DownCounterName:"down_d", State:"active", RuleDesiredRevision:1, RuleAppliedRevision:1},
 		{GenerationKey:"gen-b", Protocol:"pptp", MatchIP:"10.0.0.7", ClientIdentity:"account:5", GroupID:7, UpCounterName:"up_e", DownCounterName:"down_e", State:"active", RuleDesiredRevision:1, RuleAppliedRevision:1},
