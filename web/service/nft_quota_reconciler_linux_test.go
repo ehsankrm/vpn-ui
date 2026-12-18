@@ -173,3 +173,47 @@ func TestNftQuotaRuleReconcilerRejectsProtocolIdentityMismatch(t *testing.T) {
 		t.Fatalf("mismatched protocol must not be acknowledged; applied revision=%d", stored.RuleAppliedRevision)
 	}
 }
+
+
+type fakeNftQuotaCounterProvisioner struct {
+	calls int
+}
+func (p *fakeNftQuotaCounterProvisioner) EnsureQuotaClientCounters(protocol, generationKey, clientIdentity string, groupID int) (NftQuotaRuleBinding, error) {
+	p.calls++
+	up, down, err := nftQuotaCounterNames(protocol, generationKey, clientIdentity, groupID)
+	if err != nil { return NftQuotaRuleBinding{}, err }
+	return NftQuotaRuleBinding{Protocol:protocol, GenerationKey:generationKey, ClientIdentity:clientIdentity,
+		GroupID:groupID, UpCounterName:up, DownCounterName:down}, nil
+}
+
+func TestNftQuotaSessionCoordinatorPreparesCountersWithoutActivatingRules(t *testing.T) {
+	db := openNftQuotaReconcilerTestDB(t)
+	binding, _ := attachReconcilerTestSession(t, db)
+	var generation model.CollectorGeneration
+	if err := db.Where("generation_key = ?", "generation-a").First(&generation).Error; err != nil { t.Fatal(err) }
+	if err := db.Model(&generation).Updates(map[string]any{"state":model.CollectorGenerationReadyToActivate, "baseline_captured_at":0}).Error; err != nil { t.Fatal(err) }
+	if err := db.Where("generation_id = ?", generation.Id).Delete(&model.CollectorCheckpoint{}).Error; err != nil { t.Fatal(err) }
+
+	manager := &fakeNftQuotaRuleManager{}
+	provisioner := &fakeNftQuotaCounterProvisioner{}
+	coordinator, err := NewNftQuotaSessionCoordinator(db, "generation-a", filepath.Join(t.TempDir(), "prepare.lock"), manager)
+	if err != nil { t.Fatal(err) }
+	// The production manager implements this optional capability. Wrap the test
+	// manager with a combined fake so counter provisioning and rule application
+	// remain independently observable.
+	combined := &combinedNftQuotaTestManager{fakeNftQuotaRuleManager:manager, fakeNftQuotaCounterProvisioner:provisioner}
+	coordinator.reconciler.manager = combined
+	if err := coordinator.PrepareCounters(context.Background()); err != nil { t.Fatal(err) }
+	if provisioner.calls != 1 { t.Fatalf("counter provisioning calls=%d, want 1", provisioner.calls) }
+	if manager.addCalls != 0 || manager.removeCalls != 0 {
+		t.Fatalf("counter preparation must not attach or remove packet rules: add/remove=%d/%d", manager.addCalls, manager.removeCalls)
+	}
+	var stored model.NftQuotaBinding
+	if err := db.First(&stored, binding.Id).Error; err != nil { t.Fatal(err) }
+	if stored.RuleAppliedRevision != 0 { t.Fatalf("counter preparation must not acknowledge rule revision: %+v", stored) }
+}
+
+type combinedNftQuotaTestManager struct {
+	*fakeNftQuotaRuleManager
+	*fakeNftQuotaCounterProvisioner
+}
