@@ -22,6 +22,7 @@ type NftQuotaSessionCoordinator struct {
 	generation string
 	lockPath string
 	reconciler *NftQuotaRuleReconciler
+	snapshotReader NftQuotaSnapshotReader
 }
 
 func NewNftQuotaSessionCoordinator(db *gorm.DB, generationKey, lockPath string, manager NftQuotaRuleManager) (*NftQuotaSessionCoordinator, error) {
@@ -141,8 +142,11 @@ func (c *NftQuotaSessionCoordinator) extendOpenGenerationBaseline(ctx context.Co
 	if err := c.db.WithContext(ctx).Where("source_id = ? AND generation_key = ?", source.Id, c.generation).First(&generation).Error; err != nil { return err }
 	if generation.State != model.CollectorGenerationOpen { return nil }
 	if err := c.PrepareCounters(ctx); err != nil { return err }
-	reader := &LinuxNftQuotaSnapshotReader{
-		Registry: &GormNftQuotaBindingRegistry{DB:c.db, GenerationKey:c.generation, IncludePending:true},
+	reader := c.snapshotReader
+	if reader == nil {
+		reader = &LinuxNftQuotaSnapshotReader{
+			Registry: &GormNftQuotaBindingRegistry{DB:c.db, GenerationKey:c.generation, IncludePending:true},
+		}
 	}
 	snapshots, err := reader.ReadQuotaSnapshots(ctx)
 	if err != nil { return err }
