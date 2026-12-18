@@ -135,3 +135,39 @@ func (c *NftQuotaSessionCoordinator) Reconcile(ctx context.Context) error {
 	}
 	return c.reconciler.Reconcile(ctx)
 }
+
+
+// CaptureBaseline provisions every desired client/group counter, reads one
+// generation-fenced snapshot, commits the zero-charge checkpoint, then activates
+// packet rules. Session Attach/Release operations share the lifecycle lock, so
+// the desired binding set cannot change between provisioning and checkpoint.
+func (c *NftQuotaSessionCoordinator) CaptureBaseline(ctx context.Context) error {
+	reader := &LinuxNftQuotaSnapshotReader{
+		Registry: &GormNftQuotaBindingRegistry{DB: c.db, GenerationKey: c.generation, IncludePending: true},
+	}
+	return c.CaptureBaselineWithReader(ctx, reader)
+}
+
+// CaptureBaselineWithReader exposes the same serialized baseline protocol with
+// an injected read-only source for deterministic tests.
+func (c *NftQuotaSessionCoordinator) CaptureBaselineWithReader(ctx context.Context, reader NftQuotaSnapshotReader) error {
+	if c == nil || c.db == nil || c.reconciler == nil || reader == nil {
+		return errors.New("nft quota session coordinator: baseline dependencies are required")
+	}
+	if ctx == nil { ctx = context.Background() }
+	return c.withLifecycleLock(ctx, func() error {
+		var source model.CollectorSource
+		if err := c.db.WithContext(ctx).Where("source_key = ?", nftQuotaSourceKey).First(&source).Error; err != nil { return err }
+		var generation model.CollectorGeneration
+		if err := c.db.WithContext(ctx).Where("source_id = ? AND generation_key = ?", source.Id, c.generation).First(&generation).Error; err != nil { return err }
+		if generation.State != model.CollectorGenerationReadyToActivate {
+			return errors.New("nft quota session coordinator: baseline can only be captured for a ready_to_activate generation")
+		}
+		if err := c.PrepareCounters(ctx); err != nil { return err }
+		snapshots, err := reader.ReadQuotaSnapshots(ctx)
+		if err != nil { return err }
+		cursor := database.CollectorCursor{SourceID: source.Id, GenerationID: generation.Id, StreamKey: nftQuotaStreamKey}
+		if err := InitializeNftQuotaBaseline(ctx, c.db, cursor, snapshots, time.Now()); err != nil { return err }
+		return c.reconciler.Reconcile(ctx)
+	})
+}
