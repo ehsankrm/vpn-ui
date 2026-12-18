@@ -107,6 +107,48 @@ func (c *NftQuotaSessionCoordinator) Attach(ctx context.Context, protocol, match
 	return binding, nil
 }
 
+// ReplaceBinding atomically transfers an accounting IP/CIDR from its previous
+// authenticated owner to the newly resolved identity. The caller must provide
+// the identity and group from the protocol/session layer, never from the IP.
+// The stable session key makes retries idempotent and scopes the binding to
+// this kernel generation.
+func (c *NftQuotaSessionCoordinator) ReplaceBinding(ctx context.Context, previousSessionKey, protocol, matchIP, clientIdentity string, groupID int) (model.NftQuotaBinding, error) {
+	if c == nil || c.db == nil || c.reconciler == nil {
+		return model.NftQuotaBinding{}, errors.New("nft quota session coordinator: not initialized")
+	}
+	protocol = strings.ToLower(strings.TrimSpace(protocol))
+	clientIdentity = strings.TrimSpace(clientIdentity)
+	sessionKey, err := c.BindingSessionKey(protocol, matchIP, clientIdentity, groupID)
+	if err != nil {
+		return model.NftQuotaBinding{}, err
+	}
+	up, down, err := nftQuotaCounterNames(protocol, c.generation, clientIdentity, groupID)
+	if err != nil {
+		return model.NftQuotaBinding{}, err
+	}
+	input := database.NftQuotaBindingInput{
+		GenerationKey: c.generation, Protocol: protocol, MatchIP: matchIP,
+		ClientIdentity: clientIdentity, GroupID: groupID,
+		UpCounterName: up, DownCounterName: down, SessionKey: sessionKey,
+	}
+	var binding model.NftQuotaBinding
+	err = c.withLifecycleLock(ctx, func() error {
+		var replaceErr error
+		binding, replaceErr = database.ReplaceNftQuotaBindingSession(c.db, previousSessionKey, input, time.Now())
+		if replaceErr != nil {
+			return replaceErr
+		}
+		if err := c.captureOrExtendGenerationBaseline(ctx); err != nil {
+			return err
+		}
+		return c.reconciler.Reconcile(ctx)
+	})
+	if err != nil {
+		return binding, err
+	}
+	return binding, nil
+}
+
 // AttachAuthenticated persists the durable panel-auth lifetime and its NFT
 // binding atomically, then reconciles the kernel to that desired state. The caller
 // must provide identity resolved by the protocol authentication layer; this method

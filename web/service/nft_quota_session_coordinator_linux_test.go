@@ -405,3 +405,47 @@ func TestNftQuotaSessionCoordinatorReleasesAuthenticatedLifetimeAndAlias(t *test
 		t.Fatalf("duplicate Stop repeated nft removal: %d", manager.removeCalls)
 	}
 }
+
+func TestNftQuotaSessionCoordinatorAtomicallyReplacesIPOwner(t *testing.T) {
+	db := openNftQuotaReconcilerTestDB(t)
+	seedOpenCoordinatorTestGeneration(t, db, "replace-generation")
+	ruleManager := &fakeNftQuotaRuleManager{}
+	provisioner := &fakeNftQuotaCounterProvisioner{}
+	combined := &combinedNftQuotaTestManager{fakeNftQuotaRuleManager:ruleManager, fakeNftQuotaCounterProvisioner:provisioner}
+	coordinator, err := NewNftQuotaSessionCoordinator(db, "replace-generation", filepath.Join(t.TempDir(), "replace.lock"), combined)
+	if err != nil { t.Fatal(err) }
+	coordinator.snapshotReader = &databaseNftQuotaSnapshotReader{db:db, generationKey:coordinator.generation}
+
+	oldBinding, err := coordinator.Attach(context.Background(), "wg-c", "10.77.0.8/32", "email:old@example.test", 77, "legacy-old-session")
+	if err != nil { t.Fatal(err) }
+	newBinding, err := coordinator.ReplaceBinding(context.Background(), "legacy-old-session", "wg-c", "10.77.0.8/32", "email:new@example.test", 77)
+	if err != nil { t.Fatalf("replace owner: %v", err) }
+	if oldBinding.Id == newBinding.Id { t.Fatal("ownership change must create a distinct binding history row") }
+	if oldBinding.UpCounterName == newBinding.UpCounterName || oldBinding.DownCounterName == newBinding.DownCounterName {
+		t.Fatal("new owner must not inherit previous owner's cumulative counters")
+	}
+	if newBinding.ClientIdentity != "email:new@example.test" || newBinding.GroupID != 77 {
+		t.Fatalf("new binding identity mismatch: %+v", newBinding)
+	}
+	var oldStored, newStored model.NftQuotaBinding
+	if err := db.First(&oldStored, oldBinding.Id).Error; err != nil { t.Fatal(err) }
+	if err := db.First(&newStored, newBinding.Id).Error; err != nil { t.Fatal(err) }
+	if oldStored.State != "inactive" || oldStored.RuleAppliedRevision != oldStored.RuleDesiredRevision {
+		t.Fatalf("old binding did not converge to inactive: %+v", oldStored)
+	}
+	if newStored.State != "active" || newStored.RuleAppliedRevision != newStored.RuleDesiredRevision {
+		t.Fatalf("new binding did not converge to active: %+v", newStored)
+	}
+	if ruleManager.addCalls != 2 || ruleManager.removeCalls != 1 {
+		t.Fatalf("expected old attach + old detach + new attach, got add/remove=%d/%d", ruleManager.addCalls, ruleManager.removeCalls)
+	}
+	if provisioner.calls != 2 {
+		t.Fatalf("counter provisioning should run for both client identities, got %d", provisioner.calls)
+	}
+	replayed, err := coordinator.ReplaceBinding(context.Background(), "legacy-old-session", "wg-c", "10.77.0.8/32", "email:new@example.test", 77)
+	if err != nil { t.Fatalf("idempotent replacement replay: %v", err) }
+	if replayed.Id != newBinding.Id || ruleManager.addCalls != 2 || ruleManager.removeCalls != 1 {
+		t.Fatalf("replacement replay changed state: replay=%+v add/remove=%d/%d", replayed, ruleManager.addCalls, ruleManager.removeCalls)
+	}
+}
+
