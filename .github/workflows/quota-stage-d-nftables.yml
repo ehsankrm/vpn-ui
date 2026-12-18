@@ -32,6 +32,8 @@ on:
       - "database/quota_collector.go"
       - "database/quota_credit_transfer.go"
       - "database/quota_credit_transfer_test.go"
+      - "database/quota_renewal_notice.go"
+      - "database/quota_renewal_notice_test.go"
       - "database/radius_quota_usage_projection.go"
       - "database/quota_collector_test.go"
       - "database/nft_quota_binding.go"
@@ -39,6 +41,8 @@ on:
       - "database/nft_quota_binding_test.go"
       - "database/quota_schema_test.go"
       - "web/service/reseller.go"
+      - "web/service/tgbot.go"
+      - "web/web.go"
       - "web/service/reseller_quota_renewal_options_test.go"
       - "web/controller/reseller.go"
       - "web/controller/reseller_quota_credit_test.go"
@@ -72,7 +76,7 @@ jobs:
       - name: Run NFT quota counter race tests
         run: go test -race ./web/service -run 'Test(ParseNftQuotaCounter|NftQuotaCounterDelta|BuildNftQuotaSourceBatch|NftQuotaAdapter|InitializeNftQuotaBaseline|LinuxNftQuotaSnapshotReader|NftQuotaRulesetIdentity|NftQuotaAllocation|NftQuotaRuleReconciler|GormNftQuotaBindingRegistry|ReplaceNftQuotaClientAccounting|RadiusRetirementWorker|AllocationReservationBook|RadiusServiceReservation)' -count=1 -timeout 10m
       - name: Test SQLite collector atomicity, crash recovery and idempotent replay
-        run: go test ./database -run 'Test(CommitQuotaBatch|TransferQuotaCredit|RenewQuotaCredit|CollectorEngine|QuotaSQLiteProductionPragmas|QuotaLedgerDatabaseGuards|NftQuotaBinding|NftQuotaSessionAlias|NftQuotaAuthSession|RadiusAllocation|RadiusAllocationFoldSample|RadiusQuotaAttribution|InspectRadiusQuotaDebitTarget)' -count=1 -timeout 15m
+        run: go test ./database -run 'Test(CommitQuotaBatch|TransferQuotaCredit|RenewQuotaCredit|QuotaRenewalNotice|CollectorEngine|QuotaSQLiteProductionPragmas|QuotaLedgerDatabaseGuards|NftQuotaBinding|NftQuotaSessionAlias|NftQuotaAuthSession|RadiusAllocation|RadiusAllocationFoldSample|RadiusQuotaAttribution|InspectRadiusQuotaDebitTarget)' -count=1 -timeout 15m
       - name: Run SQLite collector concurrency and crash recovery race tests
         run: go test -race ./database -run 'Test(CommitQuotaBatchConcurrent|CommitQuotaBatchProcessCrashRecovery|CollectorEngine|NftQuotaBinding|NftQuotaSessionAlias|NftQuotaAuthSession|RadiusAllocation|RadiusAllocationFoldSample|InspectRadiusQuotaDebitTarget)' -count=1 -timeout 20m
       - name: Run full Go test suite

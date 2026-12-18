@@ -558,6 +558,10 @@ func (s *Server) startTask() {
 		s.cron.AddJob(runtime, j)
 	}
 
+	// Process quota-renewal outbox independently of report/backup scheduling.
+	// The worker is inert while the Telegram bot is stopped and never retries unknown deliveries.
+	s.cron.AddJob("@every 5s", cron.SkipIfStillRunning(cron.DefaultLogger)(cron.FuncJob((&service.Tgbot{}).SendQuotaRenewalNotices)))
+
 	// Run Telegram reports and optional backups on the configured schedule.
 	if enabled, err := s.settingService.GetTgbotEnabled(); err == nil && enabled {
 		runtime, err := s.settingService.GetTgbotRuntime()

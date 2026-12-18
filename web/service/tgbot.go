@@ -2246,6 +2246,58 @@ func (t *Tgbot) telegramMainKeyboard(isAdmin bool, chatIDs ...int64) *telego.Inl
 }
 
 // SendMsgToTgbot sends a message to the Telegram bot with optional reply markup.
+ 
+// SendQuotaRenewalNotices delivers queued reseller quota renewals at most once.
+// The database claim moves pending -> unknown before the network call. Any crash
+// or ambiguous Telegram error therefore requires explicit manual reconciliation;
+// this worker never automatically retries an attempted message.
+func (t *Tgbot) SendQuotaRenewalNotices() {
+	tgBotMutex.Lock()
+	running, client := isRunning, bot
+	isAdmin := func() bool { return false }()
+	// Capture the admin set while holding the same mutex used by bot lifecycle.
+	// adminIds is process-global and only read here after the lock is released.
+	chatIsAdmin := slices.Clone(adminIds)
+	tgBotMutex.Unlock()
+	if !running || client == nil {
+		return
+	}
+	_ = isAdmin
+
+	for i := 0; i < 10; i++ {
+		notice, err := database.ClaimNextQuotaRenewalNotice(database.GetDB(), time.Now().Unix())
+		if err != nil {
+			logger.Warning("claim quota renewal Telegram notice:", err)
+			return
+		}
+		if notice == nil {
+			return
+		}
+		msg := fmt.Sprintf("<b>Quota credit renewed</b>\\nQuota: %s\\nAdded: %.2f GiB",
+			html.EscapeString(notice.QuotaName), float64(notice.AmountBytes)/(1<<30))
+		if notice.RecipientTelegramID > 0 && !slices.Contains(chatIsAdmin, notice.RecipientTelegramID) {
+			msg += t.telegramBrandForChat(notice.RecipientTelegramID).footer(t.I18nBot("tgbot.supportContact"))
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		_, sendErr := client.SendMessage(ctx, &telego.SendMessageParams{
+			ChatID: tu.ID(notice.RecipientTelegramID), Text: msg, ParseMode: "HTML",
+		})
+		cancel()
+		if sendErr != nil {
+			if err := database.RecordQuotaRenewalNoticeError(database.GetDB(), notice.Id, sendErr.Error()); err != nil {
+				logger.Warning("record quota renewal Telegram delivery error:", err)
+			}
+			logger.Warningf("quota renewal Telegram notice %d delivery is unknown: %v", notice.Id, sendErr)
+			continue
+		}
+		if err := database.MarkQuotaRenewalNoticeSent(database.GetDB(), notice.Id, time.Now().Unix()); err != nil {
+			// The message may already have arrived. Leave the durable row unknown;
+			// never resend merely because the success acknowledgement could not persist.
+			logger.Warningf("quota renewal Telegram notice %d was sent but state update failed: %v", notice.Id, err)
+		}
+	}
+}
+
 func (t *Tgbot) SendMsgToTgbot(chatId int64, msg string, replyMarkup ...telego.ReplyMarkup) {
 	tgBotMutex.Lock()
 	running, client := isRunning, bot
