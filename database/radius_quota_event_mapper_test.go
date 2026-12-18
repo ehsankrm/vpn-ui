@@ -19,7 +19,7 @@ func radiusQuotaMapperTestDB(t *testing.T) *gorm.DB {
 	if err != nil { t.Fatal(err) }
 	t.Cleanup(func(){ _ = sqlDB.Close() })
 	if err := db.AutoMigrate(&model.Account{}, &model.Quota{}, &model.QuotaGroupScope{},
-		&model.QuotaAllocation{}, &model.QuotaCreditLot{}, &model.CollectorBatch{}, &model.CollectorJournal{}, &model.CollectorCheckpoint{}, &model.QuotaLedgerEntry{}); err != nil { t.Fatal(err) }
+		&model.QuotaAllocation{}, &model.QuotaCreditLot{}, &model.CollectorBatch{}, &model.CollectorJournal{}, &model.CollectorCheckpoint{}, &model.QuotaLedgerEntry{}, &model.CollectorSource{}, &model.CollectorGeneration{}); err != nil { t.Fatal(err) }
 	return db
 }
 
@@ -108,4 +108,57 @@ func TestRadiusQuotaEventMapperRejectsInsufficientSameGroupCredit(t *testing.T) 
 	_, err := (&RadiusQuotaEventMapper{DB:db, Now:func() time.Time{return now}}).MapBatch(context.Background(),
 		CollectorSourceDescriptor{}, CollectorSourceBatch{Events:[]model.CollectorJournal{journal}})
 	if err == nil { t.Fatal("mapper accepted usage exceeding same-group credit") }
+}
+
+
+func TestRadiusQuotaEventMapperThroughCollectorEngine(t *testing.T) {
+	db := radiusQuotaMapperTestDB(t)
+	account := model.Account{Email: "engine-mapper@example.com"}
+	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
+	quota := model.Quota{OwnerUserID: 31, Name: "engine-group-quota", GroupID: 7, State: model.QuotaStateActive, CreatedAt: 10}
+	if err := db.Create(&quota).Error; err != nil { t.Fatal(err) }
+	allocation := model.QuotaAllocation{QuotaID: quota.Id, AccountID: account.Id, GroupID: 7, AssignedBytes: 300, State: model.QuotaAllocationActive}
+	if err := db.Create(&allocation).Error; err != nil { t.Fatal(err) }
+	lot := model.QuotaCreditLot{LotKey: "engine-mapper-lot", QuotaID: quota.Id, OwnerUserID: 31,
+		GrantedBytes: 300, AvailableBytes: 300, State: model.QuotaLotAvailable, CreatedAt: 10}
+	if err := db.Create(&lot).Error; err != nil { t.Fatal(err) }
+
+	adapter := &testCollectorAdapter{
+		descriptor: CollectorSourceDescriptor{SourceKey: "radius-engine-source", SourceType: "radius",
+			NodeID: 1, InstanceKey: "radius-instance", GenerationKey: "radius-generation",
+			ProcessIdentity: "radius-process-1", StreamKey: "account-stream"},
+		envelope: testSourceBatch("radius-engine-batch"),
+	}
+	for i := range adapter.envelope.Events {
+		adapter.envelope.Events[i].ClientIdentity = account.Email
+		adapter.envelope.Events[i].GroupID = 7
+	}
+	if err := db.Create(&model.CollectorSource{SourceKey: adapter.descriptor.SourceKey, SourceType: adapter.descriptor.SourceType,
+		NodeID: adapter.descriptor.NodeID, InstanceKey: adapter.descriptor.InstanceKey, State: model.CollectorSourceActive}).Error; err != nil { t.Fatal(err) }
+	var source model.CollectorSource
+	if err := db.Where("source_key = ?", adapter.descriptor.SourceKey).First(&source).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.CollectorGeneration{SourceID: source.Id, GenerationKey: adapter.descriptor.GenerationKey,
+		ProcessIdentity: adapter.descriptor.ProcessIdentity, State: model.CollectorGenerationOpen}).Error; err != nil { t.Fatal(err) }
+
+	mapper := &RadiusQuotaEventMapper{DB: db, Now: func() time.Time { return time.Unix(20000, 0) }}
+	engine := CollectorEngine{DB: db, Adapter: adapter, Mapper: mapper}
+	if err := engine.IngestOnce(context.Background()); err != nil { t.Fatalf("engine ingest failed: %v", err) }
+	if adapter.ackCalls != 1 { t.Fatalf("ack calls=%d want 1", adapter.ackCalls) }
+
+	var gotAllocation model.QuotaAllocation
+	var gotLot model.QuotaCreditLot
+	if err := db.First(&gotAllocation, allocation.Id).Error; err != nil { t.Fatal(err) }
+	if err := db.First(&gotLot, lot.Id).Error; err != nil { t.Fatal(err) }
+	if gotAllocation.ConsumedBytes != 300 || gotLot.AvailableBytes != 0 || gotLot.ConsumedBytes != 300 {
+		t.Fatalf("engine did not apply exact quota projection: allocation=%+v lot=%+v", gotAllocation, gotLot)
+	}
+	var journals, ledgers int64
+	if err := db.Model(&model.CollectorJournal{}).Count(&journals).Error; err != nil { t.Fatal(err) }
+	if err := db.Model(&model.QuotaLedgerEntry{}).Count(&ledgers).Error; err != nil { t.Fatal(err) }
+	if journals != 2 || ledgers != 2 { t.Fatalf("journal=%d ledger=%d want 2 each", journals, ledgers) }
+	if err := engine.IngestOnce(context.Background()); err != nil { t.Fatalf("idempotent engine replay failed: %v", err) }
+	if adapter.ackCalls != 2 { t.Fatalf("replay ack calls=%d want 2", adapter.ackCalls) }
+	var replayLedgers int64
+	if err := db.Model(&model.QuotaLedgerEntry{}).Count(&replayLedgers).Error; err != nil { t.Fatal(err) }
+	if replayLedgers != 2 { t.Fatalf("replay duplicated ledger effects: %d", replayLedgers) }
 }
