@@ -9,7 +9,7 @@ on:
     paths:
       - "web/service/nft_quota_counter*.go"
       - "web/service/nft_quota_batch*.go"
-      - "web/service/nft_quota_adapter*.go"
+      - "web/service/nft_quota_adapter*.go"\n      - "web/service/nft_quota_generation_linux*.go"
       - "web/service/nft_quota_linux_reader*.go"
       - "web/service/nft_quota_binding_registry*.go"
       - "web/service/nft_quota_session_coordinator_linux*.go"
@@ -76,7 +76,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Test cumulative NFT counter parsing, identity and LOST detection
-        run: go test ./web/service -run 'Test(QuotaCreditRenewalOptions|ParseNftQuotaCounter|NftQuotaCounterDelta|BuildNftQuotaSourceBatch|NftQuotaAdapter|InitializeNftQuotaBaseline|LinuxNftQuotaSnapshotReader|NftQuotaRulesetIdentity|NftQuotaAllocation|ClassifyNftQuotaAllocation|NftQuotaCounterNames|ValidateNftQuotaMatchIP|NftQuotaRuleHandles|BuildNftQuotaReplaceBatch|ReplaceNftQuotaClientAccounting|NormalizeNftQuotaIPv4HostPrefix|NftQuotaReconcileLock|NftQuotaRuleReconciler|RemoveNftQuotaClientAccountingFailsClosed|EnsureNftQuotaRuleFailsClosed|GormNftQuotaBindingRegistry|NftQuotaSessionCoordinator|RadiusRetirementWorker|ClientEmailInInboundSettings|UniqueInboundID|AllocationReservationBook|RadiusServiceReservation)' -count=1 -timeout 10m
+        run: go test ./web/service -run 'Test(QuotaCreditRenewalOptions|ParseNftQuotaCounter|NftQuotaCounterDelta|BuildNftQuotaSourceBatch|NftQuotaAdapter|InitializeNftQuotaBaseline|LinuxNftQuotaSnapshotReader|NftQuotaRulesetIdentity|PrepareLocalNftQuotaGeneration|NftQuotaAllocation|ClassifyNftQuotaAllocation|NftQuotaCounterNames|ValidateNftQuotaMatchIP|NftQuotaRuleHandles|BuildNftQuotaReplaceBatch|ReplaceNftQuotaClientAccounting|NormalizeNftQuotaIPv4HostPrefix|NftQuotaReconcileLock|NftQuotaRuleReconciler|RemoveNftQuotaClientAccountingFailsClosed|EnsureNftQuotaRuleFailsClosed|GormNftQuotaBindingRegistry|NftQuotaSessionCoordinator|RadiusRetirementWorker|ClientEmailInInboundSettings|UniqueInboundID|AllocationReservationBook|RadiusServiceReservation)' -count=1 -timeout 10m
       - name: Run NFT quota counter race tests
         run: go test -race ./web/service -run 'Test(ParseNftQuotaCounter|NftQuotaCounterDelta|BuildNftQuotaSourceBatch|NftQuotaAdapter|InitializeNftQuotaBaseline|LinuxNftQuotaSnapshotReader|NftQuotaRulesetIdentity|NftQuotaAllocation|NftQuotaRuleReconciler|GormNftQuotaBindingRegistry|ReplaceNftQuotaClientAccounting|RadiusRetirementWorker|AllocationReservationBook|RadiusServiceReservation)' -count=1 -timeout 10m
       - name: Test SQLite collector atomicity, crash recovery and idempotent replay
