@@ -29,7 +29,7 @@ func seedOpenCoordinatorTestGeneration(t *testing.T, db *gorm.DB, generationKey 
 		State: model.CollectorGenerationOpen, BaselineCapturedAt: 50, KernelBootID:"boot-test", RulesetIdentity:"rules-test"}
 	if err := db.Create(&generation).Error; err != nil { t.Fatal(err) }
 	checkpoint := model.CollectorCheckpoint{SourceID: source.Id, GenerationID: generation.Id,
-		StreamKey: nftQuotaStreamKey, LastSequence: 0, SnapshotJSON: "{}", UpdatedAt: 50}
+		StreamKey: nftQuotaStreamKey, LastSequence: 0, SnapshotJSON: `{"version":1,"clients":[]}`, UpdatedAt: 50}
 	if err := db.Create(&checkpoint).Error; err != nil { t.Fatal(err) }
 }
 
