@@ -91,6 +91,12 @@ func TestBuildNftQuotaRetirementSourceBatchRemovesRetiredClientFromCheckpoint(t 
 		nftClient("keep@example.test", 22, 60, 90),
 		nftClient("retired@example.test", 21, 1350, 2600),
 	}
+	// The fixture identity helper returns fixed names; give the second client
+	// distinct kernel counters while preserving its generation/boot/ruleset.
+	previous[0].Counters.Identity.UpCounterName = "qa_keep_up"
+	previous[0].Counters.Identity.DownCounterName = "qa_keep_down"
+	current[0].Counters.Identity.UpCounterName = "qa_keep_up"
+	current[0].Counters.Identity.DownCounterName = "qa_keep_down"
 	id := current[1].Counters.Identity
 	final := nftQuotaRetirementFinalSample{
 		ClientIdentity: "retired@example.test", GroupID: 21,
