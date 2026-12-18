@@ -66,6 +66,7 @@ func (c *NftQuotaSessionCoordinator) Attach(ctx context.Context, protocol, match
 			UpCounterName: up, DownCounterName: down, SessionKey: sessionKey,
 		}, time.Now())
 		if attachErr != nil { return attachErr }
+		if err := c.extendOpenGenerationBaseline(ctx); err != nil { return err }
 		return c.reconciler.Reconcile(ctx)
 	})
 	if err != nil { return binding, err }
@@ -96,6 +97,7 @@ func (c *NftQuotaSessionCoordinator) AttachAuthenticated(ctx context.Context, au
 		var attachErr error
 		attached, _, attachErr = database.AttachNftQuotaAuthenticatedSession(c.db, auth, binding, time.Now())
 		if attachErr != nil { return attachErr }
+		if err := c.extendOpenGenerationBaseline(ctx); err != nil { return err }
 		return c.reconciler.Reconcile(ctx)
 	})
 	if err != nil { return attached, err }
@@ -129,6 +131,25 @@ func (c *NftQuotaSessionCoordinator) ReleaseAuthenticated(ctx context.Context, s
 
 // Reconcile retries any durable desired-state changes left pending by an earlier
 // process interruption or a transient nft command failure.
+// extendOpenGenerationBaseline runs under the lifecycle lock after the
+// durable binding is attached and before rules are reconciled. Existing client
+// baselines are preserved; only newly observed client/group pairs are added.
+func (c *NftQuotaSessionCoordinator) extendOpenGenerationBaseline(ctx context.Context) error {
+	var source model.CollectorSource
+	if err := c.db.WithContext(ctx).Where("source_key = ?", nftQuotaSourceKey).First(&source).Error; err != nil { return err }
+	var generation model.CollectorGeneration
+	if err := c.db.WithContext(ctx).Where("source_id = ? AND generation_key = ?", source.Id, c.generation).First(&generation).Error; err != nil { return err }
+	if generation.State != model.CollectorGenerationOpen { return nil }
+	if err := c.PrepareCounters(ctx); err != nil { return err }
+	reader := &LinuxNftQuotaSnapshotReader{
+		Registry: &GormNftQuotaBindingRegistry{DB:c.db, GenerationKey:c.generation, IncludePending:true},
+	}
+	snapshots, err := reader.ReadQuotaSnapshots(ctx)
+	if err != nil { return err }
+	cursor := database.CollectorCursor{SourceID:source.Id, GenerationID:generation.Id, StreamKey:nftQuotaStreamKey}
+	return ExtendOpenNftQuotaBaseline(ctx, c.db, cursor, snapshots, time.Now())
+}
+
 func (c *NftQuotaSessionCoordinator) Reconcile(ctx context.Context) error {
 	if c == nil || c.reconciler == nil {
 		return errors.New("nft quota session coordinator: not initialized")
