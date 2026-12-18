@@ -23,6 +23,12 @@ type fakeNftQuotaRuleManager struct {
 	onAdd func() error
 }
 
+func (m *fakeNftQuotaRuleManager) EnsureQuotaClientCounters(protocol, generationKey, clientIdentity string, groupID int) (NftQuotaRuleBinding, error) {
+ up, down, err := nftQuotaCounterNames(protocol, generationKey, clientIdentity, groupID)
+ if err != nil { return NftQuotaRuleBinding{}, err }
+ return NftQuotaRuleBinding{Protocol:protocol, GenerationKey:generationKey, ClientIdentity:clientIdentity, GroupID:groupID, UpCounterName:up, DownCounterName:down}, nil
+}
+
 func (m *fakeNftQuotaRuleManager) AddQuotaClientAccounting(protocol, ipOrCIDR, generationKey, clientIdentity string, groupID int) (NftQuotaRuleBinding, error) {
 	m.mu.Lock()
 	m.addCalls++
