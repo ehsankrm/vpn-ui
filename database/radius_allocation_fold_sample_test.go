@@ -174,3 +174,26 @@ func TestRadiusAllocationFoldSampleWaitsForPendingCollectorBatch(t *testing.T) {
 		t.Fatalf("intent bound to a sample despite pending collector batch: %+v", intent)
 	}
 }
+
+
+func TestLoadRadiusAllocationFoldSampleRequiresExactLiveClaimAndValidPayload(t *testing.T) {
+	gdb, now := radiusFoldSampleTestDB(t)
+	input := radiusFoldSampleTestInput(now)
+	if err := StageRadiusAllocationFoldSample(gdb, input); err != nil { t.Fatal(err) }
+	intent, sample, err := LoadRadiusAllocationFoldSample(gdb, input.IntentID, input.SampleID, input.WorkerID, input.ClaimToken, now)
+	if err != nil { t.Fatal(err) }
+	if intent.Id != input.IntentID || sample.UpBytes != input.UpBytes || sample.DownBytes != input.DownBytes {
+		t.Fatalf("loaded sample differs from staged evidence: intent=%+v sample=%+v", intent, sample)
+	}
+	if _, _, err := LoadRadiusAllocationFoldSample(gdb, input.IntentID, input.SampleID, input.WorkerID, "stale-claim", now); !errors.Is(err, ErrRadiusAllocationState) {
+		t.Fatalf("stale claim error=%v want state error", err)
+	}
+	if _, _, err := LoadRadiusAllocationFoldSample(gdb, input.IntentID, "missing-sample", input.WorkerID, input.ClaimToken, now); err == nil {
+		t.Fatal("missing sample unexpectedly loaded")
+	}
+	if err := gdb.Model(&model.RadiusAllocationFoldSample{}).Where("intent_id = ? AND sample_id = ?", input.IntentID, input.SampleID).
+		Update("up_bytes", input.UpBytes+1).Error; err != nil { t.Fatal(err) }
+	if _, _, err := LoadRadiusAllocationFoldSample(gdb, input.IntentID, input.SampleID, input.WorkerID, input.ClaimToken, now); !errors.Is(err, ErrRadiusAllocationConflict) {
+		t.Fatalf("tampered immutable payload error=%v want conflict", err)
+	}
+}

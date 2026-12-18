@@ -173,3 +173,57 @@ func StageRadiusAllocationFoldSample(gdb *gorm.DB, input RadiusAllocationFoldSam
 		return nil
 	})
 }
+
+
+// LoadRadiusAllocationFoldSample returns only the immutable final sample bound to
+// the caller's current retirement claim. It verifies the complete payload hash and
+// the exact victim/generation/sample fence before service code uses counter values.
+func LoadRadiusAllocationFoldSample(
+	gdb *gorm.DB,
+	intentID int,
+	sampleID, workerID, claimToken string,
+	now time.Time,
+) (model.RadiusRetirementIntent, model.RadiusAllocationFoldSample, error) {
+	var intent model.RadiusRetirementIntent
+	var sample model.RadiusAllocationFoldSample
+	sampleID, workerID, claimToken = strings.TrimSpace(sampleID), strings.TrimSpace(workerID), strings.TrimSpace(claimToken)
+	if gdb == nil || intentID <= 0 || !safeNftQuotaToken(sampleID) ||
+		!safeNftQuotaToken(workerID) || !safeNftQuotaToken(claimToken) {
+		return intent, sample, ErrRadiusAllocationInput
+	}
+	if now.IsZero() { now = time.Now() }
+	err := gdb.WithContext(gdb.Statement.Context).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("id = ?", intentID).First(&intent).Error; err != nil { return err }
+		if intent.State != radiusRetirementProcessing || intent.ClaimedBy != workerID ||
+			intent.ClaimToken != claimToken || intent.LeaseExpiresAt <= now.Unix() ||
+			intent.TunnelTerminationState != "completed" || intent.TunnelTerminatedAt <= 0 ||
+			intent.CounterSampleID != sampleID || intent.CounterGeneration == "" {
+			return ErrRadiusAllocationState
+		}
+		if err := tx.Where("intent_id = ? AND sample_id = ?", intentID, sampleID).First(&sample).Error; err != nil { return err }
+		if sample.VictimSessionKey != intent.VictimSessionKey ||
+			sample.VictimOwnerVersion != intent.VictimOwnerVersion ||
+			sample.CounterGeneration != intent.CounterGeneration ||
+			sample.SampledAt < intent.TunnelTerminatedAt ||
+			sample.KernelBootID == "" || sample.RulesetIdentity == "" ||
+			sample.UpCounterName == "" || sample.DownCounterName == "" ||
+			sample.UpCounterName == sample.DownCounterName || sample.UpBytes < 0 || sample.DownBytes < 0 {
+			return ErrRadiusAllocationConflict
+		}
+		payload := radiusAllocationFoldSamplePayload{
+			IntentID: sample.IntentID, SampleID: sample.SampleID,
+			VictimSessionKey: sample.VictimSessionKey, VictimOwnerVersion: sample.VictimOwnerVersion,
+			CounterGeneration: sample.CounterGeneration, KernelBootID: sample.KernelBootID,
+			RulesetIdentity: sample.RulesetIdentity, UpCounterName: sample.UpCounterName,
+			DownCounterName: sample.DownCounterName, UpBytes: sample.UpBytes,
+			DownBytes: sample.DownBytes, SampledAt: sample.SampledAt,
+		}
+		encoded, err := json.Marshal(payload)
+		if err != nil { return err }
+		sum := sha256.Sum256(encoded)
+		if sample.PayloadHash != hex.EncodeToString(sum[:]) { return ErrRadiusAllocationConflict }
+		return nil
+	})
+	if err != nil { return model.RadiusRetirementIntent{}, model.RadiusAllocationFoldSample{}, err }
+	return intent, sample, nil
+}
