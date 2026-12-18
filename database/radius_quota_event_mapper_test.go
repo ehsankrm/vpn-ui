@@ -19,7 +19,7 @@ func radiusQuotaMapperTestDB(t *testing.T) *gorm.DB {
 	if err != nil { t.Fatal(err) }
 	t.Cleanup(func(){ _ = sqlDB.Close() })
 	if err := db.AutoMigrate(&model.Account{}, &model.Quota{}, &model.QuotaGroupScope{},
-		&model.QuotaAllocation{}, &model.QuotaCreditLot{}); err != nil { t.Fatal(err) }
+		&model.QuotaAllocation{}, &model.QuotaCreditLot{}, &model.CollectorBatch{}, &model.CollectorJournal{}, &model.CollectorCheckpoint{}, &model.QuotaLedgerEntry{}); err != nil { t.Fatal(err) }
 	return db
 }
 
@@ -70,6 +70,26 @@ func TestRadiusQuotaEventMapperSplitsUsageAcrossOldestQuotasAndLots(t *testing.T
 	}
 	if total != journal.Bytes { t.Fatalf("mapped bytes=%d want %d", total, journal.Bytes) }
 	if got.Events[0].Journal.EventKey != journal.EventKey { t.Fatal("mapper changed source journal") }
+	if err := CommitQuotaBatch(db, got); err != nil { t.Fatalf("atomic mapper batch commit failed: %v", err) }
+	var refreshedAllocations []model.QuotaAllocation
+	if err := db.Order("id asc").Find(&refreshedAllocations).Error; err != nil { t.Fatal(err) }
+	if len(refreshedAllocations) != 2 || refreshedAllocations[0].ConsumedBytes != 100 || refreshedAllocations[1].ConsumedBytes != 50 {
+		t.Fatalf("allocation balances not atomically projected: %+v", refreshedAllocations)
+	}
+	var refreshedLots []model.QuotaCreditLot
+	if err := db.Order("id asc").Find(&refreshedLots).Error; err != nil { t.Fatal(err) }
+	if len(refreshedLots) != 3 || refreshedLots[0].AvailableBytes != 0 || refreshedLots[1].AvailableBytes != 0 ||
+		refreshedLots[2].AvailableBytes != 50 || refreshedLots[0].ConsumedBytes != 60 ||
+		refreshedLots[1].ConsumedBytes != 40 || refreshedLots[2].ConsumedBytes != 50 {
+		t.Fatalf("credit lot balances not atomically projected: %+v", refreshedLots)
+	}
+	var ledgerCount int64
+	if err := db.Model(&model.QuotaLedgerEntry{}).Count(&ledgerCount).Error; err != nil { t.Fatal(err) }
+	if ledgerCount != 3 { t.Fatalf("ledger rows=%d want 3", ledgerCount) }
+	if err := CommitQuotaBatch(db, got); err != nil { t.Fatalf("idempotent batch replay failed: %v", err) }
+	var replayLedgerCount int64
+	if err := db.Model(&model.QuotaLedgerEntry{}).Count(&replayLedgerCount).Error; err != nil { t.Fatal(err) }
+	if replayLedgerCount != 3 { t.Fatalf("replay duplicated ledger rows: %d", replayLedgerCount) }
 }
 
 func TestRadiusQuotaEventMapperRejectsInsufficientSameGroupCredit(t *testing.T) {
