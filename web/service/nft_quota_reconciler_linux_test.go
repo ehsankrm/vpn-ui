@@ -224,6 +224,12 @@ type combinedNftQuotaTestManager struct {
 	*fakeNftQuotaCounterProvisioner
 }
 
+// Resolve the duplicate promoted method explicitly: the combined fake keeps
+// rule application and counter provisioning independently observable.
+func (m *combinedNftQuotaTestManager) EnsureQuotaClientCounters(protocol, generationKey, clientIdentity string, groupID int) (NftQuotaRuleBinding, error) {
+	return m.fakeNftQuotaCounterProvisioner.EnsureQuotaClientCounters(protocol, generationKey, clientIdentity, groupID)
+}
+
 
 type fakeNftQuotaSnapshotReader struct {
 	snapshots []nftQuotaClientSnapshot
