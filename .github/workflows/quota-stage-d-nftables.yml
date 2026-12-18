@@ -38,6 +38,8 @@ on:
       - "database/nft_quota_auth_session.go"
       - "database/nft_quota_binding_test.go"
       - "database/quota_schema_test.go"
+      - "web/service/reseller.go"
+      - "web/controller/reseller.go"
       - "database/radius_allocation_saga*.go"
       - "database/radius_allocation_fold_sample*.go"
       - "database/radius_quota_attribution*.go"
