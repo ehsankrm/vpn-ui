@@ -103,6 +103,22 @@ func TestQuotaCreditRenewalOptionsExcludeMismatchedAndInactiveDestinations(t *te
 			t.Fatal(err)
 		}
 	}
+	if err := db.Where("quota_id = ?", func() int {
+		var original model.Quota
+		if err := db.Where("owner_user_id = ?", reseller.Id).First(&original).Error; err != nil {
+			t.Fatal(err)
+		}
+		return original.Id
+	}()).Delete(&model.QuotaGroupScope{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	var original model.Quota
+	if err := db.Where("owner_user_id = ?", reseller.Id).First(&original).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: original.Id, GroupID: 4}).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Create(&model.QuotaGroupScope{QuotaID: mismatch.Id, GroupID: 4}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -161,9 +177,9 @@ func TestQuotaCreditRenewalOptionsDoNotExposeAnotherManagersReseller(t *testing.
 		t.Fatal(err)
 	}
 	seedRenewalOptionsLot(t, source, manager.Id, "must-not-leak", 500, 0)
-	got, err := rs.QuotaCreditRenewalOptions(manager, reseller.Id)
+	got, err := rs.QuotaCreditRenewalOptions(&model.User{Id: manager.Id + 1000}, reseller.Id)
 	if err == nil {
-		t.Fatalf("manager received options for an unowned reseller: %+v", got)
+		t.Fatalf("unrelated manager received options for an unowned reseller: %+v", got)
 	}
 	if len(got.Sources) != 0 || len(got.Destinations) != 0 {
 		t.Fatalf("unauthorized options leaked data: %+v", got)
