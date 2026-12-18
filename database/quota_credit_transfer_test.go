@@ -153,3 +153,22 @@ func TestTransferQuotaCreditRejectsInsufficientAndExpiredSourceLot(t *testing.T)
 		})
 	}
 }
+
+
+func TestTransferQuotaCreditRejectsRevokedResellerManagementPermission(t *testing.T) {
+	db := quotaCreditTransferDB(t)
+	source, destination, lot := seedQuotaCreditTransfer(t, db, true)
+	// The reseller is still owned by this manager, but the manager's delegated
+	// permission was revoked. Historical CreatedBy ownership is not authority.
+	if err := db.Model(&model.User{}).Where("id = ?", 10).Updates(map[string]any{
+		"is_super_admin": false, "is_panel_owner": false, "permissions": int64(0),
+	}).Error; err != nil { t.Fatal(err) }
+	if _, err := TransferQuotaCredit(db, transferRequest(source, destination, lot)); !errors.Is(err, ErrQuotaCreditTransfer) {
+		t.Fatalf("transfer accepted after manage-resellers permission was revoked: %v", err)
+	}
+	var parent model.QuotaCreditLot
+	if err := db.First(&parent, lot.Id).Error; err != nil { t.Fatal(err) }
+	if parent.AvailableBytes != 1000 || parent.RevokedBytes != 0 {
+		t.Fatalf("revoked manager permission changed source balance: %+v", parent)
+	}
+}
