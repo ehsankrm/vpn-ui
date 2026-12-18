@@ -66,6 +66,46 @@ func configureCoordinatorTestDependencies(t *testing.T, db *gorm.DB, coordinator
  }
 }
 
+func TestNftQuotaSessionCoordinatorFirstAttachCapturesBaselineBeforeRules(t *testing.T) {
+	db := openNftQuotaReconcilerTestDB(t)
+	source := model.CollectorSource{SourceKey:nftQuotaSourceKey, SourceType:nftQuotaSourceType, InstanceKey:"local", State:model.CollectorSourceActive}
+	if err := db.Create(&source).Error; err != nil { t.Fatal(err) }
+	generation := model.CollectorGeneration{SourceID:source.Id, GenerationKey:"first-attach-generation",
+		State:model.CollectorGenerationReadyToActivate, KernelBootID:"boot-first", RulesetIdentity:"rules-first"}
+	if err := db.Create(&generation).Error; err != nil { t.Fatal(err) }
+
+	ruleManager := &fakeNftQuotaRuleManager{}
+	provisioner := &fakeNftQuotaCounterProvisioner{}
+	combined := &combinedNftQuotaTestManager{fakeNftQuotaRuleManager:ruleManager, fakeNftQuotaCounterProvisioner:provisioner}
+	coordinator, err := NewNftQuotaSessionCoordinator(db, generation.GenerationKey, filepath.Join(t.TempDir(), "first-attach.lock"), combined)
+	if err != nil { t.Fatal(err) }
+	coordinator.snapshotReader = &databaseNftQuotaSnapshotReader{db:db, generationKey:generation.GenerationKey}
+
+	binding, err := coordinator.Attach(context.Background(), "l2tp", "10.44.0.21", "email:first@example.test", 9, "first-session")
+	if err != nil { t.Fatal(err) }
+	if binding.Id == 0 { t.Fatal("first attach did not persist its binding") }
+	if provisioner.calls != 1 { t.Fatalf("counter provisions=%d, want 1", provisioner.calls) }
+	if ruleManager.addCalls != 1 || ruleManager.removeCalls != 0 {
+		t.Fatalf("first attach should install exactly one rule after baseline: add/remove=%d/%d", ruleManager.addCalls, ruleManager.removeCalls)
+	}
+	var stored model.CollectorGeneration
+	if err := db.First(&stored, generation.Id).Error; err != nil { t.Fatal(err) }
+	if stored.State != model.CollectorGenerationOpen || stored.BaselineCapturedAt <= 0 ||
+		stored.KernelBootID != "boot-first" || stored.RulesetIdentity != "rules-first" {
+		t.Fatalf("first attach did not open a fenced generation baseline: %+v", stored)
+	}
+	var checkpoint model.CollectorCheckpoint
+	if err := db.Where("generation_id = ?", generation.Id).First(&checkpoint).Error; err != nil { t.Fatal(err) }
+	if checkpoint.LastSequence != 0 || checkpoint.SnapshotJSON == "" {
+		t.Fatalf("first attach must commit a zero-sequence checkpoint: %+v", checkpoint)
+	}
+	var persisted model.NftQuotaBinding
+	if err := db.First(&persisted, binding.Id).Error; err != nil { t.Fatal(err) }
+	if persisted.RuleAppliedRevision != persisted.RuleDesiredRevision {
+		t.Fatalf("first attach rules not reconciled after baseline: %+v", persisted)
+	}
+}
+
 func TestNftQuotaSessionCoordinatorAttachesAndReleasesAuthenticatedSessions(t *testing.T) {
 	db := openNftQuotaReconcilerTestDB(t)
 	seedOpenCoordinatorTestGeneration(t, db, "radius-generation-a")
