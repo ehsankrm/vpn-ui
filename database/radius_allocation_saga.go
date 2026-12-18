@@ -284,22 +284,89 @@ func ClaimNextRadiusRetirement(gdb *gorm.DB, workerID, claimToken string, now ti
 // operation. It does not execute that operation; the eventual handler must make the
 // operation itself idempotent across a crash between the effect and this DB update.
  func MarkRadiusRetirementStep(gdb *gorm.DB, intentID int, workerID, claimToken, step string, now time.Time) error {
-  fields:=map[string]string{"traffic_fold":"traffic_fold_state","accounting_detach":"accounting_detach_state","tunnel_termination":"tunnel_termination_state"}
-  field,ok:=fields[step]
-  if gdb==nil || intentID<=0 || !ok || !safeNftQuotaToken(workerID) || !safeNftQuotaToken(claimToken) { return ErrRadiusAllocationInput }
-  if now.IsZero(){now=time.Now()}
-  query:=gdb.Model(&model.RadiusRetirementIntent{}).Where("id = ? AND state = ? AND claimed_by = ? AND claim_token = ? AND lease_expires_at > ?",intentID,radiusRetirementProcessing,workerID,claimToken,now.Unix())
-  switch step {
-  case "traffic_fold":
-   query=query.Where("tunnel_termination_state = ?","completed")
-  case "accounting_detach":
-   query=query.Where("traffic_fold_state = ?","completed")
-  }
-  updates:=map[string]any{field:"completed","updated_at":now.Unix()}
-  if step=="tunnel_termination" { updates["tunnel_terminated_at"]=now.Unix() }
-  updated:=query.Updates(updates)
-  if updated.Error!=nil{return updated.Error};if updated.RowsAffected!=1{return ErrRadiusAllocationState};return nil
- }
+	fields := map[string]string{
+		"traffic_fold": "traffic_fold_state",
+		"accounting_detach": "accounting_detach_state",
+		"tunnel_termination": "tunnel_termination_state",
+	}
+	field, ok := fields[step]
+	if gdb == nil || intentID <= 0 || !ok || !safeNftQuotaToken(workerID) || !safeNftQuotaToken(claimToken) {
+		return ErrRadiusAllocationInput
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	radiusAllocationTransitionMu.Lock()
+	defer radiusAllocationTransitionMu.Unlock()
+
+	return gdb.Transaction(func(tx *gorm.DB) error {
+		var intent model.RadiusRetirementIntent
+		if err := tx.Where("id = ? AND state = ? AND claimed_by = ? AND claim_token = ? AND lease_expires_at > ?",
+			intentID, radiusRetirementProcessing, workerID, claimToken, now.Unix()).First(&intent).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrRadiusAllocationState
+			}
+			return err
+		}
+
+		// Legacy intents without an NFT generation retain their existing behavior.
+		// Quota-aware intents must prove that the exact final sample is durably
+		// attached to this retirement before either folding or detaching accounting.
+		requireFinalSample := intent.CounterGeneration != ""
+		if requireFinalSample && (intent.CounterSampleID == "" || intent.TunnelTerminatedAt <= 0) {
+			return ErrRadiusAllocationState
+		}
+		if requireFinalSample && (step == "traffic_fold" || step == "accounting_detach") {
+			var sample model.RadiusAllocationFoldSample
+			err := tx.Where("intent_id = ? AND sample_id = ? AND counter_generation = ? AND victim_session_key = ? AND victim_owner_version = ? AND sampled_at >= ?",
+				intent.Id, intent.CounterSampleID, intent.CounterGeneration, intent.VictimSessionKey, intent.VictimOwnerVersion, intent.TunnelTerminatedAt).
+				First(&sample).Error
+			if err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrRadiusAllocationState
+				}
+				return err
+			}
+		}
+
+		switch step {
+		case "tunnel_termination":
+			if intent.TunnelTerminationState == "completed" {
+				return nil
+			}
+		case "traffic_fold":
+			if intent.TunnelTerminationState != "completed" {
+				return ErrRadiusAllocationState
+			}
+			if intent.TrafficFoldState == "completed" {
+				return nil
+			}
+		case "accounting_detach":
+			if intent.TrafficFoldState != "completed" {
+				return ErrRadiusAllocationState
+			}
+			if intent.AccountingDetachState == "completed" {
+				return nil
+			}
+		}
+
+		updates := map[string]any{field: "completed", "updated_at": now.Unix()}
+		if step == "tunnel_termination" {
+			updates["tunnel_terminated_at"] = now.Unix()
+		}
+		result := tx.Model(&model.RadiusRetirementIntent{}).
+			Where("id = ? AND state = ? AND claimed_by = ? AND claim_token = ? AND lease_expires_at > ?",
+				intentID, radiusRetirementProcessing, workerID, claimToken, now.Unix()).
+			Updates(updates)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrRadiusAllocationState
+		}
+		return nil
+	})
+}
 
  // CompleteRadiusRetirement requires all persisted substeps and the current live fencing token.
  func CompleteRadiusRetirement(gdb *gorm.DB, intentID int, workerID, claimToken string, now time.Time) error {

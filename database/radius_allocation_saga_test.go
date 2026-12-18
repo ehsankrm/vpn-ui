@@ -14,7 +14,7 @@ import (
 )
 func radiusSagaTestDB(t *testing.T)*gorm.DB{
  t.Helper();gdb,err:=gorm.Open(sqlite.Open(filepath.Join(t.TempDir(),"radius-saga.db")+sqliteDSNParams),&gorm.Config{});if err!=nil{t.Fatal(err)}
- if err:=gdb.AutoMigrate(&model.NftQuotaAuthSession{},&model.RadiusAllocationTransaction{},&model.RadiusAllocationOwner{},&model.RadiusRetirementIntent{});err!=nil{t.Fatal(err)}
+ if err:=gdb.AutoMigrate(&model.NftQuotaAuthSession{},&model.RadiusAllocationTransaction{},&model.RadiusAllocationOwner{},&model.RadiusRetirementIntent{},&model.RadiusAllocationFoldSample{});err!=nil{t.Fatal(err)}
  if err:=migrateNftQuotaAuthSessionIndexes(gdb);err!=nil{t.Fatal(err)};if err:=migrateRadiusAllocationIndexes(gdb);err!=nil{t.Fatal(err)};return gdb
 }
 
@@ -391,6 +391,50 @@ func TestRadiusAllocationFreeSlotAbortIsDurableAndIdempotent(t *testing.T) {
 	}
 	if rows, err := ListPreparedRadiusAllocations(g, 10); err != nil || len(rows) != 0 {
 		t.Fatalf("prepared allocations after abort=%+v err=%v", rows, err)
+	}
+}
+
+func TestQuotaAwareRetirementRequiresExactFinalSampleBeforeFoldAndDetach(t *testing.T) {
+	g := radiusSagaTestDB(t)
+	now := time.Unix(1800, 0)
+	intent := model.RadiusRetirementIntent{
+		IntentKey: "sample-fenced-retirement", VictimSessionKey: "sample-fenced-victim",
+		VictimOwnerVersion: 4, VictimIP: "10.10.0.180", Protocol: "wireguard",
+		GroupID: 9, NASIdentity: "nas-sample", ClientIdentity: "client-sample",
+		CounterGeneration: "generation-a", CounterSampleID: "final-sample-a",
+		TrafficFoldState: "pending", AccountingDetachState: "pending",
+		TunnelTerminationState: "completed", TunnelTerminatedAt: now.Add(-time.Second).Unix(),
+		State: radiusRetirementProcessing, ClaimToken: "sample-fence",
+		ClaimedBy: "sample-worker", LeaseExpiresAt: now.Add(time.Minute).Unix(),
+		CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
+	}
+	if err := g.Create(&intent).Error; err != nil { t.Fatal(err) }
+
+	if err := MarkRadiusRetirementStep(g, intent.Id, "sample-worker", "sample-fence", "traffic_fold", now); !errors.Is(err, ErrRadiusAllocationState) {
+		t.Fatalf("fold without final sample err=%v, want state error", err)
+	}
+	if err := MarkRadiusRetirementStep(g, intent.Id, "sample-worker", "sample-fence", "accounting_detach", now); !errors.Is(err, ErrRadiusAllocationState) {
+		t.Fatalf("detach without final sample err=%v, want state error", err)
+	}
+
+	sample := model.RadiusAllocationFoldSample{
+		IntentID: intent.Id, SampleID: "final-sample-a",
+		VictimSessionKey: intent.VictimSessionKey, VictimOwnerVersion: intent.VictimOwnerVersion,
+		CounterGeneration: intent.CounterGeneration, KernelBootID: "boot-a",
+		RulesetIdentity: "rules-a", UpCounterName: "q_up_a", DownCounterName: "q_down_a",
+		UpBytes: 120, DownBytes: 240, SampledAt: now.Unix(),
+		PayloadHash: "sample-payload-hash", CreatedAt: now.Unix(),
+	}
+	if err := g.Create(&sample).Error; err != nil { t.Fatal(err) }
+	if err := MarkRadiusRetirementStep(g, intent.Id, "sample-worker", "sample-fence", "traffic_fold", now); err != nil {
+		t.Fatalf("fold with exact final sample: %v", err)
+	}
+	if err := MarkRadiusRetirementStep(g, intent.Id, "sample-worker", "sample-fence", "accounting_detach", now); err != nil {
+		t.Fatalf("detach with exact final sample: %v", err)
+	}
+	// Replays remain safe and do not rewrite the immutable termination timestamp.
+	if err := MarkRadiusRetirementStep(g, intent.Id, "sample-worker", "sample-fence", "traffic_fold", now.Add(time.Second)); err != nil {
+		t.Fatalf("idempotent fold replay: %v", err)
 	}
 }
 
