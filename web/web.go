@@ -400,21 +400,35 @@ func (s *Server) startRuntimeTasks() {
 	// exist by the time the core reads the config.
 	s.vpnOutboundService.InitVpnOutbound()
 
-	// Persist the local kernel/ruleset generation after the protocol services
-	// have established the managed nft table. This is preparation only: packet
-	// accounting remains disabled until a zero-charge baseline is captured.
+	// Prepare the local kernel/ruleset generation after protocol services have
+	// established the managed nft table. A transient preparation failure must not
+	// permanently disable collection for this process: retry until preparation
+	// succeeds, then keep the collector on the same guarded five-second schedule.
+	var nftQuotaGenerationKey string
 	if _, generation, err := service.PrepareLocalNftQuotaGeneration(
 		s.ctx, database.GetDB(), nil, "", time.Now(),
 	); err != nil {
-		logger.Warning("NFT quota generation preparation skipped:", err)
+		logger.Warning("NFT quota generation preparation deferred; will retry:", err)
 	} else {
-		logger.Info("NFT quota generation prepared:", generation.GenerationKey)
-		s.cron.AddFunc("@every 5s", cron.SkipIfStillRunning(cron.DefaultLogger)(func() {
-			if err := service.RunLocalNftQuotaCollectorOnce(s.ctx, database.GetDB(), generation.GenerationKey); err != nil {
-				logger.Warning("NFT quota collector:", err)
-			}
-		}))
+		nftQuotaGenerationKey = generation.GenerationKey
+		logger.Info("NFT quota generation prepared:", nftQuotaGenerationKey)
 	}
+	s.cron.AddFunc("@every 5s", cron.SkipIfStillRunning(cron.DefaultLogger)(func() {
+		if nftQuotaGenerationKey == "" {
+			_, generation, err := service.PrepareLocalNftQuotaGeneration(
+				s.ctx, database.GetDB(), nil, "", time.Now(),
+			)
+			if err != nil {
+				logger.Warning("NFT quota generation preparation retry:", err)
+				return
+			}
+			nftQuotaGenerationKey = generation.GenerationKey
+			logger.Info("NFT quota generation prepared after retry:", nftQuotaGenerationKey)
+		}
+		if err := service.RunLocalNftQuotaCollectorOnce(s.ctx, database.GetDB(), nftQuotaGenerationKey); err != nil {
+			logger.Warning("NFT quota collector:", err)
+		}
+	}))
 
 	s.customGeoService.EnsureOnStartup()
 	// Same crash-safety idea as the orphan reap below: a panel that died between an
