@@ -14,7 +14,7 @@ func quotaCreditTransferDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "credit-transfer.db")), &gorm.Config{})
 	if err != nil { t.Fatal(err) }
-	if err := db.AutoMigrate(&model.User{}, &model.ResellerProfile{}, &model.Quota{}, &model.QuotaGroupScope{},
+	if err := db.AutoMigrate(&model.AdminRole{}, &model.User{}, &model.ResellerProfile{}, &model.Quota{}, &model.QuotaGroupScope{},
 		&model.QuotaCreditLot{}, &model.QuotaOperation{}, &model.QuotaLedgerEntry{}); err != nil { t.Fatal(err) }
 	return db
 }
