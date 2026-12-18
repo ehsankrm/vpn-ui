@@ -42,7 +42,8 @@ func (r *GormNftQuotaBindingRegistry) QuotaCounterBindings(ctx context.Context) 
 			r.GenerationKey, r.Protocol).
 			Order("group_id ASC, client_identity ASC, id ASC").Find(&rows).Error
 	} else {
-		err = r.DB.WithContext(ctx).Where("generation_key = ? AND protocol = ?", r.GenerationKey, r.Protocol).
+		err = r.DB.WithContext(ctx).Where("generation_key = ? AND protocol = ? AND (state = ? OR rule_desired_revision = rule_applied_revision)",
+			r.GenerationKey, r.Protocol, "active").
 			Order("group_id ASC, client_identity ASC, id ASC").Find(&rows).Error
 	}
 	if err != nil {
