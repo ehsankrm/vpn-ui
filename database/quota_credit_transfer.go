@@ -14,7 +14,10 @@ import (
 
 var ErrQuotaCreditTransfer = errors.New("quota credit transfer rejected")
 
-const quotaCreditTransferOperation = "credit_transfer"
+const (
+	quotaCreditTransferOperation = "credit_transfer"
+	quotaCreditRenewalOperation = "credit_renewal"
+)
 
 // QuotaCreditTransferRequest moves available credit from one owner's quota to
 // another owner's quota. Authorization of ActorUserID against the source owner
@@ -51,6 +54,17 @@ type quotaCreditTransferPayload struct {
 // operation key and payload returns the original result without moving bytes
 // again; reusing the key for a different payload is rejected.
 func TransferQuotaCredit(db *gorm.DB, req QuotaCreditTransferRequest) (QuotaCreditTransferResult, error) {
+	return applyQuotaCreditMovement(db, req, quotaCreditTransferOperation, "transfer_out", "transfer_in")
+}
+
+// RenewQuotaCredit grants another credit lot into the reseller's existing quota.
+// The destination quota identity and group scope remain unchanged; only a new
+// provenance-linked lot and a renewal ledger pair are appended.
+func RenewQuotaCredit(db *gorm.DB, req QuotaCreditTransferRequest) (QuotaCreditTransferResult, error) {
+	return applyQuotaCreditMovement(db, req, quotaCreditRenewalOperation, "renewal_out", "renewal_in")
+}
+
+func applyQuotaCreditMovement(db *gorm.DB, req QuotaCreditTransferRequest, operationType, debitEntryType, creditEntryType string) (QuotaCreditTransferResult, error) {
 	var out QuotaCreditTransferResult
 	if db == nil || strings.TrimSpace(req.OperationKey) == "" || req.ActorUserID <= 0 ||
 		req.SourceQuotaID <= 0 || req.DestinationQuotaID <= 0 || req.SourceCreditLotID <= 0 ||
@@ -74,7 +88,7 @@ func TransferQuotaCredit(db *gorm.DB, req QuotaCreditTransferRequest) (QuotaCred
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("operation_key = ?", req.OperationKey).First(&existing).Error
 		if err == nil {
-			if existing.OperationType != quotaCreditTransferOperation || existing.ActorUserID != req.ActorUserID ||
+			if existing.OperationType != operationType || existing.ActorUserID != req.ActorUserID ||
 				existing.RequestJSON != string(payload) || existing.State != model.QuotaOperationCompleted {
 				return fmt.Errorf("%w: operation key was already used by a different or incomplete request", ErrQuotaCreditTransfer)
 			}
@@ -88,7 +102,7 @@ func TransferQuotaCredit(db *gorm.DB, req QuotaCreditTransferRequest) (QuotaCred
 		}
 
 		op := model.QuotaOperation{
-			OperationKey: req.OperationKey, OperationType: quotaCreditTransferOperation,
+			OperationKey: req.OperationKey, OperationType: operationType,
 			ActorUserID: req.ActorUserID, State: model.QuotaOperationPending,
 			RequestJSON: string(payload), CreatedAt: req.CreatedAt,
 		}
@@ -206,12 +220,12 @@ func TransferQuotaCredit(db *gorm.DB, req QuotaCreditTransferRequest) (QuotaCred
 			{IdempotencyKey: req.OperationKey + ":out", OperationID: op.Id,
 				OwnerUserID: sourceQuota.OwnerUserID, QuotaID: sourceQuota.Id,
 				CreditLotID: sourceLot.Id, RelatedCreditLotID: child.Id,
-				EntryType: "transfer_out", DeltaBytes: -req.AmountBytes,
+				EntryType: debitEntryType, DeltaBytes: -req.AmountBytes,
 				MetadataJSON: string(metadata), CreatedAt: req.CreatedAt},
 			{IdempotencyKey: req.OperationKey + ":in", OperationID: op.Id,
 				OwnerUserID: destinationQuota.OwnerUserID, QuotaID: destinationQuota.Id,
 				CreditLotID: child.Id, RelatedCreditLotID: sourceLot.Id,
-				EntryType: "transfer_in", DeltaBytes: req.AmountBytes,
+				EntryType: creditEntryType, DeltaBytes: req.AmountBytes,
 				MetadataJSON: string(metadata), CreatedAt: req.CreatedAt},
 		}
 		if err := tx.Create(&entries).Error; err != nil {
