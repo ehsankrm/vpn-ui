@@ -40,6 +40,30 @@ func NewNftQuotaRuleReconciler(db *gorm.DB, manager NftQuotaRuleManager, lockPat
 	return &NftQuotaRuleReconciler{db: db, manager: manager, lockPath: lockPath, batchSize: 100}, nil
 }
 
+// requireOpenNftQuotaGenerationBaseline prevents the first packet rule from being
+// attached until a zero-charge checkpoint has been committed for this generation.
+func (r *NftQuotaRuleReconciler) requireOpenNftQuotaGenerationBaseline(ctx context.Context, generationKey string) error {
+	var generation model.CollectorGeneration
+	err := r.db.WithContext(ctx).
+		Joins("JOIN collector_sources ON collector_sources.id = collector_generations.source_id").
+		Where("collector_sources.source_key = ? AND collector_generations.generation_key = ?", nftQuotaSourceKey, generationKey).
+		First(&generation).Error
+	if err != nil { return fmt.Errorf("nft quota reconciler: load generation baseline fence: %w", err) }
+	if generation.State != model.CollectorGenerationOpen || generation.BaselineCapturedAt <= 0 {
+		return fmt.Errorf("%w: generation %s has no committed baseline", ErrNftQuotaBaselineRequired, generationKey)
+	}
+	var checkpoint model.CollectorCheckpoint
+	if err := r.db.WithContext(ctx).
+		Where("source_id = ? AND generation_id = ? AND stream_key = ?", generation.SourceID, generation.Id, nftQuotaStreamKey).
+		First(&checkpoint).Error; err != nil {
+		return fmt.Errorf("%w: generation %s checkpoint is missing: %v", ErrNftQuotaBaselineRequired, generationKey, err)
+	}
+	if checkpoint.LastSequence != 0 || checkpoint.SnapshotJSON == "" {
+		return fmt.Errorf("%w: generation %s checkpoint is not a zero-charge baseline", ErrNftQuotaBaselineRequired, generationKey)
+	}
+	return nil
+}
+
 // Reconcile applies every currently pending revision, then rereads the queue.
 // If a session transition commits while nft is being changed, the compare-and-swap
 // acknowledgement fails and the newer desired revision is applied before return.
@@ -72,6 +96,9 @@ func (r *NftQuotaRuleReconciler) Reconcile(ctx context.Context) error {
 				rule := nftQuotaRuleBindingFromModel(row)
 				switch row.State {
 				case "active":
+					if err := r.requireOpenNftQuotaGenerationBaseline(ctx, row.GenerationKey); err != nil {
+						return err
+					}
 					applied, err := r.manager.AddQuotaClientAccounting(
 						row.Protocol, row.MatchIP, row.GenerationKey, row.ClientIdentity, row.GroupID,
 					)

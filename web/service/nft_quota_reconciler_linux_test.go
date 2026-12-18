@@ -54,12 +54,18 @@ func openNftQuotaReconcilerTestDB(t *testing.T) *gorm.DB {
 	sqlDB, err := db.DB()
 	if err != nil { t.Fatal(err) }
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}, &model.NftQuotaSessionAlias{}); err != nil { t.Fatal(err) }
+	if err := db.AutoMigrate(&model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}, &model.NftQuotaSessionAlias{}, &model.CollectorSource{}, &model.CollectorGeneration{}, &model.CollectorCheckpoint{}); err != nil { t.Fatal(err) }
 	return db
 }
 
 func attachReconcilerTestSession(t *testing.T, db *gorm.DB) (model.NftQuotaBinding, string) {
 	t.Helper()
+	source := model.CollectorSource{SourceKey: nftQuotaSourceKey, SourceType: nftQuotaSourceType, InstanceKey: "local", State: model.CollectorSourceActive}
+	if err := db.Create(&source).Error; err != nil { t.Fatal(err) }
+	generation := model.CollectorGeneration{SourceID: source.Id, GenerationKey: "generation-a", State: model.CollectorGenerationOpen, BaselineCapturedAt: 50}
+	if err := db.Create(&generation).Error; err != nil { t.Fatal(err) }
+	checkpoint := model.CollectorCheckpoint{SourceID: source.Id, GenerationID: generation.Id, StreamKey: nftQuotaStreamKey, LastSequence: 0, SnapshotJSON: `{"version":1,"clients":[]}`, UpdatedAt: 50}
+	if err := db.Create(&checkpoint).Error; err != nil { t.Fatal(err) }
 	up, down, err := nftQuotaCounterNames("wgc", "generation-a", "account:42", 7)
 	if err != nil { t.Fatal(err) }
 	input := database.NftQuotaBindingInput{
@@ -130,6 +136,26 @@ func TestNftQuotaRuleReconcilerConvergesWhenDesiredStateChangesDuringApply(t *te
 	}
 }
 
+
+
+func TestNftQuotaRuleReconcilerBlocksActivationUntilBaselineIsCommitted(t *testing.T) {
+	db := openNftQuotaReconcilerTestDB(t)
+	binding, _ := attachReconcilerTestSession(t, db)
+	var generation model.CollectorGeneration
+	if err := db.Where("generation_key = ?", "generation-a").First(&generation).Error; err != nil { t.Fatal(err) }
+	if err := db.Model(&generation).Updates(map[string]any{"state": model.CollectorGenerationReadyToActivate, "baseline_captured_at": 0}).Error; err != nil { t.Fatal(err) }
+	if err := db.Where("generation_id = ?", generation.Id).Delete(&model.CollectorCheckpoint{}).Error; err != nil { t.Fatal(err) }
+	manager := &fakeNftQuotaRuleManager{}
+	reconciler, err := NewNftQuotaRuleReconciler(db, manager, filepath.Join(t.TempDir(), "reconcile.lock"))
+	if err != nil { t.Fatal(err) }
+	if err := reconciler.Reconcile(context.Background()); err == nil {
+		t.Fatal("active packet rule was applied before baseline capture")
+	}
+	if manager.addCalls != 0 { t.Fatalf("packet rules added before baseline: %d", manager.addCalls) }
+	var stored model.NftQuotaBinding
+	if err := db.First(&stored, binding.Id).Error; err != nil { t.Fatal(err) }
+	if stored.RuleAppliedRevision != 0 { t.Fatalf("unbaselined rule acknowledged at revision %d", stored.RuleAppliedRevision) }
+}
 
 func TestNftQuotaRuleReconcilerRejectsProtocolIdentityMismatch(t *testing.T) {
 	db := openNftQuotaReconcilerTestDB(t)
