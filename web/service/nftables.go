@@ -1143,6 +1143,30 @@ func (s *NftService) acctRuleHandles(chain, counter string) ([]string, error) {
 	return acctRuleHandlesFrom(string(out), counter), nil
 }
 
+// nftCounterNamesFromListing decodes a complete counter listing without
+// filtering quota-owned counters; callers use it for exact existence checks.
+func nftCounterNamesFromListing(raw []byte) (map[string]bool, error) {
+	var dump nftCounterOutput
+	if err := json.Unmarshal(raw, &dump); err != nil {
+		return nil, fmt.Errorf("decode nft counter listing: %w", err)
+	}
+	names := make(map[string]bool, len(dump.Nftables))
+	for _, item := range dump.Nftables {
+		var entry nftCounterEntry
+		if err := json.Unmarshal(item, &entry); err != nil {
+			return nil, fmt.Errorf("decode nft counter object: %w", err)
+		}
+		if entry.Counter == nil {
+			continue
+		}
+		counter := entry.Counter
+		if counter.Family == "ip" && counter.Table == "vpn" && counter.Name != "" {
+			names[counter.Name] = true
+		}
+	}
+	return names, nil
+}
+
 // ensureNamedCounter creates a counter or confirms that an earlier idempotent
 // create already left it present. A failed create is never treated as success
 // unless a follow-up read proves the named counter exists.
@@ -1251,17 +1275,26 @@ func (s *NftService) RemoveClientAccounting(protocol, ip string) error {
 			}
 		}
 	}
+
+	// A full listing distinguishes an absent counter from a failed nft command.
+	// Never report cleanup success merely because the existence probe failed.
+	listing, err := exec.Command("nft", "-j", "list", "counters", "table", "ip", "vpn").Output()
+	if err != nil {
+		return fmt.Errorf("list nft counters before cleanup: %w", err)
+	}
+	names, err := nftCounterNamesFromListing(listing)
+	if err != nil {
+		return err
+	}
 	for _, name := range []string{upCounter, downCounter} {
-		args := []string{"list", "counter", "ip", "vpn", name}
-		if err := exec.Command("nft", args...).Run(); err != nil {
-			continue // already absent
+		if !names[name] {
+			continue
 		}
 		if err := s.runCmd("nft", "delete", "counter", "ip", "vpn", name); err != nil {
-			if verifyErr := exec.Command("nft", args...).Run(); verifyErr == nil {
-				return fmt.Errorf("delete nft counter %s: %w", name, err)
-			}
+			return fmt.Errorf("delete nft counter %s: %w", name, err)
 		}
 	}
+
 	logger.Debugf("nft: removed %s accounting for %s", protocol, ip)
 	return nil
 }
