@@ -378,7 +378,9 @@ func (s *RadiusService) handleAuth(w radius.ResponseWriter, r *radius.Request) {
 			// too, off the lock, otherwise this device's traffic is never counted and
 			// account usage/quota enforcement silently no-ops for OpenConnect. Idempotent.
 			if err := s.nftService.AddClientAccounting(protocol, clientIP.String()); err != nil {
-				logger.Warning("RADIUS: failed to add openconnect nft accounting:", err)
+				logger.Warning("RADIUS: failed to add openconnect nft accounting; rejecting authentication:", err)
+				w.Write(r.Response(radius.CodeAccessReject))
+				return
 			}
 			// Interim accounting is not billing here (nft counters do that): it is the only
 			// liveness signal ocserv gives the panel, see handleOcservAcct.
@@ -518,11 +520,26 @@ func (s *RadiusService) handleAcct(w radius.ResponseWriter, r *radius.Request) {
 			return
 		}
 
+		// Install accounting before publishing the session. Accounting packets are
+		// acknowledged even on failure, but a failed provision must never create an
+		// apparently-live panel session with no traffic counters/rules.
 		s.mu.Lock()
 		if previous := s.sessions[sessionID]; previous != nil && previous.protocol == protocol &&
 			previous.ip == ip && previous.email == email {
 			s.mu.Unlock()
 			return // retransmitted Accounting-Start
+		}
+		s.mu.Unlock()
+		if err := s.nftService.AddClientAccounting(protocol, ip); err != nil {
+			logger.Warning("RADIUS: failed to add nft accounting; ignoring Accounting-Start:", err)
+			return
+		}
+
+		s.mu.Lock()
+		if previous := s.sessions[sessionID]; previous != nil && previous.protocol == protocol &&
+			previous.ip == ip && previous.email == email {
+			s.mu.Unlock()
+			return // another worker recorded the retransmission while counters were provisioned
 		}
 		if sink := activeNativeActivity.Load(); sink != nil {
 			if optedIn := sink.accounts.Load(); optedIn != nil && len(*optedIn) != 0 {
@@ -547,11 +564,6 @@ func (s *RadiusService) handleAcct(w radius.ResponseWriter, r *radius.Request) {
 		s.sessions[sessionID].startActivity()
 		delete(s.pending, ip) // confirmed: the session now holds this block IP
 		s.mu.Unlock()
-
-		// Add nft accounting counters for this client
-		if err := s.nftService.AddClientAccounting(protocol, ip); err != nil {
-			logger.Warning("RADIUS: failed to add nft accounting:", err)
-		}
 
 		logger.Infof("RADIUS: acct-start user=%s email=%s ip=%s proto=%s session=%s", username, email, ip, protocol, sessionID)
 
