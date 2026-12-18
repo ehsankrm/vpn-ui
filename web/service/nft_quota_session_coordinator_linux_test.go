@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 	"errors"
+	"fmt"
 
 	"github.com/mhsanaei/3x-ui/v2/database"
 	"testing"
@@ -25,11 +26,44 @@ func seedOpenCoordinatorTestGeneration(t *testing.T, db *gorm.DB, generationKey 
 		if err := db.Create(&source).Error; err != nil { t.Fatal(err) }
 	} else if err != nil { t.Fatal(err) }
 	generation := model.CollectorGeneration{SourceID: source.Id, GenerationKey: generationKey,
-		State: model.CollectorGenerationOpen, BaselineCapturedAt: 50}
+		State: model.CollectorGenerationOpen, BaselineCapturedAt: 50, KernelBootID:"boot-test", RulesetIdentity:"rules-test"}
 	if err := db.Create(&generation).Error; err != nil { t.Fatal(err) }
 	checkpoint := model.CollectorCheckpoint{SourceID: source.Id, GenerationID: generation.Id,
 		StreamKey: nftQuotaStreamKey, LastSequence: 0, SnapshotJSON: "{}", UpdatedAt: 50}
 	if err := db.Create(&checkpoint).Error; err != nil { t.Fatal(err) }
+}
+
+
+type databaseNftQuotaSnapshotReader struct {
+ db *gorm.DB
+ generationKey string
+}
+func (r *databaseNftQuotaSnapshotReader) ReadQuotaSnapshots(ctx context.Context) ([]nftQuotaClientSnapshot, error) {
+ var generation model.CollectorGeneration
+ if err := r.db.WithContext(ctx).Where("generation_key = ?", r.generationKey).First(&generation).Error; err != nil { return nil, err }
+ var bindings []model.NftQuotaBinding
+ if err := r.db.WithContext(ctx).Where("generation_key = ? AND state = ?", r.generationKey, "active").Order("id asc").Find(&bindings).Error; err != nil { return nil, err }
+ seen := map[string]bool{}
+ snapshots := make([]nftQuotaClientSnapshot, 0, len(bindings))
+ for _, binding := range bindings {
+  key := binding.ClientIdentity + "|" + fmt.Sprint(binding.GroupID)
+  if seen[key] { continue }; seen[key] = true
+  snapshots = append(snapshots, nftQuotaClientSnapshot{
+   ClientIdentity: binding.ClientIdentity, GroupID: binding.GroupID,
+   Counters: nftQuotaCounterSnapshot{
+    Identity: nftQuotaCounterIdentity{KernelBootID:generation.KernelBootID, RulesetIdentity:generation.RulesetIdentity,
+     GenerationKey:r.generationKey, UpCounterName:binding.UpCounterName, DownCounterName:binding.DownCounterName},
+   },
+  })
+ }
+ return snapshots, nil
+}
+func configureCoordinatorTestDependencies(t *testing.T, db *gorm.DB, coordinator *NftQuotaSessionCoordinator, manager NftQuotaRuleManager) {
+ t.Helper()
+ coordinator.snapshotReader = &databaseNftQuotaSnapshotReader{db:db, generationKey:coordinator.generation}
+ if _, ok := manager.(NftQuotaCounterProvisioner); !ok {
+  t.Fatal("test rule manager must implement counter provisioner")
+ }
 }
 
 func TestNftQuotaSessionCoordinatorAttachesAndReleasesAuthenticatedSessions(t *testing.T) {
@@ -38,6 +72,7 @@ func TestNftQuotaSessionCoordinatorAttachesAndReleasesAuthenticatedSessions(t *t
 	manager := &fakeNftQuotaRuleManager{}
 	coordinator, err := NewNftQuotaSessionCoordinator(db, "radius-generation-a", filepath.Join(t.TempDir(), "coordinator.lock"), manager)
 	if err != nil { t.Fatal(err) }
+	configureCoordinatorTestDependencies(t, db, coordinator, manager)
 
 	first, err := coordinator.Attach(context.Background(), "l2tp", "10.44.0.2", "email:alice@example.test", 9, "radius:l2tp:session-a")
 	if err != nil { t.Fatal(err) }
@@ -73,6 +108,7 @@ func TestNftQuotaSessionCoordinatorKeepsPendingIntentWhenNFTApplyFails(t *testin
 	manager := &failingNftQuotaRuleManager{fail: true}
 	coordinator, err := NewNftQuotaSessionCoordinator(db, "radius-generation-a", filepath.Join(t.TempDir(), "coordinator.lock"), manager)
 	if err != nil { t.Fatal(err) }
+	configureCoordinatorTestDependencies(t, db, coordinator, manager)
 
 	binding, err := coordinator.Attach(context.Background(), "l2tp", "10.44.0.8", "email:bob@example.test", 9, "radius:l2tp:session-c")
 	if err == nil { t.Fatal("attach must report failed nft convergence") }
@@ -90,6 +126,11 @@ func TestNftQuotaSessionCoordinatorKeepsPendingIntentWhenNFTApplyFails(t *testin
 
 type failingNftQuotaRuleManager struct { fail bool }
 
+func (m *failingNftQuotaRuleManager) EnsureQuotaClientCounters(protocol, generationKey, clientIdentity string, groupID int) (NftQuotaRuleBinding, error) {
+ up, down, err := nftQuotaCounterNames(protocol, generationKey, clientIdentity, groupID)
+ if err != nil { return NftQuotaRuleBinding{}, err }
+ return NftQuotaRuleBinding{Protocol:protocol, GenerationKey:generationKey, ClientIdentity:clientIdentity, GroupID:groupID, UpCounterName:up, DownCounterName:down}, nil
+}
 func (m *failingNftQuotaRuleManager) AddQuotaClientAccounting(protocol, ipOrCIDR, generationKey, clientIdentity string, groupID int) (NftQuotaRuleBinding, error) {
 	if m.fail { return NftQuotaRuleBinding{}, errTestNftApply }
 	up, down, err := nftQuotaCounterNames(protocol, generationKey, clientIdentity, groupID)
@@ -119,6 +160,7 @@ func TestNftQuotaSessionCoordinatorRetainsPendingDetachOnNFTFailure(t *testing.T
 	manager := &failingNftQuotaRuleManager{}
 	coordinator, err := NewNftQuotaSessionCoordinator(db, "radius-generation-b", filepath.Join(t.TempDir(), "coordinator.lock"), manager)
 	if err != nil { t.Fatal(err) }
+	configureCoordinatorTestDependencies(t, db, coordinator, manager)
 	binding, err := coordinator.Attach(context.Background(), "l2tp", "10.44.0.9", "email:carol@example.test", 9, "radius:l2tp:session-d")
 	if err != nil { t.Fatal(err) }
 
@@ -147,6 +189,7 @@ func TestNftQuotaSessionCoordinatorReassignsReleasedIPWithoutSharingCounters(t *
 	manager := &fakeNftQuotaRuleManager{}
 	coordinator, err := NewNftQuotaSessionCoordinator(db, "radius-generation-c", filepath.Join(t.TempDir(), "coordinator.lock"), manager)
 	if err != nil { t.Fatal(err) }
+	configureCoordinatorTestDependencies(t, db, coordinator, manager)
 
 	oldBinding, err := coordinator.Attach(context.Background(), "l2tp", "10.44.0.10", "email:old@example.test", 9, "radius:l2tp:old")
 	if err != nil { t.Fatal(err) }
@@ -180,6 +223,7 @@ func TestNftQuotaSessionCoordinatorAttachesDurableAuthenticatedLifetime(t *testi
 	manager := &fakeNftQuotaRuleManager{}
 	coordinator, err := NewNftQuotaSessionCoordinator(db, "radius-generation-auth", filepath.Join(t.TempDir(), "auth-coordinator.lock"), manager)
 	if err != nil { t.Fatal(err) }
+	configureCoordinatorTestDependencies(t, db, coordinator, manager)
 	auth := database.NftQuotaAuthSessionInput{
 		SessionKey: "oc-auth-coordinator-01", Protocol: "openconnect", GroupID: 51,
 		NASIdentity: "openconnect-51", ClientIdentity: "email:coordinator@example.test", MatchIP: "10.88.0.2",
@@ -214,6 +258,7 @@ func TestNftQuotaSessionCoordinatorRejectsAuthenticatedIdentityMismatch(t *testi
 	manager := &fakeNftQuotaRuleManager{}
 	coordinator, err := NewNftQuotaSessionCoordinator(db, "radius-generation-auth", filepath.Join(t.TempDir(), "auth-reject.lock"), manager)
 	if err != nil { t.Fatal(err) }
+	configureCoordinatorTestDependencies(t, db, coordinator, manager)
 	auth := database.NftQuotaAuthSessionInput{
 		SessionKey: "oc-auth-coordinator-reject", Protocol: "openconnect", GroupID: 52,
 		NASIdentity: "openconnect-52", ClientIdentity: "email:owner@example.test", MatchIP: "10.89.0.2",
