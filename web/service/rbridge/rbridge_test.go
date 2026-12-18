@@ -191,3 +191,45 @@ func sameSet(a, b []string) bool {
 	sort.Strings(bc)
 	return sameSlice(ac, bc)
 }
+
+
+// A single accounting IP/CIDR cannot be attributed to different accounts or groups.
+// The sweeper must fail closed instead of allowing map iteration order to choose a biller.
+func TestSweeperTickRejectsConflictingIPOwnership(t *testing.T) {
+	first := Live{Protocol: "test", InboundID: 1, Email: "alice", IP: "10.7.0.10/32", DeviceKey: "alice-device", Since: time.Unix(1, 0)}
+	second := Live{Protocol: "test", InboundID: 2, Email: "bob", IP: "10.7.0.10/32", DeviceKey: "bob-device", Since: time.Unix(2, 0)}
+	ad := &fakeAdapter{proto: "test", poll: []Live{first, second}}
+	sink := &fakeSink{disabled: map[string]bool{}}
+
+	sw := New(sink)
+	sw.Register(ad)
+	sw.Tick()
+
+	if len(sink.got["test"]) != 0 {
+		t.Fatalf("ambiguous IP was handed to accounting: %#v", sink.got["test"])
+	}
+	if !sameSet(ad.evicted, []string{"alice-device", "bob-device"}) {
+		t.Fatalf("evicted = %v, want both conflicting tunnels", ad.evicted)
+	}
+}
+
+// Multiple devices belonging to the same account in the same group intentionally
+// share one account CIDR and must still produce exactly one accounting session.
+func TestSweeperTickCollapsesSameAccountDevicesOnSharedCIDR(t *testing.T) {
+	first := Live{Protocol: "test", InboundID: 1, Email: "alice", IP: "10.7.0.10/32", DeviceKey: "device-a", Since: time.Unix(1, 0)}
+	second := Live{Protocol: "test", InboundID: 1, Email: "alice", IP: "10.7.0.10/32", DeviceKey: "device-b", Since: time.Unix(2, 0)}
+	ad := &fakeAdapter{proto: "test", poll: []Live{first, second}}
+	sink := &fakeSink{disabled: map[string]bool{}}
+
+	sw := New(sink)
+	sw.Register(ad)
+	sw.Tick()
+
+	want := map[string]Reconciled{"10.7.0.10/32": {Email: "alice", InboundID: 1}}
+	if got := sink.got["test"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("desired = %#v, want %#v", got, want)
+	}
+	if len(ad.evicted) != 0 {
+		t.Fatalf("same-account devices were evicted: %v", ad.evicted)
+	}
+}
