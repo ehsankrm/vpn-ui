@@ -50,6 +50,7 @@ type radiusAllocationFoldSamplePayload struct {
 
 var ErrRadiusAllocationPendingCollectorBatch = errors.New("radius allocation: NFT collector batch is pending")
 var ErrRadiusAllocationNoSharedCounterSession = errors.New("radius allocation: no other active session shares this counter")
+var ErrRadiusAllocationSharedCounterActive = errors.New("radius allocation: another active session still shares this counter")
 
 // StageRadiusAllocationFoldSample durably spools one immutable final sample for the
 // exact currently claimed retirement intent. Callers must hold the NFT coordinator's

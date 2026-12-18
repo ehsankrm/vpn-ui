@@ -462,6 +462,13 @@ func completeRadiusRetirementBatchFold(tx *gorm.DB, fold *RadiusRetirementBatchF
 	if intent.TrafficFoldState == "completed" {
 		return nil
 	}
+	var activeSiblingSessions int64
+	if err := tx.Table("nft_quota_binding_sessions AS s").
+		Joins("JOIN nft_quota_bindings AS b ON b.id = s.binding_id").
+		Where("s.state = ? AND s.session_key <> ? AND b.state = ? AND b.generation_key = ? AND b.client_identity = ? AND b.group_id = ? AND b.up_counter_name = ? AND b.down_counter_name = ?",
+			"active", intent.VictimSessionKey, "active", intent.CounterGeneration, intent.ClientIdentity, intent.GroupID, sample.UpCounterName, sample.DownCounterName).
+		Count(&activeSiblingSessions).Error; err != nil { return err }
+	if activeSiblingSessions != 0 { return ErrRadiusAllocationSharedCounterActive }
 	if intent.State != radiusRetirementProcessing || intent.TrafficFoldState != "pending" ||
 		intent.ClaimedBy != fold.WorkerID || intent.ClaimToken != fold.ClaimToken ||
 		intent.LeaseExpiresAt <= fold.Now.Unix() {

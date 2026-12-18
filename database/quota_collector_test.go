@@ -29,7 +29,7 @@ func quotaTestDB(t *testing.T, dbPath string) *gorm.DB {
 	sqlDB.SetMaxOpenConns(8)
 	if err := gdb.AutoMigrate(&model.CollectorSource{}, &model.CollectorGeneration{},
 		&model.CollectorBatch{}, &model.CollectorJournal{}, &model.CollectorCheckpoint{},
-		&model.QuotaLedgerEntry{}, &model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaAllocation{}, &model.QuotaCreditLot{}, &model.RadiusRetirementIntent{}, &model.RadiusAllocationFoldSample{}); err != nil { t.Fatal(err) }
+		&model.QuotaLedgerEntry{}, &model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaAllocation{}, &model.QuotaCreditLot{}, &model.RadiusRetirementIntent{}, &model.RadiusAllocationFoldSample{}, &model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}); err != nil { t.Fatal(err) }
 	return gdb
 }
 
@@ -724,4 +724,17 @@ func TestCommitQuotaBatchPositiveRadiusRetirementRollsBackTogether(t *testing.T)
 	var intent model.RadiusRetirementIntent
 	if err:=gdb.First(&intent,intentID).Error;err!=nil{t.Fatal(err)}
 	if intent.TrafficFoldState!="pending"{t.Fatalf("fold state escaped rolled-back transaction: %q",intent.TrafficFoldState)}
+}
+
+
+func TestCommitQuotaBatchRejectsPositiveRadiusFoldWithSharedCounterSibling(t *testing.T) {
+	gdb,input,_:=quotaRetirementBatchTestInput(t,"radius-positive-shared")
+	binding:=model.NftQuotaBinding{GenerationKey:"generation-a",Protocol:"wireguard",MatchIP:"10.10.0.5",ClientIdentity:"client-a",GroupID:22,UpCounterName:"qa_up",DownCounterName:"qa_down",State:"active"}
+	if err:=gdb.Create(&binding).Error;err!=nil{t.Fatal(err)}
+	if err:=gdb.Create(&model.NftQuotaBindingSession{SessionKey:"another-live-session",BindingID:binding.Id,State:"active"}).Error;err!=nil{t.Fatal(err)}
+	if err:=CommitQuotaBatch(gdb,input);!errors.Is(err,ErrRadiusAllocationSharedCounterActive){t.Fatalf("error=%v want shared-counter-active",err)}
+	assertQuotaCounts(t,gdb,0,0,0,0)
+	var intent model.RadiusRetirementIntent
+	if err:=gdb.First(&intent,input.RetirementFold.IntentID).Error;err!=nil{t.Fatal(err)}
+	if intent.TrafficFoldState!="pending"{t.Fatalf("fold state changed despite sibling session: %q",intent.TrafficFoldState)}
 }
