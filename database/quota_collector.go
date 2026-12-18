@@ -14,7 +14,14 @@ import (
 
 type QuotaBatchEvent struct {
 	Journal model.CollectorJournal
-	Ledger  model.QuotaLedgerEntry
+	// Ledger preserves the legacy single-effect form; Effects supports split debits.
+	Ledger model.QuotaLedgerEntry
+	Effects []model.QuotaLedgerEntry
+}
+
+func quotaBatchEventEffects(item QuotaBatchEvent) []model.QuotaLedgerEntry {
+	if len(item.Effects) > 0 { return item.Effects }
+	return []model.QuotaLedgerEntry{item.Ledger}
 }
 
 type QuotaBatchCommit struct {
@@ -213,8 +220,18 @@ func commitQuotaBatchWithHook(gdb *gorm.DB, input QuotaBatchCommit, hook func(st
 		for i, item := range input.Events {
 			j := item.Journal
 			if j.SourceID != input.Batch.SourceID || j.GenerationID != input.Batch.GenerationID || j.StreamKey != input.Batch.StreamKey || j.EventKey == "" || j.PayloadHash == "" || j.Sequence <= previous || j.Bytes < 0 || j.Direction == "" { return fmt.Errorf("quota batch: invalid event at index %d", i) }
-			l := item.Ledger
-			if l.IdempotencyKey == "" || l.EntryType == "" || l.DeltaBytes != -j.Bytes || l.SourceEventID != 0 { return fmt.Errorf("quota batch: invalid financial effect at index %d", i) }
+			effects := quotaBatchEventEffects(item)
+			if len(effects) == 0 { return fmt.Errorf("quota batch: event %d has no financial effects", i) }
+			var totalDelta int64
+			for effectIndex, effect := range effects {
+				if effect.IdempotencyKey == "" || effect.EntryType == "" || effect.SourceEventID != 0 ||
+					(effect.DeltaBytes > 0 && totalDelta > int64(^uint64(0)>>1)-effect.DeltaBytes) ||
+					(effect.DeltaBytes < 0 && totalDelta < -int64(^uint64(0)>>1)-effect.DeltaBytes) {
+					return fmt.Errorf("quota batch: invalid financial effect %d for event %d", effectIndex, i)
+				}
+				totalDelta += effect.DeltaBytes
+			}
+			if totalDelta != -j.Bytes { return fmt.Errorf("quota batch: financial effects for event %d do not sum to source bytes", i) }
 			previous = j.Sequence
 		}
 		if input.Events[0].Journal.Sequence != input.Batch.FirstSequence || previous != input.Batch.LastSequence { return errors.New("quota batch: sequence range does not match events") }
@@ -250,11 +267,12 @@ func commitQuotaBatchWithHook(gdb *gorm.DB, input QuotaBatchCommit, hook func(st
 			if err := tx.Create(&journal).Error; err != nil { return err }
 			if err := runHook("journal_created"); err != nil { return err }
 
-			ledger := item.Ledger
-			ledger.Id = 0
-			ledger.SourceEventID = journal.Id
-			if err := tx.Create(&ledger).Error; err != nil { return fmt.Errorf("quota batch: ledger event %d: %w", i, err) }
-			if err := runHook("ledger_created"); err != nil { return err }
+			for effectIndex, effect := range quotaBatchEventEffects(item) {
+				effect.Id = 0
+				effect.SourceEventID = journal.Id
+				if err := tx.Create(&effect).Error; err != nil { return fmt.Errorf("quota batch: ledger event %d effect %d: %w", i, effectIndex, err) }
+				if err := runHook("ledger_created"); err != nil { return err }
+			}
 			if err := tx.Model(&model.CollectorJournal{}).Where("id = ?", journal.Id).
 				Update("state", model.CollectorEventApplied).Error; err != nil { return err }
 			if err := runHook("journal_applied"); err != nil { return err }
@@ -296,23 +314,23 @@ func verifyQuotaBatchRetry(tx *gorm.DB, existing model.CollectorBatch, input Quo
 		if !reflect.DeepEqual(stored, want) {
 			return fmt.Errorf("quota batch: event %d payload or identity differs on retry", i)
 		}
-		var ledger model.QuotaLedgerEntry
-		if err := tx.Where("source_event_id = ?", stored.Id).First(&ledger).Error; err != nil {
-			return fmt.Errorf("quota batch: event %d ledger missing: %w", i, err)
-		}
-		wantLedger := item.Ledger
-		wantLedger.Id, wantLedger.SourceEventID = ledger.Id, stored.Id
-		// GORM may synthesize CreatedAt when callers omit it; this audit timestamp
-		// is not part of the financial effect's idempotency payload.
-		wantLedger.CreatedAt = ledger.CreatedAt
-		if !reflect.DeepEqual(ledger, wantLedger) {
-			return fmt.Errorf("quota batch: event %d financial effect differs on retry", i)
+		var ledgers []model.QuotaLedgerEntry
+		if err := tx.Where("source_event_id = ?", stored.Id).Order("id asc").Find(&ledgers).Error; err != nil { return fmt.Errorf("quota batch: event %d ledgers: %w", i, err) }
+		wantEffects := quotaBatchEventEffects(item)
+		if len(ledgers) != len(wantEffects) { return fmt.Errorf("quota batch: event %d financial effect count differs on retry", i) }
+		for effectIndex, wantLedger := range wantEffects {
+			storedLedger := ledgers[effectIndex]
+			wantLedger.Id, wantLedger.SourceEventID = storedLedger.Id, stored.Id
+			wantLedger.CreatedAt = storedLedger.CreatedAt
+			if !reflect.DeepEqual(storedLedger, wantLedger) { return fmt.Errorf("quota batch: event %d financial effect %d differs on retry", i, effectIndex) }
 		}
 	}
 	var extraLedger int64
 	if err := tx.Model(&model.QuotaLedgerEntry{}).Where("source_event_id IN (?)",
 		tx.Model(&model.CollectorJournal{}).Select("id").Where("batch_id = ?", existing.Id)).Count(&extraLedger).Error; err != nil { return err }
-	if extraLedger != int64(len(input.Events)) { return errors.New("quota batch: unexpected or missing ledger rows") }
+	wantLedgerCount := 0
+	for _, item := range input.Events { wantLedgerCount += len(quotaBatchEventEffects(item)) }
+	if extraLedger != int64(wantLedgerCount) { return errors.New("quota batch: unexpected or missing ledger rows") }
 	var checkpoint model.CollectorCheckpoint
 	if err := tx.Where("source_id = ? AND generation_id = ? AND stream_key = ?",
 		existing.SourceID, existing.GenerationID, existing.StreamKey).First(&checkpoint).Error; err != nil { return err }
