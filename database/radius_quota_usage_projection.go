@@ -32,17 +32,16 @@ func prepareRadiusQuotaUsageProjection(tx *gorm.DB, events []QuotaBatchEvent) (*
 	now := time.Now().Unix()
 
 	for i, event := range events {
-		ledger := event.Ledger
-		if ledger.EntryType != "usage" {
-			continue
-		}
-		if ledger.AllocationID == 0 && ledger.CreditLotID == 0 {
-			continue
-		}
-		if ledger.AllocationID <= 0 || ledger.CreditLotID <= 0 || event.Journal.Bytes <= 0 ||
-			ledger.DeltaBytes != -event.Journal.Bytes {
-			return nil, fmt.Errorf("%w: event %d has incomplete debit identity or amount", ErrRadiusQuotaUsageProjection, i)
-		}
+		var usageBytes int64
+		for effectIndex, ledger := range quotaBatchEventEffects(event) {
+			if ledger.EntryType != "usage" { continue }
+			if ledger.AllocationID == 0 && ledger.CreditLotID == 0 { continue }
+			if ledger.AllocationID <= 0 || ledger.CreditLotID <= 0 || event.Journal.Bytes <= 0 || ledger.DeltaBytes >= 0 {
+				return nil, fmt.Errorf("%w: event %d effect %d has incomplete debit identity or amount", ErrRadiusQuotaUsageProjection, i, effectIndex)
+			}
+			debitBytes := -ledger.DeltaBytes
+			if debitBytes > event.Journal.Bytes-usageBytes { return nil, fmt.Errorf("%w: event %d debit effects exceed source bytes", ErrRadiusQuotaUsageProjection, i) }
+			usageBytes += debitBytes
 
 		allocation, ok := allocations[ledger.AllocationID]
 		if !ok {
@@ -100,12 +99,14 @@ func prepareRadiusQuotaUsageProjection(tx *gorm.DB, events []QuotaBatchEvent) (*
 			lot.ConsumedBytes < 0 || lot.RevokedBytes < 0 {
 			return nil, fmt.Errorf("%w: event %d has negative balance projection", ErrRadiusQuotaUsageProjection, i)
 		}
-		if event.Journal.Bytes > int64(^uint64(0)>>1)-projection.allocations[ledger.AllocationID] ||
-			event.Journal.Bytes > int64(^uint64(0)>>1)-projection.creditLots[ledger.CreditLotID] {
+		if debitBytes > int64(^uint64(0)>>1)-projection.allocations[ledger.AllocationID] ||
+			debitBytes > int64(^uint64(0)>>1)-projection.creditLots[ledger.CreditLotID] {
 			return nil, fmt.Errorf("%w: event %d aggregate usage overflows int64", ErrRadiusQuotaUsageProjection, i)
 		}
-		projection.allocations[ledger.AllocationID] += event.Journal.Bytes
-		projection.creditLots[ledger.CreditLotID] += event.Journal.Bytes
+		projection.allocations[ledger.AllocationID] += debitBytes
+			projection.creditLots[ledger.CreditLotID] += debitBytes
+		}
+		if usageBytes > 0 && usageBytes != event.Journal.Bytes { return nil, fmt.Errorf("%w: event %d debit effects do not equal source bytes", ErrRadiusQuotaUsageProjection, i) }
 	}
 
 	for id, amount := range projection.allocations {
