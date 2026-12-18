@@ -138,6 +138,90 @@ func (a *NftQuotaAdapter) FetchBatch(ctx context.Context, cursor database.Collec
 
 
  
+
+ 
+// ExtendOpenNftQuotaBaseline adds newly provisioned client/group counter pairs
+// to an already-open generation without changing the baselines of existing
+// clients. Callers must serialize this operation with session lifecycle changes.
+// A staged collector batch blocks extension so an older staged checkpoint cannot
+// overwrite the newly extended snapshot during commit.
+func ExtendOpenNftQuotaBaseline(ctx context.Context, db *gorm.DB, cursor database.CollectorCursor, snapshots []nftQuotaClientSnapshot, now time.Time) error {
+	if db == nil || cursor.SourceID <= 0 || cursor.GenerationID <= 0 || cursor.StreamKey != nftQuotaStreamKey || len(snapshots) == 0 || now.IsZero() {
+		return fmt.Errorf("%w: invalid open-generation baseline extension", ErrNftQuotaCounterIdentity)
+	}
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var generation model.CollectorGeneration
+		if err := tx.Where("id = ? AND source_id = ?", cursor.GenerationID, cursor.SourceID).First(&generation).Error; err != nil { return err }
+		if generation.State != model.CollectorGenerationOpen || generation.BaselineCapturedAt <= 0 ||
+			generation.GenerationKey == "" || generation.KernelBootID == "" || generation.RulesetIdentity == "" {
+			return fmt.Errorf("%w: generation is not open with a complete baseline", ErrNftQuotaCounterIdentity)
+		}
+		var checkpoint model.CollectorCheckpoint
+		if err := tx.Where("source_id = ? AND generation_id = ? AND stream_key = ?", cursor.SourceID, cursor.GenerationID, cursor.StreamKey).First(&checkpoint).Error; err != nil { return err }
+		if checkpoint.SnapshotJSON == "" { return fmt.Errorf("%w: open generation checkpoint is empty", ErrNftQuotaCounterIdentity) }
+		var previous nftQuotaCheckpoint
+		if err := json.Unmarshal([]byte(checkpoint.SnapshotJSON), &previous); err != nil || previous.Version != 1 {
+			return fmt.Errorf("%w: stored checkpoint is invalid", ErrNftQuotaCounterIdentity)
+		}
+		var pending int64
+		if err := tx.Model(&model.NFTCollectorPendingBatch{}).
+			Where("source_key = ? AND generation_key = ? AND state = ?", nftQuotaSourceKey, generation.GenerationKey, "pending").
+			Count(&pending).Error; err != nil { return err }
+		if pending != 0 { return errors.New("nft quota collector: cannot extend baseline while a source batch is pending") }
+
+		merged := make(map[string]nftQuotaClientSnapshot, len(previous.Clients)+len(snapshots))
+		counterOwners := make(map[string]string, (len(previous.Clients)+len(snapshots))*2)
+		for _, item := range previous.Clients {
+			key := fmt.Sprintf("%d:%s", item.GroupID, item.ClientIdentity)
+			id := item.Counters.Identity
+			if item.ClientIdentity == "" || item.GroupID <= 0 || id.GenerationKey != generation.GenerationKey ||
+				id.KernelBootID != generation.KernelBootID || id.RulesetIdentity != generation.RulesetIdentity ||
+				id.UpCounterName == "" || id.DownCounterName == "" || id.UpCounterName == id.DownCounterName {
+				return ErrNftQuotaCounterIdentity
+			}
+			if _, exists := merged[key]; exists { return fmt.Errorf("%w: duplicate checkpoint client %s", ErrNftQuotaCounterDuplicate, key) }
+			merged[key] = item
+			for _, name := range []string{id.UpCounterName, id.DownCounterName} {
+				if owner, exists := counterOwners[name]; exists { return fmt.Errorf("%w: counter %s is shared by %s and %s", ErrNftQuotaCounterDuplicate, name, owner, key) }
+				counterOwners[name] = key
+			}
+		}
+		for _, item := range snapshots {
+			key := fmt.Sprintf("%d:%s", item.GroupID, item.ClientIdentity)
+			id := item.Counters.Identity
+			if item.ClientIdentity == "" || item.GroupID <= 0 || id.GenerationKey != generation.GenerationKey ||
+				id.KernelBootID != generation.KernelBootID || id.RulesetIdentity != generation.RulesetIdentity ||
+				id.UpCounterName == "" || id.DownCounterName == "" || id.UpCounterName == id.DownCounterName {
+				return ErrNftQuotaCounterIdentity
+			}
+			if existing, ok := merged[key]; ok {
+				if existing.Counters.Identity != id { return fmt.Errorf("%w: existing client %s changed counter identity", ErrNftQuotaCounterIdentity, key) }
+				continue // Preserve the original baseline for existing clients.
+			}
+			for _, name := range []string{id.UpCounterName, id.DownCounterName} {
+				if owner, exists := counterOwners[name]; exists { return fmt.Errorf("%w: counter %s is shared by %s and %s", ErrNftQuotaCounterDuplicate, name, owner, key) }
+				counterOwners[name] = key
+			}
+			merged[key] = item // A new client's current values are its zero-charge baseline.
+		}
+		clients := make([]nftQuotaClientSnapshot, 0, len(merged))
+		for _, item := range merged { clients = append(clients, item) }
+		sort.Slice(clients, func(i, j int) bool {
+			if clients[i].GroupID != clients[j].GroupID { return clients[i].GroupID < clients[j].GroupID }
+			return clients[i].ClientIdentity < clients[j].ClientIdentity
+		})
+		encoded, err := json.Marshal(nftQuotaCheckpoint{Version: 1, Clients: clients})
+		if err != nil { return err }
+		if string(encoded) == checkpoint.SnapshotJSON { return nil }
+		result := tx.Model(&model.CollectorCheckpoint{}).
+			Where("id = ? AND last_sequence = ? AND snapshot_json = ?", checkpoint.Id, checkpoint.LastSequence, checkpoint.SnapshotJSON).
+			Updates(map[string]any{"snapshot_json": string(encoded), "updated_at": now.Unix()})
+		if result.Error != nil { return result.Error }
+		if result.RowsAffected != 1 { return errors.New("nft quota collector: checkpoint changed during baseline extension; retry required") }
+		return nil
+	})
+}
+
 // InitializeNftQuotaBaseline atomically records a zero-charge baseline and
 // activates a ready_to_activate generation. The source/generation rows must
 // already be created and fenced; activation must precede the first CollectorEngine ingest.
