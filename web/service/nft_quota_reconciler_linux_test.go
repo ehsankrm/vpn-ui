@@ -217,3 +217,56 @@ type combinedNftQuotaTestManager struct {
 	*fakeNftQuotaRuleManager
 	*fakeNftQuotaCounterProvisioner
 }
+
+
+type fakeNftQuotaSnapshotReader struct {
+	snapshots []nftQuotaClientSnapshot
+	err error
+}
+func (r *fakeNftQuotaSnapshotReader) ReadQuotaSnapshots(context.Context) ([]nftQuotaClientSnapshot, error) {
+	return append([]nftQuotaClientSnapshot(nil), r.snapshots...), r.err
+}
+
+func TestNftQuotaSessionCoordinatorCapturesBaselineBeforeActivatingRules(t *testing.T) {
+	db := openNftQuotaReconcilerTestDB(t)
+	binding, _ := attachReconcilerTestSession(t, db)
+	var generation model.CollectorGeneration
+	if err := db.Where("generation_key = ?", "generation-a").First(&generation).Error; err != nil { t.Fatal(err) }
+	if err := db.Model(&generation).Updates(map[string]any{
+		"state": model.CollectorGenerationReadyToActivate, "baseline_captured_at": 0,
+		"kernel_boot_id": "boot-a", "ruleset_identity": "rules-a",
+	}).Error; err != nil { t.Fatal(err) }
+	if err := db.Where("generation_id = ?", generation.Id).Delete(&model.CollectorCheckpoint{}).Error; err != nil { t.Fatal(err) }
+
+	ruleManager := &fakeNftQuotaRuleManager{}
+	provisioner := &fakeNftQuotaCounterProvisioner{}
+	coordinator, err := NewNftQuotaSessionCoordinator(db, "generation-a", filepath.Join(t.TempDir(), "baseline.lock"), ruleManager)
+	if err != nil { t.Fatal(err) }
+	coordinator.reconciler.manager = &combinedNftQuotaTestManager{
+		fakeNftQuotaRuleManager: ruleManager, fakeNftQuotaCounterProvisioner: provisioner,
+	}
+	reader := &fakeNftQuotaSnapshotReader{snapshots: []nftQuotaClientSnapshot{{
+		ClientIdentity: binding.ClientIdentity, GroupID: binding.GroupID,
+		Counters: nftQuotaCounterSnapshot{
+			Identity: nftQuotaCounterIdentity{KernelBootID:"boot-a", RulesetIdentity:"rules-a",
+				GenerationKey:"generation-a", UpCounterName:binding.UpCounterName, DownCounterName:binding.DownCounterName},
+			Up: nftQuotaCounterValue{Packets:2, Bytes:120}, Down: nftQuotaCounterValue{Packets:3, Bytes:340},
+		},
+	}}}
+	if err := coordinator.CaptureBaselineWithReader(context.Background(), reader); err != nil { t.Fatal(err) }
+	if provisioner.calls != 1 { t.Fatalf("provision calls=%d, want 1", provisioner.calls) }
+	if ruleManager.addCalls != 1 || ruleManager.removeCalls != 0 {
+		t.Fatalf("packet rules should activate once after baseline: add/remove=%d/%d", ruleManager.addCalls, ruleManager.removeCalls)
+	}
+	var stored model.CollectorGeneration
+	if err := db.First(&stored, generation.Id).Error; err != nil { t.Fatal(err) }
+	if stored.State != model.CollectorGenerationOpen || stored.BaselineCapturedAt <= 0 ||
+		stored.BaselineUpBytes != 120 || stored.BaselineDownBytes != 340 {
+		t.Fatalf("generation baseline metadata incorrect: %+v", stored)
+	}
+	var checkpoint model.CollectorCheckpoint
+	if err := db.Where("generation_id = ?", generation.Id).First(&checkpoint).Error; err != nil { t.Fatal(err) }
+	if checkpoint.LastSequence != 0 || checkpoint.SnapshotJSON == "" {
+		t.Fatalf("zero-charge checkpoint missing: %+v", checkpoint)
+	}
+}
