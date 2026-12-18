@@ -14,13 +14,18 @@ func quotaCreditTransferDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "credit-transfer.db")), &gorm.Config{})
 	if err != nil { t.Fatal(err) }
-	if err := db.AutoMigrate(&model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaCreditLot{},
-		&model.QuotaOperation{}, &model.QuotaLedgerEntry{}); err != nil { t.Fatal(err) }
+	if err := db.AutoMigrate(&model.User{}, &model.ResellerProfile{}, &model.Quota{}, &model.QuotaGroupScope{},
+		&model.QuotaCreditLot{}, &model.QuotaOperation{}, &model.QuotaLedgerEntry{}); err != nil { t.Fatal(err) }
 	return db
 }
 
 func seedQuotaCreditTransfer(t *testing.T, db *gorm.DB, matchingScopes bool) (model.Quota, model.Quota, model.QuotaCreditLot) {
 	t.Helper()
+	actor := model.User{Id: 10, Username: "manager", Enable: true, IsSuperAdmin: true}
+	destinationUser := model.User{Id: 20, Username: "reseller", Enable: true, IsReseller: true}
+	if err := db.Create(&actor).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&destinationUser).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.ResellerProfile{UserId: 20, CreatedBy: 10}).Error; err != nil { t.Fatal(err) }
 	source := model.Quota{OwnerUserID: 10, Name: "manager-silver", State: model.QuotaStateActive}
 	destination := model.Quota{OwnerUserID: 20, Name: "reseller-silver", State: model.QuotaStateActive}
 	if err := db.Create(&source).Error; err != nil { t.Fatal(err) }
@@ -85,6 +90,21 @@ func TestTransferQuotaCreditRetryIsIdempotentAndPayloadBound(t *testing.T) {
 	if lots != 1+1 || operations != 1 || ledger != 2 { t.Fatalf("retry duplicated financial rows: lots=%d operations=%d ledger=%d", lots, operations, ledger) }
 	req.AmountBytes++
 	if _, err := TransferQuotaCredit(db, req); !errors.Is(err, ErrQuotaCreditTransfer) { t.Fatalf("changed retry payload error=%v", err) }
+}
+
+func TestTransferQuotaCreditRejectsUnmanagedReseller(t *testing.T) {
+	db := quotaCreditTransferDB(t)
+	source, destination, lot := seedQuotaCreditTransfer(t, db, true)
+	if err := db.Model(&model.ResellerProfile{}).Where("user_id = ?", 20).Update("created_by", 99).Error; err != nil { t.Fatal(err) }
+	if err := db.Model(&model.User{}).Where("id = ?", 10).Updates(map[string]any{
+		"is_super_admin": false, "permissions": int64(model.PermManageResellers),
+	}).Error; err != nil { t.Fatal(err) }
+	if _, err := TransferQuotaCredit(db, transferRequest(source, destination, lot)); !errors.Is(err, ErrQuotaCreditTransfer) {
+		t.Fatalf("transfer to reseller managed by another admin accepted: %v", err)
+	}
+	var parent model.QuotaCreditLot
+	if err := db.First(&parent, lot.Id).Error; err != nil { t.Fatal(err) }
+	if parent.AvailableBytes != 1000 || parent.RevokedBytes != 0 { t.Fatalf("unauthorized transfer changed source: %+v", parent) }
 }
 
 func TestTransferQuotaCreditRejectsMismatchedGroupScope(t *testing.T) {
