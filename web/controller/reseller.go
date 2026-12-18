@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"github.com/mhsanaei/3x-ui/v2/web/service"
@@ -134,11 +135,20 @@ func (f *rechargeForm) deltaBytes() (int64, error) {
 
 // quotaCreditRenewalForm is intentionally distinct from the legacy GB-based recharge form.
 type quotaCreditRenewalForm struct {
-	OperationKey      string `json:"operationKey" form:"operationKey"`
-	SourceQuotaID     int    `json:"sourceQuotaId" form:"sourceQuotaId"`
-	DestinationQuotaID int   `json:"destinationQuotaId" form:"destinationQuotaId"`
-	SourceCreditLotID int    `json:"sourceCreditLotId" form:"sourceCreditLotId"`
-	AmountBytes       int64  `json:"amountBytes" form:"amountBytes"`
+	OperationKey       string `json:"operationKey" form:"operationKey"`
+	SourceQuotaID      int    `json:"sourceQuotaId" form:"sourceQuotaId"`
+	DestinationQuotaID int    `json:"destinationQuotaId" form:"destinationQuotaId"`
+	SourceCreditLotID  int    `json:"sourceCreditLotId" form:"sourceCreditLotId"`
+	AmountBytes        int64  `json:"amountBytes" form:"amountBytes"`
+}
+
+func (f quotaCreditRenewalForm) validate() error {
+	if strings.TrimSpace(f.OperationKey) == "" || f.SourceQuotaID <= 0 ||
+		f.DestinationQuotaID <= 0 || f.SourceCreditLotID <= 0 ||
+		f.AmountBytes <= 0 || f.SourceQuotaID == f.DestinationQuotaID {
+		return errors.New("invalid quota credit renewal request")
+	}
+	return nil
 }
 
 // ResellerController serves the Resellers CRUD. Every route is gated on
@@ -353,11 +363,15 @@ func (a *ResellerController) recharge(c *gin.Context) {
 func (a *ResellerController) renewQuotaCredit(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil || id <= 0 {
-		jsonMsg(c, I18nWeb(c, "pages.resellers.recharge"), errRechargeRange)
+		jsonMsg(c, I18nWeb(c, "pages.resellers.recharge"), errors.New("invalid reseller id"))
 		return
 	}
 	form := &quotaCreditRenewalForm{}
 	if err := c.ShouldBind(form); err != nil {
+		jsonMsg(c, I18nWeb(c, "pages.resellers.recharge"), err)
+		return
+	}
+	if err := form.validate(); err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.resellers.recharge"), err)
 		return
 	}
