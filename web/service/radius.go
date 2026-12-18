@@ -846,10 +846,9 @@ func (s *RadiusService) ReconcileLocalSessions(protocol string, desired map[stri
 	}
 	for ip, want := range desired {
 		sid := localSessionKey(protocol, ip)
-		if existing, ok := s.sessions[sid]; ok {
+		if _, ok := s.sessions[sid]; ok {
 			// Ownership changes were removed above, so a surviving session is the
 			// same account/group lifetime and needs no in-place reassignment.
-			_ = existing
 			continue
 		}
 		s.sessions[sid] = &radiusSession{email: want.Email, ip: ip, protocol: protocol, inboundId: want.InboundID,
