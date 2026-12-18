@@ -232,6 +232,30 @@ func applyQuotaCreditMovement(db *gorm.DB, req QuotaCreditTransferRequest, opera
 			return fmt.Errorf("%w: append transfer ledger: %v", ErrQuotaCreditTransfer, err)
 		}
 
+		// Queue a single durable Telegram notification for a quota renewal.
+		// The outbox row shares this transaction with the credit movement, so
+		// failed operations cannot announce a renewal that never committed.
+		// Idempotent operation replay exits above and therefore cannot enqueue
+		// a duplicate notice.
+		if operationType == quotaCreditRenewalOperation {
+			var manager model.TelegramManager
+			managerErr := tx.Where("user_id = ?", destinationUser.Id).First(&manager).Error
+			if managerErr != nil && !errors.Is(managerErr, gorm.ErrRecordNotFound) {
+				return managerErr
+			}
+			if manager.TelegramID != nil && *manager.TelegramID > 0 {
+				notice := model.QuotaRenewalNotice{
+					OperationKey: req.OperationKey, OperationID: op.Id,
+					RecipientUserID: destinationUser.Id, RecipientTelegramID: *manager.TelegramID,
+					QuotaID: destinationQuota.Id, QuotaName: destinationQuota.Name,
+					AmountBytes: req.AmountBytes, State: model.QuotaNoticePending, CreatedAt: req.CreatedAt,
+				}
+				if err := tx.Create(&notice).Error; err != nil {
+					return fmt.Errorf("%w: queue Telegram renewal notice: %v", ErrQuotaCreditTransfer, err)
+				}
+			}
+		}
+
 		out = QuotaCreditTransferResult{
 			OperationID: op.Id, SourceLotID: sourceLot.Id,
 			DestinationLotID: child.Id, AmountBytes: req.AmountBytes,

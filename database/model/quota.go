@@ -460,3 +460,30 @@ func (RadiusAllocationFoldSample) BeforeUpdate(_ *gorm.DB) error {
 func (RadiusAllocationFoldSample) BeforeDelete(_ *gorm.DB) error {
 	return errors.New("radius allocation fold samples are immutable")
 }
+
+
+// QuotaRenewalNotice is a durable outbox record created in the same transaction
+// as a reseller quota-credit renewal. Delivery workers must never resend an
+// ambiguous attempt automatically: Telegram may have accepted the message
+// before the network response was lost.
+const (
+	QuotaNoticePending = "pending"
+	QuotaNoticeSent = "sent"
+	QuotaNoticeUnknown = "unknown"
+)
+
+type QuotaRenewalNotice struct {
+	Id int `json:"id" gorm:"primaryKey;autoIncrement"`
+	OperationKey string `json:"operationKey" gorm:"not null;uniqueIndex"`
+	OperationID int `json:"operationId" gorm:"not null;uniqueIndex"`
+	RecipientUserID int `json:"recipientUserId" gorm:"not null;index"`
+	RecipientTelegramID int64 `json:"recipientTelegramId" gorm:"not null;index"`
+	QuotaID int `json:"quotaId" gorm:"not null;index"`
+	QuotaName string `json:"quotaName" gorm:"not null;default:''"`
+	AmountBytes int64 `json:"amountBytes" gorm:"not null"`
+	State string `json:"state" gorm:"not null;default:pending;index"`
+	CreatedAt int64 `json:"createdAt" gorm:"not null;default:0;index"`
+	AttemptedAt int64 `json:"attemptedAt" gorm:"not null;default:0"`
+	SentAt int64 `json:"sentAt" gorm:"not null;default:0"`
+	LastError string `json:"lastError" gorm:"not null;default:''"`
+}

@@ -15,7 +15,7 @@ func quotaCreditTransferDB(t *testing.T) *gorm.DB {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "credit-transfer.db")), &gorm.Config{})
 	if err != nil { t.Fatal(err) }
 	if err := db.AutoMigrate(&model.AdminRole{}, &model.User{}, &model.ResellerProfile{}, &model.Quota{}, &model.QuotaGroupScope{},
-		&model.QuotaCreditLot{}, &model.QuotaOperation{}, &model.QuotaLedgerEntry{}); err != nil { t.Fatal(err) }
+		&model.QuotaCreditLot{}, &model.QuotaOperation{}, &model.QuotaLedgerEntry{}, &model.TelegramManager{}, &model.QuotaRenewalNotice{}); err != nil { t.Fatal(err) }
 	return db
 }
 
@@ -26,6 +26,8 @@ func seedQuotaCreditTransfer(t *testing.T, db *gorm.DB, matchingScopes bool) (mo
 	if err := db.Create(&actor).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&destinationUser).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.ResellerProfile{UserId: 20, CreatedBy: 10}).Error; err != nil { t.Fatal(err) }
+	telegramID := int64(202020)
+	if err := db.Create(&model.TelegramManager{UserID: 20, TelegramID: &telegramID}).Error; err != nil { t.Fatal(err) }
 	source := model.Quota{OwnerUserID: 10, Name: "manager-silver", State: model.QuotaStateActive}
 	destination := model.Quota{OwnerUserID: 20, Name: "reseller-silver", State: model.QuotaStateActive}
 	if err := db.Create(&source).Error; err != nil { t.Fatal(err) }
@@ -204,6 +206,19 @@ func TestRenewQuotaCreditAddsLotToExistingResellerQuota(t *testing.T) {
 	var op model.QuotaOperation
 	if err := db.Where("operation_key = ?", req.OperationKey).First(&op).Error; err != nil { t.Fatal(err) }
 	if op.OperationType != quotaCreditRenewalOperation { t.Fatalf("operation type = %q", op.OperationType) }
+
+	var notices []model.QuotaRenewalNotice
+	if err := db.Where("operation_key = ?", req.OperationKey).Find(&notices).Error; err != nil { t.Fatal(err) }
+	if len(notices) != 1 {
+		t.Fatalf("renewal should enqueue exactly one Telegram notice, got %+v", notices)
+	}
+	notice := notices[0]
+	if notice.OperationID != first.OperationID || notice.RecipientUserID != destination.OwnerUserID ||
+		notice.RecipientTelegramID != 202020 || notice.QuotaID != destination.Id ||
+		notice.QuotaName != destination.Name || notice.AmountBytes != req.AmountBytes ||
+		notice.State != model.QuotaNoticePending {
+		t.Fatalf("renewal outbox record is incorrect: %+v", notice)
+	}
 }
 
 
