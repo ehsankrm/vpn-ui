@@ -661,7 +661,7 @@ func quotaRetirementBatchTestInput(t *testing.T, batchKey string) (*gorm.DB, Quo
 		IntentKey:"retire:"+batchKey, VictimSessionKey:"radius-session:"+batchKey,
 		VictimOwnerVersion:3, VictimIP:"10.10.0.4", Protocol:"l2tp", GroupID:22,
 		NASIdentity:"nas-22", ClientIdentity:"client-a", CounterGeneration:"generation-a",
-		CounterSampleID:"sample:"+batchKey, TrafficFoldState:"pending",
+		CounterSampleID:"sample-"+batchKey, TrafficFoldState:"pending",
 		TunnelTerminationState:"completed", TunnelTerminatedAt:now.Add(-time.Minute).Unix(),
 		State:radiusRetirementProcessing, ClaimedBy:"worker-a", ClaimToken:"claim-a",
 		LeaseExpiresAt:now.Add(time.Hour).Unix(),
