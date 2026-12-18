@@ -59,6 +59,7 @@ func TestHandleAuthOpenconnectPAP(t *testing.T) {
 		stationIP:   map[string]string{},
 		stationSeen: map[string]time.Time{},
 		ocActiveFn:  func(string) bool { return true },
+		addClientAccounting: func(string, string) error { return nil },
 		secret:      []byte(secret),
 	}
 
