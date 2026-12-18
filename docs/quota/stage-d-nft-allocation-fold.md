@@ -277,3 +277,11 @@ and the sample, both directional events, their ledger rows, accepted baseline, a
 retirement fold completion are not yet bound by one end-to-end proof. Do not connect
 this helper to live RADIUS authentication or mark retirement folds complete until that
 proof and recovery protocol are implemented and tested.
+
+## Multi-group quota scope foundation
+
+The quota schema now supports an explicit `QuotaGroupScope` relation: one quota may cover multiple selected groups. Client opt-in remains represented by the existing per-account `QuotaAllocation`; a group is eligible only when the authenticated connection group is included in that quota scope. RADIUS candidate resolution and debit-target preflight both honor the explicit scope relation.
+
+For backward compatibility, a quota with no `QuotaGroupScope` rows continues to use its legacy `Quota.GroupID`; a legacy allocation with a non-zero `GroupID` remains restricted to that group, while `GroupID=0` permits the explicit multi-group scope to decide eligibility. This is additive and does not rewrite existing quota rows.
+
+This change establishes group eligibility only. It does not yet implement renewal chains, fallback between separately granted quota records, owner-bound depletion transitions, disconnect enforcement, or reseller dashboard warnings. A depleted quota must never borrow another owner’s balance or another group’s quota. Those runtime transitions remain gated until renewal and exhaustion are implemented with atomic ledger and session-state updates.

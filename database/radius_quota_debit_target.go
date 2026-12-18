@@ -41,7 +41,7 @@ func InspectRadiusQuotaDebitTarget(db *gorm.DB, allocationID, accountID, groupID
 		if errors.Is(err, gorm.ErrRecordNotFound) { return RadiusQuotaDebitTarget{}, ErrRadiusQuotaDebitTargetUnavailable }
 		return RadiusQuotaDebitTarget{}, err
 	}
-	if allocation.AccountID != accountID || allocation.GroupID != groupID ||
+	if allocation.AccountID != accountID || (allocation.GroupID != 0 && allocation.GroupID != groupID) ||
 		allocation.State != "active" || (allocation.ExpiresAt != 0 && allocation.ExpiresAt <= now.Unix()) {
 		return RadiusQuotaDebitTarget{}, ErrRadiusQuotaDebitTargetUnavailable
 	}
@@ -51,7 +51,16 @@ func InspectRadiusQuotaDebitTarget(db *gorm.DB, allocationID, accountID, groupID
 		if errors.Is(err, gorm.ErrRecordNotFound) { return RadiusQuotaDebitTarget{}, ErrRadiusQuotaDebitTargetUnavailable }
 		return RadiusQuotaDebitTarget{}, err
 	}
-	if quota.OwnerUserID <= 0 || quota.State != "active" || quota.GroupID != groupID {
+	if quota.OwnerUserID <= 0 || quota.State != "active" {
+		return RadiusQuotaDebitTarget{}, ErrRadiusQuotaDebitTargetUnavailable
+	}
+	var scopeCount int64
+	if err := db.Model(&model.QuotaGroupScope{}).Where("quota_id = ?", quota.Id).Count(&scopeCount).Error; err != nil { return RadiusQuotaDebitTarget{}, err }
+	if scopeCount > 0 {
+		var matchingScope int64
+		if err := db.Model(&model.QuotaGroupScope{}).Where("quota_id = ? AND group_id = ?", quota.Id, groupID).Count(&matchingScope).Error; err != nil { return RadiusQuotaDebitTarget{}, err }
+		if matchingScope == 0 { return RadiusQuotaDebitTarget{}, ErrRadiusQuotaDebitTargetUnavailable }
+	} else if quota.GroupID != groupID {
 		return RadiusQuotaDebitTarget{}, ErrRadiusQuotaDebitTargetUnavailable
 	}
 

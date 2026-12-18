@@ -14,7 +14,7 @@ func radiusDebitTargetDB(t *testing.T) (*gorm.DB, model.QuotaAllocation, model.Q
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open("file:radius-debit-target-"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
 	if err != nil { t.Fatal(err) }
-	if err := db.AutoMigrate(&model.Quota{}, &model.QuotaAllocation{}, &model.QuotaCreditLot{}); err != nil { t.Fatal(err) }
+	if err := db.AutoMigrate(&model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaAllocation{}, &model.QuotaCreditLot{}); err != nil { t.Fatal(err) }
 	quota := model.Quota{OwnerUserID: 71, Name: "silver", GroupID: 8, State: "active"}
 	if err := db.Create(&quota).Error; err != nil { t.Fatal(err) }
 	allocation := model.QuotaAllocation{QuotaID: quota.Id, AccountID: 42, GroupID: 8,
@@ -96,4 +96,14 @@ func TestInspectRadiusQuotaDebitTargetRejectsInvalidInput(t *testing.T) {
 	if _, err := InspectRadiusQuotaDebitTarget(db, allocation.Id, 42, 8, lot.Id, 0, time.Now()); !errors.Is(err, ErrRadiusQuotaDebitTargetInput) {
 		t.Fatalf("error=%v want invalid input", err)
 	}
+}
+
+
+func TestInspectRadiusQuotaDebitTargetAcceptsExplicitMultiGroupScope(t *testing.T) {
+	db, allocation, lot := radiusDebitTargetDB(t)
+	if err := db.Model(&model.Quota{}).Where("id = ?", allocation.QuotaID).Update("group_id", 0).Error; err != nil { t.Fatal(err) }
+	for _, groupID := range []int{8, 9} { if err := db.Create(&model.QuotaGroupScope{QuotaID: allocation.QuotaID, GroupID: groupID}).Error; err != nil { t.Fatal(err) } }
+	if err := db.Model(&model.QuotaAllocation{}).Where("id = ?", allocation.Id).Update("group_id", 0).Error; err != nil { t.Fatal(err) }
+	for _, groupID := range []int{8, 9} { if _, err := InspectRadiusQuotaDebitTarget(db, allocation.Id, 42, groupID, lot.Id, 1, time.Unix(300, 0)); err != nil { t.Fatalf("group %d should be allowed: %v", groupID, err) } }
+	if _, err := InspectRadiusQuotaDebitTarget(db, allocation.Id, 42, 10, lot.Id, 1, time.Unix(300, 0)); !errors.Is(err, ErrRadiusQuotaDebitTargetUnavailable) { t.Fatalf("unassigned group error=%v", err) }
 }

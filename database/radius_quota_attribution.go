@@ -34,7 +34,7 @@ type RadiusQuotaCandidate struct {
 }
 
 // ListRadiusQuotaCandidates resolves the authenticated client email to the
-// canonical accounts.id, then lists every active allocation for the exact group.
+// canonical accounts.id, then lists every active allocation whose quota includes the exact group.
 // AccountEmail is a display/cache field; it is deliberately not used as the join
 // key. Multiple matching quotas are returned rather than silently selecting one.
 // Priority is exposed as policy metadata, not interpreted as consumption order.
@@ -69,20 +69,21 @@ func ListRadiusQuotaCandidates(db *gorm.DB, accountEmail string, groupID int, no
 			allocation.account_id AS account_id,
 			allocation.quota_id AS quota_id,
 			quota.owner_user_id AS owner_user_id,
-			allocation.group_id AS group_id,
+			CASE WHEN allocation.group_id = 0 THEN ? ELSE allocation.group_id END AS group_id,
 			allocation.priority AS priority,
 			allocation.assigned_bytes AS assigned_bytes,
 			allocation.reserved_bytes AS reserved_bytes,
 			allocation.consumed_bytes AS consumed_bytes,
 			allocation.state AS allocation_state,
 			quota.state AS quota_state,
-			allocation.expires_at AS expires_at`).
+			allocation.expires_at AS expires_at`, groupID).
 		Joins("JOIN " + quotaSchema.Schema.Table + " AS quota ON quota.id = allocation.quota_id").
 		Where("allocation.account_id = ?", accounts[0].Id).
-		Where("allocation.group_id = ? AND quota.group_id = ?", groupID, groupID).
+		Where("allocation.group_id IN (?, 0)", groupID).
+		Where("(EXISTS (SELECT 1 FROM quota_group_scopes qgs WHERE qgs.quota_id = quota.id AND qgs.group_id = ?) OR (NOT EXISTS (SELECT 1 FROM quota_group_scopes qgs WHERE qgs.quota_id = quota.id) AND quota.group_id = ?))", groupID, groupID).
 		Where("allocation.state = ? AND quota.state = ?", "active", "active").
 		Where("allocation.expires_at = 0 OR allocation.expires_at > ?", now.Unix()).
-		Order("allocation.quota_id ASC").
+		Order("quota.created_at ASC").Order("quota.id ASC").
 		Scan(&candidates).Error
 	if err != nil {
 		return nil, err

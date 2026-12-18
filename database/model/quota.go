@@ -141,6 +141,15 @@ type Quota struct {
 	UpdatedAt int64 `json:"updatedAt" gorm:"not null;default:0"`
 }
 
+// QuotaGroupScope maps a quota to every group whose traffic may draw from it.
+// An empty scope set preserves the legacy single GroupID field on Quota.
+type QuotaGroupScope struct {
+	Id int `json:"id" gorm:"primaryKey;autoIncrement"`
+	QuotaID int `json:"quotaId" gorm:"not null;uniqueIndex:ux_quota_group_scope,priority:1;index"`
+	GroupID int `json:"groupId" gorm:"not null;uniqueIndex:ux_quota_group_scope,priority:2;index"`
+	CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`
+}
+
 // QuotaCreditLot preserves grant provenance. Transfers create child lots; balance
 // fields are projections updated in the same transaction as ledger entries.
 type QuotaCreditLot struct {

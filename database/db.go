@@ -86,6 +86,7 @@ func initModels() error {
 		&model.CollectorCheckpoint{},
 		&model.CollectorReconciliation{},
 		&model.Quota{},
+		&model.QuotaGroupScope{},
 		&model.QuotaCreditLot{},
 		&model.QuotaAllocation{},
 		&model.QuotaOperation{},

@@ -17,7 +17,7 @@ func radiusQuotaAttributionTestDB(t *testing.T) *gorm.DB {
 	sqlDB, err := db.DB()
 	if err != nil { t.Fatal(err) }
 	t.Cleanup(func(){ _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.Account{}, &model.Quota{}, &model.QuotaAllocation{}); err != nil { t.Fatal(err) }
+	if err := db.AutoMigrate(&model.Account{}, &model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaAllocation{}); err != nil { t.Fatal(err) }
 	return db
 }
 
@@ -99,4 +99,19 @@ func TestRadiusQuotaAttributionRejectsCaseFoldedDuplicateAccounts(t *testing.T) 
 	if _, err := ListRadiusQuotaCandidates(db, "duplicate@example.com", 7, time.Unix(4000, 0)); err != ErrRadiusQuotaAttributionAmbiguous {
 		t.Fatalf("ambiguous account mapping error=%v", err)
 	}
+}
+
+
+func TestRadiusQuotaAttributionSupportsMultipleGroupsPerQuota(t *testing.T) {
+	db := radiusQuotaAttributionTestDB(t)
+	now := time.Unix(5000, 0)
+	account := model.Account{Email: "multi-group@example.com"}
+	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
+	quota := model.Quota{OwnerUserID: 31, Name: "custom-name", GroupID: 0, State: "active", CreatedAt: 10}
+	if err := db.Create(&quota).Error; err != nil { t.Fatal(err) }
+	for _, groupID := range []int{41, 42, 43} { if err := db.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: groupID}).Error; err != nil { t.Fatal(err) } }
+	allocation := model.QuotaAllocation{QuotaID: quota.Id, AccountID: account.Id, GroupID: 0, AssignedBytes: 1000, State: "active"}
+	if err := db.Create(&allocation).Error; err != nil { t.Fatal(err) }
+	for _, groupID := range []int{41, 42, 43} { got, err := ListRadiusQuotaCandidates(db, account.Email, groupID, now); if err != nil { t.Fatal(err) }; if len(got) != 1 || got[0].QuotaID != quota.Id || got[0].GroupID != groupID { t.Fatalf("group %d did not resolve: %+v", groupID, got) } }
+	got, err := ListRadiusQuotaCandidates(db, account.Email, 44, now); if err != nil { t.Fatal(err) }; if len(got) != 0 { t.Fatalf("unassigned group matched: %+v", got) }
 }
