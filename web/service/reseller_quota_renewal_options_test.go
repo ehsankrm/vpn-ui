@@ -172,10 +172,6 @@ func TestQuotaCreditRenewalOptionsUseLegacySingleGroupScope(t *testing.T) {
 
 func TestQuotaCreditRenewalOptionsDoNotExposeAnotherManagersReseller(t *testing.T) {
 	rs, manager, reseller, source, _ := renewalOptionsFixture(t)
-	if err := database.GetDB().Model(&model.ResellerProfile{}).
-		Where("user_id = ?", reseller.Id).Update("created_by", manager.Id+1000).Error; err != nil {
-		t.Fatal(err)
-	}
 	seedRenewalOptionsLot(t, source, manager.Id, "must-not-leak", 500, 0)
 	got, err := rs.QuotaCreditRenewalOptions(&model.User{Id: manager.Id + 1000}, reseller.Id)
 	if err == nil {
