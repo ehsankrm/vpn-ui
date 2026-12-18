@@ -141,3 +141,26 @@ func TestLegacyNftCounterNamesExcludeCumulativeQuotaCounters(t *testing.T) {
 func TestLegacyNftCounterNamesRejectMalformedListing(t *testing.T) {
 	if _, err := legacyNftCounterNames([]byte(`{"nftables":[{"counter":`)); err == nil { t.Fatal("malformed listing must fail closed before any reset") }
 }
+
+func TestNftCounterNamesFromListingIncludesQuotaCounters(t *testing.T) {
+	raw := []byte(`{"nftables":[{"counter":{"family":"ip","table":"vpn","name":"legacy_up"}},{"counter":{"family":"ip","table":"vpn","name":"q_generation_up"}},{"counter":{"family":"ip","table":"vpn","name":"qa_allocation_down"}},{"counter":{"family":"ip6","table":"vpn","name":"other_family"}},{"counter":{"family":"ip","table":"other","name":"other_table"}},{"metainfo":{"version":1}}]}`)
+	got, err := nftCounterNamesFromListing(raw)
+	if err != nil { t.Fatal(err) }
+	for _, name := range []string{"legacy_up", "q_generation_up", "qa_allocation_down"} {
+		if !got[name] { t.Errorf("counter %q missing from listing: %v", name, got) }
+	}
+	if got["other_family"] || got["other_table"] {
+		t.Fatalf("counter listing included unrelated counters: %v", got)
+	}
+}
+
+func TestNftCounterNamesFromListingRejectsMalformedObjects(t *testing.T) {
+	for _, raw := range [][]byte{
+		[]byte(`{"nftables":[{"counter":`),
+		[]byte(`{"nftables":["not-an-object"]}`),
+	} {
+		if _, err := nftCounterNamesFromListing(raw); err == nil {
+			t.Fatalf("malformed counter listing must fail closed: %s", raw)
+		}
+	}
+}
