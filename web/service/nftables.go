@@ -1135,12 +1135,29 @@ var acctProtocols = []string{
 // "append unconditionally" and the remove path into "delete nothing". The counter name is
 // echoed verbatim and quoted, and counterKey() already makes it unique per (protocol, ip),
 // so it is the one token that survives nft's formatting.
-func (s *NftService) acctRuleHandles(chain, counter string) []string {
+func (s *NftService) acctRuleHandles(chain, counter string) ([]string, error) {
 	out, err := exec.Command("nft", "-a", "list", "chain", "ip", "vpn", chain).Output()
 	if err != nil {
+		return nil, fmt.Errorf("list nft accounting chain %s: %w", chain, err)
+	}
+	return acctRuleHandlesFrom(string(out), counter), nil
+}
+
+// ensureNamedCounter creates a counter or confirms that an earlier idempotent
+// create already left it present. A failed create is never treated as success
+// unless a follow-up read proves the named counter exists.
+func (s *NftService) ensureNamedCounter(name string) error {
+	args := []string{"list", "counter", "ip", "vpn", name}
+	if err := exec.Command("nft", args...).Run(); err == nil {
 		return nil
 	}
-	return acctRuleHandlesFrom(string(out), counter)
+	if err := s.runCmd("nft", "add", "counter", "ip", "vpn", name); err != nil {
+		if verifyErr := exec.Command("nft", args...).Run(); verifyErr == nil {
+			return nil
+		}
+		return fmt.Errorf("create nft counter %s: %w", name, err)
+	}
+	return nil
 }
 
 // acctRuleHandlesFrom is the pure half of acctRuleHandles, split out so the parse can be
@@ -1174,12 +1191,18 @@ func (s *NftService) AddClientAccounting(protocol, ip string) error {
 	upCounter := fmt.Sprintf("%s_up_%s", protocol, counterIP)
 	downCounter := fmt.Sprintf("%s_down_%s", protocol, counterIP)
 
-	// Create counters (idempotent)
-	s.runCmd("nft", "add", "counter", "ip", "vpn", upCounter)
-	s.runCmd("nft", "add", "counter", "ip", "vpn", downCounter)
-
-	s.reconcileAcctRule(nftAcctChain(protocol, "in"), upCounter, "saddr", ip)
-	s.reconcileAcctRule(nftAcctChain(protocol, "out"), downCounter, "daddr", ip)
+	if err := s.ensureNamedCounter(upCounter); err != nil {
+		return err
+	}
+	if err := s.ensureNamedCounter(downCounter); err != nil {
+		return err
+	}
+	if err := s.reconcileAcctRule(nftAcctChain(protocol, "in"), upCounter, "saddr", ip); err != nil {
+		return err
+	}
+	if err := s.reconcileAcctRule(nftAcctChain(protocol, "out"), downCounter, "daddr", ip); err != nil {
+		return err
+	}
 
 	logger.Debugf("nft: added %s accounting for %s", protocol, ip)
 	return nil
@@ -1189,40 +1212,56 @@ func (s *NftService) AddClientAccounting(protocol, ip string) error {
 // client on `match` ("saddr" or "daddr"). Anything else present is deleted first, so an
 // install that already accumulated duplicates heals here instead of over-billing until
 // the session ends.
-func (s *NftService) reconcileAcctRule(chain, counter, match, ip string) {
-	handles := s.acctRuleHandles(chain, counter)
+func (s *NftService) reconcileAcctRule(chain, counter, match, ip string) error {
+	handles, err := s.acctRuleHandles(chain, counter)
+	if err != nil {
+		return err
+	}
 	if len(handles) == 1 {
-		return // already exactly right
+		return nil // already exactly right
 	}
 	for _, h := range handles {
-		s.runCmd("nft", "delete", "rule", "ip", "vpn", chain, "handle", h)
+		if err := s.runCmd("nft", "delete", "rule", "ip", "vpn", chain, "handle", h); err != nil {
+			return fmt.Errorf("remove duplicate nft accounting rule from %s: %w", chain, err)
+		}
 	}
-	s.runCmd("nft", "add", "rule", "ip", "vpn", chain, "ip", match, ip, "counter", "name", counter)
+	if err := s.runCmd("nft", "add", "rule", "ip", "vpn", chain, "ip", match, ip, "counter", "name", counter); err != nil {
+		return fmt.Errorf("add nft accounting rule to %s: %w", chain, err)
+	}
+	return nil
 }
 
 // RemoveClientAccounting removes nft accounting rules and counters for a PPP client.
 // Called by RADIUS Acct-Stop to stop traffic counting when a session ends.
 func (s *NftService) RemoveClientAccounting(protocol, ip string) error {
 	counterIP := counterKey(ip)
-
-	// Remove every rule feeding this client's two counters, in both direction chains.
-	// Matching on the counter name (not the address text) is what makes this work for a
-	// /32 block CIDR. See acctRuleHandles.
 	upCounter := fmt.Sprintf("%s_up_%s", protocol, counterIP)
 	downCounter := fmt.Sprintf("%s_down_%s", protocol, counterIP)
 	for _, dc := range []struct{ chain, counter string }{
 		{nftAcctChain(protocol, "in"), upCounter},
 		{nftAcctChain(protocol, "out"), downCounter},
 	} {
-		for _, h := range s.acctRuleHandles(dc.chain, dc.counter) {
-			s.runCmd("nft", "delete", "rule", "ip", "vpn", dc.chain, "handle", h)
+		handles, err := s.acctRuleHandles(dc.chain, dc.counter)
+		if err != nil {
+			return err
+		}
+		for _, h := range handles {
+			if err := s.runCmd("nft", "delete", "rule", "ip", "vpn", dc.chain, "handle", h); err != nil {
+				return fmt.Errorf("remove nft accounting rule %s/%s: %w", dc.chain, h, err)
+			}
 		}
 	}
-
-	// Delete counters
-	s.runCmd("nft", "delete", "counter", "ip", "vpn", upCounter)
-	s.runCmd("nft", "delete", "counter", "ip", "vpn", downCounter)
-
+	for _, name := range []string{upCounter, downCounter} {
+		args := []string{"list", "counter", "ip", "vpn", name}
+		if err := exec.Command("nft", args...).Run(); err != nil {
+			continue // already absent
+		}
+		if err := s.runCmd("nft", "delete", "counter", "ip", "vpn", name); err != nil {
+			if verifyErr := exec.Command("nft", args...).Run(); verifyErr == nil {
+				return fmt.Errorf("delete nft counter %s: %w", name, err)
+			}
+		}
+	}
 	logger.Debugf("nft: removed %s accounting for %s", protocol, ip)
 	return nil
 }
