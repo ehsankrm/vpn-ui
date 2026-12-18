@@ -301,12 +301,30 @@ func ClaimNextRadiusRetirement(gdb *gorm.DB, workerID, claimToken string, now ti
 
 	return gdb.Transaction(func(tx *gorm.DB) error {
 		var intent model.RadiusRetirementIntent
-		if err := tx.Where("id = ? AND state = ? AND claimed_by = ? AND claim_token = ? AND lease_expires_at > ?",
-			intentID, radiusRetirementProcessing, workerID, claimToken, now.Unix()).First(&intent).Error; err != nil {
+		if err := tx.First(&intent, intentID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrRadiusAllocationState
 			}
 			return err
+		}
+
+		// A completed retirement is immutable. Replaying a step that is already
+		// complete is a harmless no-op even though completion cleared its lease
+		// and claim token; no state or accounting data is changed.
+		if intent.State == radiusRetirementCompleted {
+			if intentValue, exists := map[string]string{
+				"traffic_fold": intent.TrafficFoldState,
+				"accounting_detach": intent.AccountingDetachState,
+				"tunnel_termination": intent.TunnelTerminationState,
+			}[step]; exists && intentValue == "completed" {
+				return nil
+			}
+			return ErrRadiusAllocationState
+		}
+		if intent.State != radiusRetirementProcessing ||
+			intent.ClaimedBy != workerID || intent.ClaimToken != claimToken ||
+			intent.LeaseExpiresAt <= now.Unix() {
+			return ErrRadiusAllocationState
 		}
 
 		// Legacy intents without an NFT generation retain their existing behavior.
