@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -58,7 +59,37 @@ func buildNftQuotaRetirementSourceBatch(
 	if matches != 1 {
 		return database.CollectorSourceBatch{}, fmt.Errorf("%w: expected exactly one registered counter pair for retired RADIUS allocation", ErrNftQuotaCounterIdentity)
 	}
-	return buildNftQuotaSourceBatch(cursor, previous, verified, ackToken, observedAt)
+	batch, err := buildNftQuotaSourceBatch(cursor, previous, verified, ackToken, observedAt)
+	if err != nil {
+		return database.CollectorSourceBatch{}, err
+	}
+
+	// The final sample accounts for the retired client's last cumulative bytes.
+	// The checkpoint committed with that batch must then forget the retired pair,
+	// otherwise the next normal snapshot (which correctly omits its detached
+	// counters) would be rejected as a disappeared client.
+	var checkpoint nftQuotaCheckpoint
+	if err := json.Unmarshal([]byte(batch.Checkpoint.SnapshotJSON), &checkpoint); err != nil || checkpoint.Version != 1 {
+		return database.CollectorSourceBatch{}, fmt.Errorf("%w: final retirement checkpoint is invalid", ErrNftQuotaCounterIdentity)
+	}
+	remaining := make([]nftQuotaClientSnapshot, 0, len(checkpoint.Clients)-1)
+	removed := 0
+	for _, item := range checkpoint.Clients {
+		if item.ClientIdentity == final.ClientIdentity && item.GroupID == final.GroupID {
+			removed++
+			continue
+		}
+		remaining = append(remaining, item)
+	}
+	if removed != 1 {
+		return database.CollectorSourceBatch{}, fmt.Errorf("%w: retired client is not unique in final checkpoint", ErrNftQuotaCounterIdentity)
+	}
+	encoded, err := json.Marshal(nftQuotaCheckpoint{Version: 1, Clients: remaining})
+	if err != nil {
+		return database.CollectorSourceBatch{}, err
+	}
+	batch.Checkpoint.SnapshotJSON = string(encoded)
+	return batch, nil
 }
 
 

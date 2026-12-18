@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -76,5 +77,36 @@ func TestNftQuotaRetirementFinalSampleFromStoredBindsExactIntent(t *testing.T) {
 	bad.CounterGeneration = "different-generation"
 	if _, err := nftQuotaRetirementFinalSampleFromStored(intent, bad); !errors.Is(err, ErrNftQuotaCounterIdentity) {
 		t.Fatalf("generation mismatch error=%v want identity rejection", err)
+	}
+}
+
+
+func TestBuildNftQuotaRetirementSourceBatchRemovesRetiredClientFromCheckpoint(t *testing.T) {
+	cursor := database.CollectorCursor{SourceID: 4, GenerationID: 9, StreamKey: "nft:cumulative", LastSequence: 20}
+	previous := []nftQuotaClientSnapshot{
+		nftClient("keep@example.test", 22, 50, 70),
+		nftClient("retired@example.test", 21, 1000, 2000),
+	}
+	current := []nftQuotaClientSnapshot{
+		nftClient("keep@example.test", 22, 60, 90),
+		nftClient("retired@example.test", 21, 1350, 2600),
+	}
+	id := current[1].Counters.Identity
+	final := nftQuotaRetirementFinalSample{
+		ClientIdentity: "retired@example.test", GroupID: 21,
+		GenerationKey: id.GenerationKey, KernelBootID: id.KernelBootID,
+		RulesetIdentity: id.RulesetIdentity, UpCounterName: id.UpCounterName,
+		DownCounterName: id.DownCounterName, UpBytes: 1350, DownBytes: 2600,
+	}
+	got, err := buildNftQuotaRetirementSourceBatch(cursor, previous, current, final, "ack-retire", time.Unix(300, 0))
+	if err != nil { t.Fatal(err) }
+	var checkpoint nftQuotaCheckpoint
+	if err := json.Unmarshal([]byte(got.Checkpoint.SnapshotJSON), &checkpoint); err != nil { t.Fatal(err) }
+	if checkpoint.Version != 1 || len(checkpoint.Clients) != 1 ||
+		checkpoint.Clients[0].ClientIdentity != "keep@example.test" || checkpoint.Clients[0].GroupID != 22 {
+		t.Fatalf("retirement checkpoint retained retired client or lost other clients: %+v", checkpoint)
+	}
+	if len(got.Events) != 4 {
+		t.Fatalf("expected final deltas for retired and retained clients, got %d events", len(got.Events))
 	}
 }
