@@ -26,7 +26,7 @@ func quotaTestDB(t *testing.T, dbPath string) *gorm.DB {
 	sqlDB.SetMaxOpenConns(8)
 	if err := gdb.AutoMigrate(&model.CollectorSource{}, &model.CollectorGeneration{},
 		&model.CollectorBatch{}, &model.CollectorJournal{}, &model.CollectorCheckpoint{},
-		&model.QuotaLedgerEntry{}, &model.Quota{}, &model.QuotaAllocation{}, &model.QuotaCreditLot{}); err != nil { t.Fatal(err) }
+		&model.QuotaLedgerEntry{}, &model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaAllocation{}, &model.QuotaCreditLot{}); err != nil { t.Fatal(err) }
 	return gdb
 }
 
@@ -555,5 +555,44 @@ func TestCommitQuotaBatchRejectsRadiusProjectionGroupMismatch(t *testing.T) {
 	if err := CommitQuotaBatch(gdb, input); !errors.Is(err, ErrRadiusQuotaUsageProjection) {
 		t.Fatalf("error=%v want ErrRadiusQuotaUsageProjection", err)
 	}
+	assertQuotaCounts(t, gdb, 0, 0, 0, 0)
+}
+
+
+func TestCommitQuotaBatchAppliesSharedQuotaAcrossExplicitGroupScopes(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "radius-projection-multi-group.db"))
+	quota := model.Quota{OwnerUserID: 7, Name: "shared-groups", GroupID: 0, State: model.QuotaStateActive}
+	if err := gdb.Create(&quota).Error; err != nil { t.Fatal(err) }
+	for _, groupID := range []int{8, 9} {
+		if err := gdb.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: groupID}).Error; err != nil { t.Fatal(err) }
+	}
+	allocation := model.QuotaAllocation{QuotaID: quota.Id, AccountID: 11, GroupID: 0, AssignedBytes: 1000, State: model.QuotaAllocationActive}
+	if err := gdb.Create(&allocation).Error; err != nil { t.Fatal(err) }
+	lot := model.QuotaCreditLot{LotKey: "shared-groups-lot", QuotaID: quota.Id, OwnerUserID: 7, GrantedBytes: 1000, AvailableBytes: 1000, State: model.QuotaLotAvailable}
+	if err := gdb.Create(&lot).Error; err != nil { t.Fatal(err) }
+	input := radiusProjectionBatch("radius-projection-multi-group", allocation, lot)
+	for i := range input.Events { input.Events[i].Journal.GroupID = 9 }
+	if err := CommitQuotaBatch(gdb, input); err != nil { t.Fatalf("valid scoped group traffic rejected: %v", err) }
+	var gotAllocation model.QuotaAllocation
+	var gotLot model.QuotaCreditLot
+	if err := gdb.First(&gotAllocation, allocation.Id).Error; err != nil { t.Fatal(err) }
+	if err := gdb.First(&gotLot, lot.Id).Error; err != nil { t.Fatal(err) }
+	if gotAllocation.ConsumedBytes != 300 || gotLot.AvailableBytes != 700 || gotLot.ConsumedBytes != 300 {
+		t.Fatalf("shared quota debit projections incorrect: allocation=%+v lot=%+v", gotAllocation, gotLot)
+	}
+}
+
+func TestCommitQuotaBatchRejectsGroupOutsideExplicitQuotaScope(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "radius-projection-multi-group-reject.db"))
+	quota := model.Quota{OwnerUserID: 7, Name: "scoped-only", GroupID: 0, State: model.QuotaStateActive}
+	if err := gdb.Create(&quota).Error; err != nil { t.Fatal(err) }
+	if err := gdb.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: 8}).Error; err != nil { t.Fatal(err) }
+	allocation := model.QuotaAllocation{QuotaID: quota.Id, AccountID: 11, GroupID: 0, AssignedBytes: 1000, State: model.QuotaAllocationActive}
+	if err := gdb.Create(&allocation).Error; err != nil { t.Fatal(err) }
+	lot := model.QuotaCreditLot{LotKey: "scoped-only-lot", QuotaID: quota.Id, OwnerUserID: 7, GrantedBytes: 1000, AvailableBytes: 1000, State: model.QuotaLotAvailable}
+	if err := gdb.Create(&lot).Error; err != nil { t.Fatal(err) }
+	input := radiusProjectionBatch("radius-projection-multi-group-reject", allocation, lot)
+	for i := range input.Events { input.Events[i].Journal.GroupID = 9 }
+	if err := CommitQuotaBatch(gdb, input); !errors.Is(err, ErrRadiusQuotaUsageProjection) { t.Fatalf("error=%v want ErrRadiusQuotaUsageProjection", err) }
 	assertQuotaCounts(t, gdb, 0, 0, 0, 0)
 }

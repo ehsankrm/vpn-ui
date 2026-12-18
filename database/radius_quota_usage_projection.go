@@ -69,10 +69,28 @@ func prepareRadiusQuotaUsageProjection(tx *gorm.DB, events []QuotaBatchEvent) (*
 		if observedAt <= 0 {
 			observedAt = now
 		}
+		// A quota with explicit group scopes may be shared by several groups.
+		// In that mode allocation.GroupID=0 means the allocation is group-agnostic;
+		// the authenticated event group must still be present in the quota scope.
+		var scopeCount int64
+		if err := tx.Model(&model.QuotaGroupScope{}).Where("quota_id = ?", quota.Id).Count(&scopeCount).Error; err != nil {
+			return nil, fmt.Errorf("%w: event %d quota scopes: %v", ErrRadiusQuotaUsageProjection, i, err)
+		}
+		groupMatches := false
+		if scopeCount > 0 {
+			var matchingScope int64
+			if err := tx.Model(&model.QuotaGroupScope{}).Where("quota_id = ? AND group_id = ?", quota.Id, event.Journal.GroupID).Count(&matchingScope).Error; err != nil {
+				return nil, fmt.Errorf("%w: event %d quota group scope: %v", ErrRadiusQuotaUsageProjection, i, err)
+			}
+			groupMatches = matchingScope == 1 && (allocation.GroupID == 0 || allocation.GroupID == event.Journal.GroupID)
+		} else {
+			groupMatches = allocation.GroupID > 0 && allocation.GroupID == event.Journal.GroupID &&
+				quota.GroupID == allocation.GroupID
+		}
 		if allocation.QuotaID != ledger.QuotaID || allocation.AccountID != ledger.AccountID ||
-			allocation.GroupID <= 0 || allocation.GroupID != event.Journal.GroupID ||
+			!groupMatches ||
 			allocation.State != model.QuotaAllocationActive || (allocation.ExpiresAt != 0 && allocation.ExpiresAt <= observedAt) ||
-			quota.OwnerUserID != ledger.OwnerUserID || quota.GroupID != allocation.GroupID || quota.State != model.QuotaStateActive ||
+			quota.OwnerUserID != ledger.OwnerUserID || quota.State != model.QuotaStateActive ||
 			lot.QuotaID != quota.Id || lot.OwnerUserID != quota.OwnerUserID ||
 			lot.State != model.QuotaLotAvailable || (lot.ExpiresAt != 0 && lot.ExpiresAt <= observedAt) {
 			return nil, fmt.Errorf("%w: event %d exact owner/account/group/quota/lot tuple mismatch", ErrRadiusQuotaUsageProjection, i)
