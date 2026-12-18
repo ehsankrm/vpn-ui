@@ -23,11 +23,7 @@ func LoadRadiusQuotaDebitCandidates(db *gorm.DB, candidates []RadiusQuotaCandida
 	for _, candidate := range candidates {
 		if candidate.AllocationID <= 0 || candidate.AccountID <= 0 || candidate.QuotaID <= 0 ||
 			candidate.OwnerUserID <= 0 || candidate.GroupID <= 0 || seen[candidate.QuotaID] {
-			// A quota can be allocated to only one account once, but may be listed once
-			// per account query. Duplicate quota IDs here are an ambiguous DB result.
-			if candidate.AllocationID <= 0 || candidate.AccountID <= 0 || candidate.QuotaID <= 0 || candidate.OwnerUserID <= 0 || candidate.GroupID <= 0 {
-				return nil, ErrRadiusQuotaDebitCandidates
-			}
+			return nil, ErrRadiusQuotaDebitCandidates
 		}
 		seen[candidate.QuotaID] = true
 		quotaIDs = append(quotaIDs, candidate.QuotaID)
