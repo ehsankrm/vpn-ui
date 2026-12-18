@@ -181,3 +181,72 @@ func TestNftQuotaAdapterIngestsThroughCollectorEngine(t *testing.T) {
 	if err := db.Model(&model.NFTCollectorPendingBatch{}).Count(&pending).Error; err != nil { t.Fatal(err) }
 	if journals != 2 || ledgers != 2 || pending != 0 { t.Fatalf("journal=%d ledger=%d pending=%d", journals, ledgers, pending) }
 }
+
+
+func TestExtendOpenNftQuotaBaselinePreservesExistingClientAndAddsNewClient(t *testing.T) {
+	ctx := context.Background()
+	db := openNftQuotaAdapterTestDB(t)
+	source := model.CollectorSource{SourceKey: nftQuotaSourceKey, SourceType: nftQuotaSourceType, InstanceKey: "local-panel"}
+	if err := db.Create(&source).Error; err != nil { t.Fatal(err) }
+	gen := model.CollectorGeneration{SourceID: source.Id, GenerationKey: "generation-a", ProcessIdentity: "proc-a",
+		KernelBootID: "boot-a", RulesetIdentity: "ruleset-a", State: model.CollectorGenerationReadyToActivate}
+	if err := db.Create(&gen).Error; err != nil { t.Fatal(err) }
+	cursor := database.CollectorCursor{SourceID: source.Id, GenerationID: gen.Id, StreamKey: nftQuotaStreamKey}
+	initial := nftAdapterClient("alice@example.test", 7, 100, 200)
+	if err := InitializeNftQuotaBaseline(ctx, db, cursor, []nftQuotaClientSnapshot{initial}, time.Unix(100, 0)); err != nil { t.Fatal(err) }
+
+	// Alice's counters have advanced, but her original baseline must remain 100/200.
+	aliceCurrent := nftAdapterClient("alice@example.test", 7, 180, 260)
+	bobCurrent := nftAdapterClient("bob@example.test", 7, 50, 70)
+	if err := ExtendOpenNftQuotaBaseline(ctx, db, cursor, []nftQuotaClientSnapshot{aliceCurrent, bobCurrent}, time.Unix(200, 0)); err != nil {
+		t.Fatalf("extend baseline: %v", err)
+	}
+	var checkpoint model.CollectorCheckpoint
+	if err := db.Where("source_id = ? AND generation_id = ? AND stream_key = ?", source.Id, gen.Id, nftQuotaStreamKey).First(&checkpoint).Error; err != nil { t.Fatal(err) }
+	if checkpoint.LastSequence != 0 { t.Fatalf("extension changed sequence to %d", checkpoint.LastSequence) }
+	var stored nftQuotaCheckpoint
+	if err := json.Unmarshal([]byte(checkpoint.SnapshotJSON), &stored); err != nil { t.Fatal(err) }
+	if len(stored.Clients) != 2 { t.Fatalf("stored clients=%d want 2", len(stored.Clients)) }
+	byID := map[string]nftQuotaClientSnapshot{}
+	for _, item := range stored.Clients { byID[item.ClientIdentity] = item }
+	if byID["alice@example.test"].Counters.Up.Bytes != 100 || byID["alice@example.test"].Counters.Down.Bytes != 200 {
+		t.Fatalf("existing client's baseline was overwritten: %+v", byID["alice@example.test"].Counters)
+	}
+	if byID["bob@example.test"].Counters.Up.Bytes != 50 || byID["bob@example.test"].Counters.Down.Bytes != 70 {
+		t.Fatalf("new client's current counters were not baselined: %+v", byID["bob@example.test"].Counters)
+	}
+
+	// Replaying the same extension is idempotent and does not change the checkpoint.
+	before := checkpoint.SnapshotJSON
+	if err := ExtendOpenNftQuotaBaseline(ctx, db, cursor, []nftQuotaClientSnapshot{aliceCurrent, bobCurrent}, time.Unix(201, 0)); err != nil { t.Fatalf("idempotent extension: %v", err) }
+	if err := db.First(&checkpoint, checkpoint.Id).Error; err != nil { t.Fatal(err) }
+	if checkpoint.SnapshotJSON != before { t.Fatal("idempotent extension changed checkpoint") }
+}
+
+func TestExtendOpenNftQuotaBaselineRejectsPendingBatchAndIdentityChange(t *testing.T) {
+	ctx := context.Background()
+	db := openNftQuotaAdapterTestDB(t)
+	source := model.CollectorSource{SourceKey: nftQuotaSourceKey, SourceType: nftQuotaSourceType, InstanceKey: "local-panel"}
+	if err := db.Create(&source).Error; err != nil { t.Fatal(err) }
+	gen := model.CollectorGeneration{SourceID: source.Id, GenerationKey: "generation-a", ProcessIdentity: "proc-a",
+		KernelBootID: "boot-a", RulesetIdentity: "ruleset-a", State: model.CollectorGenerationReadyToActivate}
+	if err := db.Create(&gen).Error; err != nil { t.Fatal(err) }
+	cursor := database.CollectorCursor{SourceID: source.Id, GenerationID: gen.Id, StreamKey: nftQuotaStreamKey}
+	alice := nftAdapterClient("alice@example.test", 7, 100, 200)
+	if err := InitializeNftQuotaBaseline(ctx, db, cursor, []nftQuotaClientSnapshot{alice}, time.Unix(100, 0)); err != nil { t.Fatal(err) }
+
+	changed := nftAdapterClient("alice@example.test", 7, 120, 220)
+	changed.Counters.Identity.UpCounterName = "different-counter"
+	if err := ExtendOpenNftQuotaBaseline(ctx, db, cursor, []nftQuotaClientSnapshot{changed}, time.Unix(200, 0)); err == nil {
+		t.Fatal("existing client counter identity change was accepted")
+	}
+
+	pending := model.NFTCollectorPendingBatch{SourceKey: nftQuotaSourceKey, GenerationKey: gen.GenerationKey,
+		ProcessIdentity: gen.ProcessIdentity, StreamKey: nftQuotaStreamKey, BatchKey: "pending-batch", AckToken: "ack",
+		FirstSequence: 1, LastSequence: 1, PayloadJSON: "{}", State: "pending", CreatedAt: 150}
+	if err := db.Create(&pending).Error; err != nil { t.Fatal(err) }
+	bob := nftAdapterClient("bob@example.test", 7, 1, 2)
+	if err := ExtendOpenNftQuotaBaseline(ctx, db, cursor, []nftQuotaClientSnapshot{alice, bob}, time.Unix(200, 0)); err == nil {
+		t.Fatal("baseline extension was accepted while a source batch was pending")
+	}
+}
