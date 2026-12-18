@@ -19,7 +19,7 @@ func TestPlanRadiusQuotaUsageDebitsSplitsAcrossOldestSameGroupQuotas(t *testing.
 	if effects[0].AllocationID != 10 || effects[0].CreditLotID != 12 || effects[0].Bytes != 500*mb {
 		t.Fatalf("first effect did not exhaust oldest quota: %+v", effects[0])
 	}
-	if effects[1].AllocationID != 20 || effects[1].CreditLotID != 22 || effects[1].Bytes != 1536*mb {
+	if effects[1].AllocationID != 20 || effects[1].CreditLotID != 22 || effects[1].Bytes != (2*1024-500)*mb {
 		t.Fatalf("second effect did not receive remainder: %+v", effects[1])
 	}
 }
