@@ -26,8 +26,10 @@ func nftQuotaCounterNames(protocol, generationKey, clientIdentity string, groupI
 	if !isNftAccountingProtocol(protocol) || generationKey == "" || clientIdentity == "" || groupID <= 0 {
 		return "", "", fmt.Errorf("%w: invalid protocol or quota counter identity", ErrNftQuotaCounterIdentity)
 	}
-	protocolKey := strings.ReplaceAll(protocol, "-", "")
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%s\x00%s", generationKey, groupID, clientIdentity, protocolKey)))
+	// One client/group owns one cumulative counter pair across every protocol.
+	// Protocol-specific packet rules all feed these shared counters, preventing
+	// a second VPN protocol from creating a second independent quota balance.
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%s", generationKey, groupID, clientIdentity)))
 	key := hex.EncodeToString(sum[:12])
 	return "q_" + key + "_up", "q_" + key + "_down", nil
 }
