@@ -9,7 +9,8 @@ on:
     paths:
       - "web/service/nft_quota_counter*.go"
       - "web/service/nft_quota_batch*.go"
-      - "web/service/nft_quota_adapter*.go"\n      - "web/service/nft_quota_generation_linux*.go"
+      - "web/service/nft_quota_adapter*.go"
+      - "web/service/nft_quota_generation_linux*.go"
       - "web/service/nft_quota_linux_reader*.go"
       - "web/service/nft_quota_binding_registry*.go"
       - "web/service/nft_quota_session_coordinator_linux*.go"
