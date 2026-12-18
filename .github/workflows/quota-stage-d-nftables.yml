@@ -1,4 +1,5 @@
 # RADIUS allocation saga and exact account/group attribution coverage are kept in the database test stages.
+# rbridge ownership collision tests are included in the service test stage.
 # Model-derived table names keep resolver tests aligned with the repository's GORM schema.
 name: Quota Stage D NFTables counters
 
