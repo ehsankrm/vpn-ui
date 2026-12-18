@@ -196,9 +196,10 @@ func sameSet(a, b []string) bool {
 // A single accounting IP/CIDR cannot be attributed to different accounts or groups.
 // The sweeper must fail closed instead of allowing map iteration order to choose a biller.
 func TestSweeperTickRejectsConflictingIPOwnership(t *testing.T) {
-	first := Live{Protocol: "test", InboundID: 1, Email: "alice", IP: "10.7.0.10/32", DeviceKey: "alice-device", Since: time.Unix(1, 0)}
-	second := Live{Protocol: "test", InboundID: 2, Email: "bob", IP: "10.7.0.10/32", DeviceKey: "bob-device", Since: time.Unix(2, 0)}
-	ad := &fakeAdapter{proto: "test", poll: []Live{first, second}}
+	first := Live{Protocol: "test", InboundID: 1, Email: "alice", IP: "10.7.0.10/32", DeviceKey: "alice-device-1", Since: time.Unix(1, 0)}
+	secondDevice := Live{Protocol: "test", InboundID: 1, Email: "alice", IP: "10.7.0.10/32", DeviceKey: "alice-device-2", Since: time.Unix(2, 0)}
+	conflict := Live{Protocol: "test", InboundID: 2, Email: "bob", IP: "10.7.0.10/32", DeviceKey: "bob-device", Since: time.Unix(3, 0)}
+	ad := &fakeAdapter{proto: "test", poll: []Live{first, secondDevice, conflict}}
 	sink := &fakeSink{disabled: map[string]bool{}}
 
 	sw := New(sink)
@@ -208,7 +209,7 @@ func TestSweeperTickRejectsConflictingIPOwnership(t *testing.T) {
 	if len(sink.got["test"]) != 0 {
 		t.Fatalf("ambiguous IP was handed to accounting: %#v", sink.got["test"])
 	}
-	if !sameSet(ad.evicted, []string{"alice-device", "bob-device"}) {
+	if !sameSet(ad.evicted, []string{"alice-device-1", "alice-device-2", "bob-device"}) {
 		t.Fatalf("evicted = %v, want both conflicting tunnels", ad.evicted)
 	}
 }
