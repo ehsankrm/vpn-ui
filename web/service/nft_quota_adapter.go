@@ -155,7 +155,9 @@ func InitializeNftQuotaBaseline(ctx context.Context, db *gorm.DB, cursor databas
 	for _, item := range snapshots {
 		id := item.Counters.Identity
 		key := fmt.Sprintf("%d:%s", item.GroupID, item.ClientIdentity)
-		if item.ClientIdentity == "" || item.GroupID <= 0 || id != first || seenClients[key] ||
+		if item.ClientIdentity == "" || item.GroupID <= 0 ||
+			id.GenerationKey != first.GenerationKey || id.KernelBootID != first.KernelBootID ||
+			id.RulesetIdentity != first.RulesetIdentity || seenClients[key] ||
 			id.UpCounterName == "" || id.DownCounterName == "" || id.UpCounterName == id.DownCounterName ||
 			seenCounters[id.UpCounterName] || seenCounters[id.DownCounterName] ||
 			item.Counters.Up.Bytes > uint64(math.MaxInt64)-baselineUp ||
