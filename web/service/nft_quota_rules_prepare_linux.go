@@ -93,3 +93,8 @@ func (c *NftQuotaSessionCoordinator) PrepareCounters(ctx context.Context) error 
 	return nil
 }
 
+
+func (s *NftService) EnsureQuotaClientCounters(protocol, generationKey, clientIdentity string, groupID int) (NftQuotaRuleBinding, error) {
+	provisioner := NewLinuxNftQuotaCounterProvisioner(defaultNftQuotaReconcileLockPath)
+	return provisioner.EnsureQuotaClientCounters(protocol, generationKey, clientIdentity, groupID)
+}
