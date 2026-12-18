@@ -1681,8 +1681,9 @@ func (s *ResellerService) QuotaCreditRenewalOptions(caller *model.User, reseller
 		if err != nil { return out, err }
 		if len(groups) == 0 { continue }
 		compatible := make([]int, 0)
-		for id, targetGroups := range destGroups {
-			if sameQuotaRenewalGroups(groups, targetGroups) { compatible = append(compatible, id) }
+		for _, destination := range destinations {
+			id := destination.Id
+			if sameQuotaRenewalGroups(groups, destGroups[id]) { compatible = append(compatible, id) }
 		}
 		if len(compatible) == 0 { continue }
 		var lots []model.QuotaCreditLot
