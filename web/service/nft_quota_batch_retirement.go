@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/database"
+	"github.com/mhsanaei/3x-ui/v2/database/model"
 )
 
 // nftQuotaRetirementFinalSample is the immutable counter identity and final
@@ -58,4 +59,37 @@ func buildNftQuotaRetirementSourceBatch(
 		return database.CollectorSourceBatch{}, fmt.Errorf("%w: expected exactly one registered counter pair for retired RADIUS allocation", ErrNftQuotaCounterIdentity)
 	}
 	return buildNftQuotaSourceBatch(cursor, previous, verified, ackToken, observedAt)
+}
+
+
+// nftQuotaRetirementFinalSampleFromStored converts database-verified immutable
+// evidence into the collector's counter identity. The database loader must have
+// already checked the live claim and payload hash; this second boundary binds the
+// sample to the exact account/group and retirement intent before source mapping.
+func nftQuotaRetirementFinalSampleFromStored(
+	intent model.RadiusRetirementIntent,
+	sample model.RadiusAllocationFoldSample,
+) (nftQuotaRetirementFinalSample, error) {
+	if intent.Id <= 0 || intent.GroupID <= 0 || intent.ClientIdentity == "" ||
+		intent.VictimSessionKey == "" || intent.VictimOwnerVersion == 0 ||
+		intent.CounterGeneration == "" || intent.CounterSampleID == "" ||
+		intent.TunnelTerminationState != "completed" || intent.TunnelTerminatedAt <= 0 ||
+		sample.IntentID != intent.Id || sample.SampleID != intent.CounterSampleID ||
+		sample.VictimSessionKey != intent.VictimSessionKey ||
+		sample.VictimOwnerVersion != intent.VictimOwnerVersion ||
+		sample.CounterGeneration != intent.CounterGeneration ||
+		sample.SampledAt < intent.TunnelTerminatedAt ||
+		sample.KernelBootID == "" || sample.RulesetIdentity == "" ||
+		sample.UpCounterName == "" || sample.DownCounterName == "" ||
+		sample.UpCounterName == sample.DownCounterName ||
+		sample.UpBytes < 0 || sample.DownBytes < 0 {
+		return nftQuotaRetirementFinalSample{}, fmt.Errorf("%w: stored final sample does not match retirement intent", ErrNftQuotaCounterIdentity)
+	}
+	return nftQuotaRetirementFinalSample{
+		ClientIdentity: intent.ClientIdentity, GroupID: intent.GroupID,
+		GenerationKey: sample.CounterGeneration, KernelBootID: sample.KernelBootID,
+		RulesetIdentity: sample.RulesetIdentity, UpCounterName: sample.UpCounterName,
+		DownCounterName: sample.DownCounterName, UpBytes: uint64(sample.UpBytes),
+		DownBytes: uint64(sample.DownBytes),
+	}, nil
 }

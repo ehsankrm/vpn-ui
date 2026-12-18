@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/database"
+	"github.com/mhsanaei/3x-ui/v2/database/model"
 )
 
 func TestBuildNftQuotaRetirementSourceBatchUsesExactDurableFinalSample(t *testing.T) {
@@ -42,5 +43,38 @@ func TestBuildNftQuotaRetirementSourceBatchRejectsCounterReadDifferentFromFinalS
 	}
 	if _, err := buildNftQuotaRetirementSourceBatch(cursor, previous, current, final, "ack-final", time.Unix(300, 0)); !errors.Is(err, ErrNftQuotaCounterIdentity) {
 		t.Fatalf("expected strict final-sample mismatch rejection, got %v", err)
+	}
+}
+
+
+func TestNftQuotaRetirementFinalSampleFromStoredBindsExactIntent(t *testing.T) {
+	intent := model.RadiusRetirementIntent{
+		Id: 7, GroupID: 21, ClientIdentity: "retired@example.test",
+		VictimSessionKey: "victim-session", VictimOwnerVersion: 4,
+		CounterGeneration: "generation-7", CounterSampleID: "sample-7",
+		TunnelTerminationState: "completed", TunnelTerminatedAt: 100,
+	}
+	sample := model.RadiusAllocationFoldSample{
+		IntentID: 7, SampleID: "sample-7", VictimSessionKey: "victim-session",
+		VictimOwnerVersion: 4, CounterGeneration: "generation-7",
+		KernelBootID: "boot-7", RulesetIdentity: "rules-7",
+		UpCounterName: "qa_up_7", DownCounterName: "qa_down_7",
+		UpBytes: 1350, DownBytes: 2600, SampledAt: 110,
+	}
+	got, err := nftQuotaRetirementFinalSampleFromStored(intent, sample)
+	if err != nil { t.Fatal(err) }
+	if got.ClientIdentity != intent.ClientIdentity || got.GroupID != intent.GroupID ||
+		got.GenerationKey != sample.CounterGeneration || got.UpBytes != 1350 || got.DownBytes != 2600 {
+		t.Fatalf("stored sample mapping lost exact identity or counters: %+v", got)
+	}
+	bad := sample
+	bad.VictimOwnerVersion++
+	if _, err := nftQuotaRetirementFinalSampleFromStored(intent, bad); !errors.Is(err, ErrNftQuotaCounterIdentity) {
+		t.Fatalf("owner-version mismatch error=%v want identity rejection", err)
+	}
+	bad = sample
+	bad.CounterGeneration = "different-generation"
+	if _, err := nftQuotaRetirementFinalSampleFromStored(intent, bad); !errors.Is(err, ErrNftQuotaCounterIdentity) {
+		t.Fatalf("generation mismatch error=%v want identity rejection", err)
 	}
 }
