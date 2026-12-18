@@ -596,3 +596,55 @@ func TestCommitQuotaBatchRejectsGroupOutsideExplicitQuotaScope(t *testing.T) {
 	if err := CommitQuotaBatch(gdb, input); !errors.Is(err, ErrRadiusQuotaUsageProjection) { t.Fatalf("error=%v want ErrRadiusQuotaUsageProjection", err) }
 	assertQuotaCounts(t, gdb, 0, 0, 0, 0)
 }
+
+
+func TestCommitQuotaBatchSplitsOneSourceEventAcrossMultipleQuotaEffects(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "radius-multi-effect.db"))
+	makeQuota := func(name string, amount int64) (model.QuotaAllocation, model.QuotaCreditLot) {
+		t.Helper()
+		quota := model.Quota{OwnerUserID: 7, Name: name, GroupID: 8, State: model.QuotaStateActive}
+		if err := gdb.Create(&quota).Error; err != nil { t.Fatal(err) }
+		allocation := model.QuotaAllocation{QuotaID: quota.Id, AccountID: 11, GroupID: 8, AssignedBytes: amount, State: model.QuotaAllocationActive}
+		if err := gdb.Create(&allocation).Error; err != nil { t.Fatal(err) }
+		lot := model.QuotaCreditLot{LotKey: name+"-lot", QuotaID: quota.Id, OwnerUserID: 7, GrantedBytes: amount, AvailableBytes: amount, State: model.QuotaLotAvailable}
+		if err := gdb.Create(&lot).Error; err != nil { t.Fatal(err) }
+		return allocation, lot
+	}
+	firstAllocation, firstLot := makeQuota("split-oldest", 100)
+	secondAllocation, secondLot := makeQuota("split-next", 200)
+
+	input := quotaTestInput("radius-multi-effect")
+	input.Events = input.Events[:1]
+	input.Batch.EventCount, input.Batch.LastSequence = 1, 1
+	input.Checkpoint.LastSequence = 1
+	input.Events[0].Journal.GroupID = 8
+	input.Events[0].Journal.Bytes = 300
+	input.Events[0].Ledger = model.QuotaLedgerEntry{}
+	input.Events[0].Effects = []model.QuotaLedgerEntry{
+		{IdempotencyKey: "radius-multi-effect:part:1", OwnerUserID: 7, QuotaID: firstAllocation.QuotaID,
+			AllocationID: firstAllocation.Id, CreditLotID: firstLot.Id, AccountID: 11, EntryType: "usage", DeltaBytes: -100},
+		{IdempotencyKey: "radius-multi-effect:part:2", OwnerUserID: 7, QuotaID: secondAllocation.QuotaID,
+			AllocationID: secondAllocation.Id, CreditLotID: secondLot.Id, AccountID: 11, EntryType: "usage", DeltaBytes: -200},
+	}
+	if err := CommitQuotaBatch(gdb, input); err != nil { t.Fatalf("multi-effect commit failed: %v", err) }
+	var ledgers []model.QuotaLedgerEntry
+	if err := gdb.Where("source_event_id = ?", 1).Order("id asc").Find(&ledgers).Error; err != nil { t.Fatal(err) }
+	if len(ledgers) != 2 || ledgers[0].DeltaBytes != -100 || ledgers[1].DeltaBytes != -200 {
+		t.Fatalf("source event financial effects=%+v", ledgers)
+	}
+	for _, pair := range []struct{ allocation model.QuotaAllocation; lot model.QuotaCreditLot; want int64 }{
+		{firstAllocation, firstLot, 100}, {secondAllocation, secondLot, 200},
+	} {
+		var allocation model.QuotaAllocation
+		var lot model.QuotaCreditLot
+		if err := gdb.First(&allocation, pair.allocation.Id).Error; err != nil { t.Fatal(err) }
+		if err := gdb.First(&lot, pair.lot.Id).Error; err != nil { t.Fatal(err) }
+		if allocation.ConsumedBytes != pair.want || lot.AvailableBytes != 0 || lot.ConsumedBytes != pair.want {
+			t.Fatalf("incorrect split projection: allocation=%+v lot=%+v", allocation, lot)
+		}
+	}
+	if err := CommitQuotaBatch(gdb, input); err != nil { t.Fatalf("idempotent multi-effect replay failed: %v", err) }
+	var ledgerCount int64
+	if err := gdb.Model(&model.QuotaLedgerEntry{}).Count(&ledgerCount).Error; err != nil { t.Fatal(err) }
+	if ledgerCount != 2 { t.Fatalf("replay duplicated effects: ledger count=%d want 2", ledgerCount) }
+}
