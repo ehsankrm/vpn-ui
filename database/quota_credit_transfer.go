@@ -106,10 +106,6 @@ func TransferQuotaCredit(db *gorm.DB, req QuotaCreditTransferRequest) (QuotaCred
 		if !actor.Enable || actor.IsReseller || actor.IsRepresentativeAccount() {
 			return fmt.Errorf("%w: actor is not an enabled manager", ErrQuotaCreditTransfer)
 		}
-		if err := tx.First(&destinationUser, req.DestinationQuotaID).Error; err != nil {
-			// Destination quota is loaded below; this query is intentionally not
-			// used as a quota lookup. Resolve the owner after loading the quota.
-		}
 		var sourceQuota, destinationQuota model.Quota
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&sourceQuota, req.SourceQuotaID).Error; err != nil {
 			return fmt.Errorf("%w: source quota: %v", ErrQuotaCreditTransfer, err)
@@ -132,9 +128,6 @@ func TransferQuotaCredit(db *gorm.DB, req QuotaCreditTransferRequest) (QuotaCred
 			}
 			if profile.CreatedBy != actor.Id && !actor.CanManageAdmins() {
 				return fmt.Errorf("%w: actor does not manage destination reseller", ErrQuotaCreditTransfer)
-			}
-			if profile.CreatedBy != actor.Id && !actor.Can(model.PermManageResellers) {
-				return fmt.Errorf("%w: actor cannot manage resellers", ErrQuotaCreditTransfer)
 			}
 		} else if !actor.CanManageAdmins() {
 			return fmt.Errorf("%w: only an admin manager may grant an admin", ErrQuotaCreditTransfer)
