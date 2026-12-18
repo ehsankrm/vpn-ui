@@ -67,7 +67,7 @@ func (c *NftQuotaSessionCoordinator) Attach(ctx context.Context, protocol, match
 			UpCounterName: up, DownCounterName: down, SessionKey: sessionKey,
 		}, time.Now())
 		if attachErr != nil { return attachErr }
-		if err := c.extendOpenGenerationBaseline(ctx); err != nil { return err }
+		if err := c.captureOrExtendGenerationBaseline(ctx); err != nil { return err }
 		return c.reconciler.Reconcile(ctx)
 	})
 	if err != nil { return binding, err }
@@ -98,7 +98,7 @@ func (c *NftQuotaSessionCoordinator) AttachAuthenticated(ctx context.Context, au
 		var attachErr error
 		attached, _, attachErr = database.AttachNftQuotaAuthenticatedSession(c.db, auth, binding, time.Now())
 		if attachErr != nil { return attachErr }
-		if err := c.extendOpenGenerationBaseline(ctx); err != nil { return err }
+		if err := c.captureOrExtendGenerationBaseline(ctx); err != nil { return err }
 		return c.reconciler.Reconcile(ctx)
 	})
 	if err != nil { return attached, err }
@@ -132,6 +132,36 @@ func (c *NftQuotaSessionCoordinator) ReleaseAuthenticated(ctx context.Context, s
 
 // Reconcile retries any durable desired-state changes left pending by an earlier
 // process interruption or a transient nft command failure.
+// captureOrExtendGenerationBaseline runs under the lifecycle lock after a
+// durable binding is attached. The first session in a prepared generation must
+// establish its zero-charge baseline before the reconciler can install rules;
+// later sessions extend the open checkpoint without resetting existing clients.
+func (c *NftQuotaSessionCoordinator) captureOrExtendGenerationBaseline(ctx context.Context) error {
+	var source model.CollectorSource
+	if err := c.db.WithContext(ctx).Where("source_key = ?", nftQuotaSourceKey).First(&source).Error; err != nil { return err }
+	var generation model.CollectorGeneration
+	if err := c.db.WithContext(ctx).Where("source_id = ? AND generation_key = ?", source.Id, c.generation).First(&generation).Error; err != nil { return err }
+
+	switch generation.State {
+	case model.CollectorGenerationReadyToActivate:
+		if err := c.PrepareCounters(ctx); err != nil { return err }
+		reader := c.snapshotReader
+		if reader == nil {
+			reader = &LinuxNftQuotaSnapshotReader{
+				Registry: &GormNftQuotaBindingRegistry{DB:c.db, GenerationKey:c.generation, IncludePending:true},
+			}
+		}
+		snapshots, err := reader.ReadQuotaSnapshots(ctx)
+		if err != nil { return err }
+		cursor := database.CollectorCursor{SourceID:source.Id, GenerationID:generation.Id, StreamKey:nftQuotaStreamKey}
+		return InitializeNftQuotaBaseline(ctx, c.db, cursor, snapshots, time.Now())
+	case model.CollectorGenerationOpen:
+		return c.extendOpenGenerationBaseline(ctx)
+	default:
+		return errors.New("nft quota session coordinator: generation is not ready for session activation")
+	}
+}
+
 // extendOpenGenerationBaseline runs under the lifecycle lock after the
 // durable binding is attached and before rules are reconciled. Existing client
 // baselines are preserved; only newly observed client/group pairs are added.
