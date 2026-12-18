@@ -200,6 +200,8 @@
           message="This adds credit to an existing reseller quota. Its name and group scope will not change."
           :style="{ marginBottom: '12px' }"></a-alert>
         <a-spin :spinning="renewal.loading">
+          <a-alert v-if="renewal.error" type="error" show-icon
+            :message="renewal.error" :style="{ marginBottom: '12px' }"></a-alert>
           <a-form layout="vertical" :colon="false">
             <a-form-item label="Reseller">
               <span>[[ renewal.username ]]</span>
@@ -300,7 +302,7 @@
         visible: false, loading: false, confirmLoading: false, id: 0, username: '',
         sources: [], destinations: [], sourceQuotaId: undefined,
         destinationQuotaId: undefined, sourceCreditLotId: undefined,
-        amountGiB: 0, operationKey: '',
+        amountGiB: 0, operationKey: '', error: '',
       },
       // Cascade-or-keep choice for deleting a reseller that still owns accounts;
       // mode defaults to the non-destructive 'keep'.
@@ -392,17 +394,23 @@
           id: reseller.id, username: reseller.username,
           sources: [], destinations: [], sourceQuotaId: undefined,
           destinationQuotaId: undefined, sourceCreditLotId: undefined,
-          amountGiB: 0, operationKey: this.newQuotaRenewalOperationKey(reseller.id),
+          amountGiB: 0, operationKey: this.newQuotaRenewalOperationKey(reseller.id), error: '',
         };
         try {
           const msg = await HttpUtil.get('/panel/resellers/quota-credit/renew/' + reseller.id + '/options');
-          if (!msg || !msg.success) return;
+          if (!msg || !msg.success) {
+            this.renewal.error = (msg && msg.msg) || 'Unable to load compatible quota credits.';
+            return;
+          }
           this.renewal.sources = (msg.obj && msg.obj.sources) || [];
           this.renewal.destinations = (msg.obj && msg.obj.destinations) || [];
           if (this.renewal.sources.length) {
             this.renewal.sourceQuotaId = this.renewal.sources[0].id;
             this.onRenewalSourceChange();
           }
+        } catch (error) {
+          this.renewal.error = (error && error.message) || 'Unable to load compatible quota credits.';
+          this.$message.error(this.renewal.error);
         } finally {
           this.renewal.loading = false;
         }
@@ -436,7 +444,13 @@
             this.renewal.visible = false;
             await this.loadResellers();
             this.$message.success('Quota credit renewed.');
+          } else {
+            this.renewal.error = (msg && msg.msg) || 'Quota credit renewal was rejected.';
+            this.$message.error(this.renewal.error);
           }
+        } catch (error) {
+          this.renewal.error = (error && error.message) || 'Quota credit renewal failed. Retry is safe with the same operation key.';
+          this.$message.error(this.renewal.error);
         } finally {
           this.renewal.confirmLoading = false;
         }
