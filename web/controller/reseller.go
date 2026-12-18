@@ -192,6 +192,7 @@ func (a *ResellerController) initRouter(g *gin.RouterGroup) {
 	g.POST("/update/:id", a.update)
 	g.POST("/del/:id", a.del)
 	g.POST("/recharge/:id", a.recharge)
+	g.GET("/quota-credit/renew/:id/options", a.quotaCreditRenewalOptions)
 	g.POST("/quota-credit/renew/:id", a.renewQuotaCredit)
 }
 
@@ -357,6 +358,22 @@ func (a *ResellerController) recharge(c *gin.Context) {
 		return
 	}
 	jsonMsg(c, I18nWeb(c, "pages.resellers.recharge"), nil)
+}
+
+// quotaCreditRenewalOptions returns the manager's eligible source lots and
+// the selected reseller's existing quotas with exactly matching group scopes.
+func (a *ResellerController) quotaCreditRenewalOptions(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		jsonMsg(c, I18nWeb(c, "pages.resellers.recharge"), errors.New("invalid reseller id"))
+		return
+	}
+	options, err := a.resellerService.QuotaCreditRenewalOptions(session.GetLoginUser(c), id)
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "pages.resellers.recharge"), err)
+		return
+	}
+	jsonObj(c, options, nil)
 }
 
 // renewQuotaCredit adds credit to an existing quota without changing its identity or group scope.
