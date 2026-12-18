@@ -4,6 +4,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/mhsanaei/3x-ui/v2/database/model"
 )
 
 func TestNormUserLimitStrategy(t *testing.T) {
@@ -347,5 +349,30 @@ func TestAllocateBlockIPConcurrentSingleSlotHasOneWinner(t *testing.T) {
 	}
 	if got := len(s.stationIP); got != 1 {
 		t.Fatalf("station claims after concurrent allocation = %d; want exactly 1", got)
+	}
+}
+
+
+// TestFindUniqueClientInboundFailsClosedOnDuplicateNames ensures a shared
+// protocol-level NAS identity cannot choose the first of two groups silently.
+func TestFindUniqueClientInboundFailsClosedOnDuplicateNames(t *testing.T) {
+	makeInbound := func(id int, settings string) *model.Inbound {
+		return &model.Inbound{Id: id, Settings: settings}
+	}
+	one := makeInbound(11, `{"clients":[{"id":"client-a","email":"a@example.test"}]}`)
+	two := makeInbound(12, `{"clients":[{"id":"client-b","email":"b@example.test"}]}`)
+
+	got, err := findUniqueClientInbound([]*model.Inbound{one, two}, "a@example.test", "l2tp")
+	if err != nil || got == nil || got.Id != 11 {
+		t.Fatalf("unique match = (%v, %v), want inbound 11", got, err)
+	}
+
+	duplicate := makeInbound(12, `{"clients":[{"id":"client-c","email":"a@example.test"}]}`)
+	if got, err := findUniqueClientInbound([]*model.Inbound{one, duplicate}, "a@example.test", "l2tp"); err == nil || got != nil {
+		t.Fatalf("duplicate match = (%v, %v), want fail-closed ambiguity", got, err)
+	}
+
+	if got, err := findUniqueClientInbound([]*model.Inbound{one, two}, "missing", "l2tp"); err == nil || got != nil {
+		t.Fatalf("missing match = (%v, %v), want not-found error", got, err)
 	}
 }

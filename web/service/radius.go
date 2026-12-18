@@ -1291,11 +1291,26 @@ func parseNASIdentifier(nasID string) (protocol string, inboundId int, err error
 // expected to be unique across a protocol's inbounds; the first match wins.
 func (s *RadiusService) findClientInbound(protocol, username string) (*model.Inbound, error) {
 	db := database.GetDB()
+	if db == nil {
+		return nil, fmt.Errorf("database unavailable while resolving %s client", protocol)
+	}
 	var inbounds []*model.Inbound
 	if err := db.Where("protocol = ? AND enable = ?", protocol, true).Find(&inbounds).Error; err != nil {
 		return nil, err
 	}
+	return findUniqueClientInbound(inbounds, username, protocol)
+}
+
+// findUniqueClientInbound resolves a protocol-level RADIUS username only when
+// exactly one enabled inbound (the existing group) owns it. A first-match lookup
+// can silently attribute authentication and quota traffic to the wrong group
+// when client IDs/emails are duplicated across inbounds, so ambiguity fails closed.
+func findUniqueClientInbound(inbounds []*model.Inbound, username, protocol string) (*model.Inbound, error) {
+	var match *model.Inbound
 	for _, inbound := range inbounds {
+		if inbound == nil {
+			continue
+		}
 		var settings struct {
 			Clients []struct {
 				ID    string `json:"id"`
@@ -1305,13 +1320,25 @@ func (s *RadiusService) findClientInbound(protocol, username string) (*model.Inb
 		if json.Unmarshal([]byte(inbound.Settings), &settings) != nil {
 			continue
 		}
-		for _, c := range settings.Clients {
-			if c.ID == username || c.Email == username {
-				return inbound, nil
+		found := false
+		for _, client := range settings.Clients {
+			if client.ID == username || client.Email == username {
+				found = true
+				break
 			}
 		}
+		if !found {
+			continue
+		}
+		if match != nil && match.Id != inbound.Id {
+			return nil, fmt.Errorf("client %s is ambiguous across multiple %s groups", username, protocol)
+		}
+		match = inbound
 	}
-	return nil, fmt.Errorf("client %s not found in any %s inbound", username, protocol)
+	if match == nil {
+		return nil, fmt.Errorf("client %s not found in any %s inbound", username, protocol)
+	}
+	return match, nil
 }
 
 // sessionInboundByIP resolves a tunnel address to its owning group (inbound).
