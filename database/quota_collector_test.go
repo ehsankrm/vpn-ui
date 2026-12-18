@@ -2,6 +2,9 @@ package database
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -26,7 +29,7 @@ func quotaTestDB(t *testing.T, dbPath string) *gorm.DB {
 	sqlDB.SetMaxOpenConns(8)
 	if err := gdb.AutoMigrate(&model.CollectorSource{}, &model.CollectorGeneration{},
 		&model.CollectorBatch{}, &model.CollectorJournal{}, &model.CollectorCheckpoint{},
-		&model.QuotaLedgerEntry{}, &model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaAllocation{}, &model.QuotaCreditLot{}); err != nil { t.Fatal(err) }
+		&model.QuotaLedgerEntry{}, &model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaAllocation{}, &model.QuotaCreditLot{}, &model.RadiusRetirementIntent{}, &model.RadiusAllocationFoldSample{}); err != nil { t.Fatal(err) }
 	return gdb
 }
 
@@ -647,4 +650,78 @@ func TestCommitQuotaBatchSplitsOneSourceEventAcrossMultipleQuotaEffects(t *testi
 	var ledgerCount int64
 	if err := gdb.Model(&model.QuotaLedgerEntry{}).Count(&ledgerCount).Error; err != nil { t.Fatal(err) }
 	if ledgerCount != 2 { t.Fatalf("replay duplicated effects: ledger count=%d want 2", ledgerCount) }
+}
+
+
+func quotaRetirementBatchTestInput(t *testing.T, batchKey string) (*gorm.DB, QuotaBatchCommit, int) {
+	t.Helper()
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), batchKey+".db"))
+	now := time.Now()
+	intent := model.RadiusRetirementIntent{
+		IntentKey:"retire:"+batchKey, VictimSessionKey:"radius-session:"+batchKey,
+		VictimOwnerVersion:3, VictimIP:"10.10.0.4", Protocol:"l2tp", GroupID:22,
+		NASIdentity:"nas-22", ClientIdentity:"client-a", CounterGeneration:"generation-a",
+		CounterSampleID:"sample:"+batchKey, TrafficFoldState:"pending",
+		TunnelTerminationState:"completed", TunnelTerminatedAt:now.Add(-time.Minute).Unix(),
+		State:radiusRetirementProcessing, ClaimedBy:"worker-a", ClaimToken:"claim-a",
+		LeaseExpiresAt:now.Add(time.Hour).Unix(),
+	}
+	if err:=gdb.Create(&intent).Error;err!=nil{t.Fatal(err)}
+	payload:=radiusAllocationFoldSamplePayload{
+		IntentID:intent.Id, SampleID:intent.CounterSampleID, VictimSessionKey:intent.VictimSessionKey,
+		VictimOwnerVersion:intent.VictimOwnerVersion, CounterGeneration:intent.CounterGeneration,
+		KernelBootID:"boot-a", RulesetIdentity:"rules-a", UpCounterName:"qa_up", DownCounterName:"qa_down",
+		UpBytes:1000, DownBytes:2000, SampledAt:now.Unix(),
+	}
+	encoded,err:=json.Marshal(payload);if err!=nil{t.Fatal(err)}
+	sum:=sha256.Sum256(encoded)
+	sample:=model.RadiusAllocationFoldSample{
+		IntentID:intent.Id,SampleID:payload.SampleID,VictimSessionKey:payload.VictimSessionKey,
+		VictimOwnerVersion:payload.VictimOwnerVersion,CounterGeneration:payload.CounterGeneration,
+		KernelBootID:payload.KernelBootID,RulesetIdentity:payload.RulesetIdentity,
+		UpCounterName:payload.UpCounterName,DownCounterName:payload.DownCounterName,
+		UpBytes:payload.UpBytes,DownBytes:payload.DownBytes,SampledAt:payload.SampledAt,
+		PayloadHash:hex.EncodeToString(sum[:]),
+	}
+	if err:=gdb.Create(&sample).Error;err!=nil{t.Fatal(err)}
+	input:=quotaTestInput(batchKey)
+	input.Events[0].Journal.ClientIdentity="client-a";input.Events[0].Journal.GroupID=22
+	input.Events[0].Journal.Direction="up";input.Events[0].Journal.Bytes=100
+	input.Events[0].Ledger.DeltaBytes=-100
+	input.Events[1].Journal.ClientIdentity="client-a";input.Events[1].Journal.GroupID=22
+	input.Events[1].Journal.Direction="down";input.Events[1].Journal.Bytes=200
+	input.Events[1].Ledger.DeltaBytes=-200
+	input.Checkpoint.SnapshotJSON=`{"version":1,"clients":[{"clientIdentity":"other","groupId":22}]}`
+	input.RetirementFold=&RadiusRetirementBatchFold{
+		IntentID:intent.Id,WorkerID:"worker-a",ClaimToken:"claim-a",SampleID:intent.CounterSampleID,
+		ExpectedUpBytes:100,ExpectedDownBytes:200,Now:now.Add(time.Second),
+	}
+	return gdb,input,intent.Id
+}
+
+func TestCommitQuotaBatchCompletesPositiveRadiusRetirementAtomically(t *testing.T) {
+	gdb,input,intentID:=quotaRetirementBatchTestInput(t,"radius-positive")
+	if err:=CommitQuotaBatch(gdb,input);err!=nil{t.Fatal(err)}
+	var intent model.RadiusRetirementIntent
+	if err:=gdb.First(&intent,intentID).Error;err!=nil{t.Fatal(err)}
+	if intent.TrafficFoldState!="completed"{t.Fatalf("traffic fold state=%q",intent.TrafficFoldState)}
+	assertQuotaCounts(t,gdb,1,2,1,2)
+	if err:=CommitQuotaBatch(gdb,input);err!=nil{t.Fatalf("exact committed replay failed: %v",err)}
+	assertQuotaCounts(t,gdb,1,2,1,2)
+	changed:=input
+	changed.RetirementFold=&RadiusRetirementBatchFold{IntentID:intentID,WorkerID:"worker-a",ClaimToken:"claim-a",SampleID:input.RetirementFold.SampleID,ExpectedUpBytes:101,ExpectedDownBytes:200,Now:input.RetirementFold.Now}
+	if err:=CommitQuotaBatch(gdb,changed);err==nil{t.Fatal("changed retirement delta accepted on replay")}
+}
+
+func TestCommitQuotaBatchPositiveRadiusRetirementRollsBackTogether(t *testing.T) {
+	gdb,input,intentID:=quotaRetirementBatchTestInput(t,"radius-positive-rollback")
+	err:=commitQuotaBatchWithHook(gdb,input,func(stage string)error{
+		if stage=="before_commit"{return errors.New("injected crash before commit")}
+		return nil
+	})
+	if err==nil{t.Fatal("expected injected rollback")}
+	assertQuotaCounts(t,gdb,0,0,0,0)
+	var intent model.RadiusRetirementIntent
+	if err:=gdb.First(&intent,intentID).Error;err!=nil{t.Fatal(err)}
+	if intent.TrafficFoldState!="pending"{t.Fatalf("fold state escaped rolled-back transaction: %q",intent.TrafficFoldState)}
 }

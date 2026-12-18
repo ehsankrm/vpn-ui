@@ -402,7 +402,7 @@ func completeRadiusRetirementBatchFold(tx *gorm.DB, fold *RadiusRetirementBatchF
 	if fold.IntentID <= 0 || !safeNftQuotaToken(strings.TrimSpace(fold.WorkerID)) ||
 		!safeNftQuotaToken(strings.TrimSpace(fold.ClaimToken)) || !safeNftQuotaToken(strings.TrimSpace(fold.SampleID)) ||
 		fold.ExpectedUpBytes < 0 || fold.ExpectedDownBytes < 0 ||
-		fold.ExpectedUpBytes+fold.ExpectedDownBytes <= 0 {
+		fold.ExpectedUpBytes == 0 && fold.ExpectedDownBytes == 0 {
 		return ErrRadiusAllocationInput
 	}
 	var intent model.RadiusRetirementIntent
@@ -411,7 +411,7 @@ func completeRadiusRetirementBatchFold(tx *gorm.DB, fold *RadiusRetirementBatchF
 	if err := tx.Where("intent_id = ? AND sample_id = ?", intent.Id, fold.SampleID).First(&sample).Error; err != nil { return err }
 	if intent.CounterSampleID != fold.SampleID || intent.CounterGeneration == "" ||
 		intent.TunnelTerminationState != "completed" || intent.TunnelTerminatedAt <= 0 ||
-		sample.IntentID != intent.Id || sample.SampledAt < intent.TunnelTerminatedAt ||
+		sample.IntentID != intent.Id || sample.SampledAt < intent.TunnelTerminatedAt || sample.SampledAt > fold.Now.Unix() ||
 		sample.VictimSessionKey != intent.VictimSessionKey || sample.VictimOwnerVersion != intent.VictimOwnerVersion ||
 		sample.CounterGeneration != intent.CounterGeneration || sample.KernelBootID == "" ||
 		sample.RulesetIdentity == "" || sample.UpCounterName == "" || sample.DownCounterName == "" ||
@@ -445,9 +445,14 @@ func completeRadiusRetirementBatchFold(tx *gorm.DB, fold *RadiusRetirementBatchF
 	for _, event := range events {
 		j := event.Journal
 		if j.ClientIdentity != intent.ClientIdentity || j.GroupID != intent.GroupID { continue }
+		if j.Bytes < 0 { return ErrRadiusAllocationConflict }
 		switch strings.ToLower(j.Direction) {
-		case "up": up += j.Bytes
-		case "down": down += j.Bytes
+		case "up":
+			if up > int64(^uint64(0)>>1)-j.Bytes { return ErrRadiusAllocationConflict }
+			up += j.Bytes
+		case "down":
+			if down > int64(^uint64(0)>>1)-j.Bytes { return ErrRadiusAllocationConflict }
+			down += j.Bytes
 		default: return ErrRadiusAllocationConflict
 		}
 	}
