@@ -1274,16 +1274,67 @@ func (s *NftService) resetCounter(name string) int64 {
 // from rather than at whichever inbound the account's single client_traffics row
 // happens to name. A missing or zero entry means "unknown", which the billing
 // treats as "take the max across the account's memberships".
+// legacyNftCounterNames returns only counters owned by the legacy interval-reset
+// collector. Quota counters use the reserved q_ and qa_ prefixes and are cumulative:
+// resetting either family would erase uncommitted quota usage.
+func legacyNftCounterNames(raw []byte) ([]string, error) {
+	var dump nftCounterOutput
+	if err := json.Unmarshal(raw, &dump); err != nil {
+		return nil, fmt.Errorf("decode nft counter listing: %w", err)
+	}
+	names := make([]string, 0, len(dump.Nftables))
+	seen := make(map[string]bool, len(dump.Nftables))
+	for _, item := range dump.Nftables {
+		var entry nftCounterEntry
+		if err := json.Unmarshal(item, &entry); err != nil {
+			return nil, fmt.Errorf("decode nft counter object: %w", err)
+		}
+		if entry.Counter == nil {
+			continue
+		}
+		counter := entry.Counter
+		if counter.Family != "ip" || counter.Table != "vpn" || counter.Name == "" {
+			continue
+		}
+		if strings.HasPrefix(counter.Name, "q_") || strings.HasPrefix(counter.Name, "qa_") {
+			continue
+		}
+		if !seen[counter.Name] {
+			seen[counter.Name] = true
+			names = append(names, counter.Name)
+		}
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
 func (s *NftService) CollectAndResetTraffic(byProto map[string]map[string]string, byProtoInbound map[string]map[string]int, activity func(string, string, string, int64, int64)) []*xray.ClientTraffic {
-	output, err := exec.Command("nft", "-j", "reset", "counters", "table", "ip", "vpn").Output()
+	// Never use a table-wide reset here: it also resets generation- and allocation-scoped
+	// cumulative quota counters. Enumerate once, then atomically reset each legacy counter
+	// by name. Packets arriving after an individual reset remain for the next interval.
+	listing, err := exec.Command("nft", "-j", "list", "counters", "table", "ip", "vpn").Output()
 	if err != nil {
+		logger.Debug("nft: failed to list counters:", err)
 		return nil
 	}
-
-	var result nftCounterOutput
-	if err := json.Unmarshal(output, &result); err != nil {
-		logger.Debug("nft: failed to parse counter JSON:", err)
+	names, err := legacyNftCounterNames(listing)
+	if err != nil {
+		logger.Debug("nft: failed to parse counter listing:", err)
 		return nil
+	}
+	var result nftCounterOutput
+	for _, name := range names {
+		output, resetErr := exec.Command("nft", "-j", "reset", "counter", "ip", "vpn", name).Output()
+		if resetErr != nil {
+			logger.Debugf("nft: failed to reset legacy counter %s: %v", name, resetErr)
+			continue
+		}
+		var one nftCounterOutput
+		if err := json.Unmarshal(output, &one); err != nil {
+			logger.Debugf("nft: failed to parse reset result for %s: %v", name, err)
+			continue
+		}
+		result.Nftables = append(result.Nftables, one.Nftables...)
 	}
 
 	// Accumulate traffic per (protocol, inbound, email). AddTraffic sums by email
