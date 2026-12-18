@@ -22,6 +22,7 @@ type fakeRadiusRetirementOperations struct {
 	failFirstFoldAfterApply bool
 	failFirstTerminationAfterApply bool
 	failFirstDetachAfterApply bool
+	seen map[string]model.RadiusRetirementIntent
 }
 
 func (f *fakeRadiusRetirementOperations) apply(step, key string) error {
@@ -46,13 +47,20 @@ func (f *fakeRadiusRetirementOperations) apply(step, key string) error {
 	}
 	return nil
 }
-func (f *fakeRadiusRetirementOperations) FoldTraffic(_ context.Context, _ model.RadiusRetirementIntent, key string) error {
+func (f *fakeRadiusRetirementOperations) record(step string, intent model.RadiusRetirementIntent) {
+	if f.seen == nil { f.seen = map[string]model.RadiusRetirementIntent{} }
+	f.seen[step] = intent
+}
+func (f *fakeRadiusRetirementOperations) FoldTraffic(_ context.Context, intent model.RadiusRetirementIntent, key string) error {
+	f.record("traffic_fold", intent)
 	return f.apply("traffic_fold", key)
 }
-func (f *fakeRadiusRetirementOperations) DetachAccounting(_ context.Context, _ model.RadiusRetirementIntent, key string) error {
+func (f *fakeRadiusRetirementOperations) DetachAccounting(_ context.Context, intent model.RadiusRetirementIntent, key string) error {
+	f.record("accounting_detach", intent)
 	return f.apply("accounting_detach", key)
 }
-func (f *fakeRadiusRetirementOperations) TerminateTunnel(_ context.Context, _ model.RadiusRetirementIntent, key string) error {
+func (f *fakeRadiusRetirementOperations) TerminateTunnel(_ context.Context, intent model.RadiusRetirementIntent, key string) error {
+	f.record("tunnel_termination", intent)
 	return f.apply("tunnel_termination", key)
 }
 
@@ -217,4 +225,34 @@ func TestRadiusRetirementWorkerDoesNotClaimWhenQueueIsEmpty(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	worked, err := worker.RunOne(context.Background())
 	if err != nil || worked { t.Fatalf("empty queue worked=%v err=%v", worked, err) }
+}
+
+
+func TestRadiusRetirementWorkerPassesFreshStepStateToOperations(t *testing.T) {
+	db := openRadiusRetirementWorkerTestDB(t)
+	now := time.Unix(1500, 0)
+	intent := model.RadiusRetirementIntent{
+		IntentKey: "worker-fresh-state", VictimSessionKey: "worker-victim-fresh",
+		VictimOwnerVersion: 4, VictimIP: "10.10.1.23", Protocol: "openconnect",
+		GroupID: 15, NASIdentity: "nas-fresh", ClientIdentity: "client-fresh",
+		State: "pending", TrafficFoldState: "pending",
+		AccountingDetachState: "pending", TunnelTerminationState: "pending",
+	}
+	if err := db.Create(&intent).Error; err != nil { t.Fatal(err) }
+	ops := &fakeRadiusRetirementOperations{}
+	worker, err := NewRadiusRetirementWorker(RadiusRetirementWorkerConfig{
+		DB: db, WorkerID: "worker-fresh-state", Lease: 10*time.Second,
+		RetryDelay: time.Minute, Operations: ops, Now: func() time.Time { return now },
+	})
+	if err != nil { t.Fatal(err) }
+	worked, err := worker.RunOne(context.Background())
+	if !worked || err != nil { t.Fatalf("RunOne worked=%v err=%v", worked, err) }
+	fold := ops.seen["traffic_fold"]
+	if fold.TunnelTerminationState != "completed" || fold.TunnelTerminatedAt != now.Unix() {
+		t.Fatalf("FoldTraffic received stale termination state: state=%q terminatedAt=%d", fold.TunnelTerminationState, fold.TunnelTerminatedAt)
+	}
+	detach := ops.seen["accounting_detach"]
+	if detach.TunnelTerminationState != "completed" || detach.TrafficFoldState != "completed" {
+		t.Fatalf("DetachAccounting received stale prior-step state: termination=%q fold=%q", detach.TunnelTerminationState, detach.TrafficFoldState)
+	}
 }

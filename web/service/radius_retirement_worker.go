@@ -105,6 +105,15 @@ func (w *RadiusRetirementWorker) runStep(
 	if err := database.RenewRadiusRetirementLease(w.db, intent.Id, w.workerID, claimToken, now, w.lease); err != nil {
 		return fmt.Errorf("renew RADIUS retirement lease before %s: %w", step, err)
 	}
+	// Earlier steps update durable timestamps and completion markers. Reload the
+	// intent under the same live claim so the next operation sees those committed
+	// values (especially TunnelTerminatedAt before capturing final counters).
+	var current model.RadiusRetirementIntent
+	if err := w.db.Where("id = ? AND state = ? AND claimed_by = ? AND claim_token = ? AND lease_expires_at > ?",
+		intent.Id, "processing", w.workerID, claimToken, now.Unix()).First(&current).Error; err != nil {
+		return fmt.Errorf("reload RADIUS retirement before %s: %w", step, err)
+	}
+	intent = current
 	// The operation key is stable across worker takeover and retry. An adapter
 	// must make replay a no-op after the first successful external effect.
 	effectKey := intent.IntentKey + ":" + step
