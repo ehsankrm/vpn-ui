@@ -126,7 +126,7 @@ func TransferQuotaCredit(db *gorm.DB, req QuotaCreditTransferRequest) (QuotaCred
 			if err := tx.Where("user_id = ?", destinationUser.Id).First(&profile).Error; err != nil {
 				return fmt.Errorf("%w: destination reseller profile unavailable", ErrQuotaCreditTransfer)
 			}
-			if profile.CreatedBy != actor.Id && !actor.CanManageAdmins() {
+			if !actor.CanManageAdmins() && (!actor.Can(model.PermManageResellers) || profile.CreatedBy != actor.Id) {
 				return fmt.Errorf("%w: actor does not manage destination reseller", ErrQuotaCreditTransfer)
 			}
 		} else if !actor.CanManageAdmins() {
