@@ -413,7 +413,7 @@ func (s *Server) startRuntimeTasks() {
 		nftQuotaGenerationKey = generation.GenerationKey
 		logger.Info("NFT quota generation prepared:", nftQuotaGenerationKey)
 	}
-	s.cron.AddFunc("@every 5s", cron.SkipIfStillRunning(cron.DefaultLogger)(func() {
+	s.cron.AddJob("@every 5s", cron.SkipIfStillRunning(cron.DefaultLogger)(cron.FuncJob(func() {
 		if nftQuotaGenerationKey == "" {
 			_, generation, err := service.PrepareLocalNftQuotaGeneration(
 				s.ctx, database.GetDB(), nil, "", time.Now(),
@@ -428,7 +428,7 @@ func (s *Server) startRuntimeTasks() {
 		if err := service.RunLocalNftQuotaCollectorOnce(s.ctx, database.GetDB(), nftQuotaGenerationKey); err != nil {
 			logger.Warning("NFT quota collector:", err)
 		}
-	}))
+	})))
 
 	s.customGeoService.EnsureOnStartup()
 	// Same crash-safety idea as the orphan reap below: a panel that died between an
