@@ -2254,7 +2254,6 @@ func (t *Tgbot) telegramMainKeyboard(isAdmin bool, chatIDs ...int64) *telego.Inl
 func (t *Tgbot) SendQuotaRenewalNotices() {
 	tgBotMutex.Lock()
 	running, client := isRunning, bot
-	isAdmin := func() bool { return false }()
 	// Capture the admin set while holding the same mutex used by bot lifecycle.
 	// adminIds is process-global and only read here after the lock is released.
 	chatIsAdmin := slices.Clone(adminIds)
@@ -2262,7 +2261,6 @@ func (t *Tgbot) SendQuotaRenewalNotices() {
 	if !running || client == nil {
 		return
 	}
-	_ = isAdmin
 
 	for i := 0; i < 10; i++ {
 		notice, err := database.ClaimNextQuotaRenewalNotice(database.GetDB(), time.Now().Unix())
@@ -2273,7 +2271,7 @@ func (t *Tgbot) SendQuotaRenewalNotices() {
 		if notice == nil {
 			return
 		}
-		msg := fmt.Sprintf("<b>Quota credit renewed</b>\\nQuota: %s\\nAdded: %.2f GiB",
+		msg := fmt.Sprintf("<b>Quota credit renewed</b>\nQuota: %s\nAdded: %.2f GiB",
 			html.EscapeString(notice.QuotaName), float64(notice.AmountBytes)/(1<<30))
 		if notice.RecipientTelegramID > 0 && !slices.Contains(chatIsAdmin, notice.RecipientTelegramID) {
 			msg += t.telegramBrandForChat(notice.RecipientTelegramID).footer(t.I18nBot("tgbot.supportContact"))
