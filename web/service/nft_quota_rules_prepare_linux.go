@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
-	"gorm.io/gorm"
 )
 
 // NftQuotaCounterProvisioner creates named counters without attaching packet rules.
@@ -94,5 +93,3 @@ func (c *NftQuotaSessionCoordinator) PrepareCounters(ctx context.Context) error 
 	return nil
 }
 
-// Keep GORM referenced here to make the DB ownership contract explicit at compile time.
-var _ *gorm.DB
