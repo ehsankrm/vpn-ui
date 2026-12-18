@@ -279,6 +279,8 @@ func commitQuotaBatchWithHook(gdb *gorm.DB, input QuotaBatchCommit, hook func(st
 		checkpointErr := tx.Where("source_id = ? AND generation_id = ? AND stream_key = ?",
 			input.Checkpoint.SourceID, input.Checkpoint.GenerationID, input.Checkpoint.StreamKey).First(&checkpoint).Error
 		if checkpointErr != nil && !errors.Is(checkpointErr, gorm.ErrRecordNotFound) { return checkpointErr }
+		previousCheckpoint := checkpoint
+		if input.RetirementFold != nil && checkpointErr != nil { return ErrRadiusAllocationState }
 		currentSequence := int64(0)
 		if checkpointErr == nil { currentSequence = checkpoint.LastSequence }
 		if input.Batch.FirstSequence <= currentSequence {
@@ -330,7 +332,7 @@ func commitQuotaBatchWithHook(gdb *gorm.DB, input QuotaBatchCommit, hook func(st
 		if err := runHook("checkpoint_updated"); err != nil { return err }
 		if err := applyRadiusQuotaUsageProjection(tx, radiusProjection); err != nil { return err }
 		if err := runHook("radius_quota_projection_applied"); err != nil { return err }
-		if err := completeRadiusRetirementBatchFold(tx, input.RetirementFold, input.Checkpoint, input.Events); err != nil { return err }
+		if err := completeRadiusRetirementBatchFold(tx, input.RetirementFold, input.Checkpoint, previousCheckpoint, input.Batch, input.Events); err != nil { return err }
 		if err := tx.Model(&model.CollectorBatch{}).Where("id = ?", batch.Id).
 			Updates(map[string]any{"state": model.CollectorBatchApplied, "applied_at": batch.AppliedAt}).Error; err != nil { return err }
 		if err := runHook("batch_applied"); err != nil { return err }
@@ -396,7 +398,7 @@ func sameBatchIdentity(a, b model.CollectorBatch) bool {
 // completeRadiusRetirementBatchFold binds positive final traffic to the exact
 // immutable RADIUS sample and completes traffic_fold inside the same transaction
 // as its ledger effects and collector checkpoint.
-func completeRadiusRetirementBatchFold(tx *gorm.DB, fold *RadiusRetirementBatchFold, checkpoint model.CollectorCheckpoint, events []QuotaBatchEvent) error {
+func completeRadiusRetirementBatchFold(tx *gorm.DB, fold *RadiusRetirementBatchFold, checkpoint, previousCheckpoint model.CollectorCheckpoint, batch model.CollectorBatch, events []QuotaBatchEvent) error {
 	if fold == nil { return nil }
 	if fold.Now.IsZero() { fold.Now = time.Now() }
 	if fold.IntentID <= 0 || !safeNftQuotaToken(strings.TrimSpace(fold.WorkerID)) ||
@@ -459,9 +461,55 @@ func completeRadiusRetirementBatchFold(tx *gorm.DB, fold *RadiusRetirementBatchF
 	if up != fold.ExpectedUpBytes || down != fold.ExpectedDownBytes {
 		return ErrRadiusAllocationConflict
 	}
+	// A committed replay has already passed the exact previous-checkpoint check
+	// in the original transaction; verify its immutable events and sample above.
 	if intent.TrafficFoldState == "completed" {
 		return nil
 	}
+	if previousCheckpoint.Id <= 0 ||
+		previousCheckpoint.SourceID != checkpoint.SourceID ||
+		previousCheckpoint.GenerationID != checkpoint.GenerationID ||
+		previousCheckpoint.StreamKey != checkpoint.StreamKey ||
+		previousCheckpoint.LastSequence+1 != batch.FirstSequence ||
+		batch.LastSequence != checkpoint.LastSequence {
+		return ErrRadiusAllocationState
+	}
+	var previousSnapshot struct {
+		Version int `json:"version"`
+		Clients []struct {
+			ClientIdentity string `json:"clientIdentity"`
+			GroupID int `json:"groupId"`
+			Counters struct {
+				Identity struct {
+					KernelBootID string `json:"KernelBootID"`
+					RulesetIdentity string `json:"RulesetIdentity"`
+					GenerationKey string `json:"GenerationKey"`
+					UpCounterName string `json:"UpCounterName"`
+					DownCounterName string `json:"DownCounterName"`
+				} `json:"Identity"`
+				Up struct { Bytes uint64 `json:"Bytes"` } `json:"Up"`
+				Down struct { Bytes uint64 `json:"Bytes"` } `json:"Down"`
+			} `json:"counters"`
+		} `json:"clients"`
+	}
+	if err := json.Unmarshal([]byte(previousCheckpoint.SnapshotJSON), &previousSnapshot); err != nil || previousSnapshot.Version != 1 {
+		return ErrRadiusAllocationConflict
+	}
+	matchedPrevious := 0
+	for _, client := range previousSnapshot.Clients {
+		if client.ClientIdentity != intent.ClientIdentity || client.GroupID != intent.GroupID { continue }
+		matchedPrevious++
+		id := client.Counters.Identity
+		if id.GenerationKey != sample.CounterGeneration || id.KernelBootID != sample.KernelBootID ||
+			id.RulesetIdentity != sample.RulesetIdentity || id.UpCounterName != sample.UpCounterName ||
+			id.DownCounterName != sample.DownCounterName ||
+			uint64(sample.UpBytes) < client.Counters.Up.Bytes || uint64(sample.DownBytes) < client.Counters.Down.Bytes ||
+			uint64(sample.UpBytes)-client.Counters.Up.Bytes != uint64(fold.ExpectedUpBytes) ||
+			uint64(sample.DownBytes)-client.Counters.Down.Bytes != uint64(fold.ExpectedDownBytes) {
+			return ErrRadiusAllocationConflict
+		}
+	}
+	if matchedPrevious != 1 { return ErrRadiusAllocationConflict }
 	var activeSiblingSessions int64
 	if err := tx.Table("nft_quota_binding_sessions AS s").
 		Joins("JOIN nft_quota_bindings AS b ON b.id = s.binding_id").

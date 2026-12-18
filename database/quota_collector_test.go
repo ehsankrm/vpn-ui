@@ -691,6 +691,9 @@ func quotaRetirementBatchTestInput(t *testing.T, batchKey string) (*gorm.DB, Quo
 	input.Events[1].Journal.ClientIdentity="client-a";input.Events[1].Journal.GroupID=22
 	input.Events[1].Journal.Direction="down";input.Events[1].Journal.Bytes=200
 	input.Events[1].Ledger.DeltaBytes=-200
+	previousJSON:=`{"version":1,"clients":[{"clientIdentity":"client-a","groupId":22,"counters":{"Identity":{"KernelBootID":"boot-a","RulesetIdentity":"rules-a","GenerationKey":"generation-a","UpCounterName":"qa_up","DownCounterName":"qa_down"},"Up":{"Bytes":900},"Down":{"Bytes":1800}}},{"clientIdentity":"other","groupId":22,"counters":{"Identity":{"KernelBootID":"boot-a","RulesetIdentity":"rules-a","GenerationKey":"generation-a","UpCounterName":"qa_other_up","DownCounterName":"qa_other_down"},"Up":{"Bytes":10},"Down":{"Bytes":20}}}]} `
+	previousCheckpoint:=model.CollectorCheckpoint{SourceID:input.Checkpoint.SourceID,GenerationID:input.Checkpoint.GenerationID,StreamKey:input.Checkpoint.StreamKey,LastSequence:0,SnapshotJSON:previousJSON,UpdatedAt:now.Unix()}
+	if err:=gdb.Create(&previousCheckpoint).Error;err!=nil{t.Fatal(err)}
 	input.Checkpoint.SnapshotJSON=`{"version":1,"clients":[{"clientIdentity":"other","groupId":22}]}`
 	input.RetirementFold=&RadiusRetirementBatchFold{
 		IntentID:intent.Id,WorkerID:"worker-a",ClaimToken:"claim-a",SampleID:intent.CounterSampleID,
@@ -711,6 +714,26 @@ func TestCommitQuotaBatchCompletesPositiveRadiusRetirementAtomically(t *testing.
 	changed:=input
 	changed.RetirementFold=&RadiusRetirementBatchFold{IntentID:intentID,WorkerID:"worker-a",ClaimToken:"claim-a",SampleID:input.RetirementFold.SampleID,ExpectedUpBytes:101,ExpectedDownBytes:200,Now:input.RetirementFold.Now}
 	if err:=CommitQuotaBatch(gdb,changed);err==nil{t.Fatal("changed retirement delta accepted on replay")}
+}
+
+func TestCommitQuotaBatchRejectsPositiveRadiusFoldWhenFinalDeltaDiffersFromPriorCheckpoint(t *testing.T) {
+	gdb,input,_:=quotaRetirementBatchTestInput(t,"radius-positive-wrong-prior")
+	var checkpoint model.CollectorCheckpoint
+	if err:=gdb.Where("source_id = ? AND generation_id = ? AND stream_key = ?",input.Batch.SourceID,input.Batch.GenerationID,input.Batch.StreamKey).First(&checkpoint).Error;err!=nil{t.Fatal(err)}
+	var prior map[string]any
+	if err:=json.Unmarshal([]byte(checkpoint.SnapshotJSON),&prior);err!=nil{t.Fatal(err)}
+	clients:=prior["clients"].([]any)
+	client:=clients[0].(map[string]any)
+	counters:=client["counters"].(map[string]any)
+	up:=counters["Up"].(map[string]any)
+	up["Bytes"]=float64(899) // final sample now implies 101 bytes, not the 100-byte ledger event.
+	encoded,err:=json.Marshal(prior);if err!=nil{t.Fatal(err)}
+	if err:=gdb.Model(&model.CollectorCheckpoint{}).Where("id = ?",checkpoint.Id).Update("snapshot_json",string(encoded)).Error;err!=nil{t.Fatal(err)}
+	if err:=CommitQuotaBatch(gdb,input);!errors.Is(err,ErrRadiusAllocationConflict){t.Fatalf("error=%v want final-delta conflict",err)}
+	assertQuotaCounts(t,gdb,0,0,1,0)
+	var intent model.RadiusRetirementIntent
+	if err:=gdb.First(&intent,input.RetirementFold.IntentID).Error;err!=nil{t.Fatal(err)}
+	if intent.TrafficFoldState!="pending"{t.Fatalf("fold state=%q want pending",intent.TrafficFoldState)}
 }
 
 func TestCommitQuotaBatchPositiveRadiusRetirementRollsBackTogether(t *testing.T) {
