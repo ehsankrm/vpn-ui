@@ -92,7 +92,7 @@ func InspectRadiusQuotaDebitTarget(db *gorm.DB, allocationID, accountID, groupID
 
 	return RadiusQuotaDebitTarget{
 		AllocationID: allocation.Id, AccountID: allocation.AccountID,
-		QuotaID: quota.Id, OwnerUserID: quota.OwnerUserID, GroupID: allocation.GroupID,
+		QuotaID: quota.Id, OwnerUserID: quota.OwnerUserID, GroupID: groupID,
 		AllocationAvailableBytes: allocationAvailable,
 		CreditLotID: lot.Id, CreditLotAvailableBytes: lot.AvailableBytes,
 	}, nil

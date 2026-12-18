@@ -107,3 +107,17 @@ func TestInspectRadiusQuotaDebitTargetAcceptsExplicitMultiGroupScope(t *testing.
 	for _, groupID := range []int{8, 9} { if _, err := InspectRadiusQuotaDebitTarget(db, allocation.Id, 42, groupID, lot.Id, 1, time.Unix(300, 0)); err != nil { t.Fatalf("group %d should be allowed: %v", groupID, err) } }
 	if _, err := InspectRadiusQuotaDebitTarget(db, allocation.Id, 42, 10, lot.Id, 1, time.Unix(300, 0)); !errors.Is(err, ErrRadiusQuotaDebitTargetUnavailable) { t.Fatalf("unassigned group error=%v", err) }
 }
+
+
+func TestInspectRadiusQuotaDebitTargetReturnsAuthenticatedGroupForSharedScope(t *testing.T) {
+	db, allocation, lot := radiusDebitTargetDB(t)
+	if err := db.Model(&model.Quota{}).Where("id = ?", allocation.QuotaID).Update("group_id", 0).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: allocation.QuotaID, GroupID: 8}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: allocation.QuotaID, GroupID: 9}).Error; err != nil { t.Fatal(err) }
+	if err := db.Model(&model.QuotaAllocation{}).Where("id = ?", allocation.Id).Update("group_id", 0).Error; err != nil { t.Fatal(err) }
+	for _, groupID := range []int{8, 9} {
+		got, err := InspectRadiusQuotaDebitTarget(db, allocation.Id, 42, groupID, lot.Id, 1, time.Unix(300, 0))
+		if err != nil { t.Fatalf("group %d: %v", groupID, err) }
+		if got.GroupID != groupID { t.Fatalf("group identity lost: got %d want %d", got.GroupID, groupID) }
+	}
+}
