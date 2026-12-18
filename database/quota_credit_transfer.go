@@ -96,6 +96,20 @@ func TransferQuotaCredit(db *gorm.DB, req QuotaCreditTransferRequest) (QuotaCred
 			return fmt.Errorf("%w: create operation: %v", ErrQuotaCreditTransfer, err)
 		}
 
+		// Re-resolve the actor and both account identities inside the same
+		// transaction as the financial writes. A caller-supplied ActorUserID is
+		// not an authorization proof.
+		var actor, destinationUser model.User
+		if err := tx.Preload("AdminRole").First(&actor, req.ActorUserID).Error; err != nil {
+			return fmt.Errorf("%w: actor account unavailable", ErrQuotaCreditTransfer)
+		}
+		if !actor.Enable || actor.IsReseller || actor.IsRepresentativeAccount() {
+			return fmt.Errorf("%w: actor is not an enabled manager", ErrQuotaCreditTransfer)
+		}
+		if err := tx.First(&destinationUser, req.DestinationQuotaID).Error; err != nil {
+			// Destination quota is loaded below; this query is intentionally not
+			// used as a quota lookup. Resolve the owner after loading the quota.
+		}
 		var sourceQuota, destinationQuota model.Quota
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&sourceQuota, req.SourceQuotaID).Error; err != nil {
 			return fmt.Errorf("%w: source quota: %v", ErrQuotaCreditTransfer, err)
@@ -103,10 +117,27 @@ func TransferQuotaCredit(db *gorm.DB, req QuotaCreditTransferRequest) (QuotaCred
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&destinationQuota, req.DestinationQuotaID).Error; err != nil {
 			return fmt.Errorf("%w: destination quota: %v", ErrQuotaCreditTransfer, err)
 		}
-		if sourceQuota.OwnerUserID <= 0 || destinationQuota.OwnerUserID <= 0 ||
-			sourceQuota.OwnerUserID == destinationQuota.OwnerUserID ||
+		if sourceQuota.OwnerUserID != actor.Id || sourceQuota.OwnerUserID <= 0 ||
+			destinationQuota.OwnerUserID <= 0 || sourceQuota.OwnerUserID == destinationQuota.OwnerUserID ||
 			sourceQuota.State != model.QuotaStateActive || destinationQuota.State != model.QuotaStateActive {
 			return fmt.Errorf("%w: quota owners or states are not transferable", ErrQuotaCreditTransfer)
+		}
+		if err := tx.First(&destinationUser, destinationQuota.OwnerUserID).Error; err != nil || !destinationUser.Enable {
+			return fmt.Errorf("%w: destination account unavailable", ErrQuotaCreditTransfer)
+		}
+		if destinationUser.IsReseller {
+			var profile model.ResellerProfile
+			if err := tx.Where("user_id = ?", destinationUser.Id).First(&profile).Error; err != nil {
+				return fmt.Errorf("%w: destination reseller profile unavailable", ErrQuotaCreditTransfer)
+			}
+			if profile.CreatedBy != actor.Id && !actor.CanManageAdmins() {
+				return fmt.Errorf("%w: actor does not manage destination reseller", ErrQuotaCreditTransfer)
+			}
+			if profile.CreatedBy != actor.Id && !actor.Can(model.PermManageResellers) {
+				return fmt.Errorf("%w: actor cannot manage resellers", ErrQuotaCreditTransfer)
+			}
+		} else if !actor.CanManageAdmins() {
+			return fmt.Errorf("%w: only an admin manager may grant an admin", ErrQuotaCreditTransfer)
 		}
 		sourceGroups, err := quotaEffectiveGroupScope(tx, sourceQuota)
 		if err != nil {
