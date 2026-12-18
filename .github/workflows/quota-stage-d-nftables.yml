@@ -40,6 +40,7 @@ on:
       - "database/quota_schema_test.go"
       - "web/service/reseller.go"
       - "web/controller/reseller.go"
+      - "web/controller/reseller_quota_credit_test.go"
       - "database/radius_allocation_saga*.go"
       - "database/radius_allocation_fold_sample*.go"
       - "database/radius_quota_attribution*.go"
