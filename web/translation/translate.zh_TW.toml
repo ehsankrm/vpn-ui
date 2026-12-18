@@ -1944,6 +1944,23 @@ deleteKeepDesc = "帳號繼續運作並移至管理員。他們不再計算任�
 deleteCascade = "刪除經銷商並刪除其帳戶"
 deleteCascadeDesc = "該經銷商建立的每個帳戶都將永久刪除，並且其客戶將停止連線。"
 
+"quotaRenewal" = "Renew quota credit"
+"quotaRenewalTitle" = "Renew quota credit"
+"quotaRenewalInfo" = "This adds credit to an existing reseller quota. Its name and group scope will not change."
+"quotaRenewalReseller" = "Reseller"
+"quotaRenewalSource" = "Source quota"
+"quotaRenewalSourcePlaceholder" = "Select source quota"
+"quotaRenewalLot" = "Source credit lot"
+"quotaRenewalLotPlaceholder" = "Select available credit"
+"quotaRenewalDestination" = "Destination quota (existing reseller quota)"
+"quotaRenewalDestinationPlaceholder" = "Select compatible destination"
+"quotaRenewalAmount" = "Amount (GiB)"
+"quotaRenewalNoCompatible" = "No compatible source quota with available credit was found. Check group scopes and source balances."
+"quotaRenewalLoadError" = "Unable to load compatible quota credits."
+"quotaRenewalInvalid" = "Select compatible quotas, an available credit lot, and a valid amount."
+"quotaRenewalSuccess" = "Quota credit renewed."
+"quotaRenewalRejected" = "Quota credit renewal was rejected."
+"quotaRenewalFailed" = "Quota credit renewal failed. Retry is safe with the same operation key."
 [pages.nodes.title]
 other = "節點與位置"
 

@@ -1945,6 +1945,23 @@ deleteKeepDesc = "帐户继续工作并移至管理员。他们不再计算任�
 deleteCascade = "删除经销商并删除其帐户"
 deleteCascadeDesc = "该经销商创建的每个帐户都将被永久删除，并且其客户将停止连接。"
 
+"quotaRenewal" = "Renew quota credit"
+"quotaRenewalTitle" = "Renew quota credit"
+"quotaRenewalInfo" = "This adds credit to an existing reseller quota. Its name and group scope will not change."
+"quotaRenewalReseller" = "Reseller"
+"quotaRenewalSource" = "Source quota"
+"quotaRenewalSourcePlaceholder" = "Select source quota"
+"quotaRenewalLot" = "Source credit lot"
+"quotaRenewalLotPlaceholder" = "Select available credit"
+"quotaRenewalDestination" = "Destination quota (existing reseller quota)"
+"quotaRenewalDestinationPlaceholder" = "Select compatible destination"
+"quotaRenewalAmount" = "Amount (GiB)"
+"quotaRenewalNoCompatible" = "No compatible source quota with available credit was found. Check group scopes and source balances."
+"quotaRenewalLoadError" = "Unable to load compatible quota credits."
+"quotaRenewalInvalid" = "Select compatible quotas, an available credit lot, and a valid amount."
+"quotaRenewalSuccess" = "Quota credit renewed."
+"quotaRenewalRejected" = "Quota credit renewal was rejected."
+"quotaRenewalFailed" = "Quota credit renewal failed. Retry is safe with the same operation key."
 [pages.nodes.title]
 other = "节点与位置"
 
