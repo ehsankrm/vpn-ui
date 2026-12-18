@@ -191,8 +191,10 @@ func TestLoadRadiusAllocationFoldSampleRequiresExactLiveClaimAndValidPayload(t *
 	if _, _, err := LoadRadiusAllocationFoldSample(gdb, input.IntentID, "missing-sample", input.WorkerID, input.ClaimToken, now); err == nil {
 		t.Fatal("missing sample unexpectedly loaded")
 	}
-	if err := gdb.Model(&model.RadiusAllocationFoldSample{}).Where("intent_id = ? AND sample_id = ?", input.IntentID, input.SampleID).
-		Update("up_bytes", input.UpBytes+1).Error; err != nil { t.Fatal(err) }
+	// Bypass GORM model hooks deliberately: simulate on-disk corruption so the
+	// loader's payload-hash verification, rather than the immutability hook, is tested.
+	if err := gdb.Exec("UPDATE radius_allocation_fold_samples SET up_bytes = ? WHERE intent_id = ? AND sample_id = ?",
+		input.UpBytes+1, input.IntentID, input.SampleID).Error; err != nil { t.Fatal(err) }
 	if _, _, err := LoadRadiusAllocationFoldSample(gdb, input.IntentID, input.SampleID, input.WorkerID, input.ClaimToken, now); !errors.Is(err, ErrRadiusAllocationConflict) {
 		t.Fatalf("tampered immutable payload error=%v want conflict", err)
 	}
