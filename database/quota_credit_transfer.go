@@ -100,8 +100,17 @@ func TransferQuotaCredit(db *gorm.DB, req QuotaCreditTransferRequest) (QuotaCred
 		// transaction as the financial writes. A caller-supplied ActorUserID is
 		// not an authorization proof.
 		var actor, destinationUser model.User
-		if err := tx.Preload("AdminRole").First(&actor, req.ActorUserID).Error; err != nil {
+		if err := tx.First(&actor, req.ActorUserID).Error; err != nil {
 			return fmt.Errorf("%w: actor account unavailable", ErrQuotaCreditTransfer)
+		}
+		// AdminRole is intentionally gorm:"-" on User, so resolve the delegated
+		// role explicitly before evaluating the manager's effective permissions.
+		if actor.AdminRoleID > 0 {
+			var role model.AdminRole
+			if err := tx.First(&role, actor.AdminRoleID).Error; err != nil {
+				return fmt.Errorf("%w: actor admin role unavailable", ErrQuotaCreditTransfer)
+			}
+			actor.AdminRole = &role
 		}
 		if !actor.Enable || actor.IsReseller || actor.IsRepresentativeAccount() {
 			return fmt.Errorf("%w: actor is not an enabled manager", ErrQuotaCreditTransfer)
