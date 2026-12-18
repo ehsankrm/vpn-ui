@@ -115,3 +115,24 @@ func TestRadiusQuotaAttributionSupportsMultipleGroupsPerQuota(t *testing.T) {
 	for _, groupID := range []int{41, 42, 43} { got, err := ListRadiusQuotaCandidates(db, account.Email, groupID, now); if err != nil { t.Fatal(err) }; if len(got) != 1 || got[0].QuotaID != quota.Id || got[0].GroupID != groupID { t.Fatalf("group %d did not resolve: %+v", groupID, got) } }
 	got, err := ListRadiusQuotaCandidates(db, account.Email, 44, now); if err != nil { t.Fatal(err) }; if len(got) != 0 { t.Fatalf("unassigned group matched: %+v", got) }
 }
+
+
+func TestRadiusQuotaAttributionOrdersSameGroupByQuotaAgeNotLabelOrPriority(t *testing.T) {
+	db := radiusQuotaAttributionTestDB(t)
+	now := time.Unix(6000, 0)
+	account := model.Account{Email: "age-order@example.com"}
+	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
+	newer := model.Quota{OwnerUserID: 77, Name: "Bronze2", GroupID: 15, State: "active", CreatedAt: 200}
+	older := model.Quota{OwnerUserID: 77, Name: "Custom-Name", GroupID: 15, State: "active", CreatedAt: 100}
+	if err := db.Create(&newer).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&older).Error; err != nil { t.Fatal(err) }
+	for _, item := range []struct{ quota model.Quota; priority int }{{newer, -100}, {older, 999}} {
+		a := model.QuotaAllocation{QuotaID: item.quota.Id, AccountID: account.Id, GroupID: 15, Priority: item.priority, State: "active"}
+		if err := db.Create(&a).Error; err != nil { t.Fatal(err) }
+	}
+	got, err := ListRadiusQuotaCandidates(db, account.Email, 15, now)
+	if err != nil { t.Fatal(err) }
+	if len(got) != 2 || got[0].QuotaID != older.Id || got[1].QuotaID != newer.Id {
+		t.Fatalf("same-group quotas must be oldest-first regardless of custom name or allocation priority: %+v", got)
+	}
+}

@@ -37,7 +37,7 @@ type RadiusQuotaCandidate struct {
 // canonical accounts.id, then lists every active allocation whose quota includes the exact group.
 // AccountEmail is a display/cache field; it is deliberately not used as the join
 // key. Multiple matching quotas are returned rather than silently selecting one.
-// Priority is exposed as policy metadata, not interpreted as consumption order.
+// Candidates are ordered by quota creation time (oldest first), then quota ID. This is the deterministic same-group fallback order; allocation priority is metadata only.
 func ListRadiusQuotaCandidates(db *gorm.DB, accountEmail string, groupID int, now time.Time) ([]RadiusQuotaCandidate, error) {
 	accountEmail = strings.TrimSpace(accountEmail)
 	if db == nil || accountEmail == "" || groupID <= 0 {

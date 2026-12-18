@@ -285,3 +285,8 @@ The quota schema now supports an explicit `QuotaGroupScope` relation: one quota 
 For backward compatibility, a quota with no `QuotaGroupScope` rows continues to use its legacy `Quota.GroupID`; a legacy allocation with a non-zero `GroupID` remains restricted to that group, while `GroupID=0` permits the explicit multi-group scope to decide eligibility. This is additive and does not rewrite existing quota rows.
 
 This change establishes group eligibility only. It does not yet implement renewal chains, fallback between separately granted quota records, owner-bound depletion transitions, disconnect enforcement, or reseller dashboard warnings. A depleted quota must never borrow another owner’s balance or another group’s quota. Those runtime transitions remain gated until renewal and exhaustion are implemented with atomic ledger and session-state updates.
+
+
+### Same-group quota fallback ordering
+
+When a client has multiple active quota allocations covering the same group, candidate resolution returns them in deterministic creation order: the oldest quota first, then quota ID as a stable tie-breaker. Quota names are user-defined and never participate in ordering. The legacy QuotaAllocation.Priority field is not used to override this rule. This resolver only establishes order; it does not yet execute renewal, debit, exhaustion, or disconnect transitions.
