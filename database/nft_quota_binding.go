@@ -146,6 +146,35 @@ func AttachNftQuotaBindingSession(gdb *gorm.DB, in NftQuotaBindingInput, now tim
 	return binding, attachRule, err
 }
 
+// ReplaceNftQuotaBindingSession atomically retires the previous session and
+// attaches its successor. This is used when a tunnel IP/CIDR changes owner or
+// group: no intermediate state can leave two active owners or release the old
+// owner while failing to persist the new one.
+func ReplaceNftQuotaBindingSession(gdb *gorm.DB, previousSessionKey string, in NftQuotaBindingInput, now time.Time) (binding model.NftQuotaBinding, err error) {
+	if gdb == nil {
+		return binding, ErrNftQuotaBindingInput
+	}
+	in, err = normalizeNftQuotaBindingInput(in)
+	if err != nil {
+		return binding, err
+	}
+	previousSessionKey = strings.TrimSpace(previousSessionKey)
+	if now.IsZero() {
+		now = time.Now()
+	}
+	err = gdb.Transaction(func(tx *gorm.DB) error {
+		if previousSessionKey != "" && previousSessionKey != in.SessionKey {
+			if _, releaseErr := ReleaseNftQuotaBindingSession(tx, previousSessionKey, now); releaseErr != nil {
+				return releaseErr
+			}
+		}
+		var attachErr error
+		binding, _, attachErr = AttachNftQuotaBindingSession(tx, in, now)
+		return attachErr
+	})
+	return binding, err
+}
+
 // ListPendingNftQuotaRuleReconciliations returns durable desired-state changes in
 // deterministic order. A caller must hold the process-wide single-writer lock while
 // applying these rows to nft; this query alone is not an execution lock.

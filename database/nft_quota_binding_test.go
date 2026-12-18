@@ -49,6 +49,57 @@ func TestMigrateNftQuotaBindingIndexesFromLegacyUniqueIndex(t *testing.T) {
 	if err := db.Create(&third).Error; err == nil { t.Fatal("migration allowed two active owners for one IP") }
 }
 
+func TestReplaceNftQuotaBindingSessionAtomicallyReassignsIP(t *testing.T) {
+	db := nftBindingTestDB(t)
+	now := time.Unix(2100, 0)
+	oldInput := NftQuotaBindingInput{GenerationKey:"gen-transition", Protocol:"wg-c", MatchIP:"10.66.0.0/24",
+		ClientIdentity:"email:old@example.test", GroupID:10, UpCounterName:"old_up", DownCounterName:"old_down", SessionKey:"old-binding-session"}
+	oldBinding, attach, err := AttachNftQuotaBindingSession(db, oldInput, now)
+	if err != nil || !attach { t.Fatalf("old attach: attach=%v err=%v", attach, err) }
+	newInput := NftQuotaBindingInput{GenerationKey:oldInput.GenerationKey, Protocol:oldInput.Protocol, MatchIP:oldInput.MatchIP,
+		ClientIdentity:"email:new@example.test", GroupID:11, UpCounterName:"new_up", DownCounterName:"new_down", SessionKey:"new-binding-session"}
+	newBinding, err := ReplaceNftQuotaBindingSession(db, oldInput.SessionKey, newInput, now.Add(time.Second))
+	if err != nil { t.Fatalf("atomic replacement: %v", err) }
+	if newBinding.Id == oldBinding.Id || newBinding.ClientIdentity != newInput.ClientIdentity || newBinding.State != "active" {
+		t.Fatalf("new owner binding mismatch: old=%+v new=%+v", oldBinding, newBinding)
+	}
+	var oldSession model.NftQuotaBindingSession
+	if err := db.Where("session_key = ?", oldInput.SessionKey).First(&oldSession).Error; err != nil { t.Fatal(err) }
+	if oldSession.State != "released" { t.Fatalf("old session state=%q, want released", oldSession.State) }
+	var storedOld model.NftQuotaBinding
+	if err := db.First(&storedOld, oldBinding.Id).Error; err != nil { t.Fatal(err) }
+	if storedOld.State != "inactive" || storedOld.ClientIdentity != oldInput.ClientIdentity {
+		t.Fatalf("old binding history changed: %+v", storedOld)
+	}
+	var active int64
+	if err := db.Model(&model.NftQuotaBinding{}).Where("generation_key = ? AND protocol = ? AND match_ip = ? AND state = ?",
+		newInput.GenerationKey, newInput.Protocol, "10.66.0.0/24", "active").Count(&active).Error; err != nil { t.Fatal(err) }
+	if active != 1 { t.Fatalf("active IP owners=%d, want exactly 1", active) }
+}
+
+func TestReplaceNftQuotaBindingSessionRollsBackPreviousReleaseOnAttachFailure(t *testing.T) {
+	db := nftBindingTestDB(t)
+	now := time.Unix(2200, 0)
+	oldInput := NftQuotaBindingInput{GenerationKey:"gen-transition-rollback", Protocol:"wg-c", MatchIP:"10.67.0.2",
+		ClientIdentity:"email:old@example.test", GroupID:10, UpCounterName:"old_up", DownCounterName:"old_down", SessionKey:"rollback-old-session"}
+	if _, _, err := AttachNftQuotaBindingSession(db, oldInput, now); err != nil { t.Fatal(err) }
+	// Reserve this session key on a different binding so the successor attach
+	// fails after the previous session has been released inside the transaction.
+	conflict := NftQuotaBindingInput{GenerationKey:oldInput.GenerationKey, Protocol:oldInput.Protocol, MatchIP:"10.67.0.3",
+		ClientIdentity:"email:other@example.test", GroupID:12, UpCounterName:"other_up", DownCounterName:"other_down", SessionKey:"already-used-session"}
+	if _, _, err := AttachNftQuotaBindingSession(db, conflict, now); err != nil { t.Fatal(err) }
+	newInput := oldInput
+	newInput.ClientIdentity, newInput.GroupID = "email:new@example.test", 11
+	newInput.UpCounterName, newInput.DownCounterName = "new_up", "new_down"
+	newInput.SessionKey = conflict.SessionKey
+	if _, err := ReplaceNftQuotaBindingSession(db, oldInput.SessionKey, newInput, now.Add(time.Second)); !errors.Is(err, ErrNftQuotaSessionConflict) {
+		t.Fatalf("expected successor session conflict, got %v", err)
+	}
+	var oldSession model.NftQuotaBindingSession
+	if err := db.Where("session_key = ?", oldInput.SessionKey).First(&oldSession).Error; err != nil { t.Fatal(err) }
+	if oldSession.State != "active" { t.Fatalf("failed transition released previous session: state=%q", oldSession.State) }
+}
+
 func TestNftQuotaBindingSessionLifecycle(t *testing.T) {
 	db := nftBindingTestDB(t)
 	now := time.Unix(100, 0)
