@@ -32,6 +32,9 @@ import (
 // Acct: pppd sends Acct-Start/Stop → we manage nft counters and track sessions in memory.
 type RadiusService struct {
 	nftService  NftService
+	// addClientAccounting overrides NFT provisioning in focused RADIUS tests.
+	// Production leaves it nil and uses nftService directly.
+	addClientAccounting func(protocol, ip string) error
 	authServer  *radius.PacketServer
 	acctServer  *radius.PacketServer
 	mu                 sync.Mutex
@@ -46,6 +49,13 @@ type RadiusService struct {
 	// ocActiveFn overrides the OpenConnect liveness probe (isIPActive) — set in unit
 	// tests where no real ocserv route table exists. nil in production.
 	ocActiveFn func(ip string) bool
+}
+
+func (s *RadiusService) addNftClientAccounting(protocol, ip string) error {
+	if s.addClientAccounting != nil {
+		return s.addClientAccounting(protocol, ip)
+	}
+	return s.nftService.AddClientAccounting(protocol, ip)
 }
 
 // reserveRadiusAllocation installs an in-memory provisional fence for one IP.
@@ -377,7 +387,7 @@ func (s *RadiusService) handleAuth(w radius.ResponseWriter, r *radius.Request) {
 			// won't drive Acct-Start usefully, so create the nft accounting counters here
 			// too, off the lock, otherwise this device's traffic is never counted and
 			// account usage/quota enforcement silently no-ops for OpenConnect. Idempotent.
-			if err := s.nftService.AddClientAccounting(protocol, clientIP.String()); err != nil {
+			if err := s.addNftClientAccounting(protocol, clientIP.String()); err != nil {
 				logger.Warning("RADIUS: failed to add openconnect nft accounting; rejecting authentication:", err)
 				w.Write(r.Response(radius.CodeAccessReject))
 				return
