@@ -153,3 +153,8 @@ func ensureNftQuotaRule(chain, counter, match, ipOrCIDR string, run func(string,
 	return run("nft", "add", "rule", "ip", "vpn", chain, "ip", match, ipOrCIDR, "counter", "name", counter)
 }
 
+
+func (s *NftService) EnsureQuotaClientCounters(protocol, generationKey, clientIdentity string, groupID int) (NftQuotaRuleBinding, error) {
+	provisioner := NewLinuxNftQuotaCounterProvisioner(defaultNftQuotaReconcileLockPath)
+	return provisioner.EnsureQuotaClientCounters(protocol, generationKey, clientIdentity, groupID)
+}
