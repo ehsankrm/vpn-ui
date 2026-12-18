@@ -15,7 +15,7 @@ func radiusFoldSampleTestDB(t *testing.T) (*gorm.DB, time.Time) {
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Second)
 	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "radius-fold-sample.db"))
-	if err := gdb.AutoMigrate(&model.RadiusRetirementIntent{}, &model.RadiusAllocationFoldSample{}); err != nil {
+	if err := gdb.AutoMigrate(&model.RadiusRetirementIntent{}, &model.RadiusAllocationFoldSample{}, &model.NFTCollectorPendingBatch{}); err != nil {
 		t.Fatal(err)
 	}
 	intent := model.RadiusRetirementIntent{
@@ -148,4 +148,29 @@ func TestRadiusAllocationFoldSampleConcurrentIdenticalRetries(t *testing.T) {
 	var count int64
 	if err := gdb.Model(&model.RadiusAllocationFoldSample{}).Count(&count).Error; err != nil { t.Fatal(err) }
 	if count != 1 { t.Fatalf("sample rows=%d want 1", count) }
+}
+
+
+func TestRadiusAllocationFoldSampleWaitsForPendingCollectorBatch(t *testing.T) {
+	gdb, now := radiusFoldSampleTestDB(t)
+	input := radiusFoldSampleTestInput(now)
+	pending := model.NFTCollectorPendingBatch{
+		SourceKey: "nft:local", GenerationKey: input.CounterGeneration,
+		ProcessIdentity: "process-1", StreamKey: "nft:cumulative",
+		BatchKey: "batch-pending-1", AckToken: "ack-pending-1",
+		FirstSequence: 1, LastSequence: 1, PayloadJSON: "{}", State: "pending",
+		CreatedAt: now.Unix(),
+	}
+	if err := gdb.Create(&pending).Error; err != nil { t.Fatal(err) }
+	if err := StageRadiusAllocationFoldSample(gdb, input); !errors.Is(err, ErrRadiusAllocationPendingCollectorBatch) {
+		t.Fatalf("error=%v want pending collector batch", err)
+	}
+	var samples int64
+	if err := gdb.Model(&model.RadiusAllocationFoldSample{}).Count(&samples).Error; err != nil { t.Fatal(err) }
+	if samples != 0 { t.Fatalf("staged %d final samples while collector batch was pending", samples) }
+	var intent model.RadiusRetirementIntent
+	if err := gdb.First(&intent, input.IntentID).Error; err != nil { t.Fatal(err) }
+	if intent.CounterGeneration != "" || intent.CounterSampleID != "" {
+		t.Fatalf("intent bound to a sample despite pending collector batch: %+v", intent)
+	}
 }

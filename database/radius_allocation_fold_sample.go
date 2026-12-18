@@ -48,9 +48,14 @@ type radiusAllocationFoldSamplePayload struct {
 	SampledAt int64 `json:"sampledAt"`
 }
 
+var ErrRadiusAllocationPendingCollectorBatch = errors.New("radius allocation: NFT collector batch is pending")
+
 // StageRadiusAllocationFoldSample durably spools one immutable final sample for the
-// exact currently claimed retirement intent. Identical retries are a verified no-op;
-// a reused sample ID with changed bytes or identity is rejected. This function
+// exact currently claimed retirement intent. Callers must hold the NFT coordinator's
+// lifecycle lock so no collector snapshot can race this final sample. As a second
+// fail-closed guard, this transaction refuses to stage a new sample while an NFT
+// source batch for the same generation is awaiting commit/acknowledgement.
+// Identical retries are verified no-ops; changed payloads are rejected. This function
 // deliberately does not mark traffic_fold completed or write quota ledger entries.
 func StageRadiusAllocationFoldSample(gdb *gorm.DB, input RadiusAllocationFoldSampleInput) error {
 	if gdb == nil || input.IntentID <= 0 ||
@@ -126,6 +131,15 @@ func StageRadiusAllocationFoldSample(gdb *gorm.DB, input RadiusAllocationFoldSam
 			intent.ClaimedBy != input.WorkerID || intent.ClaimToken != input.ClaimToken ||
 			intent.LeaseExpiresAt <= input.Now.Unix() {
 			return ErrRadiusAllocationState
+		}
+		var pendingBatches int64
+		if err := tx.Model(&model.NFTCollectorPendingBatch{}).
+			Where("source_key = ? AND generation_key = ? AND state = ?", "nft:local", input.CounterGeneration, "pending").
+			Count(&pendingBatches).Error; err != nil {
+			return err
+		}
+		if pendingBatches != 0 {
+			return ErrRadiusAllocationPendingCollectorBatch
 		}
 		sample := model.RadiusAllocationFoldSample{
 			IntentID: input.IntentID, SampleID: input.SampleID,
