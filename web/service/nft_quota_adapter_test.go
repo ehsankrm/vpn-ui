@@ -106,6 +106,45 @@ func TestInitializeNftQuotaBaselineRequiresMatchingGenerationIdentity(t *testing
 }
 
  
+
+func TestInitializeNftQuotaBaselineAcceptsMultipleClientCounterPairs(t *testing.T) {
+	ctx := context.Background()
+	db := openNftQuotaAdapterTestDB(t)
+	source := model.CollectorSource{SourceKey: nftQuotaSourceKey, SourceType: nftQuotaSourceType, InstanceKey: "local-panel"}
+	if err := db.Create(&source).Error; err != nil { t.Fatal(err) }
+	gen := model.CollectorGeneration{SourceID: source.Id, GenerationKey: "generation-a", ProcessIdentity: "proc-a",
+		KernelBootID: "boot-a", RulesetIdentity: "ruleset-a", State: model.CollectorGenerationReadyToActivate}
+	if err := db.Create(&gen).Error; err != nil { t.Fatal(err) }
+	cursor := database.CollectorCursor{SourceID: source.Id, GenerationID: gen.Id, StreamKey: nftQuotaStreamKey}
+	snapshots := []nftQuotaClientSnapshot{
+		nftAdapterClient("alice@example.test", 7, 100, 200),
+		nftAdapterClient("bob@example.test", 7, 300, 400),
+	}
+	if err := InitializeNftQuotaBaseline(ctx, db, cursor, snapshots, time.Unix(500, 0)); err != nil {
+		t.Fatalf("baseline with distinct client counter pairs was rejected: %v", err)
+	}
+	var activated model.CollectorGeneration
+	if err := db.First(&activated, gen.Id).Error; err != nil { t.Fatal(err) }
+	if activated.State != model.CollectorGenerationOpen || activated.BaselineUpBytes != 400 ||
+		activated.BaselineDownBytes != 600 || activated.BaselineCapturedAt != 500 {
+		t.Fatalf("incorrect aggregate baseline: %+v", activated)
+	}
+	var checkpoint model.CollectorCheckpoint
+	if err := db.Where("source_id = ? AND generation_id = ? AND stream_key = ?", source.Id, gen.Id, nftQuotaStreamKey).First(&checkpoint).Error; err != nil {
+		t.Fatal(err)
+	}
+	if checkpoint.LastSequence != 0 { t.Fatalf("baseline checkpoint sequence=%d want 0", checkpoint.LastSequence) }
+	var stored nftQuotaCheckpoint
+	if err := json.Unmarshal([]byte(checkpoint.SnapshotJSON), &stored); err != nil { t.Fatal(err) }
+	if len(stored.Clients) != 2 { t.Fatalf("baseline snapshot clients=%d want 2", len(stored.Clients)) }
+
+	mixed := []nftQuotaClientSnapshot{snapshots[0], snapshots[1]}
+	mixed[1].Counters.Identity.KernelBootID = "another-boot"
+	if err := InitializeNftQuotaBaseline(ctx, db, cursor, mixed, time.Unix(501, 0)); err == nil {
+		t.Fatal("baseline with mixed kernel identities was accepted")
+	}
+}
+
 type nftQuotaTestMapper struct{}
 func (nftQuotaTestMapper) MapBatch(_ context.Context, _ database.CollectorSourceDescriptor, source database.CollectorSourceBatch) (database.QuotaBatchCommit, error) {
 	commit := database.QuotaBatchCommit{Batch: source.Batch, Checkpoint: source.Checkpoint}
