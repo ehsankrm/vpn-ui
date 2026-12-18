@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mhsanaei/3x-ui/v2/config"
+	"github.com/mhsanaei/3x-ui/v2/config"\n\t"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/logger"
 	"github.com/mhsanaei/3x-ui/v2/util/common"
 	"github.com/mhsanaei/3x-ui/v2/web/controller"
@@ -398,6 +398,17 @@ func (s *Server) startRuntimeTasks() {
 	// outbound binds to the netdev the client tunnel brings up, so the tunnel has to
 	// exist by the time the core reads the config.
 	s.vpnOutboundService.InitVpnOutbound()
+
+	// Persist the local kernel/ruleset generation after the protocol services
+	// have established the managed nft table. This is preparation only: packet
+	// accounting remains disabled until a zero-charge baseline is captured.
+	if _, generation, err := service.PrepareLocalNftQuotaGeneration(
+		s.ctx, database.GetDB(), nil, "", time.Now(),
+	); err != nil {
+		logger.Warning("NFT quota generation preparation skipped:", err)
+	} else {
+		logger.Info("NFT quota generation prepared:", generation.GenerationKey)
+	}
 
 	s.customGeoService.EnsureOnStartup()
 	// Same crash-safety idea as the orphan reap below: a panel that died between an
