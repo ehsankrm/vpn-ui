@@ -132,6 +132,15 @@ func (f *rechargeForm) deltaBytes() (int64, error) {
 	return f.GB * 1024 * 1024 * 1024, nil
 }
 
+// quotaCreditRenewalForm is intentionally distinct from the legacy GB-based recharge form.
+type quotaCreditRenewalForm struct {
+	OperationKey      string `json:"operationKey" form:"operationKey"`
+	SourceQuotaID     int    `json:"sourceQuotaId" form:"sourceQuotaId"`
+	DestinationQuotaID int   `json:"destinationQuotaId" form:"destinationQuotaId"`
+	SourceCreditLotID int    `json:"sourceCreditLotId" form:"sourceCreditLotId"`
+	AmountBytes       int64  `json:"amountBytes" form:"amountBytes"`
+}
+
 // ResellerController serves the Resellers CRUD. Every route is gated on
 // PermManageResellers by the group below, not by the handlers.
 //
@@ -173,6 +182,7 @@ func (a *ResellerController) initRouter(g *gin.RouterGroup) {
 	g.POST("/update/:id", a.update)
 	g.POST("/del/:id", a.del)
 	g.POST("/recharge/:id", a.recharge)
+	g.POST("/quota-credit/renew/:id", a.renewQuotaCredit)
 }
 
 func (a *ResellerController) list(c *gin.Context) {
@@ -337,4 +347,28 @@ func (a *ResellerController) recharge(c *gin.Context) {
 		return
 	}
 	jsonMsg(c, I18nWeb(c, "pages.resellers.recharge"), nil)
+}
+
+// renewQuotaCredit adds credit to an existing quota without changing its identity or group scope.
+func (a *ResellerController) renewQuotaCredit(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		jsonMsg(c, I18nWeb(c, "pages.resellers.recharge"), errRechargeRange)
+		return
+	}
+	form := &quotaCreditRenewalForm{}
+	if err := c.ShouldBind(form); err != nil {
+		jsonMsg(c, I18nWeb(c, "pages.resellers.recharge"), err)
+		return
+	}
+	result, err := a.resellerService.RenewQuotaCredit(session.GetLoginUser(c), id, service.QuotaCreditRenewalSpec{
+		OperationKey: form.OperationKey, SourceQuotaID: form.SourceQuotaID,
+		DestinationQuotaID: form.DestinationQuotaID, SourceCreditLotID: form.SourceCreditLotID,
+		AmountBytes: form.AmountBytes,
+	})
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "pages.resellers.recharge"), err)
+		return
+	}
+	jsonObj(c, result, nil)
 }
