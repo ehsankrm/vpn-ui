@@ -409,6 +409,11 @@ func (s *Server) startRuntimeTasks() {
 		logger.Warning("NFT quota generation preparation skipped:", err)
 	} else {
 		logger.Info("NFT quota generation prepared:", generation.GenerationKey)
+		s.cron.AddFunc("@every 5s", cron.SkipIfStillRunning(cron.DefaultLogger)(func() {
+			if err := service.RunLocalNftQuotaCollectorOnce(s.ctx, database.GetDB(), generation.GenerationKey); err != nil {
+				logger.Warning("NFT quota collector:", err)
+			}
+		}))
 	}
 
 	s.customGeoService.EnsureOnStartup()
