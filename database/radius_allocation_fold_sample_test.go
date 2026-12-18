@@ -15,7 +15,7 @@ func radiusFoldSampleTestDB(t *testing.T) (*gorm.DB, time.Time) {
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Second)
 	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "radius-fold-sample.db"))
-	if err := gdb.AutoMigrate(&model.RadiusRetirementIntent{}, &model.RadiusAllocationFoldSample{}, &model.NFTCollectorPendingBatch{}, &model.CollectorSource{}, &model.CollectorGeneration{}, &model.CollectorCheckpoint{}); err != nil {
+	if err := gdb.AutoMigrate(&model.RadiusRetirementIntent{}, &model.RadiusAllocationFoldSample{}, &model.NFTCollectorPendingBatch{}, &model.CollectorSource{}, &model.CollectorGeneration{}, &model.CollectorCheckpoint{}, &model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}); err != nil {
 		t.Fatal(err)
 	}
 	intent := model.RadiusRetirementIntent{
@@ -259,4 +259,48 @@ func TestRadiusAllocationFoldSampleNoTrafficCheckpointRejectsPendingBatchAndStal
 			if intent.TrafficFoldState!="pending"{t.Fatalf("traffic fold unexpectedly completed: %q",intent.TrafficFoldState)}
 		})
 	}
+}
+
+
+func TestRadiusRetirementSharedCounterKeepsCheckpointForRemainingSession(t *testing.T) {
+	gdb, now := radiusFoldSampleTestDB(t)
+	input := radiusFoldSampleTestInput(now)
+	if err := StageRadiusAllocationFoldSample(gdb, input); err != nil { t.Fatal(err) }
+	var source model.CollectorSource
+	if err := gdb.Create(&model.CollectorSource{SourceKey:"nft:local",SourceType:"nftables",State:model.CollectorSourceActive}).Error; err != nil { t.Fatal(err) }
+	if err := gdb.First(&source,"source_key = ?","nft:local").Error; err != nil { t.Fatal(err) }
+	generation := model.CollectorGeneration{SourceID:source.Id,GenerationKey:input.CounterGeneration,State:model.CollectorGenerationOpen}
+	if err := gdb.Create(&generation).Error; err != nil { t.Fatal(err) }
+	previous := `{"version":1,"clients":[{"clientIdentity":"client-1","groupId":12}]}`
+	checkpoint := model.CollectorCheckpoint{SourceID:source.Id,GenerationID:generation.Id,StreamKey:"nft:cumulative",LastSequence:23,SnapshotJSON:previous,UpdatedAt:now.Unix()}
+	if err := gdb.Create(&checkpoint).Error; err != nil { t.Fatal(err) }
+	binding := model.NftQuotaBinding{GenerationKey:input.CounterGeneration,Protocol:"wireguard",MatchIP:"192.0.2.11",ClientIdentity:"client-1",GroupID:12,UpCounterName:input.UpCounterName,DownCounterName:input.DownCounterName,State:"active"}
+	if err := gdb.Create(&binding).Error; err != nil { t.Fatal(err) }
+	if err := gdb.Create(&model.NftQuotaBindingSession{SessionKey:"another-live-session",BindingID:binding.Id,State:"active"}).Error; err != nil { t.Fatal(err) }
+	args:=RadiusRetirementNoTrafficCheckpointInput{IntentID:input.IntentID,WorkerID:input.WorkerID,ClaimToken:input.ClaimToken,ExpectedCheckpoint:checkpoint,Now:now.Add(time.Second)}
+	if err:=CommitRadiusRetirementSharedCounterFold(gdb,args);err!=nil{t.Fatal(err)}
+	var got model.CollectorCheckpoint
+	if err:=gdb.First(&got,checkpoint.Id).Error;err!=nil{t.Fatal(err)}
+	if got.SnapshotJSON!=previous||got.LastSequence!=checkpoint.LastSequence{t.Fatalf("shared checkpoint moved: %+v",got)}
+	var intent model.RadiusRetirementIntent
+	if err:=gdb.First(&intent,input.IntentID).Error;err!=nil{t.Fatal(err)}
+	if intent.TrafficFoldState!="completed"{t.Fatalf("traffic fold state=%q",intent.TrafficFoldState)}
+}
+
+func TestRadiusRetirementSharedCounterRequiresAnotherLiveSession(t *testing.T) {
+	gdb, now := radiusFoldSampleTestDB(t)
+	input:=radiusFoldSampleTestInput(now)
+	if err:=StageRadiusAllocationFoldSample(gdb,input);err!=nil{t.Fatal(err)}
+	var source model.CollectorSource
+	if err:=gdb.Create(&model.CollectorSource{SourceKey:"nft:local",SourceType:"nftables",State:model.CollectorSourceActive}).Error;err!=nil{t.Fatal(err)}
+	if err:=gdb.First(&source,"source_key = ?","nft:local").Error;err!=nil{t.Fatal(err)}
+	generation:=model.CollectorGeneration{SourceID:source.Id,GenerationKey:input.CounterGeneration,State:model.CollectorGenerationOpen}
+	if err:=gdb.Create(&generation).Error;err!=nil{t.Fatal(err)}
+	checkpoint:=model.CollectorCheckpoint{SourceID:source.Id,GenerationID:generation.Id,StreamKey:"nft:cumulative",LastSequence:23,SnapshotJSON:`{"version":1,"clients":[{"clientIdentity":"client-1","groupId":12}]}`,UpdatedAt:now.Unix()}
+	if err:=gdb.Create(&checkpoint).Error;err!=nil{t.Fatal(err)}
+	args:=RadiusRetirementNoTrafficCheckpointInput{IntentID:input.IntentID,WorkerID:input.WorkerID,ClaimToken:input.ClaimToken,ExpectedCheckpoint:checkpoint,Now:now.Add(time.Second)}
+	if err:=CommitRadiusRetirementSharedCounterFold(gdb,args);!errors.Is(err,ErrRadiusAllocationNoSharedCounterSession){t.Fatalf("error=%v",err)}
+	var intent model.RadiusRetirementIntent
+	if err:=gdb.First(&intent,input.IntentID).Error;err!=nil{t.Fatal(err)}
+	if intent.TrafficFoldState!="pending"{t.Fatalf("fold state changed without sibling: %q",intent.TrafficFoldState)}
 }

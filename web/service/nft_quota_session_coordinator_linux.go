@@ -302,6 +302,17 @@ func (c *NftQuotaSessionCoordinator) extendOpenGenerationBaseline(ctx context.Co
 		}
 		current, err := reader.ReadQuotaSnapshots(ctx)
 		if err != nil { return err }
+		// A cumulative counter is shared by every live session for this client/group.
+		// If another session remains, leave the checkpoint untouched so its next
+		// collector batch accounts for the shared counter delta exactly once.
+		if err := database.CommitRadiusRetirementSharedCounterFold(c.db, database.RadiusRetirementNoTrafficCheckpointInput{
+			IntentID:intentID, WorkerID:workerID, ClaimToken:claimToken,
+			ExpectedCheckpoint:checkpoint, Now:now,
+		}); err == nil {
+			return nil
+		} else if !errors.Is(err, database.ErrRadiusAllocationNoSharedCounterSession) {
+			return err
+		}
 		final, err := nftQuotaRetirementFinalSampleFromStored(intent, sample)
 		if err != nil { return err }
 		cursor := database.CollectorCursor{SourceID:source.Id, GenerationID:generation.Id, StreamKey:nftQuotaStreamKey, LastSequence:checkpoint.LastSequence}
