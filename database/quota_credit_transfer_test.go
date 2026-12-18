@@ -172,3 +172,36 @@ func TestTransferQuotaCreditRejectsRevokedResellerManagementPermission(t *testin
 		t.Fatalf("revoked manager permission changed source balance: %+v", parent)
 	}
 }
+
+
+func TestRenewQuotaCreditAddsLotToExistingResellerQuota(t *testing.T) {
+	db := quotaCreditTransferDB(t)
+	source, destination, lot := seedQuotaCreditTransfer(t, db, true)
+	req := transferRequest(source, destination, lot)
+	req.OperationKey = "renewal:manager10:reseller20:001"
+
+	first, err := RenewQuotaCredit(db, req)
+	if err != nil { t.Fatal(err) }
+	second, err := RenewQuotaCredit(db, req)
+	if err != nil { t.Fatal(err) }
+	if first != second { t.Fatalf("renewal retry changed result: first=%+v second=%+v", first, second) }
+
+	var child model.QuotaCreditLot
+	if err := db.First(&child, first.DestinationLotID).Error; err != nil { t.Fatal(err) }
+	if child.QuotaID != destination.Id || child.OwnerUserID != destination.OwnerUserID ||
+		child.ParentLotID != lot.Id || child.OriginLotID != lot.Id ||
+		child.GrantedByUserID != req.ActorUserID || child.AvailableBytes != req.AmountBytes {
+		t.Fatalf("renewal did not preserve existing quota identity/provenance: %+v", child)
+	}
+	var destinationQuotaCount, renewalOps, renewalLedger, transferLedger int64
+	if err := db.Model(&model.Quota{}).Where("owner_user_id = ?", destination.OwnerUserID).Count(&destinationQuotaCount).Error; err != nil { t.Fatal(err) }
+	if err := db.Model(&model.QuotaOperation{}).Where("operation_key = ?", req.OperationKey).Count(&renewalOps).Error; err != nil { t.Fatal(err) }
+	if err := db.Model(&model.QuotaLedgerEntry{}).Where("operation_id = ?", first.OperationID).Count(&renewalLedger).Error; err != nil { t.Fatal(err) }
+	if err := db.Model(&model.QuotaLedgerEntry{}).Where("operation_id = ? AND entry_type LIKE 'transfer_%'", first.OperationID).Count(&transferLedger).Error; err != nil { t.Fatal(err) }
+	if destinationQuotaCount != 1 || renewalOps != 1 || renewalLedger != 2 || transferLedger != 0 {
+		t.Fatalf("renewal duplicated quota or ledger rows: quotas=%d operations=%d ledger=%d transferLedger=%d", destinationQuotaCount, renewalOps, renewalLedger, transferLedger)
+	}
+	var op model.QuotaOperation
+	if err := db.Where("operation_key = ?", req.OperationKey).First(&op).Error; err != nil { t.Fatal(err) }
+	if op.OperationType != quotaCreditRenewalOperation { t.Fatalf("operation type = %q", op.OperationType) }
+}
