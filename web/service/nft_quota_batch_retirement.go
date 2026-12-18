@@ -166,8 +166,12 @@ func buildNftQuotaRetirementCheckpoint(
 		if !ok {
 			return model.CollectorCheckpoint{}, fmt.Errorf("%w: client %s has no committed baseline", ErrNftQuotaCounterMissing, key)
 		}
-		if _, _, err := nftQuotaCounterDelta(prior.Counters, item.Counters); err != nil {
+		upDelta, downDelta, err := nftQuotaCounterDelta(prior.Counters, item.Counters)
+		if err != nil {
 			return model.CollectorCheckpoint{}, err
+		}
+		if upDelta != 0 || downDelta != 0 {
+			return model.CollectorCheckpoint{}, fmt.Errorf("%w: no-traffic retirement contains uncommitted client bytes", ErrNftQuotaCounterIdentity)
 		}
 		if item.ClientIdentity == final.ClientIdentity && item.GroupID == final.GroupID {
 			matchedRetired++
