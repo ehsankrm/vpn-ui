@@ -192,7 +192,7 @@ func LoadRadiusAllocationFoldSample(
 		return intent, sample, ErrRadiusAllocationInput
 	}
 	if now.IsZero() { now = time.Now() }
-	err := gdb.WithContext(gdb.Statement.Context).Transaction(func(tx *gorm.DB) error {
+	err := gdb.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("id = ?", intentID).First(&intent).Error; err != nil { return err }
 		if intent.State != radiusRetirementProcessing || intent.ClaimedBy != workerID ||
 			intent.ClaimToken != claimToken || intent.LeaseExpiresAt <= now.Unix() ||
