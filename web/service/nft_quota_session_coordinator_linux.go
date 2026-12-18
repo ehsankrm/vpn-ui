@@ -20,6 +20,7 @@ import (
 type NftQuotaSessionCoordinator struct {
 	db         *gorm.DB
 	generation string
+	lockPath string
 	reconciler *NftQuotaRuleReconciler
 }
 
@@ -31,7 +32,17 @@ func NewNftQuotaSessionCoordinator(db *gorm.DB, generationKey, lockPath string, 
 	if err != nil {
 		return nil, err
 	}
-	return &NftQuotaSessionCoordinator{db: db, generation: strings.TrimSpace(generationKey), reconciler: reconciler}, nil
+	if strings.TrimSpace(lockPath) == "" { lockPath = defaultNftQuotaReconcileLockPath }
+	return &NftQuotaSessionCoordinator{db: db, generation: strings.TrimSpace(generationKey), lockPath: lockPath, reconciler: reconciler}, nil
+}
+
+
+ // withLifecycleLock serializes authenticated session changes with the initial
+ // counter snapshot. Lock ordering is lifecycle then nft.
+func (c *NftQuotaSessionCoordinator) withLifecycleLock(ctx context.Context, fn func() error) error {
+	if c == nil || c.lockPath == "" { return errors.New("nft quota session coordinator: lifecycle lock is not configured") }
+	if ctx == nil { ctx = context.Background() }
+	return withNftQuotaReconcileLock(ctx, c.lockPath+".lifecycle", fn)
 }
 
 // Attach persists the authenticated session first, then converges nftables to
@@ -46,17 +57,18 @@ func (c *NftQuotaSessionCoordinator) Attach(ctx context.Context, protocol, match
 	if err != nil {
 		return model.NftQuotaBinding{}, err
 	}
-	binding, _, err := database.AttachNftQuotaBindingSession(c.db, database.NftQuotaBindingInput{
-		GenerationKey: c.generation, Protocol: protocol, MatchIP: matchIP,
-		ClientIdentity: strings.TrimSpace(clientIdentity), GroupID: groupID,
-		UpCounterName: up, DownCounterName: down, SessionKey: sessionKey,
-	}, time.Now())
-	if err != nil {
-		return model.NftQuotaBinding{}, err
-	}
-	if err := c.reconciler.Reconcile(ctx); err != nil {
-		return binding, err
-	}
+	var binding model.NftQuotaBinding
+	err = c.withLifecycleLock(ctx, func() error {
+		var attachErr error
+		binding, _, attachErr = database.AttachNftQuotaBindingSession(c.db, database.NftQuotaBindingInput{
+			GenerationKey: c.generation, Protocol: protocol, MatchIP: matchIP,
+			ClientIdentity: strings.TrimSpace(clientIdentity), GroupID: groupID,
+			UpCounterName: up, DownCounterName: down, SessionKey: sessionKey,
+		}, time.Now())
+		if attachErr != nil { return attachErr }
+		return c.reconciler.Reconcile(ctx)
+	})
+	if err != nil { return binding, err }
 	return binding, nil
 }
 
@@ -79,13 +91,14 @@ func (c *NftQuotaSessionCoordinator) AttachAuthenticated(ctx context.Context, au
 		ClientIdentity: clientIdentity, GroupID: auth.GroupID,
 		UpCounterName: up, DownCounterName: down, SessionKey: auth.SessionKey,
 	}
-	attached, _, err := database.AttachNftQuotaAuthenticatedSession(c.db, auth, binding, time.Now())
-	if err != nil {
-		return model.NftQuotaBinding{}, err
-	}
-	if err := c.reconciler.Reconcile(ctx); err != nil {
-		return attached, err
-	}
+	var attached model.NftQuotaBinding
+	err = c.withLifecycleLock(ctx, func() error {
+		var attachErr error
+		attached, _, attachErr = database.AttachNftQuotaAuthenticatedSession(c.db, auth, binding, time.Now())
+		if attachErr != nil { return attachErr }
+		return c.reconciler.Reconcile(ctx)
+	})
+	if err != nil { return attached, err }
 	return attached, nil
 }
 
@@ -95,10 +108,10 @@ func (c *NftQuotaSessionCoordinator) Release(ctx context.Context, sessionKey str
 	if c == nil || c.db == nil || c.reconciler == nil {
 		return errors.New("nft quota session coordinator: not initialized")
 	}
-	if _, err := database.ReleaseNftQuotaBindingSession(c.db, sessionKey, time.Now()); err != nil {
-		return err
-	}
-	return c.reconciler.Reconcile(ctx)
+	return c.withLifecycleLock(ctx, func() error {
+		if _, err := database.ReleaseNftQuotaBindingSession(c.db, sessionKey, time.Now()); err != nil { return err }
+		return c.reconciler.Reconcile(ctx)
+	})
 }
 
 // ReleaseAuthenticated retires the exact authenticated lifetime, its binding
@@ -108,10 +121,10 @@ func (c *NftQuotaSessionCoordinator) ReleaseAuthenticated(ctx context.Context, s
 	if c == nil || c.db == nil || c.reconciler == nil {
 		return errors.New("nft quota session coordinator: not initialized")
 	}
-	if _, err := database.ReleaseNftQuotaAuthenticatedSession(c.db, sessionKey, time.Now()); err != nil {
-		return err
-	}
-	return c.reconciler.Reconcile(ctx)
+	return c.withLifecycleLock(ctx, func() error {
+		if _, err := database.ReleaseNftQuotaAuthenticatedSession(c.db, sessionKey, time.Now()); err != nil { return err }
+		return c.reconciler.Reconcile(ctx)
+	})
 }
 
 // Reconcile retries any durable desired-state changes left pending by an earlier
