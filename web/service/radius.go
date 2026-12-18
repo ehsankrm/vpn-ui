@@ -800,6 +800,14 @@ var _ rbridge.Sink = (*RadiusService)(nil)
 // protocol's reconcile never touches another's sessions.
 func localSessionKey(protocol, ip string) string { return "cp:" + protocol + ":" + ip }
 
+// localSessionOwnershipChanged reports whether a reconciled accounting key has
+// moved to a different authenticated account or inbound (quota group). Such a
+// move is a lifetime boundary: final legacy bytes must be folded to the old owner
+// before the counter is removed and recreated for the new owner.
+func localSessionOwnershipChanged(existing *radiusSession, next rbridge.Reconciled) bool {
+	return existing == nil || existing.email != next.Email || existing.inboundId != next.InboundID
+}
+
 // ReconcileLocalSessions replaces the tracked rbridge-managed sessions for one protocol with
 // `desired` (tunnel IP -> account + serving inbound). Newly seen IPs gain an nft accounting
 // counter; vanished IPs are folded into client_traffics and their counter removed (mirrors
@@ -827,7 +835,10 @@ func (s *RadiusService) ReconcileLocalSessions(protocol string, desired map[stri
 		if sess.protocol != protocol || !strings.HasPrefix(sid, prefix) {
 			continue
 		}
-		if next, ok := desired[sess.ip]; !ok || (next.DeviceKey != "" && protocol == "ikev2" && next.DeviceKey != sess.deviceKey) {
+		next, ok := desired[sess.ip]
+		ownershipChanged := ok && localSessionOwnershipChanged(sess, next)
+		deviceChanged := ok && next.DeviceKey != "" && protocol == "ikev2" && next.DeviceKey != sess.deviceKey
+		if !ok || ownershipChanged || deviceChanged {
 			gone = append(gone, kv{sess.email, sess.ip, sess.inboundId, sess.activity})
 			delete(s.sessions, sid)
 			sess.activity.invalidateTunnel()
@@ -836,13 +847,9 @@ func (s *RadiusService) ReconcileLocalSessions(protocol string, desired map[stri
 	for ip, want := range desired {
 		sid := localSessionKey(protocol, ip)
 		if existing, ok := s.sessions[sid]; ok {
-			if want.Email != "" {
-				existing.email = want.Email
-			}
-			// Refreshed rather than left alone: a wg-c device that moved to another
-			// inbound keeps its address, and a stale id here would bill its traffic to
-			// the inbound it left.
-			existing.inboundId = want.InboundID
+			// Ownership changes were removed above, so a surviving session is the
+			// same account/group lifetime and needs no in-place reassignment.
+			_ = existing
 			continue
 		}
 		s.sessions[sid] = &radiusSession{email: want.Email, ip: ip, protocol: protocol, inboundId: want.InboundID,

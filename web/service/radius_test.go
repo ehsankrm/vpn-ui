@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"github.com/mhsanaei/3x-ui/v2/web/service/rbridge"
 )
 
 func TestNormUserLimitStrategy(t *testing.T) {
@@ -376,3 +377,29 @@ func TestFindUniqueClientInboundFailsClosedOnDuplicateNames(t *testing.T) {
 		t.Fatalf("missing match = (%v, %v), want not-found error", got, err)
 	}
 }
+
+func TestLocalSessionOwnershipChangedRequiresNewAccountingLifetime(t *testing.T) {
+	existing := &radiusSession{email:"alice@example.test", inboundId:11}
+	tests := []struct{
+		name string
+		next rbridge.Reconciled
+		want bool
+	}{
+		{name:"same owner and group", next:rbridge.Reconciled{Email:"alice@example.test",InboundID:11}, want:false},
+		{name:"different account", next:rbridge.Reconciled{Email:"bob@example.test",InboundID:11}, want:true},
+		{name:"different group", next:rbridge.Reconciled{Email:"alice@example.test",InboundID:12}, want:true},
+		{name:"different account and group", next:rbridge.Reconciled{Email:"bob@example.test",InboundID:12}, want:true},
+		{name:"unresolved new identity", next:rbridge.Reconciled{Email:"",InboundID:11}, want:true},
+	}
+	for _,tt:=range tests {
+		t.Run(tt.name,func(t *testing.T){
+			if got:=localSessionOwnershipChanged(existing,tt.next); got!=tt.want {
+				t.Fatalf("localSessionOwnershipChanged()=%v want %v",got,tt.want)
+			}
+		})
+	}
+	if !localSessionOwnershipChanged(nil,rbridge.Reconciled{Email:"alice@example.test",InboundID:11}) {
+		t.Fatal("missing existing session must be treated as a new lifetime")
+	}
+}
+
