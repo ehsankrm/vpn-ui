@@ -205,3 +205,75 @@ func TestRenewQuotaCreditAddsLotToExistingResellerQuota(t *testing.T) {
 	if err := db.Where("operation_key = ?", req.OperationKey).First(&op).Error; err != nil { t.Fatal(err) }
 	if op.OperationType != quotaCreditRenewalOperation { t.Fatalf("operation type = %q", op.OperationType) }
 }
+
+
+func TestRenewQuotaCreditRejectsInsufficientExpiredAndMismatchedSourceLots(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		available  int64
+		expiresAt  int64
+		quotaID    int
+		ownerID    int
+	}{
+		{name: "insufficient", available: 399},
+		{name: "expired", available: 1000, expiresAt: 99},
+		{name: "wrong quota", available: 1000, quotaID: 999},
+		{name: "wrong owner", available: 1000, ownerID: 999},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := quotaCreditTransferDB(t)
+			source, destination, lot := seedQuotaCreditTransfer(t, db, true)
+			updates := map[string]any{"available_bytes": tc.available, "expires_at": tc.expiresAt}
+			if tc.quotaID != 0 { updates["quota_id"] = tc.quotaID }
+			if tc.ownerID != 0 { updates["owner_user_id"] = tc.ownerID }
+			if err := db.Model(&model.QuotaCreditLot{}).Where("id = ?", lot.Id).Updates(updates).Error; err != nil { t.Fatal(err) }
+			req := transferRequest(source, destination, lot)
+			req.OperationKey = "renewal:invalid-source:" + tc.name
+			if _, err := RenewQuotaCredit(db, req); !errors.Is(err, ErrQuotaCreditTransfer) {
+				t.Fatalf("invalid source lot accepted: %v", err)
+			}
+			var lots, operations, ledger int64
+			_ = db.Model(&model.QuotaCreditLot{}).Count(&lots).Error
+			_ = db.Model(&model.QuotaOperation{}).Count(&operations).Error
+			_ = db.Model(&model.QuotaLedgerEntry{}).Count(&ledger).Error
+			if lots != 1 || operations != 0 || ledger != 0 {
+				t.Fatalf("rejected renewal left financial writes: lots=%d operations=%d ledger=%d", lots, operations, ledger)
+			}
+		})
+	}
+}
+
+func TestRenewQuotaCreditRejectsMismatchedDestinationGroupScope(t *testing.T) {
+	db := quotaCreditTransferDB(t)
+	source, destination, lot := seedQuotaCreditTransfer(t, db, false)
+	req := transferRequest(source, destination, lot)
+	req.OperationKey = "renewal:mismatched-scope"
+	if _, err := RenewQuotaCredit(db, req); !errors.Is(err, ErrQuotaCreditTransfer) {
+		t.Fatalf("renewal with mismatched destination groups accepted: %v", err)
+	}
+	var parent model.QuotaCreditLot
+	if err := db.First(&parent, lot.Id).Error; err != nil { t.Fatal(err) }
+	if parent.AvailableBytes != lot.AvailableBytes || parent.RevokedBytes != 0 {
+		t.Fatalf("rejected renewal changed source credit: %+v", parent)
+	}
+	var operations, ledger int64
+	_ = db.Model(&model.QuotaOperation{}).Count(&operations).Error
+	_ = db.Model(&model.QuotaLedgerEntry{}).Count(&ledger).Error
+	if operations != 0 || ledger != 0 { t.Fatalf("rejected renewal left operation/ledger: %d/%d", operations, ledger) }
+}
+
+func TestRenewQuotaCreditOperationKeyCannotReplayTransfer(t *testing.T) {
+	db := quotaCreditTransferDB(t)
+	source, destination, lot := seedQuotaCreditTransfer(t, db, true)
+	req := transferRequest(source, destination, lot)
+	req.OperationKey = "shared-operation-key"
+	if _, err := TransferQuotaCredit(db, req); err != nil { t.Fatal(err) }
+	if _, err := RenewQuotaCredit(db, req); !errors.Is(err, ErrQuotaCreditTransfer) {
+		t.Fatalf("renewal replayed a transfer operation key: %v", err)
+	}
+	var parent model.QuotaCreditLot
+	if err := db.First(&parent, lot.Id).Error; err != nil { t.Fatal(err) }
+	if parent.AvailableBytes != 600 || parent.RevokedBytes != 400 {
+		t.Fatalf("cross-operation replay moved source credit again: %+v", parent)
+	}
+}
