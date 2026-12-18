@@ -275,6 +275,7 @@ func (c *NftQuotaSessionCoordinator) extendOpenGenerationBaseline(ctx context.Co
 		return errors.New("nft quota session coordinator: retirement dependencies are required")
 	}
 	if now.IsZero() { now = time.Now() }
+	if ctx == nil { ctx = context.Background() }
 	return c.withLifecycleLock(ctx, func() error {
 		intent, sample, err := database.LoadRadiusAllocationFoldSample(c.db, intentID, sampleID, workerID, claimToken, now)
 		if err != nil { return err }
