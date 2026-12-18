@@ -27,7 +27,8 @@ func TestGormNftQuotaBindingRegistryCollapsesSessionsToOneCounterPair(t *testing
 		{GenerationKey:"gen-a", Protocol:"l2tp", MatchIP:"10.0.0.2", ClientIdentity:"account:1", GroupID:7, UpCounterName:"up_a", DownCounterName:"down_a", State:"active", RuleDesiredRevision:2, RuleAppliedRevision:2},
 		{GenerationKey:"gen-a", Protocol:"l2tp", MatchIP:"10.0.0.3", ClientIdentity:"account:1", GroupID:7, UpCounterName:"up_a", DownCounterName:"down_a", State:"active", RuleDesiredRevision:2, RuleAppliedRevision:2},
 		{GenerationKey:"gen-a", Protocol:"l2tp", MatchIP:"10.0.0.4", ClientIdentity:"account:2", GroupID:7, UpCounterName:"up_b", DownCounterName:"down_b", State:"active", RuleDesiredRevision:1, RuleAppliedRevision:1},
-		// Not yet installed in the kernel: it must not enter the snapshot.
+		// Active desired binding: its counters are provisioned before the initial baseline,
+		// even though packet rules are intentionally not installed yet.
 		{GenerationKey:"gen-a", Protocol:"l2tp", MatchIP:"10.0.0.5", ClientIdentity:"account:3", GroupID:7, UpCounterName:"up_c", DownCounterName:"down_c", State:"active", RuleDesiredRevision:2, RuleAppliedRevision:1},
 		// Released owner: its packet rule is gone, but its cumulative counters
 		// remain available and must be sampled for final settlement.
@@ -49,6 +50,16 @@ func TestGormNftQuotaBindingRegistryCollapsesSessionsToOneCounterPair(t *testing
 	}
 	if got[2].ClientIdentity != "account:6" || got[2].UpCounterName != "up_f" || got[2].DownCounterName != "down_f" {
 		t.Fatalf("settled released owner missing from final snapshot: %+v", got)
+	}
+
+	registry.IncludePending = true
+	pending, err := registry.QuotaCounterBindings(context.Background())
+	if err != nil { t.Fatal(err) }
+	if len(pending) != 4 {
+		t.Fatalf("baseline registry got %d bindings, want active pending plus settled owners: %+v", len(pending), pending)
+	}
+	if pending[2].ClientIdentity != "account:3" {
+		t.Fatalf("active pending binding missing from baseline snapshot: %+v", pending)
 	}
 }
 
