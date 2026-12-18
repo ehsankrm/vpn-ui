@@ -72,6 +72,10 @@
                             <a-icon type="plus-circle"></a-icon>
                             <span>{{ i18n "pages.resellers.recharge" }}</span>
                           </a-menu-item>
+                          <a-menu-item @click="openQuotaRenewal(reseller)">
+                            <a-icon type="wallet"></a-icon>
+                            <span>Renew quota credit</span>
+                          </a-menu-item>
                           <!-- A reseller that still owns accounts opens a modal asking whether to
                                delete the accounts too or hand them to the admin; a childless one
                                deletes straight away. -->
@@ -181,6 +185,64 @@
         </a-form>
       </a-modal>
 
+      <a-modal id="quota-credit-renewal-modal"
+        title="Renew quota credit"
+        :visible="renewal.visible"
+        :confirm-loading="renewal.confirmLoading"
+        ok-text='{{ i18n "confirm" }}'
+        cancel-text='{{ i18n "close" }}'
+        :class="themeSwitcher.currentTheme"
+        :closable="!renewal.confirmLoading"
+        :mask-closable="false"
+        @ok="submitQuotaRenewal"
+        @cancel="renewal.visible = false">
+        <a-alert type="info" show-icon
+          message="This adds credit to an existing reseller quota. Its name and group scope will not change."
+          :style="{ marginBottom: '12px' }"></a-alert>
+        <a-spin :spinning="renewal.loading">
+          <a-form layout="vertical" :colon="false">
+            <a-form-item label="Reseller">
+              <span>[[ renewal.username ]]</span>
+            </a-form-item>
+            <a-form-item label="Source quota">
+              <a-select v-model="renewal.sourceQuotaId" style="width:100%"
+                placeholder="Select source quota" @change="onRenewalSourceChange">
+                <a-select-option v-for="source in renewal.sources" :key="source.id" :value="source.id">
+                  [[ source.name ]] · [[ source.groupIds.length ]] group(s)
+                </a-select-option>
+              </a-select>
+            </a-form-item>
+            <a-form-item label="Source credit lot">
+              <a-select v-model="renewal.sourceCreditLotId" style="width:100%"
+                placeholder="Select available credit">
+                <a-select-option v-for="lot in renewalLots" :key="lot.id" :value="lot.id">
+                  # [[ lot.id ]] · [[ fmtBytes(lot.availableBytes) ]]
+                  <span v-if="lot.expiresAt"> · expires [[ new Date(lot.expiresAt * 1000).toLocaleDateString() ]]</span>
+                </a-select-option>
+              </a-select>
+            </a-form-item>
+            <a-form-item label="Destination quota (existing reseller quota)">
+              <a-select v-model="renewal.destinationQuotaId" style="width:100%"
+                placeholder="Select compatible destination">
+                <a-select-option v-for="quota in renewalDestinations" :key="quota.id" :value="quota.id">
+                  [[ quota.name ]] · # [[ quota.id ]]
+                </a-select-option>
+              </a-select>
+            </a-form-item>
+            <a-form-item label="Amount (GiB)">
+              <a-input-number v-model.number="renewal.amountGiB" :min="0" :step="0.1"
+                :max="renewalSelectedLot ? renewalSelectedLot.availableBytes / 1073741824 : 0"
+                style="width:100%"></a-input-number>
+              <div class="bo-muted" v-if="renewalSelectedLot" style="margin-top:6px">
+                Available: [[ fmtBytes(renewalSelectedLot.availableBytes) ]]
+              </div>
+            </a-form-item>
+            <a-alert v-if="!renewal.sources.length && !renewal.loading" type="warning" show-icon
+              message="No compatible source quota with available credit was found. Check group scopes and source balances."></a-alert>
+          </a-form>
+        </a-spin>
+      </a-modal>
+
       <a-modal id="reseller-del-modal"
         :title="delTitle"
         :visible="del.visible"
@@ -234,11 +296,31 @@
       resellers: [],
       allGroups: [],
       recharge: { visible: false, confirmLoading: false, id: 0, username: '', availableBytes: 0, gb: 0 },
+      renewal: {
+        visible: false, loading: false, confirmLoading: false, id: 0, username: '',
+        sources: [], destinations: [], sourceQuotaId: undefined,
+        destinationQuotaId: undefined, sourceCreditLotId: undefined,
+        amountGiB: 0, operationKey: '',
+      },
       // Cascade-or-keep choice for deleting a reseller that still owns accounts;
       // mode defaults to the non-destructive 'keep'.
       del: { visible: false, confirmLoading: false, id: 0, username: '', clientCount: 0, mode: 'keep' },
     },
     computed: {
+      renewalSource() {
+        return this.renewal.sources.find(q => q.id === this.renewal.sourceQuotaId) || null;
+      },
+      renewalLots() {
+        return this.renewalSource ? this.renewalSource.lots : [];
+      },
+      renewalSelectedLot() {
+        return this.renewalLots.find(lot => lot.id === this.renewal.sourceCreditLotId) || null;
+      },
+      renewalDestinations() {
+        if (!this.renewalSource) return [];
+        const allowed = this.renewalSource.compatibleDestinationQuotaIds || [];
+        return this.renewal.destinations.filter(q => allowed.includes(q.id));
+      },
       // Built here in the <script> so Go JS-escapes the translation; an apostrophe
       // in a locale would break it inside a :title HTML attribute (see recharge).
       delTitle() {
@@ -299,6 +381,65 @@
             return msg;
           },
         });
+      },
+      newQuotaRenewalOperationKey(resellerId) {
+        const random = Math.random().toString(36).slice(2);
+        return 'quota-renewal:' + resellerId + ':' + Date.now() + ':' + random;
+      },
+      async openQuotaRenewal(reseller) {
+        this.renewal = {
+          visible: true, loading: true, confirmLoading: false,
+          id: reseller.id, username: reseller.username,
+          sources: [], destinations: [], sourceQuotaId: undefined,
+          destinationQuotaId: undefined, sourceCreditLotId: undefined,
+          amountGiB: 0, operationKey: this.newQuotaRenewalOperationKey(reseller.id),
+        };
+        try {
+          const msg = await HttpUtil.get('/panel/resellers/quota-credit/renew/' + reseller.id + '/options');
+          if (!msg || !msg.success) return;
+          this.renewal.sources = (msg.obj && msg.obj.sources) || [];
+          this.renewal.destinations = (msg.obj && msg.obj.destinations) || [];
+          if (this.renewal.sources.length) {
+            this.renewal.sourceQuotaId = this.renewal.sources[0].id;
+            this.onRenewalSourceChange();
+          }
+        } finally {
+          this.renewal.loading = false;
+        }
+      },
+      onRenewalSourceChange() {
+        const source = this.renewalSource;
+        this.renewal.destinationQuotaId = source && source.compatibleDestinationQuotaIds.length
+          ? source.compatibleDestinationQuotaIds[0] : undefined;
+        this.renewal.sourceCreditLotId = source && source.lots.length ? source.lots[0].id : undefined;
+        this.renewal.amountGiB = 0;
+      },
+      async submitQuotaRenewal() {
+        const amount = Math.floor((Number(this.renewal.amountGiB) || 0) * 1073741824);
+        const lot = this.renewalSelectedLot;
+        if (!this.renewal.sourceQuotaId || !this.renewal.destinationQuotaId ||
+            !this.renewal.sourceCreditLotId || !lot || amount <= 0 || amount > lot.availableBytes) {
+          this.$message.error('Select compatible quotas, an available credit lot, and a valid amount.');
+          return;
+        }
+        this.renewal.confirmLoading = true;
+        const payload = {
+          operationKey: this.renewal.operationKey,
+          sourceQuotaId: this.renewal.sourceQuotaId,
+          destinationQuotaId: this.renewal.destinationQuotaId,
+          sourceCreditLotId: this.renewal.sourceCreditLotId,
+          amountBytes: amount,
+        };
+        try {
+          const msg = await HttpUtil.post('/panel/resellers/quota-credit/renew/' + this.renewal.id, payload);
+          if (msg && msg.success) {
+            this.renewal.visible = false;
+            await this.loadResellers();
+            this.$message.success('Quota credit renewed.');
+          }
+        } finally {
+          this.renewal.confirmLoading = false;
+        }
       },
       openRecharge(reseller) {
         this.recharge = {
