@@ -65,6 +65,7 @@ func (r *NftQuotaRuleReconciler) requireOpenNftQuotaGenerationBaseline(ctx conte
 }
 
 // Reconcile applies every currently pending revision, then rereads the queue.
+// Active rules are fenced by a durable zero-charge baseline.
 // If a session transition commits while nft is being changed, the compare-and-swap
 // acknowledgement fails and the newer desired revision is applied before return.
 func (r *NftQuotaRuleReconciler) Reconcile(ctx context.Context) error {
