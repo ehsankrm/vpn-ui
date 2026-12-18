@@ -1314,24 +1314,20 @@ func (s *NftService) CollectAndResetTraffic(byProto map[string]map[string]string
 	// by name. Packets arriving after an individual reset remain for the next interval.
 	listing, err := exec.Command("nft", "-j", "list", "counters", "table", "ip", "vpn").Output()
 	if err != nil {
-		logger.Debug("nft: failed to list counters:", err)
 		return nil
 	}
 	names, err := legacyNftCounterNames(listing)
 	if err != nil {
-		logger.Debug("nft: failed to parse counter listing:", err)
 		return nil
 	}
 	var result nftCounterOutput
 	for _, name := range names {
 		output, resetErr := exec.Command("nft", "-j", "reset", "counter", "ip", "vpn", name).Output()
 		if resetErr != nil {
-			logger.Debugf("nft: failed to reset legacy counter %s: %v", name, resetErr)
 			continue
 		}
 		var one nftCounterOutput
 		if err := json.Unmarshal(output, &one); err != nil {
-			logger.Debugf("nft: failed to parse reset result for %s: %v", name, err)
 			continue
 		}
 		result.Nftables = append(result.Nftables, one.Nftables...)
