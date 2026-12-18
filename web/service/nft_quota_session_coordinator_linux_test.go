@@ -66,6 +66,50 @@ func configureCoordinatorTestDependencies(t *testing.T, db *gorm.DB, coordinator
  }
 }
 
+func TestNftQuotaBindingSessionKeyIsStableAndIdentityScoped(t *testing.T) {
+	coordinator := &NftQuotaSessionCoordinator{generation: "generation-a"}
+	key, err := coordinator.BindingSessionKey("WG-C", "10.77.0.0/24", "alice@example.test", 12)
+	if err != nil { t.Fatal(err) }
+	retry, err := coordinator.BindingSessionKey("wg-c", "10.77.0.0/24", "alice@example.test", 12)
+	if err != nil { t.Fatal(err) }
+	canonical, err := coordinator.BindingSessionKey("wg-c", "10.77.0.7/24", "alice@example.test", 12)
+	if err != nil { t.Fatal(err) }
+	if key != retry || key != canonical {
+		t.Fatalf("same account/group/CIDR must have stable key: %q %q %q", key, retry, canonical)
+	}
+	for name, input := range map[string]struct{ protocol, ip, client string; group int }{
+		"protocol": {"awg", "10.77.0.0/24", "alice@example.test", 12},
+		"group": {"wg-c", "10.77.0.0/24", "alice@example.test", 13},
+		"client": {"wg-c", "10.77.0.0/24", "bob@example.test", 12},
+		"address": {"wg-c", "10.78.0.0/24", "alice@example.test", 12},
+	} {
+		t.Run(name, func(t *testing.T) {
+			other, err := coordinator.BindingSessionKey(input.protocol, input.ip, input.client, input.group)
+			if err != nil { t.Fatal(err) }
+			if other == key { t.Fatalf("different %s must have a different key", name) }
+		})
+	}
+	otherGeneration := &NftQuotaSessionCoordinator{generation: "generation-b"}
+	other, err := otherGeneration.BindingSessionKey("wg-c", "10.77.0.0/24", "alice@example.test", 12)
+	if err != nil { t.Fatal(err) }
+	if other == key { t.Fatal("different kernel generation must have a different key") }
+}
+
+func TestNftQuotaBindingSessionKeyRejectsInvalidIdentity(t *testing.T) {
+	coordinator := &NftQuotaSessionCoordinator{generation: "generation-a"}
+	cases := []struct{ protocol, ip, client string; group int }{
+		{"wg-c", "2001:db8::1", "alice@example.test", 12},
+		{"wg-c", "not-an-ip", "alice@example.test", 12},
+		{"wg-c", "10.77.0.1", "", 12},
+		{"wg-c", "10.77.0.1", "alice@example.test", 0},
+	}
+	for _, input := range cases {
+		if _, err := coordinator.BindingSessionKey(input.protocol, input.ip, input.client, input.group); err == nil {
+			t.Fatalf("expected invalid identity to fail: %+v", input)
+		}
+	}
+}
+
 func TestNftQuotaSessionCoordinatorFirstAttachCapturesBaselineBeforeRules(t *testing.T) {
 	db := openNftQuotaReconcilerTestDB(t)
 	source := model.CollectorSource{SourceKey:nftQuotaSourceKey, SourceType:nftQuotaSourceType, InstanceKey:"local", State:model.CollectorSourceActive}

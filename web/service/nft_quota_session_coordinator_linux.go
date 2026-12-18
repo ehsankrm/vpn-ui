@@ -4,8 +4,12 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"net/netip"
 	"strings"
+	"strconv"
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/database"
@@ -23,6 +27,35 @@ type NftQuotaSessionCoordinator struct {
 	lockPath string
 	reconciler *NftQuotaRuleReconciler
 	snapshotReader NftQuotaSnapshotReader
+}
+
+// BindingSessionKey returns a stable, generation-scoped key for one accounting
+// identity. Multiple devices sharing one account CIDR intentionally receive the
+// same key; a protocol, group, client, CIDR or kernel-generation change receives
+// a different key. The key contains no raw account identifier or address.
+func (c *NftQuotaSessionCoordinator) BindingSessionKey(protocol, matchIP, clientIdentity string, groupID int) (string, error) {
+	if c == nil || strings.TrimSpace(c.generation) == "" || groupID <= 0 {
+		return "", errors.New("nft quota session coordinator: invalid binding identity")
+	}
+	protocol = strings.ToLower(strings.TrimSpace(protocol))
+	clientIdentity = strings.TrimSpace(clientIdentity)
+	if protocol == "" || clientIdentity == "" {
+		return "", errors.New("nft quota session coordinator: invalid binding identity")
+	}
+	var canonicalIP string
+	if addr, err := netip.ParseAddr(strings.TrimSpace(matchIP)); err == nil {
+		if !addr.Is4() {
+			return "", errors.New("nft quota session coordinator: IPv4 binding required")
+		}
+		canonicalIP = addr.String()
+	} else if prefix, err := netip.ParsePrefix(strings.TrimSpace(matchIP)); err == nil && prefix.Addr().Is4() {
+		canonicalIP = prefix.Masked().String()
+	} else {
+		return "", errors.New("nft quota session coordinator: invalid IPv4 binding")
+	}
+	identity := strings.Join([]string{c.generation, protocol, clientIdentity, strconv.Itoa(groupID), canonicalIP}, "\x00")
+	sum := sha256.Sum256([]byte(identity))
+	return "nq-" + hex.EncodeToString(sum[:16]), nil
 }
 
 func NewNftQuotaSessionCoordinator(db *gorm.DB, generationKey, lockPath string, manager NftQuotaRuleManager) (*NftQuotaSessionCoordinator, error) {
