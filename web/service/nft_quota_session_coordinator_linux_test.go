@@ -285,6 +285,7 @@ func TestNftQuotaSessionCoordinatorReleasesAuthenticatedLifetimeAndAlias(t *test
 	manager := &fakeNftQuotaRuleManager{}
 	coordinator, err := NewNftQuotaSessionCoordinator(db, "radius-generation-release", filepath.Join(t.TempDir(), "release-coordinator.lock"), manager)
 	if err != nil { t.Fatal(err) }
+	configureCoordinatorTestDependencies(t, db, coordinator, manager)
 	auth := database.NftQuotaAuthSessionInput{
 		SessionKey: "oc-auth-release-01", Protocol: "openconnect", GroupID: 61,
 		NASIdentity: "openconnect-61", ClientIdentity: "email:release@example.test", MatchIP: "10.90.0.2",
