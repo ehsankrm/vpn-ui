@@ -108,28 +108,39 @@ func (r *LinuxNftQuotaSnapshotReader) ReadQuotaSnapshots(ctx context.Context) ([
 }
 
 func nftQuotaRulesetIdentity(raw []byte) (string, error) {
-	var document any
-	if err := json.Unmarshal(raw, &document); err != nil { return "", fmt.Errorf("decode nft table identity: %w", err) }
-	var scrub func(any)
-	scrub = func(value any) {
-		switch v := value.(type) {
-		case map[string]any:
-			for key, child := range v {
-				if key == "counter" {
-					if counter, ok := child.(map[string]any); ok {
-						delete(counter, "packets")
-						delete(counter, "bytes")
-					}
-				}
-				scrub(child)
-			}
-		case []any:
-			for _, child := range v { scrub(child) }
-		}
+	var document map[string]any
+	if err := json.Unmarshal(raw, &document); err != nil {
+		return "", fmt.Errorf("decode nft table identity: %w", err)
 	}
-	scrub(document)
-	canonical, err := json.Marshal(document)
-	if err != nil { return "", err }
+	// Per-client packet rules and named counters are expected to change as
+	// authenticated sessions come and go. They are not a generation boundary.
+	// Keep the table and chain definitions (including hooks/policies), but omit
+	// dynamic rule/counter entries from the stable structural fingerprint.
+	entries, ok := document["nftables"].([]any)
+	if !ok {
+		return "", fmt.Errorf("%w: nftables array missing", ErrNftQuotaCounterIdentity)
+	}
+	stable := make([]any, 0, len(entries))
+	for _, entry := range entries {
+		object, ok := entry.(map[string]any)
+		if !ok {
+			return "", fmt.Errorf("%w: invalid nftables entry", ErrNftQuotaCounterIdentity)
+		}
+		if _, dynamic := object["rule"]; dynamic {
+			continue
+		}
+		if _, dynamic := object["counter"]; dynamic {
+			continue
+		}
+		if _, metadata := object["metainfo"]; metadata {
+			continue
+		}
+		stable = append(stable, object)
+	}
+	canonical, err := json.Marshal(map[string]any{"nftables": stable})
+	if err != nil {
+		return "", err
+	}
 	sum := sha256.Sum256(canonical)
 	return hex.EncodeToString(sum[:]), nil
 }
