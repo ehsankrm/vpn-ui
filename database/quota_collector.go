@@ -6,6 +6,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"encoding/json"
+	"strings"
+	"time"
 	"reflect"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
@@ -24,10 +27,22 @@ func quotaBatchEventEffects(item QuotaBatchEvent) []model.QuotaLedgerEntry {
 	return []model.QuotaLedgerEntry{item.Ledger}
 }
 
+
+type RadiusRetirementBatchFold struct {
+	IntentID int
+	WorkerID string
+	ClaimToken string
+	SampleID string
+	ExpectedUpBytes int64
+	ExpectedDownBytes int64
+	Now time.Time
+}
+
 type QuotaBatchCommit struct {
 	Batch      model.CollectorBatch
 	Checkpoint model.CollectorCheckpoint
 	Events     []QuotaBatchEvent
+	RetirementFold *RadiusRetirementBatchFold
 }
 
 // CollectorSourceDescriptor is the stable identity an adapter presents to the engine.
@@ -232,7 +247,10 @@ func commitQuotaBatchWithHook(gdb *gorm.DB, input QuotaBatchCommit, hook func(st
 	return gdb.Transaction(func(tx *gorm.DB) error {
 		var existing model.CollectorBatch
 		err := tx.Where("batch_key = ?", input.Batch.BatchKey).First(&existing).Error
-		if err == nil { return verifyQuotaBatchRetry(tx, existing, input) }
+		if err == nil {
+			if err := verifyQuotaBatchRetry(tx, existing, input); err != nil { return err }
+			return verifyRadiusRetirementBatchFold(tx, input.RetirementFold, input.Checkpoint, input.Events)
+		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) { return err }
 
 		// A committed replay (for example after a lost source ACK) is verified before
@@ -312,6 +330,7 @@ func commitQuotaBatchWithHook(gdb *gorm.DB, input QuotaBatchCommit, hook func(st
 		if err := runHook("checkpoint_updated"); err != nil { return err }
 		if err := applyRadiusQuotaUsageProjection(tx, radiusProjection); err != nil { return err }
 		if err := runHook("radius_quota_projection_applied"); err != nil { return err }
+		if err := completeRadiusRetirementBatchFold(tx, input.RetirementFold, input.Checkpoint, input.Events); err != nil { return err }
 		if err := tx.Model(&model.CollectorBatch{}).Where("id = ?", batch.Id).
 			Updates(map[string]any{"state": model.CollectorBatchApplied, "applied_at": batch.AppliedAt}).Error; err != nil { return err }
 		if err := runHook("batch_applied"); err != nil { return err }
@@ -371,4 +390,91 @@ func sameBatchIdentity(a, b model.CollectorBatch) bool {
 	return a.BatchKey == b.BatchKey && a.SourceID == b.SourceID && a.GenerationID == b.GenerationID &&
 		a.StreamKey == b.StreamKey && a.FirstSequence == b.FirstSequence && a.LastSequence == b.LastSequence &&
 		a.CheckpointHash == b.CheckpointHash && a.EventCount == b.EventCount
+}
+
+
+// completeRadiusRetirementBatchFold binds positive final traffic to the exact
+// immutable RADIUS sample and completes traffic_fold inside the same transaction
+// as its ledger effects and collector checkpoint.
+func completeRadiusRetirementBatchFold(tx *gorm.DB, fold *RadiusRetirementBatchFold, checkpoint model.CollectorCheckpoint, events []QuotaBatchEvent) error {
+	if fold == nil { return nil }
+	if fold.Now.IsZero() { fold.Now = time.Now() }
+	if fold.IntentID <= 0 || !safeNftQuotaToken(strings.TrimSpace(fold.WorkerID)) ||
+		!safeNftQuotaToken(strings.TrimSpace(fold.ClaimToken)) || !safeNftQuotaToken(strings.TrimSpace(fold.SampleID)) ||
+		fold.ExpectedUpBytes < 0 || fold.ExpectedDownBytes < 0 ||
+		fold.ExpectedUpBytes+fold.ExpectedDownBytes <= 0 {
+		return ErrRadiusAllocationInput
+	}
+	var intent model.RadiusRetirementIntent
+	if err := tx.Where("id = ?", fold.IntentID).First(&intent).Error; err != nil { return err }
+	var sample model.RadiusAllocationFoldSample
+	if err := tx.Where("intent_id = ? AND sample_id = ?", intent.Id, fold.SampleID).First(&sample).Error; err != nil { return err }
+	if intent.CounterSampleID != fold.SampleID || intent.CounterGeneration == "" ||
+		intent.TunnelTerminationState != "completed" || intent.TunnelTerminatedAt <= 0 ||
+		sample.IntentID != intent.Id || sample.SampledAt < intent.TunnelTerminatedAt ||
+		sample.VictimSessionKey != intent.VictimSessionKey || sample.VictimOwnerVersion != intent.VictimOwnerVersion ||
+		sample.CounterGeneration != intent.CounterGeneration || sample.KernelBootID == "" ||
+		sample.RulesetIdentity == "" || sample.UpCounterName == "" || sample.DownCounterName == "" ||
+		sample.UpCounterName == sample.DownCounterName || sample.UpBytes < fold.ExpectedUpBytes ||
+		sample.DownBytes < fold.ExpectedDownBytes || sample.UpBytes < 0 || sample.DownBytes < 0 {
+		return ErrRadiusAllocationConflict
+	}
+	payload := radiusAllocationFoldSamplePayload{
+		IntentID:sample.IntentID, SampleID:sample.SampleID, VictimSessionKey:sample.VictimSessionKey,
+		VictimOwnerVersion:sample.VictimOwnerVersion, CounterGeneration:sample.CounterGeneration,
+		KernelBootID:sample.KernelBootID, RulesetIdentity:sample.RulesetIdentity,
+		UpCounterName:sample.UpCounterName, DownCounterName:sample.DownCounterName,
+		UpBytes:sample.UpBytes, DownBytes:sample.DownBytes, SampledAt:sample.SampledAt,
+	}
+	encoded, err := json.Marshal(payload); if err != nil { return err }
+	sum := sha256.Sum256(encoded)
+	if sample.PayloadHash != hex.EncodeToString(sum[:]) { return ErrRadiusAllocationConflict }
+	var checkpointPayload struct {
+		Version int `json:"version"`
+		Clients []struct { ClientIdentity string `json:"clientIdentity"`; GroupID int `json:"groupId"` } `json:"clients"`
+	}
+	if err := json.Unmarshal([]byte(checkpoint.SnapshotJSON), &checkpointPayload); err != nil || checkpointPayload.Version != 1 {
+		return ErrRadiusAllocationConflict
+	}
+	for _, client := range checkpointPayload.Clients {
+		if client.ClientIdentity == intent.ClientIdentity && client.GroupID == intent.GroupID {
+			return ErrRadiusAllocationConflict
+		}
+	}
+	var up, down int64
+	for _, event := range events {
+		j := event.Journal
+		if j.ClientIdentity != intent.ClientIdentity || j.GroupID != intent.GroupID { continue }
+		switch strings.ToLower(j.Direction) {
+		case "up": up += j.Bytes
+		case "down": down += j.Bytes
+		default: return ErrRadiusAllocationConflict
+		}
+	}
+	if up != fold.ExpectedUpBytes || down != fold.ExpectedDownBytes {
+		return ErrRadiusAllocationConflict
+	}
+	if intent.TrafficFoldState == "completed" {
+		return nil
+	}
+	if intent.State != radiusRetirementProcessing || intent.TrafficFoldState != "pending" ||
+		intent.ClaimedBy != fold.WorkerID || intent.ClaimToken != fold.ClaimToken ||
+		intent.LeaseExpiresAt <= fold.Now.Unix() {
+		return ErrRadiusAllocationState
+	}
+	updated := tx.Model(&model.RadiusRetirementIntent{}).
+		Where("id = ? AND state = ? AND claimed_by = ? AND claim_token = ? AND lease_expires_at > ? AND traffic_fold_state = ? AND counter_sample_id = ?",
+			intent.Id, radiusRetirementProcessing, fold.WorkerID, fold.ClaimToken, fold.Now.Unix(), "pending", fold.SampleID).
+		Updates(map[string]any{"traffic_fold_state":"completed","updated_at":fold.Now.Unix()})
+	if updated.Error != nil { return updated.Error }
+	if updated.RowsAffected != 1 { return ErrRadiusAllocationState }
+	return nil
+}
+
+func verifyRadiusRetirementBatchFold(tx *gorm.DB, fold *RadiusRetirementBatchFold, checkpoint model.CollectorCheckpoint, events []QuotaBatchEvent) error {
+	if fold == nil { return nil }
+	var intent model.RadiusRetirementIntent
+	if err := tx.Where("id = ?", fold.IntentID).First(&intent).Error; err != nil { return err }
+	if intent.TrafficFoldState != "completed" { return ErrRadiusAllocationState }
+	return completeRadiusRetirementBatchFold(tx, fold, checkpoint, events)
 }
