@@ -35,8 +35,7 @@ func (r *GormNftQuotaBindingRegistry) QuotaCounterBindings(ctx context.Context) 
 	// lets the collector ingest the final delta after an IP is released/reassigned.
 	// Initial baseline capture opts into pending desired bindings because their
 	// counters exist before packet rules are installed.
-	err := r.DB.WithContext(ctx).
-		Where("generation_key = ? AND protocol = ?", r.GenerationKey, r.Protocol)
+	var err error
 	if !r.IncludePending {
 		err = r.DB.WithContext(ctx).Where("generation_key = ? AND protocol = ? AND rule_desired_revision = rule_applied_revision",
 			r.GenerationKey, r.Protocol).
