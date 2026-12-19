@@ -126,11 +126,14 @@ type Server struct {
 
 	wsHub *websocket.Hub
 
-	cron *cron.Cron
+	cron            *cron.Cron
+	cronStopTimeout time.Duration
 
 	ctx    context.Context
 	cancel context.CancelFunc
 }
+
+const defaultCronStopTimeout = 10 * time.Second
 
 // NewServer creates a new web server instance with a cancellable context.
 func NewServer() *Server {
@@ -404,23 +407,21 @@ func (s *Server) startRuntimeTasks() {
 	// tick. If the boot ID or managed ruleset changes, preparation must first
 	// reconcile the previous generation. Until that succeeds, fail closed: do not
 	// keep collecting against a stale generation key.
-	var nftQuotaGenerationKey string
-	s.cron.AddJob("@every 5s", cron.SkipIfStillRunning(cron.DefaultLogger)(cron.FuncJob(func() {
-		_, generation, err := service.PrepareLocalNftQuotaGeneration(
-			s.ctx, database.GetDB(), nil, "", time.Now(),
-		)
-		if err != nil {
-			logger.Warning("NFT quota generation preparation:", err)
-			return
-		}
-		if generation.GenerationKey != nftQuotaGenerationKey {
-			nftQuotaGenerationKey = generation.GenerationKey
-			logger.Info("NFT quota generation ready:", nftQuotaGenerationKey)
-		}
-		if err := service.RunLocalNftQuotaCollectorOnce(s.ctx, database.GetDB(), nftQuotaGenerationKey); err != nil {
-			logger.Warning("NFT quota collector:", err)
-		}
-	})))
+	s.cron.AddJob("@every 5s", newNftQuotaCollectorCronJob(
+		s.ctx,
+		func(ctx context.Context, now time.Time) (string, error) {
+			_, generation, err := service.PrepareLocalNftQuotaGeneration(
+				ctx, database.GetDB(), nil, "", now,
+			)
+			if err != nil {
+				return "", err
+			}
+			return generation.GenerationKey, nil
+		},
+		func(ctx context.Context, generationKey string) error {
+			return service.RunLocalNftQuotaCollectorOnce(ctx, database.GetDB(), generationKey)
+		},
+	))
 
 	s.customGeoService.EnsureOnStartup()
 	// Same crash-safety idea as the orphan reap below: a panel that died between an
@@ -473,9 +474,12 @@ func (s *Server) startRuntimeTasks() {
 	s.cron.AddJob("@every 20s", job.NewCheckVpnDokodemoJob())
 
 	go func() {
-		time.Sleep(time.Second * 5)
-		// Statistics every 10 seconds, start the delay for 5 seconds for the first time, and staggered with the time to restart xray
-		s.cron.AddJob("@every 10s", cron.SkipIfStillRunning(cron.DefaultLogger)(job.NewXrayTrafficJob(&s.radiusService)))
+		select {
+		case <-time.After(time.Second * 5):
+			// Statistics every 10 seconds, start the delay for 5 seconds for the first time, and staggered with the time to restart xray
+			s.cron.AddJob("@every 10s", cron.SkipIfStillRunning(cron.DefaultLogger)(job.NewXrayTrafficJob(&s.radiusService)))
+		case <-s.ctx.Done():
+		}
 	}()
 
 	// Clean stale RADIUS sessions every 60 seconds
@@ -708,9 +712,71 @@ func (s *Server) Start() (err error) {
 	return nil
 }
 
+// newNftQuotaCollectorCronJob wraps one generation-prepare + collector-run tick
+// with SkipIfStillRunning so overlapping ticks cannot run concurrently and
+// shutdown cancellation prevents starting new collection passes.
+func newNftQuotaCollectorCronJob(
+	ctx context.Context,
+	prepare func(context.Context, time.Time) (string, error),
+	collect func(context.Context, string) error,
+) cron.Job {
+	var generationKey string
+	return cron.SkipIfStillRunning(cron.DefaultLogger)(cron.FuncJob(func() {
+		if ctx != nil && ctx.Err() != nil {
+			return
+		}
+		nextKey, err := prepare(ctx, time.Now())
+		if err != nil {
+			logger.Warning("NFT quota generation preparation:", err)
+			return
+		}
+		if nextKey != generationKey {
+			generationKey = nextKey
+			logger.Info("NFT quota generation ready:", generationKey)
+		}
+		if ctx != nil && ctx.Err() != nil {
+			return
+		}
+		if err := collect(ctx, generationKey); err != nil {
+			logger.Warning("NFT quota collector:", err)
+		}
+	}))
+}
+
+func (s *Server) waitCronStop(done context.Context) error {
+	if done == nil {
+		return nil
+	}
+	timeout := s.cronStopTimeout
+	if timeout <= 0 {
+		timeout = defaultCronStopTimeout
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done.Done():
+		return nil
+	case <-timer.C:
+		err := fmt.Errorf("timed out waiting %s for cron jobs to stop", timeout)
+		logger.Warning("web server shutdown:", err)
+		return err
+	}
+}
+
 // Stop gracefully shuts down the web server, stops Xray, RADIUS, cron jobs, and Telegram bot.
 func (s *Server) Stop() error {
-	s.cancel()
+	// Stop scheduling new cron ticks first, then cancel the server context so
+	// in-flight context-aware jobs (including the NFT quota collector) exit
+	// promptly without deadlocking before waiting for running jobs to finish.
+	var cronDone context.Context
+	if s.cron != nil {
+		cronDone = s.cron.Stop()
+	}
+	if s.cancel != nil {
+		s.cancel()
+	}
+	cronErr := s.waitCronStop(cronDone)
+
 	// Terminate the supervised VPN daemons (openvpn/xl2tpd/pptpd) so they die
 	// with the panel rather than orphaning.
 	service.GetProcManager().StopAll()
@@ -722,9 +788,6 @@ func (s *Server) Stop() error {
 	s.vpnOutboundService.StopAll()
 	s.radiusService.Stop()
 	s.xrayService.StopXray()
-	if s.cron != nil {
-		s.cron.Stop()
-	}
 	if s.tgbotService.IsRunning() {
 		s.tgbotService.Stop()
 	}
@@ -740,7 +803,7 @@ func (s *Server) Stop() error {
 	if s.listener != nil {
 		err2 = s.listener.Close()
 	}
-	return common.Combine(err1, err2)
+	return common.Combine(cronErr, err1, err2)
 }
 
 // GetCtx returns the server's context for cancellation and deadline management.
