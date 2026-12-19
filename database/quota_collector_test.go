@@ -181,7 +181,7 @@ func TestVerifyCommittedCollectorEffectsDetectsMissingAndExtraLedgerRows(t *test
 					IdempotencyKey: "extra-financial-effect", SourceEventID: journal.Id,
 					OwnerUserID: 7, QuotaID: 9, AccountID: 11,
 					EntryType: "usage-adjustment", DeltaBytes: 0,
-					MetadataJSON: "{\\"unexpected\\":true}", CreatedAt: time.Now().Unix(),
+					MetadataJSON: "{\"unexpected\":true}", CreatedAt: time.Now().Unix(),
 				}
 				if err := db.Create(&extra).Error; err != nil {
 					t.Fatal(err)
