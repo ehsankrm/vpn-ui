@@ -127,11 +127,29 @@ func (o *LocalRadiusRetirementOperations) TerminateTunnel(
 		strings.TrimSpace(intent.VictimSessionKey) == "" || strings.TrimSpace(intent.ClientIdentity) == "" {
 		return database.ErrRadiusAllocationInput
 	}
+	if strings.TrimSpace(intent.CounterGeneration) == "" {
+		return ErrRadiusRetirementGenerationUnavailable
+	}
 
-	runTerminate := func() error {
-		ipOwnedByNewer, sameClientReconnected, err := o.inspectIPOwnershipTransition(ctx, intent)
+	coordinator, _, err := o.coordinatorForGeneration(intent.CounterGeneration)
+	if err != nil {
+		return err
+	}
+	return coordinator.withLifecycleLock(ctx, func() error {
+		ipOwnedByNewer, sameClientReconnected, victimReleased, victimActive, err := o.inspectIPOwnershipTransition(ctx, intent)
 		if err != nil {
 			return err
+		}
+		// If DB already recorded the victim session as released and a new owner
+		// holds the IP, never issue a daemon disconnect.
+		if victimReleased && ipOwnedByNewer {
+			return nil
+		}
+		// If a newer owner holds the IP in DB and we have no active DB record of
+		// the victim session (nor a released record), ownership state is ambiguous.
+		if ipOwnedByNewer && !victimReleased && !victimActive {
+			return fmt.Errorf("%w: IP %s owned by newer session while victim %q has no DB session record",
+				ErrRadiusRetirementAmbiguousSession, intent.VictimIP, intent.VictimSessionKey)
 		}
 
 		terminator := o.Terminator
@@ -149,37 +167,115 @@ func (o *LocalRadiusRetirementOperations) TerminateTunnel(
 			}
 		}
 		return terminator.TerminateTunnel(ctx, intent, idempotencyKey)
-	}
-
-	if strings.TrimSpace(intent.CounterGeneration) != "" {
-		coordinator, _, err := o.coordinatorForGeneration(intent.CounterGeneration)
-		if err != nil {
-			return err
-		}
-		return coordinator.withLifecycleLock(ctx, runTerminate)
-	}
-	return runTerminate()
+	})
 }
 
 func (o *LocalRadiusRetirementOperations) inspectIPOwnershipTransition(
 	ctx context.Context,
 	intent model.RadiusRetirementIntent,
-) (ipOwnedByNewer bool, sameClientReconnected bool, err error) {
+) (ipOwnedByNewer bool, sameClientReconnected bool, victimReleased bool, victimActive bool, err error) {
 	if strings.TrimSpace(intent.CounterGeneration) == "" {
-		return false, false, nil
+		return false, false, false, false, ErrRadiusRetirementGenerationUnavailable
 	}
+
+	// 1. Check generation-scoped binding session for VictimSessionKey.
+	type bindingSessionRow struct {
+		SessionState   string
+		ClientIdentity string
+		GroupID        int
+		MatchIP        string
+		Protocol       string
+	}
+	var bsRows []bindingSessionRow
+	var bsRow bindingSessionRow
+	bsFound := false
+	bsErr := o.DB.WithContext(ctx).
+		Table("nft_quota_binding_sessions AS s").
+		Select("s.state AS session_state, b.client_identity, b.group_id, b.match_ip, b.protocol").
+		Joins("JOIN nft_quota_bindings AS b ON b.id = s.binding_id").
+		Where("b.generation_key = ? AND s.session_key = ?", intent.CounterGeneration, intent.VictimSessionKey).
+		Find(&bsRows).Error
+	if bsErr != nil {
+		return false, false, false, false, fmt.Errorf("radius retirement: inspect binding session %q: %w", intent.VictimSessionKey, bsErr)
+	}
+	if len(bsRows) > 1 {
+		return false, false, false, false, fmt.Errorf("%w: %d binding sessions match %q in generation %q",
+			ErrRadiusRetirementAmbiguousSession, len(bsRows), intent.VictimSessionKey, intent.CounterGeneration)
+	}
+	if len(bsRows) == 1 {
+		bsFound = true
+		bsRow = bsRows[0]
+		if !strings.EqualFold(bsRow.ClientIdentity, intent.ClientIdentity) ||
+			bsRow.GroupID != intent.GroupID ||
+			bsRow.MatchIP != intent.VictimIP ||
+			!strings.EqualFold(bsRow.Protocol, intent.Protocol) {
+			return false, false, false, false, fmt.Errorf("%w: binding session %q metadata mismatches intent",
+				ErrRadiusRetirementAmbiguousSession, intent.VictimSessionKey)
+		}
+	}
+
+	// 2. Check authenticated session for VictimSessionKey and verify metadata.
+	var victimAuths []model.NftQuotaAuthSession
+	var victimAuth model.NftQuotaAuthSession
+	authFound := false
+	if authErr := o.DB.WithContext(ctx).
+		Where("session_key = ?", intent.VictimSessionKey).
+		Find(&victimAuths).Error; authErr != nil {
+		return false, false, false, false, fmt.Errorf("radius retirement: inspect victim auth session %q: %w", intent.VictimSessionKey, authErr)
+	}
+	if len(victimAuths) > 1 {
+		return false, false, false, false, fmt.Errorf("%w: %d auth sessions match %q",
+			ErrRadiusRetirementAmbiguousSession, len(victimAuths), intent.VictimSessionKey)
+	}
+	if len(victimAuths) == 1 {
+		authFound = true
+		victimAuth = victimAuths[0]
+		if !strings.EqualFold(victimAuth.ClientIdentity, intent.ClientIdentity) ||
+			victimAuth.GroupID != intent.GroupID ||
+			victimAuth.MatchIP != intent.VictimIP ||
+			!strings.EqualFold(victimAuth.Protocol, intent.Protocol) {
+			return false, false, false, false, fmt.Errorf("%w: auth session %q metadata mismatches intent",
+				ErrRadiusRetirementAmbiguousSession, intent.VictimSessionKey)
+		}
+	}
+
+	// Reconcile state across both tables: only "active" and "released" are valid.
+	if bsFound && bsRow.SessionState != "active" && bsRow.SessionState != "released" {
+		return false, false, false, false, fmt.Errorf("%w: unsupported binding session state %q", ErrRadiusRetirementAmbiguousSession, bsRow.SessionState)
+	}
+	if authFound && victimAuth.State != "active" && victimAuth.State != "released" {
+		return false, false, false, false, fmt.Errorf("%w: unsupported auth session state %q", ErrRadiusRetirementAmbiguousSession, victimAuth.State)
+	}
+	if bsFound && bsRow.SessionState == "active" && authFound && victimAuth.State == "released" {
+		return false, false, false, false, fmt.Errorf("%w: inconsistent active binding session with released auth session", ErrRadiusRetirementAmbiguousSession)
+	}
+
+	if bsFound {
+		if bsRow.SessionState == "released" && (!authFound || victimAuth.State == "released") {
+			victimReleased = true
+		} else if bsRow.SessionState == "active" || (authFound && victimAuth.State == "active") {
+			victimActive = true
+		}
+	} else if authFound {
+		if victimAuth.State == "released" {
+			victimReleased = true
+		} else if victimAuth.State == "active" {
+			victimActive = true
+		}
+	}
+
 	var activeBindings []model.NftQuotaBinding
 	if err := o.DB.WithContext(ctx).
 		Where("generation_key = ? AND match_ip = ? AND state = ?", intent.CounterGeneration, intent.VictimIP, "active").
 		Find(&activeBindings).Error; err != nil {
-		return false, false, fmt.Errorf("radius retirement: inspect active bindings for %s: %w", intent.VictimIP, err)
+		return false, false, false, false, fmt.Errorf("radius retirement: inspect active bindings for %s: %w", intent.VictimIP, err)
 	}
 	for _, b := range activeBindings {
 		var activeSess []model.NftQuotaBindingSession
 		if err := o.DB.WithContext(ctx).
 			Where("binding_id = ? AND state = ?", b.Id, "active").
 			Find(&activeSess).Error; err != nil {
-			return false, false, fmt.Errorf("radius retirement: inspect binding sessions for %s: %w", intent.VictimIP, err)
+			return false, false, false, false, fmt.Errorf("radius retirement: inspect binding sessions for %s: %w", intent.VictimIP, err)
 		}
 		for _, s := range activeSess {
 			if s.SessionKey != intent.VictimSessionKey {
@@ -194,7 +290,7 @@ func (o *LocalRadiusRetirementOperations) inspectIPOwnershipTransition(
 	if err := o.DB.WithContext(ctx).
 		Where("match_ip = ? AND state = ?", intent.VictimIP, "active").
 		Find(&activeAuths).Error; err != nil {
-		return false, false, fmt.Errorf("radius retirement: inspect active auth sessions for %s: %w", intent.VictimIP, err)
+		return false, false, false, false, fmt.Errorf("radius retirement: inspect active auth sessions for %s: %w", intent.VictimIP, err)
 	}
 	for _, a := range activeAuths {
 		if a.SessionKey != intent.VictimSessionKey {
@@ -204,7 +300,7 @@ func (o *LocalRadiusRetirementOperations) inspectIPOwnershipTransition(
 			}
 		}
 	}
-	return ipOwnedByNewer, sameClientReconnected, nil
+	return ipOwnedByNewer, sameClientReconnected, victimReleased, victimActive, nil
 }
 
 // FoldTraffic samples the final cumulative NFT counters for intent.CounterGeneration
@@ -545,6 +641,9 @@ func (t *productionRadiusTunnelTerminator) terminateOcservVictim(ctx context.Con
 		return fmt.Errorf("radius retirement: unreadable occtl show users output: %w", err)
 	}
 
+	if intent.CreatedAt <= 0 {
+		return fmt.Errorf("%w: intent missing CreatedAt timestamp", ErrRadiusRetirementAmbiguousSession)
+	}
 	ip := strings.TrimSpace(intent.VictimIP)
 	var candidates []ocservSessionEntry
 	for _, u := range users {
@@ -558,9 +657,15 @@ func (t *productionRadiusTunnelTerminator) terminateOcservVictim(ctx context.Con
 			// Belongs to a different user (new owner); never terminate it.
 			continue
 		}
-		if u.RawConnectedAt > 0 && intent.CreatedAt > 0 && u.RawConnectedAt > intent.CreatedAt {
+		if u.RawConnectedAt <= 0 {
+			return fmt.Errorf("%w: ocserv session %s on %s lacks valid connection timestamp", ErrRadiusRetirementAmbiguousSession, u.ID.String(), ip)
+		}
+		if u.RawConnectedAt > intent.CreatedAt {
 			// Established after retirement intent creation -> newcomer session.
 			continue
+		}
+		if u.RawConnectedAt == intent.CreatedAt {
+			return fmt.Errorf("%w: ocserv session %s on %s shares exact creation second with intent", ErrRadiusRetirementAmbiguousSession, u.ID.String(), ip)
 		}
 		candidates = append(candidates, u)
 	}
@@ -571,10 +676,11 @@ func (t *productionRadiusTunnelTerminator) terminateOcservVictim(ctx context.Con
 	if len(candidates) > 1 {
 		return fmt.Errorf("%w: %d ocserv sessions match %q on %s", ErrRadiusRetirementAmbiguousSession, len(candidates), intent.ClientIdentity, ip)
 	}
-	victim := candidates[0]
-	if t.sameClientReconnected && victim.RawConnectedAt == 0 {
-		return fmt.Errorf("%w: same user reconnected on %s and ocserv session lacks connection timestamp", ErrRadiusRetirementAmbiguousSession, ip)
+	if t.sameClientReconnected {
+		return fmt.Errorf("%w: same client %q reconnected on %s and ocserv cannot prove VictimSessionKey %q",
+			ErrRadiusRetirementAmbiguousSession, intent.ClientIdentity, ip, intent.VictimSessionKey)
 	}
+	victim := candidates[0]
 	if strings.TrimSpace(victim.ID.String()) == "" {
 		return fmt.Errorf("%w: ocserv session on %s has empty ID", ErrRadiusRetirementAmbiguousSession, ip)
 	}
@@ -654,30 +760,33 @@ func parseIkev2SAsForTermination(output string) []ikev2RetiredCandidate {
 }
 
 // selectIkev2VictimSAID selects the victim SA only when VIP, group connection,
-// remote identity, and establishment age unambiguously identify it. Any
-// ambiguity fails closed rather than guessing by lowest unique-id.
-func selectIkev2VictimSAID(sas []ikev2RetiredCandidate, intent model.RadiusRetirementIntent, nowUnix int64) (id int, found bool, err error) {
+// remote identity, and establishment age unambiguously identify it. Using both
+// nowBefore and nowAfter around `swanctl --list-sas` ensures the integer-second
+// start interval [nowBefore - Ns - 1, nowAfter - Ns + 1] never overlaps
+// intent.CreatedAt despite command execution delay or 1s rounding.
+func selectIkev2VictimSAID(sas []ikev2RetiredCandidate, intent model.RadiusRetirementIntent, nowBefore, nowAfter int64) (id int, found bool, err error) {
 	if intent.CreatedAt <= 0 {
 		return 0, false, fmt.Errorf("%w: intent missing CreatedAt timestamp", ErrRadiusRetirementAmbiguousSession)
 	}
-	ip := strings.TrimSpace(intent.VictimIP)
-	expectedConn := ""
-	if intent.GroupID > 0 {
-		expectedConn = fmt.Sprintf("ikev2-%d", intent.GroupID)
+	if intent.GroupID <= 0 {
+		return 0, false, fmt.Errorf("%w: ikev2 intent missing valid GroupID (%d)", ErrRadiusRetirementAmbiguousSession, intent.GroupID)
 	}
+	if nowAfter < nowBefore {
+		return 0, false, fmt.Errorf("%w: clock moved backward during swanctl --list-sas (%d < %d)", ErrRadiusRetirementAmbiguousSession, nowAfter, nowBefore)
+	}
+	ip := strings.TrimSpace(intent.VictimIP)
+	expectedConn := fmt.Sprintf("ikev2-%d", intent.GroupID)
 
 	var candidates []ikev2RetiredCandidate
 	for _, sa := range sas {
 		if sa.vip != ip {
 			continue
 		}
-		if expectedConn != "" {
-			if sa.conn == "" {
-				return 0, false, fmt.Errorf("%w: ikev2 SA #%d on %s lacks connection name", ErrRadiusRetirementAmbiguousSession, sa.id, ip)
-			}
-			if sa.conn != expectedConn {
-				continue
-			}
+		if sa.conn == "" {
+			return 0, false, fmt.Errorf("%w: ikev2 SA #%d on %s lacks connection name", ErrRadiusRetirementAmbiguousSession, sa.id, ip)
+		}
+		if sa.conn != expectedConn {
+			continue
 		}
 		if sa.remoteIdentity == "" {
 			return 0, false, fmt.Errorf("%w: ikev2 SA #%d on %s lacks remote identity", ErrRadiusRetirementAmbiguousSession, sa.id, ip)
@@ -689,10 +798,16 @@ func selectIkev2VictimSAID(sas []ikev2RetiredCandidate, intent model.RadiusRetir
 		if !sa.hasEstablished {
 			return 0, false, fmt.Errorf("%w: ikev2 SA #%d on %s lacks establishment age", ErrRadiusRetirementAmbiguousSession, sa.id, ip)
 		}
-		establishedAt := nowUnix - int64(sa.establishedSeconds)
-		if establishedAt > intent.CreatedAt {
-			// Established after retirement intent creation -> newcomer SA.
+		minEstablishedAt := nowBefore - int64(sa.establishedSeconds) - 1
+		maxEstablishedAt := nowAfter - int64(sa.establishedSeconds) + 1
+		if minEstablishedAt > intent.CreatedAt {
+			// Strictly newer than intent creation even accounting for 1s rounding and command delay -> newcomer SA.
 			continue
+		}
+		if maxEstablishedAt >= intent.CreatedAt {
+			// Possible start interval [minEstablishedAt, maxEstablishedAt] overlaps intent.CreatedAt.
+			return 0, false, fmt.Errorf("%w: ikev2 SA #%d on %s start interval [%d,%d] overlaps intent creation %d",
+				ErrRadiusRetirementAmbiguousSession, sa.id, ip, minEstablishedAt, maxEstablishedAt, intent.CreatedAt)
 		}
 		candidates = append(candidates, sa)
 	}
@@ -710,20 +825,26 @@ func (t *productionRadiusTunnelTerminator) terminateIkev2Victim(ctx context.Cont
 	if swanctl == "" {
 		swanctl = (&Ikev2Service{}).swanctlBin()
 	}
-	nowUnix := time.Now().Unix()
+	nowFn := time.Now
 	if t.now != nil {
-		nowUnix = t.now().Unix()
+		nowFn = t.now
 	}
+	nowBefore := nowFn().Unix()
 	out, err := t.execCmd(ctx, swanctl, "--list-sas")
 	if err != nil {
 		return fmt.Errorf("radius retirement: swanctl --list-sas failed: %w", err)
 	}
-	victimID, found, err := selectIkev2VictimSAID(parseIkev2SAsForTermination(string(out)), intent, nowUnix)
+	nowAfter := nowFn().Unix()
+	victimID, found, err := selectIkev2VictimSAID(parseIkev2SAsForTermination(string(out)), intent, nowBefore, nowAfter)
 	if err != nil {
 		return err
 	}
 	if !found {
 		return nil
+	}
+	if t.sameClientReconnected {
+		return fmt.Errorf("%w: same client %q reconnected on %s and swanctl cannot prove VictimSessionKey %q",
+			ErrRadiusRetirementAmbiguousSession, intent.ClientIdentity, intent.VictimIP, intent.VictimSessionKey)
 	}
 	if _, err := t.execCmd(ctx, swanctl, "--terminate", "--ike-id", strconv.Itoa(victimID)); err != nil {
 		return fmt.Errorf("radius retirement: swanctl --terminate --ike-id %d failed: %w", victimID, err)

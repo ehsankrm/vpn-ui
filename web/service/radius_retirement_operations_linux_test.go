@@ -347,7 +347,8 @@ func TestLocalRadiusRetirementTerminateTunnelProtocolsAndIkev2Safety(t *testing.
 		}
 		intent := model.RadiusRetirementIntent{
 			VictimSessionKey: "sess-" + proto, VictimOwnerVersion: 1,
-			ClientIdentity: env.account.Email, VictimIP: "10.10.1.10",
+			CounterGeneration: env.genKey,
+			ClientIdentity:    env.account.Email, VictimIP: "10.10.1.10",
 			Protocol: proto, TunnelTerminationState: "pending",
 		}
 		if err := ops.TerminateTunnel(context.Background(), intent, "k:"+proto); !errors.Is(err, ErrRadiusRetirementUnsupportedProtocol) {
@@ -386,7 +387,8 @@ func TestLocalRadiusRetirementTerminateTunnelProtocolsAndIkev2Safety(t *testing.
 	}
 	ocIntent := model.RadiusRetirementIntent{
 		VictimSessionKey: "oc-victim-11", VictimOwnerVersion: 1,
-		ClientIdentity: "alice@example.test", VictimIP: "10.10.1.11",
+		CounterGeneration: env.genKey,
+		ClientIdentity:    "alice@example.test", VictimIP: "10.10.1.11",
 		Protocol: "openconnect", GroupID: env.groupID,
 		CreatedAt: 1_700_000_000, TunnelTerminationState: "pending",
 	}
@@ -405,24 +407,36 @@ func TestLocalRadiusRetirementTerminateTunnelProtocolsAndIkev2Safety(t *testing.
 		t.Fatalf("openconnect replay wrongly disconnected %q", ocDisconnectedID)
 	}
 
-	// OpenConnect ambiguity (same user reconnected without timestamp in DB) & command error fail closed
-	env.attachTestAuthSession(t, "oc-reconn-new", "alice@example.test", "10.10.1.12", env.now)
-	ocAmbigOps := &LocalRadiusRetirementOperations{
-		DB: env.db, LockPath: env.lockPath, RuleManager: &fakeNftQuotaRuleManager{},
-		Terminator: &productionRadiusTunnelTerminator{
-			occtlBin:  "occtl",
-			occtlSock: func(int) string { return "/tmp/test-occtl.sock" },
-			runCmd: func(_ context.Context, _ string, args ...string) ([]byte, error) {
-				return []byte(`[{"ID":55,"Username":"alice@example.test","IPv4":"10.10.1.12"}]`), nil
-			},
-		},
+	// OpenConnect: missing CounterGeneration must fail closed (never bypass DB ownership check)
+	noGenIntent := ocIntent
+	noGenIntent.CounterGeneration = ""
+	if err := ocOps.TerminateTunnel(context.Background(), noGenIntent, "k:oc-nogen"); !errors.Is(err, ErrRadiusRetirementGenerationUnavailable) {
+		t.Fatalf("expected ErrRadiusRetirementGenerationUnavailable, got %v", err)
 	}
-	if err := ocAmbigOps.TerminateTunnel(context.Background(), model.RadiusRetirementIntent{
-		VictimSessionKey: "oc-victim-12", VictimOwnerVersion: 1, CounterGeneration: env.genKey,
-		ClientIdentity: "alice@example.test", VictimIP: "10.10.1.12",
-		Protocol: "openconnect", GroupID: env.groupID, TunnelTerminationState: "pending",
-	}, "k:oc-ambig"); !errors.Is(err, ErrRadiusRetirementAmbiguousSession) {
-		t.Fatalf("expected ErrRadiusRetirementAmbiguousSession, got %v", err)
+
+	// OpenConnect ambiguity: zero timestamp and same-second boundary (RawConnectedAt == CreatedAt) fail closed
+	for _, tc := range []struct {
+		name    string
+		jsonOut string
+	}{
+		{name: "zero_timestamp", jsonOut: `[{"ID":55,"Username":"alice@example.test","IPv4":"10.10.1.12","raw_connected_at":0}]`},
+		{name: "same_second_boundary", jsonOut: `[{"ID":56,"Username":"alice@example.test","IPv4":"10.10.1.12","raw_connected_at":1700000000}]`},
+	} {
+		ocAmbigOps := &LocalRadiusRetirementOperations{
+			DB: env.db, LockPath: env.lockPath, RuleManager: &fakeNftQuotaRuleManager{},
+			Terminator: &productionRadiusTunnelTerminator{
+				occtlBin:  "occtl",
+				occtlSock: func(int) string { return "/tmp/test-occtl.sock" },
+				runCmd:    func(context.Context, string, ...string) ([]byte, error) { return []byte(tc.jsonOut), nil },
+			},
+		}
+		if err := ocAmbigOps.TerminateTunnel(context.Background(), model.RadiusRetirementIntent{
+			VictimSessionKey: "oc-victim-12", VictimOwnerVersion: 1, CounterGeneration: env.genKey,
+			ClientIdentity: "alice@example.test", VictimIP: "10.10.1.12",
+			Protocol: "openconnect", GroupID: env.groupID, CreatedAt: 1_700_000_000, TunnelTerminationState: "pending",
+		}, "k:"+tc.name); !errors.Is(err, ErrRadiusRetirementAmbiguousSession) {
+			t.Fatalf("%s: expected ErrRadiusRetirementAmbiguousSession, got %v", tc.name, err)
+		}
 	}
 	ocErrOps := &LocalRadiusRetirementOperations{
 		DB: env.db, LockPath: env.lockPath, RuleManager: &fakeNftQuotaRuleManager{},
@@ -476,7 +490,8 @@ ikev2-17: #12, ESTABLISHED, IKEv2, def
 	}
 	ikeIntent := model.RadiusRetirementIntent{
 		VictimSessionKey: "ike-victim-5", VictimOwnerVersion: 1,
-		ClientIdentity: "alice@example.test", GroupID: env.groupID,
+		CounterGeneration: env.genKey,
+		ClientIdentity:    "alice@example.test", GroupID: env.groupID,
 		VictimIP: "10.6.0.5", Protocol: "ikev2", CreatedAt: 1_700_000_090, TunnelTerminationState: "pending",
 	}
 	if err := ikeOps.TerminateTunnel(context.Background(), ikeIntent, "k:ike2"); err != nil {
@@ -486,7 +501,7 @@ ikev2-17: #12, ESTABLISHED, IKEv2, def
 		t.Fatalf("expected victim SA #7 to be terminated, got %q", terminatedID)
 	}
 
-	// 4. IKEv2: if only newcomer SA remains, must NOT kill it; if identity/age/multi-SA is ambiguous, must fail closed
+	// 4. IKEv2: if only newcomer SA remains, must NOT kill it; if identity/age/same-second/multi-SA is ambiguous, must fail closed
 	killedNewcomer := false
 	ikeSafeOps := &LocalRadiusRetirementOperations{
 		DB: env.db, LockPath: env.lockPath, RuleManager: &fakeNftQuotaRuleManager{},
@@ -524,6 +539,26 @@ ikev2-17: #8, ESTABLISHED, IKEv2, def
   remote 'alice@example.test' @ 198.51.100.11[4500]
   remote-vips: [10.6.0.5]
 `
+	const sameSecondSA = `ikev2-17: #9, ESTABLISHED, IKEv2, xyz
+  established: 10s ago, auth
+  remote 'alice@example.test' @ 198.51.100.10[4500]
+  remote-vips: [10.6.0.5]
+`
+	const minusOneSecondSA = `ikev2-17: #10, ESTABLISHED, IKEv2, xyz
+  established: 11s ago, auth
+  remote 'alice@example.test' @ 198.51.100.10[4500]
+  remote-vips: [10.6.0.5]
+`
+	const plusOneSecondSA = `ikev2-17: #11, ESTABLISHED, IKEv2, xyz
+  established: 9s ago, auth
+  remote 'alice@example.test' @ 198.51.100.10[4500]
+  remote-vips: [10.6.0.5]
+`
+	const plusTwoSecondNewcomerSA = `ikev2-17: #12, ESTABLISHED, IKEv2, xyz
+  established: 8s ago, auth
+  remote 'alice@example.test' @ 198.51.100.10[4500]
+  remote-vips: [10.6.0.5]
+`
 	for _, tc := range []struct {
 		name   string
 		out    string
@@ -531,13 +566,34 @@ ikev2-17: #8, ESTABLISHED, IKEv2, def
 	}{
 		{name: "missing_remote_identity", out: ambiguousIkeOutput, intent: ikeIntent},
 		{name: "two_matching_same_user", out: twoSameUserSAs, intent: ikeIntent},
+		{name: "same_second_boundary", out: sameSecondSA, intent: ikeIntent},
+		{name: "minus_1s_rounding_boundary", out: minusOneSecondSA, intent: ikeIntent},
+		{name: "plus_1s_rounding_boundary", out: plusOneSecondSA, intent: ikeIntent},
 		{
 			name: "missing_created_at",
 			out:  twoSAs,
 			intent: model.RadiusRetirementIntent{
-				VictimSessionKey: "ike-no-ts", VictimOwnerVersion: 1,
+				VictimSessionKey: "ike-no-ts", VictimOwnerVersion: 1, CounterGeneration: env.genKey,
 				ClientIdentity: "alice@example.test", GroupID: env.groupID,
 				VictimIP: "10.6.0.5", Protocol: "ikev2", CreatedAt: 0, TunnelTerminationState: "pending",
+			},
+		},
+		{
+			name: "zero_group_id",
+			out:  twoSAs,
+			intent: model.RadiusRetirementIntent{
+				VictimSessionKey: "ike-zero-gid", VictimOwnerVersion: 1, CounterGeneration: env.genKey,
+				ClientIdentity: "alice@example.test", GroupID: 0,
+				VictimIP: "10.6.0.5", Protocol: "ikev2", CreatedAt: 1_700_000_090, TunnelTerminationState: "pending",
+			},
+		},
+		{
+			name: "negative_group_id",
+			out:  twoSAs,
+			intent: model.RadiusRetirementIntent{
+				VictimSessionKey: "ike-neg-gid", VictimOwnerVersion: 1, CounterGeneration: env.genKey,
+				ClientIdentity: "alice@example.test", GroupID: -1,
+				VictimIP: "10.6.0.5", Protocol: "ikev2", CreatedAt: 1_700_000_090, TunnelTerminationState: "pending",
 			},
 		},
 	} {
@@ -552,6 +608,568 @@ ikev2-17: #8, ESTABLISHED, IKEv2, def
 		if err := ikeAmbigOps.TerminateTunnel(context.Background(), tc.intent, "k:"+tc.name); !errors.Is(err, ErrRadiusRetirementAmbiguousSession) {
 			t.Fatalf("%s: expected ErrRadiusRetirementAmbiguousSession, got %v", tc.name, err)
 		}
+	}
+
+	// Strictly newer (+2s) SA of same user is skipped without terminating
+	killedPlusTwo := false
+	ikePlusTwoOps := &LocalRadiusRetirementOperations{
+		DB: env.db, LockPath: env.lockPath, RuleManager: &fakeNftQuotaRuleManager{},
+		Terminator: &productionRadiusTunnelTerminator{
+			now:        func() time.Time { return time.Unix(1_700_000_100, 0) },
+			swanctlBin: "swanctl",
+			runCmd: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+				if len(args) > 0 && args[0] == "--list-sas" {
+					return []byte(plusTwoSecondNewcomerSA), nil
+				}
+				if len(args) > 0 && args[0] == "--terminate" {
+					killedPlusTwo = true
+				}
+				return nil, nil
+			},
+		},
+	}
+	if err := ikePlusTwoOps.TerminateTunnel(context.Background(), ikeIntent, "k:ike-plus2"); err != nil {
+		t.Fatalf("ikev2 +2s newcomer skip failed: %v", err)
+	}
+	if killedPlusTwo {
+		t.Fatal("ikev2 wrongly terminated +2s newcomer SA")
+	}
+
+	// 5. Same-user reconnect on same IP (sameClientReconnected=true in DB) must fail closed for both OpenConnect and IKEv2
+	env.attachTestAuthSession(t, "reconn-new-oc", "alice@example.test", "10.10.1.21", env.now)
+	reconnOCKilled := false
+	reconnOCOps := &LocalRadiusRetirementOperations{
+		DB: env.db, LockPath: env.lockPath, RuleManager: &fakeNftQuotaRuleManager{},
+		Terminator: &productionRadiusTunnelTerminator{
+			occtlBin:  "occtl",
+			occtlSock: func(int) string { return "/tmp/reconn-occtl.sock" },
+			runCmd: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+				if len(args) >= 4 && args[2] == "-j" && args[3] == "show" {
+					return []byte(`[{"ID":61,"Username":"alice@example.test","IPv4":"10.10.1.21","raw_connected_at":1699999900}]`), nil
+				}
+				if len(args) >= 4 && args[2] == "disconnect" {
+					reconnOCKilled = true
+				}
+				return nil, nil
+			},
+		},
+	}
+	if err := reconnOCOps.TerminateTunnel(context.Background(), model.RadiusRetirementIntent{
+		VictimSessionKey: "reconn-old-oc", VictimOwnerVersion: 1, CounterGeneration: env.genKey,
+		ClientIdentity: "alice@example.test", VictimIP: "10.10.1.21",
+		Protocol: "openconnect", GroupID: env.groupID, CreatedAt: env.now.Unix(), TunnelTerminationState: "pending",
+	}, "k:reconn-oc"); !errors.Is(err, ErrRadiusRetirementAmbiguousSession) {
+		t.Fatalf("openconnect same-user reconnect expected ErrRadiusRetirementAmbiguousSession, got %v", err)
+	}
+	if reconnOCKilled {
+		t.Fatal("openconnect same-user reconnect must not call disconnect")
+	}
+
+	env.attachTestAuthSession(t, "reconn-new-ike", "alice@example.test", "10.6.0.22", env.now)
+	reconnIKEKilled := false
+	reconnIKEOps := &LocalRadiusRetirementOperations{
+		DB: env.db, LockPath: env.lockPath, RuleManager: &fakeNftQuotaRuleManager{},
+		Terminator: &productionRadiusTunnelTerminator{
+			now:        func() time.Time { return time.Unix(1_700_000_100, 0) },
+			swanctlBin: "swanctl",
+			runCmd: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+				if len(args) > 0 && args[0] == "--list-sas" {
+					return []byte(`ikev2-17: #15, ESTABLISHED, IKEv2, abc
+  established: 120s ago, auth
+  remote 'alice@example.test' @ 198.51.100.10[4500]
+  remote-vips: [10.6.0.22]
+`), nil
+				}
+				if len(args) > 0 && args[0] == "--terminate" {
+					reconnIKEKilled = true
+				}
+				return nil, nil
+			},
+		},
+	}
+	if err := reconnIKEOps.TerminateTunnel(context.Background(), model.RadiusRetirementIntent{
+		VictimSessionKey: "reconn-old-ike", VictimOwnerVersion: 1, CounterGeneration: env.genKey,
+		ClientIdentity: "alice@example.test", VictimIP: "10.6.0.22",
+		Protocol: "ikev2", GroupID: env.groupID, CreatedAt: 1_700_000_090, TunnelTerminationState: "pending",
+	}, "k:reconn-ike"); !errors.Is(err, ErrRadiusRetirementAmbiguousSession) {
+		t.Fatalf("ikev2 same-user reconnect expected ErrRadiusRetirementAmbiguousSession, got %v", err)
+	}
+	if reconnIKEKilled {
+		t.Fatal("ikev2 same-user reconnect must not call --terminate")
+	}
+
+	// 6. IKEv2 command execution delay (3s between nowBefore and nowAfter):
+	// established=14s ago -> maxEstablishedAt = 103 - 14 + 1 = 90 == CreatedAt -> fails closed!
+	// established=15s ago -> maxEstablishedAt = 103 - 15 + 1 = 89 < CreatedAt -> safely terminates!
+	delayTick := 0
+	delayOps := &LocalRadiusRetirementOperations{
+		DB: env.db, LockPath: env.lockPath, RuleManager: &fakeNftQuotaRuleManager{},
+		Terminator: &productionRadiusTunnelTerminator{
+			now: func() time.Time {
+				delayTick++
+				if delayTick == 1 {
+					return time.Unix(1_700_000_100, 0) // nowBefore
+				}
+				return time.Unix(1_700_000_103, 0) // nowAfter (+3s command delay)
+			},
+			swanctlBin: "swanctl",
+			runCmd: func(context.Context, string, ...string) ([]byte, error) {
+				return []byte(`ikev2-17: #16, ESTABLISHED, IKEv2, abc
+  established: 14s ago, auth
+  remote 'alice@example.test' @ 198.51.100.10[4500]
+  remote-vips: [10.6.0.5]
+`), nil
+			},
+		},
+	}
+	if err := delayOps.TerminateTunnel(context.Background(), ikeIntent, "k:ike-delay"); !errors.Is(err, ErrRadiusRetirementAmbiguousSession) {
+		t.Fatalf("ikev2 3s command delay overlap expected ErrRadiusRetirementAmbiguousSession, got %v", err)
+	}
+}
+
+func TestLocalRadiusRetirementDuplicateBindingSessionKeyFailsClosed(t *testing.T) {
+	env := setupRetirementOpsTestEnv(t, 0, 0)
+	env.attachTestAuthSession(t, "dup-sess-1", env.account.Email, "10.10.1.87", env.now)
+
+	// Drop unique index on nft_quota_binding_sessions.session_key in this isolated
+	// test DB to simulate a corrupted/duplicate row for the same generation + key.
+	if err := env.db.Exec("DROP INDEX IF EXISTS idx_nft_quota_binding_sessions_session_key").Error; err != nil {
+		t.Fatalf("drop unique index: %v", err)
+	}
+	var binding model.NftQuotaBinding
+	if err := env.db.Where("generation_key = ? AND match_ip = ?", env.genKey, "10.10.1.87").First(&binding).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := env.db.Exec(
+		"INSERT INTO nft_quota_binding_sessions (session_key, binding_id, state, started_at, ended_at) VALUES (?, ?, 'active', ?, 0)",
+		"dup-sess-1", binding.Id, env.now.Unix(),
+	).Error; err != nil {
+		t.Fatalf("insert duplicate binding session: %v", err)
+	}
+
+	intent := env.createClaimedIntent(t, "dup-intent-87", "dup-sess-1", 1, "10.10.1.87", "openconnect")
+	intent.TunnelTerminationState = "pending"
+	if err := env.db.Model(&intent).Update("tunnel_termination_state", "pending").Error; err != nil {
+		t.Fatal(err)
+	}
+	ops := &LocalRadiusRetirementOperations{
+		DB: env.db, LockPath: env.lockPath, RuleManager: &fakeNftQuotaRuleManager{},
+		Terminator: &productionRadiusTunnelTerminator{
+			occtlBin:  "occtl",
+			occtlSock: func(int) string { return "/tmp/dup-occtl.sock" },
+			runCmd:    func(context.Context, string, ...string) ([]byte, error) { return []byte(`[]`), nil },
+		},
+		Now: func() time.Time { return env.now },
+	}
+	if err := ops.TerminateTunnel(context.Background(), intent, "k:dup"); !errors.Is(err, ErrRadiusRetirementAmbiguousSession) {
+		t.Fatalf("expected ErrRadiusRetirementAmbiguousSession for duplicate binding session rows, got %v", err)
+	}
+}
+
+func TestLocalRadiusRetirementDuplicateAuthSessionKeyFailsClosed(t *testing.T) {
+	env := setupRetirementOpsTestEnv(t, 0, 0)
+	env.attachTestAuthSession(t, "dup-auth-1", env.account.Email, "10.10.1.86", env.now)
+
+	if err := env.db.Exec("DROP INDEX IF EXISTS idx_nft_quota_auth_sessions_session_key").Error; err != nil {
+		t.Fatalf("drop unique index: %v", err)
+	}
+	if err := env.db.Exec(
+		"INSERT INTO nft_quota_auth_sessions (session_key, protocol, group_id, nas_identity, client_identity, match_ip, state, created_at, updated_at, ended_at) VALUES (?, 'openconnect', ?, 'openconnect-17', ?, '10.10.1.86', 'active', ?, ?, 0)",
+		"dup-auth-1", env.groupID, env.account.Email, env.now.Unix(), env.now.Unix(),
+	).Error; err != nil {
+		t.Fatalf("insert duplicate auth session: %v", err)
+	}
+
+	intent := env.createClaimedIntent(t, "dup-auth-intent-86", "dup-auth-1", 1, "10.10.1.86", "openconnect")
+	intent.TunnelTerminationState = "pending"
+	if err := env.db.Model(&intent).Update("tunnel_termination_state", "pending").Error; err != nil {
+		t.Fatal(err)
+	}
+	ops := &LocalRadiusRetirementOperations{
+		DB: env.db, LockPath: env.lockPath, RuleManager: &fakeNftQuotaRuleManager{},
+		Terminator: &productionRadiusTunnelTerminator{
+			occtlBin:  "occtl",
+			occtlSock: func(int) string { return "/tmp/dup-auth-occtl.sock" },
+			runCmd:    func(context.Context, string, ...string) ([]byte, error) { return []byte(`[]`), nil },
+		},
+		Now: func() time.Time { return env.now },
+	}
+	if err := ops.TerminateTunnel(context.Background(), intent, "k:dup-auth"); !errors.Is(err, ErrRadiusRetirementAmbiguousSession) {
+		t.Fatalf("expected ErrRadiusRetirementAmbiguousSession for duplicate auth session rows, got %v", err)
+	}
+}
+
+type hookSnapshotReader struct {
+	inner  NftQuotaSnapshotReader
+	onRead func(context.Context)
+}
+
+func (h *hookSnapshotReader) ReadQuotaSnapshots(ctx context.Context) ([]nftQuotaClientSnapshot, error) {
+	if h.onRead != nil {
+		h.onRead(ctx)
+	}
+	return h.inner.ReadQuotaSnapshots(ctx)
+}
+
+func TestLocalRadiusRetirementTerminateTunnelConcurrentIPTransferRace(t *testing.T) {
+	t.Run("scenario_A_replace_holds_lock_blocks_terminate", func(t *testing.T) {
+		env := setupRetirementOpsTestEnv(t, 0, 0)
+		ruleMgr := &fakeNftQuotaRuleManager{}
+		coord, err := NewNftQuotaSessionCoordinator(env.db, env.genKey, env.lockPath, ruleMgr)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		replaceInLock := make(chan struct{})
+		releaseReplace := make(chan struct{})
+		var replaceOnce sync.Once
+		coord.snapshotReader = &hookSnapshotReader{
+			inner: &staticSnapshotReader{
+				snaps: []nftQuotaClientSnapshot{runtimeTestClientSnapshot(env.genKey, env.account.Email, env.groupID, 0, 0)},
+			},
+			onRead: func(context.Context) {
+				replaceOnce.Do(func() { close(replaceInLock) })
+				<-releaseReplace
+			},
+		}
+
+		env.attachTestAuthSession(t, "lock-a-victim", env.account.Email, "10.10.1.91", env.now)
+		intent := env.createClaimedIntent(t, "lock-a-intent", "lock-a-victim", 1, "10.10.1.91", "openconnect")
+		intent.TunnelTerminationState = "pending"
+		intent.CreatedAt = env.now.Unix()
+		if err := env.db.Model(&intent).Updates(map[string]any{
+			"tunnel_termination_state": "pending",
+			"created_at":               env.now.Unix(),
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+
+		termEntered := make(chan struct{})
+		var termOnce sync.Once
+		var mu sync.Mutex
+		disconnectedIDs := []string{}
+		ops := &LocalRadiusRetirementOperations{
+			DB: env.db, LockPath: env.lockPath, RuleManager: ruleMgr,
+			Terminator: &productionRadiusTunnelTerminator{
+				occtlBin:  "occtl",
+				occtlSock: func(int) string { return "/tmp/lock-a-occtl.sock" },
+				runCmd: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+					termOnce.Do(func() { close(termEntered) })
+					mu.Lock()
+					defer mu.Unlock()
+					if len(args) >= 4 && args[2] == "-j" && args[3] == "show" {
+						return []byte(`[{"ID":901,"Username":"bob@example.test","IPv4":"10.10.1.91","raw_connected_at":1700000005}]`), nil
+					}
+					if len(args) >= 4 && args[2] == "disconnect" && args[3] == "id" {
+						disconnectedIDs = append(disconnectedIDs, args[4])
+					}
+					return nil, nil
+				},
+			},
+			Now: func() time.Time { return env.now },
+		}
+
+		var wg sync.WaitGroup
+		var replaceErr, termErr error
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, replaceErr = coord.ReplaceBinding(context.Background(), "lock-a-victim", "openconnect", "10.10.1.91", "bob@example.test", env.groupID)
+		}()
+
+		select {
+		case <-replaceInLock:
+		case <-time.After(3 * time.Second):
+			close(releaseReplace)
+			wg.Wait()
+			t.Fatal("ReplaceBinding did not enter lifecycle critical section in time")
+		}
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			termErr = ops.TerminateTunnel(context.Background(), intent, "k:lock-a")
+		}()
+
+		// While ReplaceBinding holds .lifecycle lock, TerminateTunnel must NOT enter Terminator.
+		select {
+		case <-termEntered:
+			close(releaseReplace)
+			wg.Wait()
+			t.Fatal("TerminateTunnel entered critical section while ReplaceBinding held lifecycle lock")
+		case <-time.After(80 * time.Millisecond):
+		}
+
+		close(releaseReplace)
+		select {
+		case <-termEntered:
+		case <-time.After(3 * time.Second):
+			wg.Wait()
+			t.Fatal("TerminateTunnel did not proceed after lifecycle lock was released")
+		}
+		wg.Wait()
+
+		if replaceErr != nil {
+			t.Fatalf("ReplaceBinding failed: %v", replaceErr)
+		}
+		if termErr != nil {
+			t.Fatalf("TerminateTunnel failed: %v", termErr)
+		}
+		if len(disconnectedIDs) != 0 {
+			t.Fatalf("new owner bob@example.test was disconnected: %v", disconnectedIDs)
+		}
+		var active model.NftQuotaBinding
+		if err := env.db.Where("generation_key = ? AND match_ip = ? AND state = ?", env.genKey, "10.10.1.91", "active").First(&active).Error; err != nil {
+			t.Fatalf("active binding missing: %v", err)
+		}
+		if active.ClientIdentity != "bob@example.test" {
+			t.Fatalf("expected bob@example.test active binding, got %q", active.ClientIdentity)
+		}
+	})
+
+	t.Run("scenario_B_terminate_holds_lock_blocks_replace", func(t *testing.T) {
+		env := setupRetirementOpsTestEnv(t, 0, 0)
+		ruleMgr := &fakeNftQuotaRuleManager{}
+		coord, err := NewNftQuotaSessionCoordinator(env.db, env.genKey, env.lockPath, ruleMgr)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		replaceEntered := make(chan struct{})
+		var replaceOnce sync.Once
+		coord.snapshotReader = &hookSnapshotReader{
+			inner: &staticSnapshotReader{
+				snaps: []nftQuotaClientSnapshot{runtimeTestClientSnapshot(env.genKey, env.account.Email, env.groupID, 0, 0)},
+			},
+			onRead: func(context.Context) {
+				replaceOnce.Do(func() { close(replaceEntered) })
+			},
+		}
+
+		env.attachTestAuthSession(t, "lock-b-victim", env.account.Email, "10.10.1.92", env.now.Add(-time.Minute))
+		intent := env.createClaimedIntent(t, "lock-b-intent", "lock-b-victim", 1, "10.10.1.92", "openconnect")
+		intent.TunnelTerminationState = "pending"
+		intent.CreatedAt = env.now.Unix()
+		if err := env.db.Model(&intent).Updates(map[string]any{
+			"tunnel_termination_state": "pending",
+			"created_at":               env.now.Unix(),
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+
+		termInLock := make(chan struct{})
+		releaseTerm := make(chan struct{})
+		var termOnce sync.Once
+		var mu sync.Mutex
+		aliceDisconnected := false
+		disconnectedIDs := []string{}
+		ops := &LocalRadiusRetirementOperations{
+			DB: env.db, LockPath: env.lockPath, RuleManager: ruleMgr,
+			Terminator: &productionRadiusTunnelTerminator{
+				occtlBin:  "occtl",
+				occtlSock: func(int) string { return "/tmp/lock-b-occtl.sock" },
+				runCmd: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+					termOnce.Do(func() {
+						close(termInLock)
+						<-releaseTerm
+					})
+					mu.Lock()
+					defer mu.Unlock()
+					if len(args) >= 4 && args[2] == "-j" && args[3] == "show" {
+						if !aliceDisconnected {
+							return []byte(`[{"ID":44,"Username":"alice@example.test","IPv4":"10.10.1.92","raw_connected_at":1699999940}]`), nil
+						}
+						return []byte(`[]`), nil
+					}
+					if len(args) >= 4 && args[2] == "disconnect" && args[3] == "id" {
+						disconnectedIDs = append(disconnectedIDs, args[4])
+						if args[4] == "44" {
+							aliceDisconnected = true
+						}
+					}
+					return nil, nil
+				},
+			},
+			Now: func() time.Time { return env.now },
+		}
+
+		var wg sync.WaitGroup
+		var replaceErr, termErr error
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			termErr = ops.TerminateTunnel(context.Background(), intent, "k:lock-b")
+		}()
+
+		select {
+		case <-termInLock:
+		case <-time.After(3 * time.Second):
+			close(releaseTerm)
+			wg.Wait()
+			t.Fatal("TerminateTunnel did not enter lifecycle critical section in time")
+		}
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, replaceErr = coord.ReplaceBinding(context.Background(), "lock-b-victim", "openconnect", "10.10.1.92", "bob@example.test", env.groupID)
+		}()
+
+		// While TerminateTunnel holds .lifecycle lock, ReplaceBinding must NOT enter ownership replacement critical section.
+		select {
+		case <-replaceEntered:
+			close(releaseTerm)
+			wg.Wait()
+			t.Fatal("ReplaceBinding entered critical section while TerminateTunnel held lifecycle lock")
+		case <-time.After(80 * time.Millisecond):
+		}
+
+		close(releaseTerm)
+		select {
+		case <-replaceEntered:
+		case <-time.After(3 * time.Second):
+			wg.Wait()
+			t.Fatal("ReplaceBinding did not proceed after lifecycle lock was released")
+		}
+		wg.Wait()
+
+		if termErr != nil {
+			t.Fatalf("TerminateTunnel failed: %v", termErr)
+		}
+		if replaceErr != nil {
+			t.Fatalf("ReplaceBinding failed: %v", replaceErr)
+		}
+		if !aliceDisconnected || len(disconnectedIDs) != 1 || disconnectedIDs[0] != "44" {
+			t.Fatalf("expected only alice ID=44 disconnected, got %v", disconnectedIDs)
+		}
+		var active model.NftQuotaBinding
+		if err := env.db.Where("generation_key = ? AND match_ip = ? AND state = ?", env.genKey, "10.10.1.92", "active").First(&active).Error; err != nil {
+			t.Fatalf("active binding missing: %v", err)
+		}
+		if active.ClientIdentity != "bob@example.test" {
+			t.Fatalf("expected bob@example.test active binding, got %q", active.ClientIdentity)
+		}
+	})
+}
+
+func TestLocalRadiusRetirementTerminateTunnelOrderedReplaceAndTerminate(t *testing.T) {
+	// Order 1: ReplaceBinding commits FIRST (IP transferred to bob@example.test), then TerminateTunnel runs.
+	env1 := setupRetirementOpsTestEnv(t, 0, 0)
+	ruleMgr1 := &fakeNftQuotaRuleManager{}
+	coord1, err := NewNftQuotaSessionCoordinator(env1.db, env1.genKey, env1.lockPath, ruleMgr1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coord1.snapshotReader = &staticSnapshotReader{
+		snaps: []nftQuotaClientSnapshot{runtimeTestClientSnapshot(env1.genKey, env1.account.Email, env1.groupID, 0, 0)},
+	}
+	env1.attachTestAuthSession(t, "order1-victim", env1.account.Email, "10.10.1.89", env1.now)
+	intent1 := env1.createClaimedIntent(t, "order1-intent", "order1-victim", 1, "10.10.1.89", "openconnect")
+	intent1.TunnelTerminationState = "pending"
+	intent1.CreatedAt = env1.now.Unix()
+	if err := env1.db.Model(&intent1).Updates(map[string]any{
+		"tunnel_termination_state": "pending",
+		"created_at":               env1.now.Unix(),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := coord1.ReplaceBinding(context.Background(), "order1-victim", "openconnect", "10.10.1.89", "bob@example.test", env1.groupID); err != nil {
+		t.Fatalf("ReplaceBinding failed: %v", err)
+	}
+	var bobDisconnected bool
+	ops1 := &LocalRadiusRetirementOperations{
+		DB: env1.db, LockPath: env1.lockPath, RuleManager: ruleMgr1,
+		Terminator: &productionRadiusTunnelTerminator{
+			occtlBin:  "occtl",
+			occtlSock: func(int) string { return "/tmp/order1-occtl.sock" },
+			runCmd: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+				if len(args) >= 4 && args[2] == "-j" && args[3] == "show" {
+					return []byte(`[{"ID":101,"Username":"bob@example.test","IPv4":"10.10.1.89","raw_connected_at":1700000005}]`), nil
+				}
+				if len(args) >= 4 && args[2] == "disconnect" {
+					bobDisconnected = true
+				}
+				return nil, nil
+			},
+		},
+		Now: func() time.Time { return env1.now },
+	}
+	if err := ops1.TerminateTunnel(context.Background(), intent1, "k:order1"); err != nil {
+		t.Fatalf("TerminateTunnel after ReplaceBinding failed: %v", err)
+	}
+	if bobDisconnected {
+		t.Fatal("new owner bob@example.test was disconnected")
+	}
+	var active1 model.NftQuotaBinding
+	if err := env1.db.Where("generation_key = ? AND match_ip = ? AND state = ?", env1.genKey, "10.10.1.89", "active").First(&active1).Error; err != nil {
+		t.Fatalf("missing active binding for bob: %v", err)
+	}
+	if active1.ClientIdentity != "bob@example.test" {
+		t.Fatalf("expected bob@example.test active binding, got %q", active1.ClientIdentity)
+	}
+
+	// Order 2: TerminateTunnel runs FIRST (disconnects alice ID=41), then ReplaceBinding commits bob@example.test.
+	env2 := setupRetirementOpsTestEnv(t, 0, 0)
+	ruleMgr2 := &fakeNftQuotaRuleManager{}
+	coord2, err := NewNftQuotaSessionCoordinator(env2.db, env2.genKey, env2.lockPath, ruleMgr2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coord2.snapshotReader = &staticSnapshotReader{
+		snaps: []nftQuotaClientSnapshot{runtimeTestClientSnapshot(env2.genKey, env2.account.Email, env2.groupID, 0, 0)},
+	}
+	env2.attachTestAuthSession(t, "order2-victim", env2.account.Email, "10.10.1.90", env2.now.Add(-time.Minute))
+	intent2 := env2.createClaimedIntent(t, "order2-intent", "order2-victim", 1, "10.10.1.90", "openconnect")
+	intent2.TunnelTerminationState = "pending"
+	intent2.CreatedAt = env2.now.Unix()
+	if err := env2.db.Model(&intent2).Updates(map[string]any{
+		"tunnel_termination_state": "pending",
+		"created_at":               env2.now.Unix(),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	aliceDisconnected := false
+	var disconnectedIDs2 []string
+	ops2 := &LocalRadiusRetirementOperations{
+		DB: env2.db, LockPath: env2.lockPath, RuleManager: ruleMgr2,
+		Terminator: &productionRadiusTunnelTerminator{
+			occtlBin:  "occtl",
+			occtlSock: func(int) string { return "/tmp/order2-occtl.sock" },
+			runCmd: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+				if len(args) >= 4 && args[2] == "-j" && args[3] == "show" {
+					if !aliceDisconnected {
+						return []byte(`[{"ID":41,"Username":"alice@example.test","IPv4":"10.10.1.90","raw_connected_at":1699999940}]`), nil
+					}
+					return []byte(`[]`), nil
+				}
+				if len(args) >= 4 && args[2] == "disconnect" && args[3] == "id" {
+					disconnectedIDs2 = append(disconnectedIDs2, args[4])
+					if args[4] == "41" {
+						aliceDisconnected = true
+					}
+				}
+				return nil, nil
+			},
+		},
+		Now: func() time.Time { return env2.now },
+	}
+	if err := ops2.TerminateTunnel(context.Background(), intent2, "k:order2"); err != nil {
+		t.Fatalf("TerminateTunnel before ReplaceBinding failed: %v", err)
+	}
+	if !aliceDisconnected || len(disconnectedIDs2) != 1 || disconnectedIDs2[0] != "41" {
+		t.Fatalf("expected only alice ID=41 disconnected, got %v", disconnectedIDs2)
+	}
+	if _, err := coord2.ReplaceBinding(context.Background(), "order2-victim", "openconnect", "10.10.1.90", "bob@example.test", env2.groupID); err != nil {
+		t.Fatalf("ReplaceBinding after TerminateTunnel failed: %v", err)
+	}
+	var active2 model.NftQuotaBinding
+	if err := env2.db.Where("generation_key = ? AND match_ip = ? AND state = ?", env2.genKey, "10.10.1.90", "active").First(&active2).Error; err != nil {
+		t.Fatalf("missing active binding for bob in order 2: %v", err)
+	}
+	if active2.ClientIdentity != "bob@example.test" {
+		t.Fatalf("expected bob@example.test active binding in order 2, got %q", active2.ClientIdentity)
 	}
 }
 
