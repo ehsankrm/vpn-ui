@@ -1,12 +1,14 @@
 package controller
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"github.com/mhsanaei/3x-ui/v2/web/locale"
 )
@@ -33,4 +35,103 @@ func TestQuotaReconciliationRoutesRejectNonOwner(t *testing.T) {
 			t.Errorf("%s %s: status=%d body=%s", tc.method, tc.path, response.Code, body)
 		}
 	}
+}
+
+func TestQuotaReconciliationOwnerResolveIsAuditedAndIdempotentlyRejected(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	newIdorFixture(t) // isolated real SQLite database; the route reads database.GetDB().
+	db := database.GetDB()
+	owner := &model.User{Username: "reconciliation-owner", Password: "x", Enable: true, IsSuperAdmin: true, IsPanelOwner: true}
+	if err := db.Create(owner).Error; err != nil {
+		t.Fatalf("create panel owner: %v", err)
+	}
+	caseRow := &model.CollectorReconciliation{
+		ReconciliationKey: "test-source:gap:1-3",
+		SourceID: 1,
+		GenerationID: 7,
+		StreamKey: "stream-a",
+		Reason: "sequence_gap",
+		ExpectedFromSequence: 1,
+		ExpectedToSequence: 3,
+		DetailsJSON: `{"missing":[1,2,3]}`,
+		State: "open",
+		CreatedAt: 100,
+	}
+	if err := db.Create(caseRow).Error; err != nil {
+		t.Fatalf("create reconciliation: %v", err)
+	}
+
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("LOGIN_USER_ROW", owner)
+		c.Set("I18n", func(_ locale.I18nType, key string, _ ...string) string { return key })
+		c.Next()
+	})
+	registerQuotaReconciliationRoutes(r.Group("/panel/api"))
+
+	var beforeLedger int64
+	if err := db.Model(&model.QuotaLedgerEntry{}).Count(&beforeLedger).Error; err != nil {
+		t.Fatalf("count ledger before resolution: %v", err)
+	}
+	post := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/panel/api/quota/reconciliations/"+jsonNumber(caseRow.Id)+"/resolve", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+
+	// Invalid evidence must leave the case open and must not create an audit decision.
+	oversizedEvidence := strings.Repeat("x", maxReconciliationEvidenceBytes+1)
+	invalidBody, _ := json.Marshal(map[string]any{"decision": "accepted", "reason": "reviewed", "evidence": oversizedEvidence})
+	invalid := post(string(invalidBody))
+	if !strings.Contains(invalid.Body.String(), `"success":false`) {
+		t.Fatalf("oversized evidence was accepted: %s", invalid.Body.String())
+	}
+	var decisionCount int64
+	if err := db.Model(&model.CollectorReconciliationDecision{}).Count(&decisionCount).Error; err != nil || decisionCount != 0 {
+		t.Fatalf("invalid request created %d decisions (err %v)", decisionCount, err)
+	}
+
+	// Identity fields supplied by the caller are untrusted; the authenticated owner is authoritative.
+	body := `{"decision":"accepted","reason":"counter evidence reviewed","evidence":{"ticket":"audit-42"},"actorId":9999,"actorUsername":"forged"}`
+	resolved := post(body)
+	if !strings.Contains(resolved.Body.String(), `"success":true`) {
+		t.Fatalf("owner could not resolve reconciliation: %s", resolved.Body.String())
+	}
+	var saved model.CollectorReconciliationDecision
+	if err := db.Where("reconciliation_id = ?", caseRow.Id).First(&saved).Error; err != nil {
+		t.Fatalf("load decision: %v", err)
+	}
+	if saved.ActorID != owner.Id || saved.ActorUsername != owner.Username {
+		t.Errorf("decision actor = %d/%q; want authenticated owner %d/%q", saved.ActorID, saved.ActorUsername, owner.Id, owner.Username)
+	}
+	if saved.Decision != "accepted" || saved.Reason != "counter evidence reviewed" || saved.EvidenceJSON != `{"ticket":"audit-42"}` {
+		t.Errorf("decision fields were not persisted as submitted: %+v", saved)
+	}
+	var persisted model.CollectorReconciliation
+	if err := db.First(&persisted, caseRow.Id).Error; err != nil {
+		t.Fatalf("reload reconciliation: %v", err)
+	}
+	if persisted.State != "resolved" || persisted.ResolvedAt <= 0 {
+		t.Errorf("reconciliation state = %q resolvedAt=%d; want resolved with timestamp", persisted.State, persisted.ResolvedAt)
+	}
+
+	// A second decision is refused; the unique audit record and resolved state remain unchanged.
+	duplicate := post(`{"decision":"rejected","reason":"second attempt"}`)
+	if !strings.Contains(duplicate.Body.String(), `"success":false`) {
+		t.Fatalf("second resolution was not rejected: %s", duplicate.Body.String())
+	}
+	if err := db.Model(&model.CollectorReconciliationDecision{}).Count(&decisionCount).Error; err != nil || decisionCount != 1 {
+		t.Fatalf("decision count = %d after duplicate (err %v), want exactly one", decisionCount, err)
+	}
+	if err := db.Model(&model.QuotaLedgerEntry{}).Count(&decisionCount).Error; err != nil || decisionCount != beforeLedger {
+		t.Fatalf("reconciliation changed quota ledger count from %d to %d (err %v)", beforeLedger, decisionCount, err)
+	}
+}
+
+func jsonNumber(value int) string {
+	return strings.TrimSpace(strconv.Itoa(value))
 }
