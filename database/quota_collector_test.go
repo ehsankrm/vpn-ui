@@ -88,6 +88,7 @@ func TestQuotaBatchCheckpointHashAdditiveMigration(t *testing.T) {
 	if err := gdb.Exec(`CREATE TABLE collector_batches (id integer primary key autoincrement, batch_key text not null, source_id integer not null, generation_id integer not null, stream_key text not null default '', first_sequence integer not null default 0, last_sequence integer not null default 0, event_count integer not null default 0, state text not null default 'pending', created_at integer not null default 0, applied_at integer not null default 0)`).Error; err != nil { t.Fatal(err) }
 	if err := gdb.AutoMigrate(&model.CollectorBatch{}); err != nil { t.Fatal(err) }
 	if !gdb.Migrator().HasColumn(&model.CollectorBatch{}, "CheckpointHash") { t.Fatal("AutoMigrate did not add checkpoint_hash") }
+	if !gdb.Migrator().HasColumn(&model.CollectorBatch{}, "EffectsHash") { t.Fatal("AutoMigrate did not add effects_hash") }
 }
 func TestCommitQuotaBatchAtomicRollback(t *testing.T) {
 	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "atomic.db"))
@@ -129,6 +130,36 @@ func TestCommitQuotaBatchRetryChecksEntirePayload(t *testing.T) {
 			changed.Events = append([]QuotaBatchEvent(nil), input.Events...)
 			tc.mutate(&changed)
 			if err := CommitQuotaBatch(gdb, changed); err == nil { t.Fatal("changed retry payload was accepted") }
+		})
+	}
+}
+
+
+func TestVerifyCommittedCollectorEffectsDetectsFinancialFieldTampering(t *testing.T) {
+	columns := []struct{name, column string}{
+		{"operation", "operation_id"}, {"owner", "owner_user_id"}, {"quota", "quota_id"},
+		{"credit_lot", "credit_lot_id"}, {"related_credit_lot", "related_credit_lot_id"},
+		{"allocation", "allocation_id"}, {"account", "account_id"}, {"entry_type", "entry_type"},
+		{"amount", "delta_bytes"}, {"metadata", "metadata_json"}, {"created_at", "created_at"},
+	}
+	for _, tc := range columns {
+		t.Run(tc.name, func(t *testing.T) {
+			gdb := quotaTestDB(t, filepath.Join(t.TempDir(), tc.name+".db"))
+			input := quotaTestInput("fingerprint-"+tc.name)
+			if err := CommitQuotaBatch(gdb, input); err != nil { t.Fatal(err) }
+			var journals []model.CollectorJournal
+			if err := gdb.Where("batch_id = ?", 1).Order("sequence asc").Find(&journals).Error; err != nil { t.Fatal(err) }
+			if len(journals) != 1 { t.Fatalf("journals=%d want 1", len(journals)) }
+			if err := gdb.Exec("UPDATE quota_ledger_entries SET "+tc.column+" = "+tc.column+" || 'x' WHERE source_event_id = ?", journals[0].Id).Error; err != nil {
+				// Numeric columns require a numeric mutation instead of concatenation.
+				if tc.column == "operation_id" || tc.column == "owner_user_id" || tc.column == "quota_id" ||
+					tc.column == "credit_lot_id" || tc.column == "related_credit_lot_id" ||
+					tc.column == "allocation_id" || tc.column == "account_id" ||
+					tc.column == "delta_bytes" || tc.column == "created_at" {
+					if err := gdb.Exec("UPDATE quota_ledger_entries SET "+tc.column+" = "+tc.column+" + 1 WHERE source_event_id = ?", journals[0].Id).Error; err != nil { t.Fatal(err) }
+				} else { t.Fatal(err) }
+			}
+			if err := verifyCommittedCollectorEffects(gdb, 1, journals); err == nil { t.Fatal("tampered ledger payload passed fingerprint verification") }
 		})
 	}
 }

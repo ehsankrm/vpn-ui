@@ -82,6 +82,8 @@ type CollectorBatch struct {
 	FirstSequence int64 `json:"firstSequence" gorm:"not null;default:0"`
 	LastSequence int64 `json:"lastSequence" gorm:"not null;default:0"`
 	CheckpointHash string `json:"checkpointHash" gorm:"not null;default:''"`
+	// EffectsHash pins every persisted financial field for ACK-safe replay.
+	EffectsHash string `json:"effectsHash" gorm:"not null;default:''"`
 	EventCount int `json:"eventCount" gorm:"not null;default:0"`
 	State string `json:"state" gorm:"not null;default:pending;index:idx_collector_batch_source_state,priority:2"`
 	CreatedAt int64 `json:"createdAt" gorm:"not null;default:0"`

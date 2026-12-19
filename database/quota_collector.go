@@ -13,6 +13,7 @@ import (
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"gorm.io/gorm"
+	"sort"
 )
 
 type QuotaBatchEvent struct {
@@ -209,6 +210,79 @@ func (e *CollectorEngine) IngestOnce(ctx context.Context) error {
 // source ACK is retried. It intentionally does not rerun the mapper: allocations
 // may have been exhausted by the original commit. The aggregate invariant is the
 // same one enforced on first commit: every source event's effects sum to -Bytes.
+
+type collectorLedgerEffectDigest struct {
+	SourceEventID int
+	IdempotencyKey string
+	OperationID int
+	OwnerUserID int
+	QuotaID int
+	CreditLotID int
+	RelatedCreditLotID int
+	AllocationID int
+	AccountID int
+	EntryType string
+	DeltaBytes int64
+	MetadataJSON string
+	CreatedAt int64
+}
+
+// collectorEffectsHash hashes the exact persisted ledger payload for one batch.
+// Database-generated row IDs are deliberately excluded; every financial field is included.
+func collectorEffectsHash(db *gorm.DB, batchID int) (string, error) {
+	var journals []model.CollectorJournal
+	if err := db.Where("batch_id = ?", batchID).Order("sequence asc").Find(&journals).Error; err != nil {
+		return "", fmt.Errorf("quota batch: effects fingerprint journal lookup: %w", err)
+	}
+	if len(journals) == 0 {
+		return "", errors.New("quota batch: effects fingerprint has no journal rows")
+	}
+	ids := make([]int, 0, len(journals))
+	known := make(map[int]struct{}, len(journals))
+	for _, journal := range journals {
+		if journal.Id <= 0 || journal.BatchID != batchID {
+			return "", errors.New("quota batch: effects fingerprint has invalid journal identity")
+		}
+		ids = append(ids, journal.Id)
+		known[journal.Id] = struct{}{}
+	}
+	var ledger []model.QuotaLedgerEntry
+	if err := db.Where("source_event_id IN ?", ids).Find(&ledger).Error; err != nil {
+		return "", fmt.Errorf("quota batch: effects fingerprint ledger lookup: %w", err)
+	}
+	if len(ledger) == 0 {
+		return "", errors.New("quota batch: effects fingerprint has no financial effects")
+	}
+	canonical := make([]collectorLedgerEffectDigest, 0, len(ledger))
+	keys := make(map[string]struct{}, len(ledger))
+	for _, entry := range ledger {
+		if _, ok := known[entry.SourceEventID]; !ok || entry.IdempotencyKey == "" {
+			return "", errors.New("quota batch: effects fingerprint found an unlinked or unidentified ledger row")
+		}
+		if _, duplicate := keys[entry.IdempotencyKey]; duplicate {
+			return "", errors.New("quota batch: effects fingerprint found duplicate idempotency keys")
+		}
+		keys[entry.IdempotencyKey] = struct{}{}
+		canonical = append(canonical, collectorLedgerEffectDigest{
+			SourceEventID: entry.SourceEventID, IdempotencyKey: entry.IdempotencyKey,
+			OperationID: entry.OperationID, OwnerUserID: entry.OwnerUserID, QuotaID: entry.QuotaID,
+			CreditLotID: entry.CreditLotID, RelatedCreditLotID: entry.RelatedCreditLotID,
+			AllocationID: entry.AllocationID, AccountID: entry.AccountID, EntryType: entry.EntryType,
+			DeltaBytes: entry.DeltaBytes, MetadataJSON: entry.MetadataJSON, CreatedAt: entry.CreatedAt,
+		})
+	}
+	sort.Slice(canonical, func(i, j int) bool {
+		if canonical[i].SourceEventID != canonical[j].SourceEventID {
+			return canonical[i].SourceEventID < canonical[j].SourceEventID
+		}
+		return canonical[i].IdempotencyKey < canonical[j].IdempotencyKey
+	})
+	encoded, err := json.Marshal(canonical)
+	if err != nil { return "", fmt.Errorf("quota batch: encode effects fingerprint: %w", err) }
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:]), nil
+}
+
 func verifyCommittedCollectorEffects(db *gorm.DB, batchID int, events []model.CollectorJournal) error {
 	for i, event := range events {
 		var effects []model.QuotaLedgerEntry
@@ -248,6 +322,16 @@ func verifyCommittedCollectorEffects(db *gorm.DB, batchID int, events []model.Co
 	}
 	if actualCount != expectedCount {
 		return errors.New("quota batch: committed replay contains unexpected ledger rows")
+	}
+	var batch model.CollectorBatch
+	if err := db.First(&batch, batchID).Error; err != nil { return fmt.Errorf("quota batch: committed replay batch lookup: %w", err) }
+	if batch.EffectsHash == "" {
+		return errors.New("quota batch: legacy batch has no financial effects fingerprint; reconciliation is required before ACK")
+	}
+	actualHash, err := collectorEffectsHash(db, batchID)
+	if err != nil { return err }
+	if actualHash != batch.EffectsHash {
+		return errors.New("quota batch: committed financial effects fingerprint mismatch")
 	}
 	return nil
 }
@@ -386,6 +470,9 @@ func commitQuotaBatchWithHook(gdb *gorm.DB, input QuotaBatchCommit, hook func(st
 				"snapshot_json": input.Checkpoint.SnapshotJSON, "updated_at": input.Checkpoint.UpdatedAt}).Error; err != nil {
 			return err
 		}
+		effectsHash, err := collectorEffectsHash(tx, batch.Id)
+		if err != nil { return err }
+		if err := tx.Model(&model.CollectorBatch{}).Where("id = ?", batch.Id).Update("effects_hash", effectsHash).Error; err != nil { return err }
 		if err := runHook("checkpoint_updated"); err != nil { return err }
 		if err := applyRadiusQuotaUsageProjection(tx, radiusProjection); err != nil { return err }
 		if err := runHook("radius_quota_projection_applied"); err != nil { return err }
@@ -437,6 +524,7 @@ func verifyQuotaBatchRetry(tx *gorm.DB, existing model.CollectorBatch, input Quo
 	if checkpoint.LastSequence < existing.LastSequence {
 		return errors.New("quota batch: committed checkpoint is behind the batch")
 	}
+	if err := verifyCommittedCollectorEffects(tx, existing.Id, storedEvents); err != nil { return err }
 	return nil
 }
 
