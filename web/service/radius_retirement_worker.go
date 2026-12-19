@@ -14,6 +14,13 @@ import (
 	"gorm.io/gorm"
 )
 
+// Structural worker errors used by schedulers to classify retry/persistence
+// failures via errors.Is without inspecting error text.
+var (
+	ErrRadiusRetirementRetryScheduleFailed = errors.New("radius retirement: retry scheduling failed")
+	ErrRadiusRetirementStepPersistFailed   = errors.New("radius retirement: persist step completion failed")
+)
+
 // RadiusRetirementOperations is the idempotent external-effect boundary for a
 // retirement. TerminateTunnel MUST return only after the tunnel can no longer
 // emit traffic for the retired IP. FoldTraffic then captures the final counters;
@@ -29,22 +36,22 @@ type RadiusRetirementOperations interface {
 // RadiusRetirementWorkerConfig configures one explicitly invoked worker. Creating
 // a worker does not start a goroutine, connect to RADIUS, or perform side effects.
 type RadiusRetirementWorkerConfig struct {
-	DB *gorm.DB
-	WorkerID string
-	Lease time.Duration
+	DB         *gorm.DB
+	WorkerID   string
+	Lease      time.Duration
 	RetryDelay time.Duration
 	Operations RadiusRetirementOperations
-	Now func() time.Time
+	Now        func() time.Time
 }
 
 // RadiusRetirementWorker processes at most one durable retirement intent per call.
 type RadiusRetirementWorker struct {
-	db *gorm.DB
-	workerID string
-	lease time.Duration
+	db         *gorm.DB
+	workerID   string
+	lease      time.Duration
 	retryDelay time.Duration
 	operations RadiusRetirementOperations
-	now func() time.Time
+	now        func() time.Time
 }
 
 func NewRadiusRetirementWorker(cfg RadiusRetirementWorkerConfig) (*RadiusRetirementWorker, error) {
@@ -53,7 +60,9 @@ func NewRadiusRetirementWorker(cfg RadiusRetirementWorkerConfig) (*RadiusRetirem
 		cfg.RetryDelay <= 0 || cfg.Operations == nil {
 		return nil, errors.New("radius retirement worker: invalid configuration")
 	}
-	if cfg.Now == nil { cfg.Now = time.Now }
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
 	return &RadiusRetirementWorker{
 		db: cfg.DB, workerID: cfg.WorkerID, lease: cfg.Lease,
 		retryDelay: cfg.RetryDelay, operations: cfg.Operations, now: cfg.Now,
@@ -68,12 +77,18 @@ func (w *RadiusRetirementWorker) RunOne(ctx context.Context) (bool, error) {
 	if w == nil || w.db == nil || w.operations == nil {
 		return false, errors.New("radius retirement worker: not initialized")
 	}
-	if err := ctx.Err(); err != nil { return false, err }
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	claimToken, err := newAllocationReservationToken()
-	if err != nil { return false, err }
+	if err != nil {
+		return false, err
+	}
 	now := w.now()
 	intent, claimed, err := database.ClaimNextRadiusRetirement(w.db, w.workerID, claimToken, now, w.lease)
-	if err != nil || !claimed { return claimed, err }
+	if err != nil || !claimed {
+		return claimed, err
+	}
 
 	// Stop packet production before sampling the final counters. Detaching first
 	// creates an unaccounted window while the old tunnel is still alive.
@@ -87,7 +102,7 @@ func (w *RadiusRetirementWorker) RunOne(ctx context.Context) (bool, error) {
 		return true, err
 	}
 	if err := database.CompleteRadiusRetirement(w.db, intent.Id, w.workerID, claimToken, w.now()); err != nil {
-		return true, fmt.Errorf("complete RADIUS retirement %d: %w", intent.Id, err)
+		return true, fmt.Errorf("%w: complete RADIUS retirement %d: %w", ErrRadiusRetirementStepPersistFailed, intent.Id, err)
 	}
 	return true, nil
 }
@@ -100,7 +115,9 @@ func (w *RadiusRetirementWorker) runStep(
 	claimToken, step, state string,
 	operation radiusRetirementOperation,
 ) error {
-	if state == "completed" { return nil }
+	if state == "completed" {
+		return nil
+	}
 	now := w.now()
 	if err := database.RenewRadiusRetirementLease(w.db, intent.Id, w.workerID, claimToken, now, w.lease); err != nil {
 		return fmt.Errorf("renew RADIUS retirement lease before %s: %w", step, err)
@@ -120,12 +137,14 @@ func (w *RadiusRetirementWorker) runStep(
 	if err := operation(ctx, intent, effectKey); err != nil {
 		retryAt := w.now().Add(w.retryDelay)
 		retryErr := database.RetryRadiusRetirement(w.db, intent.Id, w.workerID, claimToken, err.Error(), w.now(), retryAt)
-		if retryErr != nil { return fmt.Errorf("%s failed (%v); retry scheduling failed: %w", step, err, retryErr) }
+		if retryErr != nil {
+			return fmt.Errorf("%w: %s failed (%v): %w", ErrRadiusRetirementRetryScheduleFailed, step, err, retryErr)
+		}
 		return fmt.Errorf("RADIUS retirement %s failed; retry scheduled: %w", step, err)
 	}
 	if err := database.MarkRadiusRetirementStep(w.db, intent.Id, w.workerID, claimToken, step, w.now()); err != nil {
 		// Leave the lease to expire. A new worker will replay this exact idempotency key.
-		return fmt.Errorf("persist RADIUS retirement %s completion: %w", step, err)
+		return fmt.Errorf("%w: persist RADIUS retirement %s completion: %w", ErrRadiusRetirementStepPersistFailed, step, err)
 	}
 	return nil
 }

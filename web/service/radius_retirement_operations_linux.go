@@ -52,6 +52,24 @@ type LocalRadiusRetirementOperations struct {
 	Now         func() time.Time
 }
 
+const (
+	localRadiusRetirementWorkerID   = "panel-local-retirement"
+	localRadiusRetirementLease      = 60 * time.Second
+	localRadiusRetirementRetryDelay = 30 * time.Second
+)
+
+// NewLocalRadiusRetirementWorker constructs the production local retirement
+// worker sharing the default host lifecycle/reconcile lock path.
+func NewLocalRadiusRetirementWorker(db *gorm.DB) (*RadiusRetirementWorker, error) {
+	return NewRadiusRetirementWorker(RadiusRetirementWorkerConfig{
+		DB:         db,
+		WorkerID:   localRadiusRetirementWorkerID,
+		Lease:      localRadiusRetirementLease,
+		RetryDelay: localRadiusRetirementRetryDelay,
+		Operations: &LocalRadiusRetirementOperations{DB: db},
+	})
+}
+
 func (o *LocalRadiusRetirementOperations) now() time.Time {
 	if o != nil && o.Now != nil {
 		return o.Now()

@@ -11,6 +11,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -355,31 +356,34 @@ func runWebServer() {
 			service.StopBot()
 			// --
 
-			err := server.Stop()
+			nextWeb, nextSub, err := restartServersOnSIGHUP(
+				server,
+				0,
+				func() error { return subServer.Stop() },
+				func() (*web.Server, error) {
+					next := web.NewServer()
+					global.SetWebServer(next)
+					if err := next.Start(); err != nil {
+						return nil, err
+					}
+					return next, nil
+				},
+				func() (*sub.Server, error) {
+					next := sub.NewServer()
+					global.SetSubServer(next)
+					if err := next.Start(); err != nil {
+						return nil, err
+					}
+					return next, nil
+				},
+			)
 			if err != nil {
-				logger.Debug("Error stopping web server:", err)
-			}
-			err = subServer.Stop()
-			if err != nil {
-				logger.Debug("Error stopping sub server:", err)
-			}
-
-			server = web.NewServer()
-			global.SetWebServer(server)
-			err = server.Start()
-			if err != nil {
-				log.Fatalf("Error restarting web server: %v", err)
+				log.Fatalf("Error restarting servers: %v", err)
 				return
 			}
+			server = nextWeb
+			subServer = nextSub
 			log.Println("Web server restarted successfully.")
-
-			subServer = sub.NewServer()
-			global.SetSubServer(subServer)
-			err = subServer.Start()
-			if err != nil {
-				log.Fatalf("Error restarting sub server: %v", err)
-				return
-			}
 			log.Println("Sub server restarted successfully.")
 		case sys.SIGUSR1:
 			logger.Info("Received USR1 signal, restarting xray-core...")
@@ -399,6 +403,74 @@ func runWebServer() {
 			return
 		}
 	}
+}
+
+func restartServersOnSIGHUP(
+	prevWeb *web.Server,
+	drainTimeout time.Duration,
+	stopSub func() error,
+	startWeb func() (*web.Server, error),
+	startSub func() (*sub.Server, error),
+) (*web.Server, *sub.Server, error) {
+	if stopSub != nil {
+		if err := stopSub(); err != nil {
+			return nil, nil, fmt.Errorf("stop sub server: %w", err)
+		}
+	}
+	nextWeb, err := restartWebServerOnSIGHUP(prevWeb, drainTimeout, startWeb)
+	if err != nil {
+		return nil, nil, err
+	}
+	rollbackWeb := func() {
+		if nextWeb == nil {
+			return
+		}
+		if stopErr := nextWeb.Stop(); stopErr != nil {
+			logger.Debug("Error rolling back new web server:", stopErr)
+		}
+		if done := nextWeb.CronDone(); done != nil {
+			<-done
+		}
+	}
+	if startSub == nil {
+		rollbackWeb()
+		return nil, nil, errors.New("startSub callback is required")
+	}
+	nextSub, err := startSub()
+	if err != nil {
+		rollbackWeb()
+		return nil, nil, fmt.Errorf("start sub server: %w", err)
+	}
+	return nextWeb, nextSub, nil
+}
+
+func restartWebServerOnSIGHUP(
+	prev *web.Server,
+	drainTimeout time.Duration,
+	startNew func() (*web.Server, error),
+) (*web.Server, error) {
+	if prev != nil {
+		if err := prev.Stop(); err != nil {
+			logger.Debug("Error stopping web server:", err)
+		}
+		if done := prev.CronDone(); done != nil {
+			if drainTimeout > 0 {
+				timer := time.NewTimer(drainTimeout)
+				defer timer.Stop()
+				select {
+				case <-done:
+				case <-timer.C:
+					return nil, errors.New("previous web server cron jobs did not exit before restart")
+				}
+			} else {
+				<-done
+			}
+		}
+	}
+	if startNew == nil {
+		return nil, errors.New("startNew callback is required")
+	}
+	return startNew()
 }
 
 // installSystemd creates the panel's systemd unit, enables it at boot, and starts

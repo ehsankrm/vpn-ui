@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"embed"
+	"errors"
 	"fmt"
 	"html/template"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/config"
@@ -128,6 +130,8 @@ type Server struct {
 
 	cron            *cron.Cron
 	cronStopTimeout time.Duration
+	cronDoneMu      sync.Mutex
+	cronDone        context.Context
 	// httpShutdownTimeout bounds http.Server.Shutdown; zero means default.
 	httpShutdownTimeout time.Duration
 
@@ -138,6 +142,12 @@ type Server struct {
 const defaultCronStopTimeout = 10 * time.Second
 
 const defaultHTTPShutdownTimeout = 10 * time.Second
+
+const (
+	radiusRetirementTickTimeout       = 25 * time.Second
+	radiusRetirementRunTimeout        = 20 * time.Second
+	radiusRetirementMaxIntentsPerTick = 8
+)
 
 // NewServer creates a new web server instance with a cancellable context.
 func NewServer() *Server {
@@ -426,6 +436,17 @@ func (s *Server) startRuntimeTasks() {
 			return service.RunLocalNftQuotaCollectorOnce(ctx, database.GetDB(), generationKey)
 		},
 	))
+	if retirementWorker, err := service.NewLocalRadiusRetirementWorker(database.GetDB()); err != nil {
+		logger.Warning("init RADIUS retirement worker failed:", err)
+	} else {
+		s.cron.AddJob("@every 5s", newRadiusRetirementCronJob(
+			s.ctx,
+			radiusRetirementTickTimeout,
+			radiusRetirementRunTimeout,
+			radiusRetirementMaxIntentsPerTick,
+			retirementWorker.RunOne,
+		))
+	}
 
 	s.customGeoService.EnsureOnStartup()
 	// Same crash-safety idea as the orphan reap below: a panel that died between an
@@ -747,6 +768,83 @@ func newNftQuotaCollectorCronJob(
 	}))
 }
 
+// newRadiusRetirementCronJob wraps RadiusRetirementWorker.RunOne with
+// SkipIfStillRunning, a per-tick timeout, a per-RunOne timeout, and structural
+// error classification via errors.Is so shutdown cancellation and permanent
+// persistence failures stop the loop cleanly without string matching.
+func newRadiusRetirementCronJob(
+	ctx context.Context,
+	tickTimeout, runTimeout time.Duration,
+	maxIntents int,
+	runOne func(context.Context) (bool, error),
+) cron.Job {
+	if maxIntents <= 0 {
+		maxIntents = 1
+	}
+	return cron.SkipIfStillRunning(cron.DefaultLogger)(cron.FuncJob(func() {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		if ctx.Err() != nil || runOne == nil {
+			return
+		}
+		tickCtx := ctx
+		var tickCancel context.CancelFunc
+		if tickTimeout > 0 {
+			tickCtx, tickCancel = context.WithTimeout(ctx, tickTimeout)
+			defer tickCancel()
+		}
+		for i := 0; i < maxIntents; i++ {
+			if tickCtx.Err() != nil {
+				return
+			}
+			runCtx := tickCtx
+			var runCancel context.CancelFunc
+			if runTimeout > 0 {
+				runCtx, runCancel = context.WithTimeout(tickCtx, runTimeout)
+			}
+			worked, err := runOne(runCtx)
+			if runCancel != nil {
+				runCancel()
+			}
+			if err == nil {
+				if !worked {
+					return
+				}
+				continue
+			}
+			logger.Warning("RADIUS retirement worker:", err)
+			if !worked {
+				return
+			}
+			if errors.Is(err, service.ErrRadiusRetirementRetryScheduleFailed) ||
+				errors.Is(err, service.ErrRadiusRetirementStepPersistFailed) {
+				return
+			}
+			if tickCtx.Err() != nil {
+				return
+			}
+		}
+	}))
+}
+
+// CronDone returns the completion channel from the most recent Stop()'s
+// cron.Stop() call, or nil if cron was never started. Callers performing an
+// in-process restart (such as SIGHUP) must wait for this channel to close
+// before starting a replacement Server so two cron generations never overlap.
+func (s *Server) CronDone() <-chan struct{} {
+	if s == nil {
+		return nil
+	}
+	s.cronDoneMu.Lock()
+	done := s.cronDone
+	s.cronDoneMu.Unlock()
+	if done == nil {
+		return nil
+	}
+	return done.Done()
+}
+
 func (s *Server) waitCronStop(done context.Context) error {
 	if done == nil {
 		return nil
@@ -776,6 +874,9 @@ func (s *Server) Stop() error {
 	if s.cron != nil {
 		cronDone = s.cron.Stop()
 	}
+	s.cronDoneMu.Lock()
+	s.cronDone = cronDone
+	s.cronDoneMu.Unlock()
 	if s.cancel != nil {
 		s.cancel()
 	}
@@ -826,6 +927,16 @@ func (s *Server) GetCtx() context.Context {
 // GetCron returns the server's cron scheduler instance.
 func (s *Server) GetCron() *cron.Cron {
 	return s.cron
+}
+
+// SetCron assigns a cron scheduler instance (used by tests).
+func (s *Server) SetCron(c *cron.Cron) {
+	s.cron = c
+}
+
+// SetCronStopTimeout overrides the shutdown wait timeout for cron jobs (used by tests).
+func (s *Server) SetCronStopTimeout(d time.Duration) {
+	s.cronStopTimeout = d
 }
 
 // GetWSHub returns the WebSocket hub instance.

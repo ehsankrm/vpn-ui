@@ -1342,3 +1342,104 @@ func TestRadiusRetirementWorkerWithProductionOpsConcurrencyAndE2E(t *testing.T) 
 		t.Fatalf("expected AvailableBytes=%d, got %d", 50_000_000-1000, lot.AvailableBytes)
 	}
 }
+
+func TestNewLocalRadiusRetirementWorkerAndCollectorConcurrencyRace(t *testing.T) {
+	if _, err := NewLocalRadiusRetirementWorker(nil); err == nil {
+		t.Fatal("expected error for nil db")
+	}
+	env := setupRetirementOpsTestEnv(t, 1000, 2000)
+	localW, err := NewLocalRadiusRetirementWorker(env.db)
+	if err != nil {
+		t.Fatalf("NewLocalRadiusRetirementWorker failed: %v", err)
+	}
+	if localW.lease != 60*time.Second || localW.retryDelay != 30*time.Second || localW.workerID != localRadiusRetirementWorkerID {
+		t.Fatalf("unexpected local worker config: lease=%s retry=%s id=%q", localW.lease, localW.retryDelay, localW.workerID)
+	}
+
+	// Wire concurrent Collector + RetirementWorker sharing env.lockPath (.lifecycle).
+	env.attachTestAuthSession(t, "conc-cw-victim", env.account.Email, "10.10.1.78", env.now.Add(-time.Minute))
+	intent := model.RadiusRetirementIntent{
+		IntentKey: "conc-cw-intent", VictimSessionKey: "conc-cw-victim",
+		VictimOwnerVersion: 1, VictimIP: "10.10.1.78", Protocol: "openconnect",
+		GroupID: env.groupID, NASIdentity: "openconnect-17", ClientIdentity: env.account.Email,
+		CounterGeneration: env.genKey, State: "pending",
+		TunnelTerminationState: "pending", TrafficFoldState: "pending", AccountingDetachState: "pending",
+		CreatedAt: env.now.Unix() - 10, UpdatedAt: env.now.Unix() - 10,
+	}
+	if err := env.db.Create(&intent).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	var ocMu sync.Mutex
+	ocDisconnected := false
+	reader := &staticSnapshotReader{
+		snaps: []nftQuotaClientSnapshot{runtimeTestClientSnapshot(env.genKey, env.account.Email, env.groupID, 1250, 2750)},
+	}
+	ruleMgr := &fakeNftQuotaRuleManager{}
+	ops := &LocalRadiusRetirementOperations{
+		DB: env.db, LockPath: env.lockPath, Reader: reader, RuleManager: ruleMgr,
+		Terminator: &productionRadiusTunnelTerminator{
+			occtlBin:  "occtl",
+			occtlSock: func(int) string { return "/tmp/conc-cw-occtl.sock" },
+			runCmd: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+				ocMu.Lock()
+				defer ocMu.Unlock()
+				if len(args) >= 4 && args[2] == "-j" && args[3] == "show" {
+					if !ocDisconnected {
+						return []byte(`[{"ID":78,"Username":"alice@example.test","IPv4":"10.10.1.78","raw_connected_at":1699999940}]`), nil
+					}
+					return []byte(`[]`), nil
+				}
+				if len(args) >= 4 && args[2] == "disconnect" && args[3] == "id" && args[4] == "78" {
+					ocDisconnected = true
+				}
+				return nil, nil
+			},
+		},
+		Now: func() time.Time { return env.now },
+	}
+	worker, err := NewRadiusRetirementWorker(RadiusRetirementWorkerConfig{
+		DB: env.db, WorkerID: "conc-cw-worker", Lease: 60 * time.Second,
+		RetryDelay: 30 * time.Second, Operations: ops, Now: func() time.Time { return env.now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	var workerErr, collectErr error
+	var worked bool
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		worked, workerErr = worker.RunOne(context.Background())
+	}()
+	go func() {
+		defer wg.Done()
+		collectErr = runLocalNftQuotaCollectorOnce(context.Background(), env.db, env.genKey, localNftQuotaCollectorOptions{
+			reader: reader, ruleManager: ruleMgr, lockPath: env.lockPath,
+		})
+	}()
+	wg.Wait()
+
+	if collectErr != nil {
+		t.Fatalf("collector failed: %v", collectErr)
+	}
+	if !worked && workerErr != nil {
+		// If ClaimNextRadiusRetirement hit SQLITE_BUSY during Collector's concurrent
+		// DEFERRED transaction, the next tick must still claim and complete cleanly
+		// without double-counting.
+		worked, workerErr = worker.RunOne(context.Background())
+	}
+	if !worked || workerErr != nil {
+		t.Fatalf("worker failed: worked=%v err=%v", worked, workerErr)
+	}
+	var lot model.QuotaCreditLot
+	if err := env.db.First(&lot, env.lot.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Exactly 1000 delta bytes charged across both concurrent Collector + FoldTraffic (no double counting).
+	if lot.AvailableBytes != 50_000_000-1000 {
+		t.Fatalf("expected AvailableBytes=%d (no double count), got %d", 50_000_000-1000, lot.AvailableBytes)
+	}
+}
