@@ -419,6 +419,61 @@ func TestCollectorEngineCommitsBeforeAckAndReplaysAfterAckFailure(t *testing.T) 
 	assertQuotaCounts(t, gdb, 1, 2, 1, 2)
 }
 
+
+func TestCollectorEngineRecordsLegacyBatchReconciliationAndRefusesAck(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "legacy-reconciliation.db"))
+	adapter := &testCollectorAdapter{
+		descriptor: CollectorSourceDescriptor{SourceKey: "legacy-source", SourceType: "test", NodeID: 2,
+			InstanceKey: "instance-1", GenerationKey: "legacy-generation", ProcessIdentity: "pid-legacy", StreamKey: "client-a"},
+		envelope: testSourceBatch("legacy-batch"), ackErr: errors.New("simulate lost ACK"),
+	}
+	if err := gdb.Create(&model.CollectorSource{SourceKey: "legacy-source", SourceType: "test", NodeID: 2, InstanceKey: "instance-1", State: model.CollectorSourceActive}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.Create(&model.CollectorGeneration{SourceID: 1, GenerationKey: "legacy-generation", ProcessIdentity: "pid-legacy", State: model.CollectorGenerationOpen}).Error; err != nil {
+		t.Fatal(err)
+	}
+	engine := CollectorEngine{DB: gdb, Adapter: adapter, Mapper: testCollectorMapper{}}
+	if err := engine.IngestOnce(context.Background()); !errors.Is(err, ErrCollectorAckPending) {
+		t.Fatalf("initial ingest error=%v want ACK pending", err)
+	}
+	var batch model.CollectorBatch
+	if err := gdb.Where("batch_key = ?", "legacy-batch").First(&batch).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.Model(&model.CollectorBatch{}).Where("id = ?", batch.Id).Update("effects_hash", "").Error; err != nil {
+		t.Fatal(err)
+	}
+	adapter.ackErr = nil
+	beforeAckCalls := adapter.ackCalls
+	for attempt := 0; attempt < 2; attempt++ {
+		err := engine.IngestOnce(context.Background())
+		if !errors.Is(err, ErrCollectorLegacyEffectsHash) {
+			t.Fatalf("replay attempt %d error=%v want legacy effects hash error", attempt+1, err)
+		}
+	}
+	if adapter.ackCalls != beforeAckCalls {
+		t.Fatalf("source ACK attempted for legacy batch: before=%d after=%d", beforeAckCalls, adapter.ackCalls)
+	}
+	var reconciliations []model.CollectorReconciliation
+	if err := gdb.Where("reconciliation_key = ?", fmt.Sprintf("legacy-effects-hash:batch:%d", batch.Id)).Find(&reconciliations).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(reconciliations) != 1 {
+		t.Fatalf("reconciliation records=%d want exactly 1", len(reconciliations))
+	}
+	record := reconciliations[0]
+	if record.State != "open" || record.SourceID != batch.SourceID || record.GenerationID != batch.GenerationID ||
+		record.StreamKey != batch.StreamKey || record.ExpectedFromSequence != batch.FirstSequence ||
+		record.ExpectedToSequence != batch.LastSequence {
+		t.Fatalf("reconciliation record does not preserve batch identity/range: %+v", record)
+	}
+	if !strings.Contains(record.DetailsJSON, "\"financialMutation\":false") {
+		t.Fatalf("reconciliation details imply financial mutation or omit no-mutation marker: %s", record.DetailsJSON)
+	}
+	assertQuotaCounts(t, gdb, 1, 2, 1, 2)
+}
+
 func TestCollectorEngineRefusesAckWhenCommittedLedgerIsCorrupt(t *testing.T) {
 	for _, tc := range []struct {
 		name string
