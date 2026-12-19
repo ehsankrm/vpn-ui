@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -886,18 +887,52 @@ func TestLocalRadiusRetirementTerminateTunnelConcurrentIPTransferRace(t *testing
 		}
 
 		wg.Add(1)
+		contended := make(chan struct{})
+		termDone := make(chan struct{})
+		var contendOnce sync.Once
+		var contendedLockPath string
+		var contendedErr error
+		termCtx := withNftQuotaLockContentionHook(context.Background(), func(lockPath string, err error) {
+			contendOnce.Do(func() {
+				contendedLockPath = lockPath
+				contendedErr = err
+				close(contended)
+			})
+		})
 		go func() {
 			defer wg.Done()
-			termErr = ops.TerminateTunnel(context.Background(), intent, "k:lock-a")
+			defer close(termDone)
+			termErr = ops.TerminateTunnel(termCtx, intent, "k:lock-a")
 		}()
 
-		// While ReplaceBinding holds .lifecycle lock, TerminateTunnel must NOT enter Terminator.
+		// Wait for TerminateTunnel to actually execute syscall.Flock(LOCK_EX|LOCK_NB) and hit EWOULDBLOCK/EAGAIN.
+		select {
+		case <-contended:
+		case <-termDone:
+			close(releaseReplace)
+			wg.Wait()
+			t.Fatal("TerminateTunnel completed without hitting EWOULDBLOCK/EAGAIN on lifecycle lock")
+		case <-time.After(3 * time.Second):
+			close(releaseReplace)
+			wg.Wait()
+			t.Fatal("TerminateTunnel did not encounter EWOULDBLOCK/EAGAIN on lifecycle lock while ReplaceBinding held it")
+		}
+		if contendedLockPath != env.lockPath+".lifecycle" {
+			close(releaseReplace)
+			wg.Wait()
+			t.Fatalf("expected contention on %q, got %q", env.lockPath+".lifecycle", contendedLockPath)
+		}
+		if !errors.Is(contendedErr, syscall.EWOULDBLOCK) && !errors.Is(contendedErr, syscall.EAGAIN) {
+			close(releaseReplace)
+			wg.Wait()
+			t.Fatalf("expected EWOULDBLOCK/EAGAIN contention error, got %v", contendedErr)
+		}
 		select {
 		case <-termEntered:
 			close(releaseReplace)
 			wg.Wait()
 			t.Fatal("TerminateTunnel entered critical section while ReplaceBinding held lifecycle lock")
-		case <-time.After(80 * time.Millisecond):
+		default:
 		}
 
 		close(releaseReplace)
@@ -1010,18 +1045,52 @@ func TestLocalRadiusRetirementTerminateTunnelConcurrentIPTransferRace(t *testing
 		}
 
 		wg.Add(1)
+		contended := make(chan struct{})
+		replaceDone := make(chan struct{})
+		var contendOnce sync.Once
+		var contendedLockPath string
+		var contendedErr error
+		replaceCtx := withNftQuotaLockContentionHook(context.Background(), func(lockPath string, err error) {
+			contendOnce.Do(func() {
+				contendedLockPath = lockPath
+				contendedErr = err
+				close(contended)
+			})
+		})
 		go func() {
 			defer wg.Done()
-			_, replaceErr = coord.ReplaceBinding(context.Background(), "lock-b-victim", "openconnect", "10.10.1.92", "bob@example.test", env.groupID)
+			defer close(replaceDone)
+			_, replaceErr = coord.ReplaceBinding(replaceCtx, "lock-b-victim", "openconnect", "10.10.1.92", "bob@example.test", env.groupID)
 		}()
 
-		// While TerminateTunnel holds .lifecycle lock, ReplaceBinding must NOT enter ownership replacement critical section.
+		// Wait for ReplaceBinding to actually execute syscall.Flock(LOCK_EX|LOCK_NB) and hit EWOULDBLOCK/EAGAIN.
+		select {
+		case <-contended:
+		case <-replaceDone:
+			close(releaseTerm)
+			wg.Wait()
+			t.Fatal("ReplaceBinding completed without hitting EWOULDBLOCK/EAGAIN on lifecycle lock")
+		case <-time.After(3 * time.Second):
+			close(releaseTerm)
+			wg.Wait()
+			t.Fatal("ReplaceBinding did not encounter EWOULDBLOCK/EAGAIN on lifecycle lock while TerminateTunnel held it")
+		}
+		if contendedLockPath != env.lockPath+".lifecycle" {
+			close(releaseTerm)
+			wg.Wait()
+			t.Fatalf("expected contention on %q, got %q", env.lockPath+".lifecycle", contendedLockPath)
+		}
+		if !errors.Is(contendedErr, syscall.EWOULDBLOCK) && !errors.Is(contendedErr, syscall.EAGAIN) {
+			close(releaseTerm)
+			wg.Wait()
+			t.Fatalf("expected EWOULDBLOCK/EAGAIN contention error, got %v", contendedErr)
+		}
 		select {
 		case <-replaceEntered:
 			close(releaseTerm)
 			wg.Wait()
 			t.Fatal("ReplaceBinding entered critical section while TerminateTunnel held lifecycle lock")
-		case <-time.After(80 * time.Millisecond):
+		default:
 		}
 
 		close(releaseTerm)

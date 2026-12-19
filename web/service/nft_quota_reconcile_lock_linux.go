@@ -14,6 +14,20 @@ import (
 
 const defaultNftQuotaReconcileLockPath = "/run/lock/vpn-ui-nft-quota-reconcile.lock"
 
+type nftQuotaLockContentionHookKey struct{}
+
+// withNftQuotaLockContentionHook attaches a per-context callback invoked only
+// after syscall.Flock(LOCK_EX|LOCK_NB) fails with EWOULDBLOCK or EAGAIN.
+func withNftQuotaLockContentionHook(ctx context.Context, hook func(lockPath string, err error)) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if hook == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, nftQuotaLockContentionHookKey{}, hook)
+}
+
 // withNftQuotaReconcileLock holds an OS-level advisory lock for the entire
 // reconciliation callback. The lock is shared by processes on this host and is
 // deliberately separate from SQLite's short-lived transaction locks. Every
@@ -34,6 +48,11 @@ func withNftQuotaReconcileLock(ctx context.Context, lockPath string, fn func() e
 	}
 	defer file.Close()
 
+	var onContention func(string, error)
+	if hook, ok := ctx.Value(nftQuotaLockContentionHookKey{}).(func(string, error)); ok {
+		onContention = hook
+	}
+
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -44,6 +63,9 @@ func withNftQuotaReconcileLock(ctx context.Context, lockPath string, fn func() e
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
 			return fmt.Errorf("nft quota reconciler: acquire host lock: %w", err)
+		}
+		if onContention != nil {
+			onContention(lockPath, err)
 		}
 		select {
 		case <-ctx.Done():
