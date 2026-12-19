@@ -338,6 +338,35 @@ func TestCollectorEngineCommitsBeforeAckAndReplaysAfterAckFailure(t *testing.T) 
 	assertQuotaCounts(t, gdb, 1, 2, 1, 2)
 }
 
+func TestCollectorEngineRefusesAckWhenCommittedLedgerIsCorrupt(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sql string
+		args []any
+	}{
+		{name: "missing_effect", sql: "DELETE FROM quota_ledger_entries WHERE source_event_id = ?", args: []any{1}},
+		{name: "wrong_amount", sql: "UPDATE quota_ledger_entries SET delta_bytes = ? WHERE source_event_id = ?", args: []any{-99, 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "corrupt-replay.db"))
+			adapter := &testCollectorAdapter{
+				descriptor: CollectorSourceDescriptor{SourceKey: "replay-source", SourceType: "test", NodeID: 2,
+					InstanceKey: "instance-1", GenerationKey: "replay-generation", ProcessIdentity: "pid-replay", StreamKey: "client-a"},
+				envelope: testSourceBatch("corrupt-replay"), ackErr: errors.New("simulate lost ACK"),
+			}
+			if err := gdb.Create(&model.CollectorSource{SourceKey: "replay-source", SourceType: "test", NodeID: 2, InstanceKey: "instance-1", State: model.CollectorSourceActive}).Error; err != nil { t.Fatal(err) }
+			if err := gdb.Create(&model.CollectorGeneration{SourceID: 1, GenerationKey: "replay-generation", ProcessIdentity: "pid-replay", State: model.CollectorGenerationOpen}).Error; err != nil { t.Fatal(err) }
+			engine := CollectorEngine{DB: gdb, Adapter: adapter, Mapper: testCollectorMapper{}}
+			if err := engine.IngestOnce(context.Background()); !errors.Is(err, ErrCollectorAckPending) { t.Fatalf("first ingest error=%v", err) }
+			if err := gdb.Exec(tc.sql, tc.args...).Error; err != nil { t.Fatal(err) }
+			adapter.ackErr = nil
+			before := adapter.ackCalls
+			if err := engine.IngestOnce(context.Background()); err == nil { t.Fatal("corrupt committed ledger was accepted") }
+			if adapter.ackCalls != before { t.Fatalf("source ACK attempted despite corrupt ledger: before=%d after=%d", before, adapter.ackCalls) }
+		})
+	}
+}
+
 func TestCollectorEngineRejectsMismatchedAdapterIdentity(t *testing.T) {
 	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "adapter-mismatch.db"))
 	adapter := &testCollectorAdapter{descriptor: CollectorSourceDescriptor{SourceKey: "source-a", SourceType: "test", GenerationKey: "gen-a", ProcessIdentity: "pid-a", StreamKey: "stream-a"},

@@ -173,6 +173,9 @@ func (e *CollectorEngine) IngestOnce(ctx context.Context) error {
 			want := sourceBatch.Events[i]
 			if !sameSourceEvent(storedEvents[i], want) { return fmt.Errorf("quota batch: committed replay event %d differs", i) }
 		}
+		if err := verifyCommittedCollectorEffects(e.DB.WithContext(ctx), committed.Id, storedEvents); err != nil {
+			return err
+		}
 		if err := e.Adapter.Acknowledge(ctx, sourceBatch.AckToken); err != nil { return fmt.Errorf("%w: %v", ErrCollectorAckPending, err) }
 		return nil
 	} else if !errors.Is(lookupErr, gorm.ErrRecordNotFound) { return lookupErr }
@@ -192,6 +195,54 @@ func (e *CollectorEngine) IngestOnce(ctx context.Context) error {
 	}
 	if err := CommitQuotaBatch(e.DB.WithContext(ctx), commit); err != nil { return err }
 	if err := e.Adapter.Acknowledge(ctx, sourceBatch.AckToken); err != nil { return fmt.Errorf("%w: %v", ErrCollectorAckPending, err) }
+	return nil
+}
+
+
+// verifyCommittedCollectorEffects checks the durable financial graph before a
+// source ACK is retried. It intentionally does not rerun the mapper: allocations
+// may have been exhausted by the original commit. The aggregate invariant is the
+// same one enforced on first commit: every source event's effects sum to -Bytes.
+func verifyCommittedCollectorEffects(db *gorm.DB, batchID int, events []model.CollectorJournal) error {
+	for i, event := range events {
+		var effects []model.QuotaLedgerEntry
+		if err := db.Where("source_event_id = ?", event.Id).Order("id asc").Find(&effects).Error; err != nil {
+			return fmt.Errorf("quota batch: committed replay event %d ledger lookup: %w", i, err)
+		}
+		if len(effects) == 0 {
+			return fmt.Errorf("quota batch: committed replay event %d has no financial effects", i)
+		}
+		var total int64
+		for j, effect := range effects {
+			if effect.SourceEventID != event.Id || effect.IdempotencyKey == "" || effect.EntryType == "" {
+				return fmt.Errorf("quota batch: committed replay event %d effect %d has invalid identity", i, j)
+			}
+			if (effect.DeltaBytes > 0 && total > int64(^uint64(0)>>1)-effect.DeltaBytes) ||
+				(effect.DeltaBytes < 0 && total < -int64(^uint64(0)>>1)-effect.DeltaBytes) {
+				return fmt.Errorf("quota batch: committed replay event %d effect total overflows", i)
+			}
+			total += effect.DeltaBytes
+		}
+		if event.Bytes < 0 || total != -event.Bytes {
+			return fmt.Errorf("quota batch: committed replay event %d ledger total differs from source bytes", i)
+		}
+	}
+	var actualCount int64
+	if err := db.Model(&model.QuotaLedgerEntry{}).Where("source_event_id IN (?)",
+		db.Model(&model.CollectorJournal{}).Select("id").Where("batch_id = ?", batchID)).Count(&actualCount).Error; err != nil {
+		return err
+	}
+	var expectedCount int64
+	for _, event := range events {
+		var count int64
+		if err := db.Model(&model.QuotaLedgerEntry{}).Where("source_event_id = ?", event.Id).Count(&count).Error; err != nil {
+			return err
+		}
+		expectedCount += count
+	}
+	if actualCount != expectedCount {
+		return errors.New("quota batch: committed replay contains unexpected ledger rows")
+	}
 	return nil
 }
 
