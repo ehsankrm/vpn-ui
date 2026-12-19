@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"strconv"
 	"testing"
 
@@ -160,6 +161,95 @@ func TestQuotaReconciliationOwnerResolveIsAuditedAndIdempotentlyRejected(t *test
 	}
 	if err := db.Model(&model.QuotaLedgerEntry{}).Count(&decisionCount).Error; err != nil || decisionCount != beforeLedger {
 		t.Fatalf("reconciliation changed quota ledger count from %d to %d (err %v)", beforeLedger, decisionCount, err)
+	}
+}
+
+
+func TestQuotaReconciliationConcurrentResolveCreatesOneDecision(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	newIdorFixture(t)
+	db := database.GetDB()
+	owner := &model.User{Username: "concurrent-reconciliation-owner", Password: "x", Enable: true, IsSuperAdmin: true, IsPanelOwner: true}
+	if err := db.Create(owner).Error; err != nil {
+		t.Fatalf("create panel owner: %v", err)
+	}
+	caseRow := &model.CollectorReconciliation{
+		ReconciliationKey: "test-source:concurrent-gap:1-2",
+		SourceID: 1, GenerationID: 9, StreamKey: "stream-concurrent",
+		Reason: "sequence_gap", ExpectedFromSequence: 1, ExpectedToSequence: 2,
+		DetailsJSON: `{"missing":[1,2]}`, State: "open", CreatedAt: 200,
+	}
+	if err := db.Create(caseRow).Error; err != nil {
+		t.Fatalf("create reconciliation: %v", err)
+	}
+
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("LOGIN_USER_ROW", owner)
+		c.Set("I18n", func(_ locale.I18nType, key string, _ ...string) string { return key })
+		c.Next()
+	})
+	registerQuotaReconciliationRoutes(r.Group("/panel/api"))
+
+	var beforeLedger int64
+	if err := db.Model(&model.QuotaLedgerEntry{}).Count(&beforeLedger).Error; err != nil {
+		t.Fatalf("count ledger before resolution: %v", err)
+	}
+
+	start := make(chan struct{})
+	responses := make(chan *httptest.ResponseRecorder, 2)
+	var wg sync.WaitGroup
+	for i, decision := range []string{"accepted", "rejected"} {
+		wg.Add(1)
+		go func(i int, decision string) {
+			defer wg.Done()
+			<-start
+			body := `{"decision":"` + decision + `","reason":"concurrent reviewer"}`
+			req := httptest.NewRequest(http.MethodPost,
+				"/panel/api/quota/reconciliations/"+quotaReconciliationJSONNumber(caseRow.Id)+"/resolve",
+				strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json")
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			responses <- w
+		}(i, decision)
+	}
+	close(start)
+	wg.Wait()
+	close(responses)
+
+	successes := 0
+	for response := range responses {
+		if strings.Contains(response.Body.String(), `"success":true`) {
+			successes++
+		}
+	}
+	if successes != 1 {
+		t.Fatalf("concurrent resolve successes = %d, want exactly one", successes)
+	}
+
+	var decisionCount int64
+	if err := db.Model(&model.CollectorReconciliationDecision{}).
+		Where("reconciliation_id = ?", caseRow.Id).Count(&decisionCount).Error; err != nil {
+		t.Fatalf("count concurrent decisions: %v", err)
+	}
+	if decisionCount != 1 {
+		t.Fatalf("concurrent decision count = %d, want exactly one", decisionCount)
+	}
+	var persisted model.CollectorReconciliation
+	if err := db.First(&persisted, caseRow.Id).Error; err != nil {
+		t.Fatalf("reload reconciliation: %v", err)
+	}
+	if persisted.State != "resolved" || persisted.ResolvedAt <= 0 {
+		t.Fatalf("concurrent resolve left state=%q resolvedAt=%d", persisted.State, persisted.ResolvedAt)
+	}
+	var afterLedger int64
+	if err := db.Model(&model.QuotaLedgerEntry{}).Count(&afterLedger).Error; err != nil {
+		t.Fatalf("count ledger after resolution: %v", err)
+	}
+	if afterLedger != beforeLedger {
+		t.Fatalf("concurrent resolution changed ledger count from %d to %d", beforeLedger, afterLedger)
 	}
 }
 
