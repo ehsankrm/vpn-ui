@@ -54,6 +54,8 @@ on:
       - "web/service/reseller_quota_renewal_options_test.go"
       - "web/controller/reseller.go"
       - "web/controller/reseller_quota_credit_test.go"
+      - "web/controller/quota_reconciliation*.go"
+      - "web/controller/api.go"
       - "web/html/resellers.html"
       - "web/translation/translate.*.toml"
       - "database/radius_allocation_saga*.go"
