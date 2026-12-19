@@ -103,6 +103,7 @@ func initModels() error {
 		&model.RadiusAllocationTransaction{},
 		&model.RadiusAllocationOwner{},
 		&model.RadiusRetirementIntent{},
+		&model.RadiusRetirementAuditLog{},
 		// Durable source samples are inert until a retirement worker applies the fold.
 		&model.RadiusAllocationFoldSample{},
 	}
@@ -730,7 +731,6 @@ func migratePanelOwner() {
 	}
 }
 
-
 // migrateNftQuotaSessionAliasIndexes retains released daemon-ID history while
 // allowing the daemon to reuse an Acct-Session-ID for a later lifetime.
 func migrateNftQuotaSessionAliasIndexes(gdb *gorm.DB) error {
@@ -744,7 +744,6 @@ func migrateNftQuotaSessionAliasIndexes(gdb *gorm.DB) error {
 	}
 	return nil
 }
-
 
 func migrateNftQuotaAuthSessionIndexes(gdb *gorm.DB) error {
 	for _, statement := range []string{

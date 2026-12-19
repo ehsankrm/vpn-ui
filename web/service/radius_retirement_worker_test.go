@@ -5,11 +5,14 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 
+	"github.com/mattn/go-sqlite3"
+	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -82,7 +85,7 @@ func openRadiusRetirementWorkerTestDB(t *testing.T) *gorm.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.RadiusRetirementIntent{}); err != nil {
+	if err := db.AutoMigrate(&model.RadiusRetirementIntent{}, &model.RadiusRetirementAuditLog{}); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -482,4 +485,258 @@ func (c *corruptingClaimOps) FoldTraffic(_ context.Context, _ model.RadiusRetire
 
 func (c *corruptingClaimOps) DetachAccounting(_ context.Context, _ model.RadiusRetirementIntent, _ string) error {
 	return nil
+}
+
+type scriptableStepOps struct {
+	err error
+}
+
+func (s *scriptableStepOps) TerminateTunnel(_ context.Context, _ model.RadiusRetirementIntent, _ string) error {
+	return s.err
+}
+func (s *scriptableStepOps) FoldTraffic(_ context.Context, _ model.RadiusRetirementIntent, _ string) error {
+	return nil
+}
+func (s *scriptableStepOps) DetachAccounting(_ context.Context, _ model.RadiusRetirementIntent, _ string) error {
+	return nil
+}
+
+func TestRadiusRetirementWorkerExponentialBackoffAndQuarantine(t *testing.T) {
+	db := openRadiusRetirementWorkerTestDB(t)
+	now := time.Unix(2000, 0)
+	// Seed an intent with Attempts=5 and LeaseReclaimCount=4 from prior crashes,
+	// but FailureCount=0; backoff MUST use FailureCount (0 -> 30s), NOT Attempts!
+	intent := model.RadiusRetirementIntent{
+		IntentKey: "worker-backoff-1", VictimSessionKey: "worker-victim-backoff",
+		VictimOwnerVersion: 1, VictimIP: "10.10.1.30", Protocol: "openconnect",
+		GroupID: 17, NASIdentity: "nas-bo", ClientIdentity: "client-bo",
+		State: "pending", Attempts: 5, LeaseReclaimCount: 4, FailureCount: 0,
+		TrafficFoldState: "pending", AccountingDetachState: "pending", TunnelTerminationState: "pending",
+	}
+	if err := db.Create(&intent).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	ops := &scriptableStepOps{err: ErrRadiusRetirementAmbiguousSession}
+	worker, err := NewRadiusRetirementWorker(RadiusRetirementWorkerConfig{
+		DB: db, WorkerID: "worker-bo", Lease: 60 * time.Second,
+		RetryDelay: 30 * time.Second, MaxRetryDelay: 30 * time.Minute, MaxCycleFailures: 4,
+		Operations: ops, Now: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify backoff curve directly: 30s, 1m, 2m, 4m, 8m, 16m, 30m (clamped).
+	wantCurve := []time.Duration{
+		30 * time.Second, 1 * time.Minute, 2 * time.Minute, 4 * time.Minute,
+		8 * time.Minute, 16 * time.Minute, 30 * time.Minute, 30 * time.Minute,
+	}
+	for i, want := range wantCurve {
+		if got := worker.backoffDelay(i + 1); got != want {
+			t.Fatalf("backoffDelay(%d) = %s, want %s", i+1, got, want)
+		}
+	}
+
+	// Failure 1 -> delay 30s (NOT inflated by Attempts=5).
+	worked, err := worker.RunOne(context.Background())
+	if !worked || err == nil {
+		t.Fatalf("expected failure 1, worked=%v err=%v", worked, err)
+	}
+	var row model.RadiusRetirementIntent
+	if err := db.First(&row, intent.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.State != "pending" || row.FailureCount != 1 || row.NextAttemptAt != now.Add(30*time.Second).Unix() {
+		t.Fatalf("after failure 1: %+v", row)
+	}
+
+	// Failure 2 -> delay 1m.
+	now = now.Add(30 * time.Second)
+	if worked, err = worker.RunOne(context.Background()); !worked || err == nil {
+		t.Fatalf("expected failure 2, worked=%v err=%v", worked, err)
+	}
+	if err := db.First(&row, intent.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.State != "pending" || row.FailureCount != 2 || row.NextAttemptAt != now.Add(1*time.Minute).Unix() {
+		t.Fatalf("after failure 2: %+v", row)
+	}
+
+	// Failure 3 -> delay 2m.
+	now = now.Add(1 * time.Minute)
+	if worked, err = worker.RunOne(context.Background()); !worked || err == nil {
+		t.Fatalf("expected failure 3, worked=%v err=%v", worked, err)
+	}
+	if err := db.First(&row, intent.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.State != "pending" || row.FailureCount != 3 || row.NextAttemptAt != now.Add(2*time.Minute).Unix() {
+		t.Fatalf("after failure 3: %+v", row)
+	}
+
+	// Failure 4 (== MaxCycleFailures=4) -> quarantined!
+	now = now.Add(2 * time.Minute)
+	if worked, err = worker.RunOne(context.Background()); !worked || err == nil {
+		t.Fatalf("expected failure 4 quarantine, worked=%v err=%v", worked, err)
+	}
+	if err := db.First(&row, intent.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.State != "quarantined" || row.QuarantineReason != "max_cycle_failures" || row.FailureCount != 4 {
+		t.Fatalf("expected quarantined after max_cycle_failures: %+v", row)
+	}
+
+	// Requeue resets cycle budget while preserving FailureCount=4, Attempts=9, LeaseReclaimCount=4.
+	now = now.Add(5 * time.Minute)
+	if err := database.RequeueQuarantinedRadiusRetirement(db, intent.Id, "admin-bo", "old session cleared", now); err != nil {
+		t.Fatalf("requeue failed: %v", err)
+	}
+	// Next failure in new cycle must start at 30s again, not 4m!
+	if worked, err = worker.RunOne(context.Background()); !worked || err == nil {
+		t.Fatalf("expected post-requeue failure 1, worked=%v err=%v", worked, err)
+	}
+	if err := db.First(&row, intent.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.State != "pending" || row.FailureCount != 5 || row.RequeueFailureBaseline != 4 ||
+		row.NextAttemptAt != now.Add(30*time.Second).Unix() {
+		t.Fatalf("expected fresh 30s backoff after requeue, got %+v", row)
+	}
+}
+
+func TestRadiusRetirementWorkerPermanentErrorsQuarantineImmediately(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		opErr      error
+		wantReason string
+	}{
+		{name: "unsupported_protocol", opErr: ErrRadiusRetirementUnsupportedProtocol, wantReason: "unsupported_protocol"},
+		{name: "invalid_input", opErr: database.ErrRadiusAllocationInput, wantReason: "invalid_input"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := openRadiusRetirementWorkerTestDB(t)
+			now := time.Unix(3000, 0)
+			intent := model.RadiusRetirementIntent{
+				IntentKey: "worker-perm-" + tc.name, VictimSessionKey: "worker-victim-perm-" + tc.name,
+				VictimOwnerVersion: 1, VictimIP: "10.10.1.31", Protocol: "wireguard",
+				GroupID: 17, NASIdentity: "nas-perm", ClientIdentity: "client-perm",
+				State: "pending", TrafficFoldState: "pending", AccountingDetachState: "pending", TunnelTerminationState: "pending",
+			}
+			if err := db.Create(&intent).Error; err != nil {
+				t.Fatal(err)
+			}
+			worker, err := NewRadiusRetirementWorker(RadiusRetirementWorkerConfig{
+				DB: db, WorkerID: "worker-perm", Lease: 60 * time.Second,
+				RetryDelay: 30 * time.Second, MaxRetryDelay: 30 * time.Minute, MaxCycleFailures: 20,
+				Operations: &scriptableStepOps{err: tc.opErr}, Now: func() time.Time { return now },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			worked, err := worker.RunOne(context.Background())
+			if !worked || !errors.Is(err, tc.opErr) {
+				t.Fatalf("expected worked=true and %v, got worked=%v err=%v", tc.opErr, worked, err)
+			}
+			var row model.RadiusRetirementIntent
+			if err := db.First(&row, intent.Id).Error; err != nil {
+				t.Fatal(err)
+			}
+			if row.State != "quarantined" || row.QuarantineReason != tc.wantReason || row.FailureCount != 1 {
+				t.Fatalf("expected immediate quarantine (%s), got %+v", tc.wantReason, row)
+			}
+		})
+	}
+}
+
+func TestRadiusRetirementWorkerInfrastructureAndContextErrorsDoNotCountAsFailures(t *testing.T) {
+	infraErrs := []struct {
+		name string
+		err  error
+	}{
+		{name: "context_canceled", err: fmt.Errorf("aborted: %w", context.Canceled)},
+		{name: "context_deadline_exceeded", err: fmt.Errorf("timed out: %w", context.DeadlineExceeded)},
+		{name: "sqlite_driver_busy", err: fmt.Errorf("query: %w", sqlite3.Error{Code: sqlite3.ErrBusy})},
+		{name: "sqlite_driver_locked", err: fmt.Errorf("exec: %w", sqlite3.Error{Code: sqlite3.ErrLocked})},
+		{name: "sqlite_busy_text", err: errors.New("database is locked")},
+		{name: "gorm_invalid_tx", err: gorm.ErrInvalidTransaction},
+	}
+	for _, tc := range infraErrs {
+		t.Run(tc.name, func(t *testing.T) {
+			db := openRadiusRetirementWorkerTestDB(t)
+			now := time.Unix(4000, 0)
+			intent := model.RadiusRetirementIntent{
+				IntentKey: "worker-infra-" + tc.name, VictimSessionKey: "worker-victim-infra-" + tc.name,
+				VictimOwnerVersion: 1, VictimIP: "10.10.1.32", Protocol: "openconnect",
+				GroupID: 17, NASIdentity: "nas-infra", ClientIdentity: "client-infra",
+				State: "pending", TrafficFoldState: "pending", AccountingDetachState: "pending", TunnelTerminationState: "pending",
+			}
+			if err := db.Create(&intent).Error; err != nil {
+				t.Fatal(err)
+			}
+			worker, err := NewRadiusRetirementWorker(RadiusRetirementWorkerConfig{
+				DB: db, WorkerID: "worker-infra", Lease: 60 * time.Second,
+				RetryDelay: 30 * time.Second, MaxRetryDelay: 30 * time.Minute, MaxCycleFailures: 1,
+				Operations: &scriptableStepOps{err: tc.err}, Now: func() time.Time { return now },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			worked, err := worker.RunOne(context.Background())
+			if !worked || err == nil {
+				t.Fatalf("expected worked=true and error, got worked=%v err=%v", worked, err)
+			}
+			var row model.RadiusRetirementIntent
+			if err := db.First(&row, intent.Id).Error; err != nil {
+				t.Fatal(err)
+			}
+			// Even with MaxCycleFailures=1, infra/context errors must NOT increment FailureCount and must NOT quarantine.
+			if row.State != "pending" || row.FailureCount != 0 {
+				t.Fatalf("infra/context error must not increment FailureCount or quarantine: %+v", row)
+			}
+		})
+	}
+
+	// Non-infra state/missing-record errors must count toward FailureCount and
+	// eventually quarantine so intents cannot spin forever.
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "allocation_state_err", err: database.ErrRadiusAllocationState},
+		{name: "record_not_found_err", err: gorm.ErrRecordNotFound},
+	} {
+		t.Run("counts_failure_"+tc.name, func(t *testing.T) {
+			db := openRadiusRetirementWorkerTestDB(t)
+			now := time.Unix(4100, 0)
+			intent := model.RadiusRetirementIntent{
+				IntentKey: "worker-noninfra-" + tc.name, VictimSessionKey: "worker-victim-noninfra-" + tc.name,
+				VictimOwnerVersion: 1, VictimIP: "10.10.1.33", Protocol: "openconnect",
+				GroupID: 17, NASIdentity: "nas-noninfra", ClientIdentity: "client-noninfra",
+				State: "pending", TrafficFoldState: "pending", AccountingDetachState: "pending", TunnelTerminationState: "pending",
+			}
+			if err := db.Create(&intent).Error; err != nil {
+				t.Fatal(err)
+			}
+			worker, err := NewRadiusRetirementWorker(RadiusRetirementWorkerConfig{
+				DB: db, WorkerID: "worker-noninfra", Lease: 60 * time.Second,
+				RetryDelay: 30 * time.Second, MaxRetryDelay: 30 * time.Minute, MaxCycleFailures: 1,
+				Operations: &scriptableStepOps{err: tc.err}, Now: func() time.Time { return now },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			worked, err := worker.RunOne(context.Background())
+			if !worked || err == nil {
+				t.Fatalf("expected worked=true and error, got worked=%v err=%v", worked, err)
+			}
+			var row model.RadiusRetirementIntent
+			if err := db.First(&row, intent.Id).Error; err != nil {
+				t.Fatal(err)
+			}
+			if row.State != "quarantined" || row.QuarantineReason != "max_cycle_failures" || row.FailureCount != 1 {
+				t.Fatalf("expected quarantine on MaxCycleFailures=1 for %s, got %+v", tc.name, row)
+			}
+		})
+	}
 }

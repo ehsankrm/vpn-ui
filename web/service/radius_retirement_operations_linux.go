@@ -53,20 +53,24 @@ type LocalRadiusRetirementOperations struct {
 }
 
 const (
-	localRadiusRetirementWorkerID   = "panel-local-retirement"
-	localRadiusRetirementLease      = 60 * time.Second
-	localRadiusRetirementRetryDelay = 30 * time.Second
+	localRadiusRetirementWorkerID         = "panel-local-retirement"
+	localRadiusRetirementLease            = 60 * time.Second
+	localRadiusRetirementRetryDelay       = 30 * time.Second
+	localRadiusRetirementMaxRetryDelay    = 30 * time.Minute
+	localRadiusRetirementMaxCycleFailures = 20
 )
 
 // NewLocalRadiusRetirementWorker constructs the production local retirement
 // worker sharing the default host lifecycle/reconcile lock path.
 func NewLocalRadiusRetirementWorker(db *gorm.DB) (*RadiusRetirementWorker, error) {
 	return NewRadiusRetirementWorker(RadiusRetirementWorkerConfig{
-		DB:         db,
-		WorkerID:   localRadiusRetirementWorkerID,
-		Lease:      localRadiusRetirementLease,
-		RetryDelay: localRadiusRetirementRetryDelay,
-		Operations: &LocalRadiusRetirementOperations{DB: db},
+		DB:               db,
+		WorkerID:         localRadiusRetirementWorkerID,
+		Lease:            localRadiusRetirementLease,
+		RetryDelay:       localRadiusRetirementRetryDelay,
+		MaxRetryDelay:    localRadiusRetirementMaxRetryDelay,
+		MaxCycleFailures: localRadiusRetirementMaxCycleFailures,
+		Operations:       &LocalRadiusRetirementOperations{DB: db},
 	})
 }
 

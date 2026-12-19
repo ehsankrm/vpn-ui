@@ -4,14 +4,21 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/mattn/go-sqlite3"
 	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"gorm.io/gorm"
+)
+
+const (
+	defaultRadiusRetirementMaxRetryDelay    = 30 * time.Minute
+	defaultRadiusRetirementMaxCycleFailures = 20
 )
 
 // Structural worker errors used by schedulers to classify retry/persistence
@@ -36,43 +43,57 @@ type RadiusRetirementOperations interface {
 // RadiusRetirementWorkerConfig configures one explicitly invoked worker. Creating
 // a worker does not start a goroutine, connect to RADIUS, or perform side effects.
 type RadiusRetirementWorkerConfig struct {
-	DB         *gorm.DB
-	WorkerID   string
-	Lease      time.Duration
-	RetryDelay time.Duration
-	Operations RadiusRetirementOperations
-	Now        func() time.Time
+	DB               *gorm.DB
+	WorkerID         string
+	Lease            time.Duration
+	RetryDelay       time.Duration
+	MaxRetryDelay    time.Duration
+	MaxCycleFailures int
+	Operations       RadiusRetirementOperations
+	Now              func() time.Time
 }
 
 // RadiusRetirementWorker processes at most one durable retirement intent per call.
 type RadiusRetirementWorker struct {
-	db         *gorm.DB
-	workerID   string
-	lease      time.Duration
-	retryDelay time.Duration
-	operations RadiusRetirementOperations
-	now        func() time.Time
+	db               *gorm.DB
+	workerID         string
+	lease            time.Duration
+	retryDelay       time.Duration
+	maxRetryDelay    time.Duration
+	maxCycleFailures int
+	operations       RadiusRetirementOperations
+	now              func() time.Time
 }
 
 func NewRadiusRetirementWorker(cfg RadiusRetirementWorkerConfig) (*RadiusRetirementWorker, error) {
 	cfg.WorkerID = strings.TrimSpace(cfg.WorkerID)
 	if cfg.DB == nil || cfg.WorkerID == "" || cfg.Lease < time.Second ||
-		cfg.RetryDelay <= 0 || cfg.Operations == nil {
+		cfg.RetryDelay <= 0 || cfg.MaxRetryDelay < 0 || cfg.MaxCycleFailures < 0 || cfg.Operations == nil {
 		return nil, errors.New("radius retirement worker: invalid configuration")
+	}
+	maxRetryDelay := cfg.MaxRetryDelay
+	if maxRetryDelay == 0 {
+		maxRetryDelay = defaultRadiusRetirementMaxRetryDelay
+	}
+	if maxRetryDelay < cfg.RetryDelay {
+		maxRetryDelay = cfg.RetryDelay
+	}
+	maxCycleFailures := cfg.MaxCycleFailures
+	if maxCycleFailures == 0 {
+		maxCycleFailures = defaultRadiusRetirementMaxCycleFailures
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
 	return &RadiusRetirementWorker{
 		db: cfg.DB, workerID: cfg.WorkerID, lease: cfg.Lease,
-		retryDelay: cfg.RetryDelay, operations: cfg.Operations, now: cfg.Now,
+		retryDelay: cfg.RetryDelay, maxRetryDelay: maxRetryDelay,
+		maxCycleFailures: maxCycleFailures, operations: cfg.Operations, now: cfg.Now,
 	}, nil
 }
 
 // RunOne claims and processes at most one intent. The stable per-step idempotency
 // key is derived from the durable IntentKey, never from a lease or worker token.
-// No production operations are wired in this change; callers must supply adapters
-// that satisfy RadiusRetirementOperations' replay and completion contracts.
 func (w *RadiusRetirementWorker) RunOne(ctx context.Context) (bool, error) {
 	if w == nil || w.db == nil || w.operations == nil {
 		return false, errors.New("radius retirement worker: not initialized")
@@ -109,6 +130,58 @@ func (w *RadiusRetirementWorker) RunOne(ctx context.Context) (bool, error) {
 
 type radiusRetirementOperation func(context.Context, model.RadiusRetirementIntent, string) error
 
+func (w *RadiusRetirementWorker) backoffDelay(cycleFailures int) time.Duration {
+	if cycleFailures <= 1 {
+		return w.retryDelay
+	}
+	delay := w.retryDelay
+	for i := 1; i < cycleFailures; i++ {
+		if delay >= w.maxRetryDelay {
+			return w.maxRetryDelay
+		}
+		if delay > w.maxRetryDelay/2 {
+			return w.maxRetryDelay
+		}
+		delay *= 2
+	}
+	if delay > w.maxRetryDelay {
+		return w.maxRetryDelay
+	}
+	return delay
+}
+
+func isInfrastructureOrContextError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, sql.ErrConnDone) ||
+		errors.Is(err, sql.ErrTxDone) ||
+		errors.Is(err, gorm.ErrInvalidTransaction) ||
+		errors.Is(err, gorm.ErrInvalidDB) {
+		return true
+	}
+	var sqliteErr sqlite3.Error
+	if errors.As(err, &sqliteErr) {
+		return sqliteErr.Code == sqlite3.ErrBusy || sqliteErr.Code == sqlite3.ErrLocked
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "database is locked") ||
+		strings.Contains(lower, "sqlite_busy") ||
+		strings.Contains(lower, "database table is locked")
+}
+
+func permanentQuarantineReason(err error) (string, bool) {
+	if errors.Is(err, ErrRadiusRetirementUnsupportedProtocol) {
+		return "unsupported_protocol", true
+	}
+	if errors.Is(err, database.ErrRadiusAllocationInput) {
+		return "invalid_input", true
+	}
+	return "", false
+}
+
 func (w *RadiusRetirementWorker) runStep(
 	ctx context.Context,
 	intent model.RadiusRetirementIntent,
@@ -135,12 +208,37 @@ func (w *RadiusRetirementWorker) runStep(
 	// must make replay a no-op after the first successful external effect.
 	effectKey := intent.IntentKey + ":" + step
 	if err := operation(ctx, intent, effectKey); err != nil {
-		retryAt := w.now().Add(w.retryDelay)
+		if isInfrastructureOrContextError(err) {
+			releaseAt := w.now().Add(w.retryDelay)
+			if releaseErr := database.ReleaseRadiusRetirementForRetry(w.db, intent.Id, w.workerID, claimToken, err.Error(), w.now(), releaseAt); releaseErr != nil {
+				return fmt.Errorf("%w: %s interrupted (%v): %w", ErrRadiusRetirementRetryScheduleFailed, step, err, releaseErr)
+			}
+			return fmt.Errorf("RADIUS retirement %s interrupted; released without failure count: %w", step, err)
+		}
+		if reason, permanent := permanentQuarantineReason(err); permanent {
+			if qErr := database.QuarantineRadiusRetirement(w.db, intent.Id, w.workerID, claimToken, reason, err.Error(), w.now()); qErr != nil {
+				return fmt.Errorf("%w: %s permanent failure (%v): %w", ErrRadiusRetirementRetryScheduleFailed, step, err, qErr)
+			}
+			return fmt.Errorf("RADIUS retirement %s quarantined (%s): %w", step, reason, err)
+		}
+		cycleFailures := intent.FailureCount - intent.RequeueFailureBaseline
+		if cycleFailures < 0 {
+			cycleFailures = 0
+		}
+		nextCycleFailures := cycleFailures + 1
+		if nextCycleFailures >= w.maxCycleFailures {
+			if qErr := database.QuarantineRadiusRetirement(w.db, intent.Id, w.workerID, claimToken, "max_cycle_failures", err.Error(), w.now()); qErr != nil {
+				return fmt.Errorf("%w: %s exhausted (%v): %w", ErrRadiusRetirementRetryScheduleFailed, step, err, qErr)
+			}
+			return fmt.Errorf("RADIUS retirement %s quarantined after %d failures: %w", step, nextCycleFailures, err)
+		}
+		delay := w.backoffDelay(nextCycleFailures)
+		retryAt := w.now().Add(delay)
 		retryErr := database.RetryRadiusRetirement(w.db, intent.Id, w.workerID, claimToken, err.Error(), w.now(), retryAt)
 		if retryErr != nil {
 			return fmt.Errorf("%w: %s failed (%v): %w", ErrRadiusRetirementRetryScheduleFailed, step, err, retryErr)
 		}
-		return fmt.Errorf("RADIUS retirement %s failed; retry scheduled: %w", step, err)
+		return fmt.Errorf("RADIUS retirement %s failed; retry scheduled in %s: %w", step, delay, err)
 	}
 	if err := database.MarkRadiusRetirementStep(w.db, intent.Id, w.workerID, claimToken, step, w.now()); err != nil {
 		// Leave the lease to expire. A new worker will replay this exact idempotency key.
