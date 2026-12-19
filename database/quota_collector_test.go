@@ -160,6 +160,60 @@ func TestVerifyCommittedCollectorEffectsDetectsFinancialFieldTampering(t *testin
 	}
 }
 
+
+func TestVerifyCommittedCollectorEffectsDetectsMissingAndExtraLedgerRows(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mutate func(*testing.T, *gorm.DB, model.CollectorJournal)
+	}{
+		{
+			name: "missing_ledger_row",
+			mutate: func(t *testing.T, db *gorm.DB, journal model.CollectorJournal) {
+				if err := db.Exec("DELETE FROM quota_ledger_entries WHERE source_event_id = ?", journal.Id).Error; err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "extra_ledger_row",
+			mutate: func(t *testing.T, db *gorm.DB, journal model.CollectorJournal) {
+				extra := model.QuotaLedgerEntry{
+					IdempotencyKey: "extra-financial-effect", SourceEventID: journal.Id,
+					OwnerUserID: 7, QuotaID: 9, AccountID: 11,
+					EntryType: "usage-adjustment", DeltaBytes: 0,
+					MetadataJSON: "{\\"unexpected\\":true}", CreatedAt: time.Now().Unix(),
+				}
+				if err := db.Create(&extra).Error; err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := quotaTestDB(t, filepath.Join(t.TempDir(), tc.name+".db"))
+			batchKey := "fingerprint-row-integrity-" + tc.name
+			if err := CommitQuotaBatch(db, quotaTestInput(batchKey)); err != nil {
+				t.Fatal(err)
+			}
+			var batch model.CollectorBatch
+			if err := db.Where("batch_key = ?", batchKey).First(&batch).Error; err != nil {
+				t.Fatal(err)
+			}
+			var journals []model.CollectorJournal
+			if err := db.Where("batch_id = ?", batch.Id).Order("sequence asc").Find(&journals).Error; err != nil {
+				t.Fatal(err)
+			}
+			if len(journals) != 2 {
+				t.Fatalf("journals=%d want 2", len(journals))
+			}
+			tc.mutate(t, db, journals[0])
+			if err := verifyCommittedCollectorEffects(db, batch.Id, journals); err == nil {
+				t.Fatal("modified ledger row set passed financial effects verification")
+			}
+		})
+	}
+}
+
 func TestCommitQuotaBatchRetryWithORMGeneratedTimestamps(t *testing.T) {
 	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "generated-time.db"))
 	input := quotaTestInput("generated-time")
