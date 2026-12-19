@@ -181,6 +181,11 @@ func (e *CollectorEngine) IngestOnce(ctx context.Context) error {
 			if !sameSourceEvent(stored, want) { return fmt.Errorf("quota batch: committed replay event %d differs", i) }
 		}
 		if err := verifyCommittedCollectorEffects(e.DB.WithContext(ctx), committed.Id, storedEvents); err != nil {
+			if errors.Is(err, ErrCollectorLegacyEffectsHash) {
+				if recordErr := recordLegacyCollectorBatchReconciliation(e.DB.WithContext(ctx), committed); recordErr != nil {
+					return fmt.Errorf("%w; failed to persist reconciliation record: %v", err, recordErr)
+				}
+			}
 			return err
 		}
 		if err := e.Adapter.Acknowledge(ctx, sourceBatch.AckToken); err != nil { return fmt.Errorf("%w: %v", ErrCollectorAckPending, err) }
@@ -326,7 +331,7 @@ func verifyCommittedCollectorEffects(db *gorm.DB, batchID int, events []model.Co
 	var batch model.CollectorBatch
 	if err := db.First(&batch, batchID).Error; err != nil { return fmt.Errorf("quota batch: committed replay batch lookup: %w", err) }
 	if batch.EffectsHash == "" {
-		return errors.New("quota batch: legacy batch has no financial effects fingerprint; reconciliation is required before ACK")
+		return ErrCollectorLegacyEffectsHash
 	}
 	actualHash, err := collectorEffectsHash(db, batchID)
 	if err != nil { return err }
@@ -350,7 +355,35 @@ func sameSourceEvent(mapped, source model.CollectorJournal) bool {
 var (
 	ErrCollectorAdapterContract = errors.New("collector adapter contract violation")
 	ErrCollectorAckPending = errors.New("collector batch committed; source acknowledgement is pending")
+	ErrCollectorLegacyEffectsHash = errors.New("quota batch: legacy batch has no financial effects fingerprint; reconciliation is required before ACK")
 )
+
+// recordLegacyCollectorBatchReconciliation creates one durable, non-financial
+// reconciliation item per legacy batch. It never estimates or changes usage.
+func recordLegacyCollectorBatchReconciliation(db *gorm.DB, batch model.CollectorBatch) error {
+	details, err := json.Marshal(map[string]any{
+		"batchKey": batch.BatchKey,
+		"batchId": batch.Id,
+		"reason": "missing_effects_hash",
+		"financialMutation": false,
+	})
+	if err != nil {
+		return err
+	}
+	item := model.CollectorReconciliation{
+		ReconciliationKey: fmt.Sprintf("legacy-effects-hash:batch:%d", batch.Id),
+		SourceID: batch.SourceID,
+		GenerationID: batch.GenerationID,
+		StreamKey: batch.StreamKey,
+		Reason: "legacy_batch_missing_effects_hash",
+		ExpectedFromSequence: batch.FirstSequence,
+		ExpectedToSequence: batch.LastSequence,
+		DetailsJSON: string(details),
+		State: "open",
+		CreatedAt: time.Now().Unix(),
+	}
+	return db.Where("reconciliation_key = ?", item.ReconciliationKey).FirstOrCreate(&item).Error
+}
 
 func CommitQuotaBatch(gdb *gorm.DB, input QuotaBatchCommit) error {
 	return commitQuotaBatchWithHook(gdb, input, nil)
