@@ -128,27 +128,37 @@ func (o *LocalRadiusRetirementOperations) TerminateTunnel(
 		return database.ErrRadiusAllocationInput
 	}
 
-	// Check whether DB ownership on VictimIP has already moved to a newer owner.
-	ipOwnedByNewer, sameClientReconnected, err := o.inspectIPOwnershipTransition(ctx, intent)
-	if err != nil {
-		return err
+	runTerminate := func() error {
+		ipOwnedByNewer, sameClientReconnected, err := o.inspectIPOwnershipTransition(ctx, intent)
+		if err != nil {
+			return err
+		}
+
+		terminator := o.Terminator
+		if terminator == nil {
+			terminator = &productionRadiusTunnelTerminator{
+				now:                   o.now,
+				ipOwnedByNewer:        ipOwnedByNewer,
+				sameClientReconnected: sameClientReconnected,
+			}
+		} else if pt, ok := terminator.(*productionRadiusTunnelTerminator); ok {
+			pt.ipOwnedByNewer = ipOwnedByNewer
+			pt.sameClientReconnected = sameClientReconnected
+			if pt.now == nil {
+				pt.now = o.now
+			}
+		}
+		return terminator.TerminateTunnel(ctx, intent, idempotencyKey)
 	}
 
-	terminator := o.Terminator
-	if terminator == nil {
-		terminator = &productionRadiusTunnelTerminator{
-			now:                   o.now,
-			ipOwnedByNewer:        ipOwnedByNewer,
-			sameClientReconnected: sameClientReconnected,
+	if strings.TrimSpace(intent.CounterGeneration) != "" {
+		coordinator, _, err := o.coordinatorForGeneration(intent.CounterGeneration)
+		if err != nil {
+			return err
 		}
-	} else if pt, ok := terminator.(*productionRadiusTunnelTerminator); ok {
-		pt.ipOwnedByNewer = ipOwnedByNewer
-		pt.sameClientReconnected = sameClientReconnected
-		if pt.now == nil {
-			pt.now = o.now
-		}
+		return coordinator.withLifecycleLock(ctx, runTerminate)
 	}
-	return terminator.TerminateTunnel(ctx, intent, idempotencyKey)
+	return runTerminate()
 }
 
 func (o *LocalRadiusRetirementOperations) inspectIPOwnershipTransition(
@@ -548,7 +558,7 @@ func (t *productionRadiusTunnelTerminator) terminateOcservVictim(ctx context.Con
 			// Belongs to a different user (new owner); never terminate it.
 			continue
 		}
-		if u.RawConnectedAt > 0 && intent.CreatedAt > 0 && u.RawConnectedAt > intent.CreatedAt+2 {
+		if u.RawConnectedAt > 0 && intent.CreatedAt > 0 && u.RawConnectedAt > intent.CreatedAt {
 			// Established after retirement intent creation -> newcomer session.
 			continue
 		}
@@ -647,6 +657,9 @@ func parseIkev2SAsForTermination(output string) []ikev2RetiredCandidate {
 // remote identity, and establishment age unambiguously identify it. Any
 // ambiguity fails closed rather than guessing by lowest unique-id.
 func selectIkev2VictimSAID(sas []ikev2RetiredCandidate, intent model.RadiusRetirementIntent, nowUnix int64) (id int, found bool, err error) {
+	if intent.CreatedAt <= 0 {
+		return 0, false, fmt.Errorf("%w: intent missing CreatedAt timestamp", ErrRadiusRetirementAmbiguousSession)
+	}
 	ip := strings.TrimSpace(intent.VictimIP)
 	expectedConn := ""
 	if intent.GroupID > 0 {
@@ -658,8 +671,13 @@ func selectIkev2VictimSAID(sas []ikev2RetiredCandidate, intent model.RadiusRetir
 		if sa.vip != ip {
 			continue
 		}
-		if expectedConn != "" && sa.conn != "" && sa.conn != expectedConn {
-			continue
+		if expectedConn != "" {
+			if sa.conn == "" {
+				return 0, false, fmt.Errorf("%w: ikev2 SA #%d on %s lacks connection name", ErrRadiusRetirementAmbiguousSession, sa.id, ip)
+			}
+			if sa.conn != expectedConn {
+				continue
+			}
 		}
 		if sa.remoteIdentity == "" {
 			return 0, false, fmt.Errorf("%w: ikev2 SA #%d on %s lacks remote identity", ErrRadiusRetirementAmbiguousSession, sa.id, ip)
@@ -671,12 +689,10 @@ func selectIkev2VictimSAID(sas []ikev2RetiredCandidate, intent model.RadiusRetir
 		if !sa.hasEstablished {
 			return 0, false, fmt.Errorf("%w: ikev2 SA #%d on %s lacks establishment age", ErrRadiusRetirementAmbiguousSession, sa.id, ip)
 		}
-		if intent.CreatedAt > 0 {
-			establishedAt := nowUnix - int64(sa.establishedSeconds)
-			if establishedAt > intent.CreatedAt+2 {
-				// Established after retirement intent creation -> newcomer SA.
-				continue
-			}
+		establishedAt := nowUnix - int64(sa.establishedSeconds)
+		if establishedAt > intent.CreatedAt {
+			// Established after retirement intent creation -> newcomer SA.
+			continue
 		}
 		candidates = append(candidates, sa)
 	}

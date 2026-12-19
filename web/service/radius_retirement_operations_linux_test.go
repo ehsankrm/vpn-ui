@@ -340,8 +340,11 @@ func TestLocalRadiusRetirementTerminateTunnelProtocolsAndIkev2Safety(t *testing.
 	env := setupRetirementOpsTestEnv(t, 0, 0)
 
 	// 1. Protocols without provable per-session identity/liveness remain fail-closed
+	// even when IP is reassigned to a new owner or replayed.
 	for _, proto := range []string{"l2tp", "pptp", "sstp", "openvpn", "wireguard", "awg", "unknown"} {
-		ops := &LocalRadiusRetirementOperations{DB: env.db}
+		ops := &LocalRadiusRetirementOperations{
+			DB: env.db, LockPath: env.lockPath, RuleManager: &fakeNftQuotaRuleManager{},
+		}
 		intent := model.RadiusRetirementIntent{
 			VictimSessionKey: "sess-" + proto, VictimOwnerVersion: 1,
 			ClientIdentity: env.account.Email, VictimIP: "10.10.1.10",
@@ -349,6 +352,9 @@ func TestLocalRadiusRetirementTerminateTunnelProtocolsAndIkev2Safety(t *testing.
 		}
 		if err := ops.TerminateTunnel(context.Background(), intent, "k:"+proto); !errors.Is(err, ErrRadiusRetirementUnsupportedProtocol) {
 			t.Fatalf("protocol %q expected ErrRadiusRetirementUnsupportedProtocol, got %v", proto, err)
+		}
+		if err := ops.TerminateTunnel(context.Background(), intent, "k:"+proto+":replay"); !errors.Is(err, ErrRadiusRetirementUnsupportedProtocol) {
+			t.Fatalf("protocol %q replay expected ErrRadiusRetirementUnsupportedProtocol, got %v", proto, err)
 		}
 	}
 
@@ -358,7 +364,7 @@ func TestLocalRadiusRetirementTerminateTunnelProtocolsAndIkev2Safety(t *testing.
 	ocAfter := `[{"ID":99,"Username":"bob@example.test","IPv4":"10.10.1.11","raw_connected_at":1700000005}]`
 	ocCalls := 0
 	ocOps := &LocalRadiusRetirementOperations{
-		DB: env.db,
+		DB: env.db, LockPath: env.lockPath, RuleManager: &fakeNftQuotaRuleManager{},
 		Terminator: &productionRadiusTunnelTerminator{
 			occtlBin:  "occtl",
 			occtlSock: func(int) string { return "/tmp/test-occtl.sock" },
@@ -402,7 +408,7 @@ func TestLocalRadiusRetirementTerminateTunnelProtocolsAndIkev2Safety(t *testing.
 	// OpenConnect ambiguity (same user reconnected without timestamp in DB) & command error fail closed
 	env.attachTestAuthSession(t, "oc-reconn-new", "alice@example.test", "10.10.1.12", env.now)
 	ocAmbigOps := &LocalRadiusRetirementOperations{
-		DB: env.db,
+		DB: env.db, LockPath: env.lockPath, RuleManager: &fakeNftQuotaRuleManager{},
 		Terminator: &productionRadiusTunnelTerminator{
 			occtlBin:  "occtl",
 			occtlSock: func(int) string { return "/tmp/test-occtl.sock" },
@@ -419,7 +425,7 @@ func TestLocalRadiusRetirementTerminateTunnelProtocolsAndIkev2Safety(t *testing.
 		t.Fatalf("expected ErrRadiusRetirementAmbiguousSession, got %v", err)
 	}
 	ocErrOps := &LocalRadiusRetirementOperations{
-		DB: env.db,
+		DB: env.db, LockPath: env.lockPath, RuleManager: &fakeNftQuotaRuleManager{},
 		Terminator: &productionRadiusTunnelTerminator{
 			occtlBin:  "occtl",
 			occtlSock: func(int) string { return "/tmp/test-occtl.sock" },
@@ -448,7 +454,7 @@ ikev2-17: #12, ESTABLISHED, IKEv2, def
 	var terminatedID string
 	listed := 0
 	ikeOps := &LocalRadiusRetirementOperations{
-		DB: env.db,
+		DB: env.db, LockPath: env.lockPath, RuleManager: &fakeNftQuotaRuleManager{},
 		Terminator: &productionRadiusTunnelTerminator{
 			now:        func() time.Time { return time.Unix(1_700_000_100, 0) },
 			swanctlBin: "swanctl",
@@ -480,10 +486,10 @@ ikev2-17: #12, ESTABLISHED, IKEv2, def
 		t.Fatalf("expected victim SA #7 to be terminated, got %q", terminatedID)
 	}
 
-	// 4. IKEv2: if only newcomer SA remains, must NOT kill it; if identity/age is ambiguous, must fail closed
+	// 4. IKEv2: if only newcomer SA remains, must NOT kill it; if identity/age/multi-SA is ambiguous, must fail closed
 	killedNewcomer := false
 	ikeSafeOps := &LocalRadiusRetirementOperations{
-		DB: env.db,
+		DB: env.db, LockPath: env.lockPath, RuleManager: &fakeNftQuotaRuleManager{},
 		Terminator: &productionRadiusTunnelTerminator{
 			now:        func() time.Time { return time.Unix(1_700_000_100, 0) },
 			swanctlBin: "swanctl",
@@ -509,16 +515,43 @@ ikev2-17: #12, ESTABLISHED, IKEv2, def
   established: 50s ago, auth
   remote-vips: [10.6.0.5]
 `
-	ikeAmbigOps := &LocalRadiusRetirementOperations{
-		DB: env.db,
-		Terminator: &productionRadiusTunnelTerminator{
-			now:        func() time.Time { return time.Unix(1_700_000_100, 0) },
-			swanctlBin: "swanctl",
-			runCmd:     func(context.Context, string, ...string) ([]byte, error) { return []byte(ambiguousIkeOutput), nil },
+	const twoSameUserSAs = `ikev2-17: #7, ESTABLISHED, IKEv2, abc
+  established: 120s ago, auth
+  remote 'alice@example.test' @ 198.51.100.10[4500]
+  remote-vips: [10.6.0.5]
+ikev2-17: #8, ESTABLISHED, IKEv2, def
+  established: 60s ago, auth
+  remote 'alice@example.test' @ 198.51.100.11[4500]
+  remote-vips: [10.6.0.5]
+`
+	for _, tc := range []struct {
+		name   string
+		out    string
+		intent model.RadiusRetirementIntent
+	}{
+		{name: "missing_remote_identity", out: ambiguousIkeOutput, intent: ikeIntent},
+		{name: "two_matching_same_user", out: twoSameUserSAs, intent: ikeIntent},
+		{
+			name: "missing_created_at",
+			out:  twoSAs,
+			intent: model.RadiusRetirementIntent{
+				VictimSessionKey: "ike-no-ts", VictimOwnerVersion: 1,
+				ClientIdentity: "alice@example.test", GroupID: env.groupID,
+				VictimIP: "10.6.0.5", Protocol: "ikev2", CreatedAt: 0, TunnelTerminationState: "pending",
+			},
 		},
-	}
-	if err := ikeAmbigOps.TerminateTunnel(context.Background(), ikeIntent, "k:ike-ambig"); !errors.Is(err, ErrRadiusRetirementAmbiguousSession) {
-		t.Fatalf("expected ErrRadiusRetirementAmbiguousSession for missing remote identity, got %v", err)
+	} {
+		ikeAmbigOps := &LocalRadiusRetirementOperations{
+			DB: env.db, LockPath: env.lockPath, RuleManager: &fakeNftQuotaRuleManager{},
+			Terminator: &productionRadiusTunnelTerminator{
+				now:        func() time.Time { return time.Unix(1_700_000_100, 0) },
+				swanctlBin: "swanctl",
+				runCmd:     func(context.Context, string, ...string) ([]byte, error) { return []byte(tc.out), nil },
+			},
+		}
+		if err := ikeAmbigOps.TerminateTunnel(context.Background(), tc.intent, "k:"+tc.name); !errors.Is(err, ErrRadiusRetirementAmbiguousSession) {
+			t.Fatalf("%s: expected ErrRadiusRetirementAmbiguousSession, got %v", tc.name, err)
+		}
 	}
 }
 
