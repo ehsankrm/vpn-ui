@@ -30,7 +30,7 @@ func quotaTestDB(t *testing.T, dbPath string) *gorm.DB {
 	sqlDB.SetMaxOpenConns(8)
 	if err := gdb.AutoMigrate(&model.CollectorSource{}, &model.CollectorGeneration{},
 		&model.CollectorBatch{}, &model.CollectorJournal{}, &model.CollectorCheckpoint{},
-		&model.CollectorReconciliation{}, &model.QuotaLedgerEntry{}, &model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaAllocation{}, &model.QuotaCreditLot{}, &model.RadiusRetirementIntent{}, &model.RadiusAllocationFoldSample{}, &model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}); err != nil { t.Fatal(err) }
+		&model.CollectorReconciliation{}, &model.CollectorReconciliationDecision{}, &model.QuotaLedgerEntry{}, &model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaAllocation{}, &model.QuotaCreditLot{}, &model.RadiusRetirementIntent{}, &model.RadiusAllocationFoldSample{}, &model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}); err != nil { t.Fatal(err) }
 	return gdb
 }
 
@@ -927,4 +927,41 @@ func TestCommitQuotaBatchRejectsPositiveRadiusFoldWithSharedCounterSibling(t *te
 	var intent model.RadiusRetirementIntent
 	if err:=gdb.First(&intent,input.RetirementFold.IntentID).Error;err!=nil{t.Fatal(err)}
 	if intent.TrafficFoldState!="pending"{t.Fatalf("fold state changed despite sibling session: %q",intent.TrafficFoldState)}
+}
+
+
+func TestCollectorReconciliationDecisionIsImmutable(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "reconciliation-decision.db"))
+	if err := installCollectorReconciliationDecisionGuards(gdb); err != nil {
+		t.Fatal(err)
+	}
+	caseRow := model.CollectorReconciliation{
+		ReconciliationKey: "legacy-effects-hash:batch:1",
+		SourceID: 1, GenerationID: 1, StreamKey: "client-a",
+		Reason: "legacy_batch_missing_effects_hash", State: model.QuotaPendingOpen,
+	}
+	if err := gdb.Create(&caseRow).Error; err != nil {
+		t.Fatal(err)
+	}
+	decision := model.CollectorReconciliationDecision{
+		ReconciliationID: caseRow.Id, ActorID: 7, ActorUsername: "owner",
+		Decision: "accepted", Reason: "verified against source records",
+		EvidenceJSON: `{"ticket":"audit-42"}`, CreatedAt: time.Now().UnixMilli(),
+	}
+	if err := gdb.Create(&decision).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.Model(&decision).Update("reason", "rewritten").Error; err == nil {
+		t.Fatal("decision UPDATE was not blocked")
+	}
+	if err := gdb.Delete(&decision).Error; err == nil {
+		t.Fatal("decision DELETE was not blocked")
+	}
+	var count int64
+	if err := gdb.Model(&model.CollectorReconciliationDecision{}).Where("reconciliation_id = ?", caseRow.Id).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("decision count=%d want 1", count)
+	}
 }
