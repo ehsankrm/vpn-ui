@@ -171,7 +171,13 @@ func (e *CollectorEngine) IngestOnce(ctx context.Context) error {
 		if len(storedEvents) != len(sourceBatch.Events) { return errors.New("quota batch: committed replay event count differs") }
 		for i := range sourceBatch.Events {
 			want := sourceBatch.Events[i]
-			if !sameSourceEvent(storedEvents[i], want) { return fmt.Errorf("quota batch: committed replay event %d differs", i) }
+			stored := storedEvents[i]
+			// sameSourceEvent intentionally ignores database-owned fields. Validate
+			// those fields separately before treating the committed batch as ACK-safe.
+			if stored.BatchID != committed.Id || stored.State != model.CollectorEventApplied {
+				return fmt.Errorf("quota batch: committed replay event %d is not durably applied", i)
+			}
+			if !sameSourceEvent(stored, want) { return fmt.Errorf("quota batch: committed replay event %d differs", i) }
 		}
 		if err := verifyCommittedCollectorEffects(e.DB.WithContext(ctx), committed.Id, storedEvents); err != nil {
 			return err

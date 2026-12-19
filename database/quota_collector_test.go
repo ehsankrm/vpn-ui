@@ -346,6 +346,7 @@ func TestCollectorEngineRefusesAckWhenCommittedLedgerIsCorrupt(t *testing.T) {
 	}{
 		{name: "missing_effect", sql: "DELETE FROM quota_ledger_entries WHERE source_event_id = ?", args: []any{1}},
 		{name: "wrong_amount", sql: "UPDATE quota_ledger_entries SET delta_bytes = ? WHERE source_event_id = ?", args: []any{-99, 1}},
+		{name: "journal_not_applied", sql: "UPDATE collector_journals SET state = ? WHERE id = ?", args: []any{model.CollectorEventPending, 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "corrupt-replay.db"))
