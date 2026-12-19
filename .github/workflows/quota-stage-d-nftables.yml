@@ -52,6 +52,7 @@ on:
       - "web/service/tgbot.go"
       - "web/web.go"
       - "web/web_shutdown_test.go"
+      - "web/web_http_shutdown_test.go"
       - "web/service/reseller_quota_renewal_options_test.go"
       - "web/controller/reseller.go"
       - "web/controller/reseller_quota_credit_test.go"
@@ -91,7 +92,7 @@ jobs:
       - name: Run NFT quota counter race tests
         run: go test -race ./web/service -run 'Test(ParseNftQuotaCounter|NftQuotaCounterDelta|NftQuotaCounterProvisioner|BuildNftQuotaSourceBatch|NftQuotaAdapter|InitializeNftQuotaBaseline|LinuxNftQuotaSnapshotReader|NftQuotaRulesetIdentity|RunLocalNftQuotaCollectorOnce|NftQuotaAllocation|NftQuotaRuleReconciler|GormNftQuotaBindingRegistry|ReplaceNftQuotaClientAccounting|RadiusRetirementWorker|AllocationReservationBook|RadiusServiceReservation)' -count=1 -timeout 10m
       - name: Run web server shutdown and collector scheduler race tests
-        run: go test -race ./web -run 'Test(ServerStop|NftQuotaCollectorCronJob)' -count=1 -timeout 10m
+        run: go test -race ./web -run 'Test(ServerStop|ServerHTTPShutdown|NftQuotaCollectorCronJob)' -count=1 -timeout 10m
       - name: Test SQLite collector atomicity, crash recovery and idempotent replay
         run: go test ./database -run 'Test(CommitQuotaBatch|TransferQuotaCredit|RenewQuotaCredit|QuotaRenewalNotice|CollectorEngine|QuotaSQLiteProductionPragmas|QuotaLedgerDatabaseGuards|NftQuotaBinding|NftQuotaSessionAlias|NftQuotaAuthSession|PrepareNftQuotaGeneration|NftQuotaGenerationKey|RadiusAllocation|RadiusAllocationFoldSample|RadiusRetirementSharedCounter|NoTrafficCheckpoint|RadiusQuotaAttribution|RadiusQuotaDebitCandidates|RadiusQuotaEventMapper|NftQuotaEventMapper|PlanRadiusQuotaUsageDebits|InspectRadiusQuotaDebitTarget)' -count=1 -timeout 15m
       - name: Run SQLite collector concurrency and crash recovery race tests

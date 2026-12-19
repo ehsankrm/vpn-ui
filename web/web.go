@@ -128,12 +128,16 @@ type Server struct {
 
 	cron            *cron.Cron
 	cronStopTimeout time.Duration
+	// httpShutdownTimeout bounds http.Server.Shutdown; zero means default.
+	httpShutdownTimeout time.Duration
 
 	ctx    context.Context
 	cancel context.CancelFunc
 }
 
 const defaultCronStopTimeout = 10 * time.Second
+
+const defaultHTTPShutdownTimeout = 10 * time.Second
 
 // NewServer creates a new web server instance with a cancellable context.
 func NewServer() *Server {
@@ -798,7 +802,15 @@ func (s *Server) Stop() error {
 	var err1 error
 	var err2 error
 	if s.httpServer != nil {
-		err1 = s.httpServer.Shutdown(s.ctx)
+		// s.ctx is already canceled at this point; use a fresh bounded context
+		// so in-flight requests can drain gracefully.
+		timeout := s.httpShutdownTimeout
+		if timeout <= 0 {
+			timeout = defaultHTTPShutdownTimeout
+		}
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), timeout)
+		err1 = s.httpServer.Shutdown(shutdownCtx)
+		shutdownCancel()
 	}
 	if s.listener != nil {
 		err2 = s.listener.Close()
