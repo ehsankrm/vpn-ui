@@ -85,6 +85,7 @@ func initModels() error {
 		&model.CollectorJournal{},
 		&model.CollectorCheckpoint{},
 		&model.CollectorReconciliation{},
+		&model.CollectorReconciliationDecision{},
 		&model.Quota{},
 		&model.QuotaGroupScope{},
 		&model.QuotaCreditLot{},
@@ -150,6 +151,23 @@ func initModels() error {
 	}
 	if err := installQuotaLedgerGuards(db); err != nil {
 		return err
+	}
+	if err := installCollectorReconciliationDecisionGuards(db); err != nil {
+		return err
+	}
+	return nil
+}
+
+func installCollectorReconciliationDecisionGuards(gdb *gorm.DB) error {
+	for _, statement := range []string{
+		`CREATE TRIGGER IF NOT EXISTS collector_reconciliation_decisions_no_update BEFORE UPDATE ON collector_reconciliation_decisions
+			BEGIN SELECT RAISE(ABORT, 'collector reconciliation decisions are immutable'); END`,
+		`CREATE TRIGGER IF NOT EXISTS collector_reconciliation_decisions_no_delete BEFORE DELETE ON collector_reconciliation_decisions
+			BEGIN SELECT RAISE(ABORT, 'collector reconciliation decisions are immutable'); END`,
+	} {
+		if err := gdb.Exec(statement).Error; err != nil {
+			return err
+		}
 	}
 	return nil
 }
