@@ -331,7 +331,7 @@ func ClaimNextRadiusRetirement(gdb *gorm.DB, workerID, claimToken string, now ti
 		// Quota-aware intents must prove that the exact final sample is durably
 		// attached to this retirement before either folding or detaching accounting.
 		requireFinalSample := intent.CounterGeneration != ""
-		if requireFinalSample && (intent.CounterSampleID == "" || intent.TunnelTerminatedAt <= 0) {
+		if requireFinalSample && (step == "traffic_fold" || step == "accounting_detach") && (intent.CounterSampleID == "" || intent.TunnelTerminatedAt <= 0) {
 			return ErrRadiusAllocationState
 		}
 		if requireFinalSample && (step == "traffic_fold" || step == "accounting_detach") {

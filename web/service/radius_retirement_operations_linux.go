@@ -1,0 +1,608 @@
+//go:build linux
+
+package service
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os/exec"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/mhsanaei/3x-ui/v2/database"
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"gorm.io/gorm"
+)
+
+var (
+	// ErrRadiusRetirementUnsupportedProtocol indicates a protocol whose exact
+	// per-session tunnel termination and liveness proof are not implemented.
+	ErrRadiusRetirementUnsupportedProtocol = errors.New("radius retirement: unsupported protocol for tunnel termination")
+	// ErrRadiusRetirementGenerationUnavailable indicates the counter generation is
+	// missing or not open, so final traffic cannot be folded safely.
+	ErrRadiusRetirementGenerationUnavailable = errors.New("radius retirement: counter generation unavailable or not open")
+)
+
+// RadiusTunnelTerminator disconnects one retired tunnel and proves it can no
+// longer emit packets for intent.VictimIP before returning nil.
+type RadiusTunnelTerminator interface {
+	TerminateTunnel(ctx context.Context, intent model.RadiusRetirementIntent, idempotencyKey string) error
+}
+
+// LocalRadiusRetirementOperations implements RadiusRetirementOperations against
+// SQLite, LinuxNftQuotaSnapshotReader, NftQuotaSessionCoordinator, and provable
+// protocol tunnel-termination adapters.
+type LocalRadiusRetirementOperations struct {
+	DB          *gorm.DB
+	LockPath    string
+	Reader      NftQuotaSnapshotReader
+	Mapper      database.CollectorEventMapper
+	RuleManager NftQuotaRuleManager
+	Terminator  RadiusTunnelTerminator
+	Now         func() time.Time
+}
+
+func (o *LocalRadiusRetirementOperations) now() time.Time {
+	if o != nil && o.Now != nil {
+		return o.Now()
+	}
+	return time.Now()
+}
+
+func (o *LocalRadiusRetirementOperations) validateBase(ctx context.Context) error {
+	if o == nil || o.DB == nil {
+		return errors.New("radius retirement operations: database is required")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (o *LocalRadiusRetirementOperations) coordinatorForGeneration(generationKey string) (*NftQuotaSessionCoordinator, NftQuotaSnapshotReader, error) {
+	generationKey = strings.TrimSpace(generationKey)
+	if generationKey == "" {
+		return nil, nil, ErrRadiusRetirementGenerationUnavailable
+	}
+	ruleManager := o.RuleManager
+	if ruleManager == nil {
+		ruleManager = &NftService{}
+	}
+	coordinator, err := NewNftQuotaSessionCoordinator(o.DB, generationKey, o.LockPath, ruleManager)
+	if err != nil {
+		return nil, nil, err
+	}
+	reader := o.Reader
+	if reader == nil {
+		reader = &LinuxNftQuotaSnapshotReader{
+			Registry: &GormNftQuotaBindingRegistry{
+				DB:             o.DB,
+				GenerationKey:  generationKey,
+				IncludePending: true,
+			},
+		}
+	}
+	coordinator.snapshotReader = reader
+	return coordinator, reader, nil
+}
+
+// TerminateTunnel disconnects the retired tunnel for supported protocols and
+// verifies liveness is false before returning. Unsupported protocols (including
+// OpenVPN, WireGuard, and AmneziaWG) fail closed.
+func (o *LocalRadiusRetirementOperations) TerminateTunnel(
+	ctx context.Context,
+	intent model.RadiusRetirementIntent,
+	idempotencyKey string,
+) error {
+	if err := o.validateBase(ctx); err != nil {
+		return err
+	}
+	if intent.TunnelTerminationState == "completed" {
+		return nil
+	}
+	if strings.TrimSpace(intent.VictimIP) == "" || strings.TrimSpace(intent.Protocol) == "" {
+		return database.ErrRadiusAllocationInput
+	}
+	terminator := o.Terminator
+	if terminator == nil {
+		terminator = &productionRadiusTunnelTerminator{now: o.now}
+	}
+	return terminator.TerminateTunnel(ctx, intent, idempotencyKey)
+}
+
+// FoldTraffic samples the final cumulative NFT counters for intent.CounterGeneration
+// under the coordinator lifecycle lock, stages an immutable hashed sample, and
+// atomically folds any delta (or commits a no-traffic / shared-counter fold).
+// Missing, closed, or lost generations fail closed without guessing usage.
+func (o *LocalRadiusRetirementOperations) FoldTraffic(
+	ctx context.Context,
+	intent model.RadiusRetirementIntent,
+	idempotencyKey string,
+) error {
+	if err := o.validateBase(ctx); err != nil {
+		return err
+	}
+	if intent.TrafficFoldState == "completed" {
+		return nil
+	}
+	var currentIntent model.RadiusRetirementIntent
+	if err := o.DB.WithContext(ctx).Where("id = ?", intent.Id).First(&currentIntent).Error; err != nil {
+		return err
+	}
+	if currentIntent.TrafficFoldState == "completed" {
+		return nil
+	}
+	if currentIntent.TunnelTerminationState != "completed" || currentIntent.TunnelTerminatedAt <= 0 {
+		return database.ErrRadiusAllocationState
+	}
+	if strings.TrimSpace(currentIntent.CounterGeneration) == "" {
+		return ErrRadiusRetirementGenerationUnavailable
+	}
+
+	coordinator, reader, err := o.coordinatorForGeneration(currentIntent.CounterGeneration)
+	if err != nil {
+		return err
+	}
+
+	return coordinator.withLifecycleLock(ctx, func() error {
+		if err := o.DB.WithContext(ctx).Where("id = ?", currentIntent.Id).First(&currentIntent).Error; err != nil {
+			return err
+		}
+		if currentIntent.TrafficFoldState == "completed" {
+			return nil
+		}
+
+		var source model.CollectorSource
+		if err := o.DB.WithContext(ctx).Where("source_key = ?", nftQuotaSourceKey).First(&source).Error; err != nil {
+			return fmt.Errorf("%w: load source: %v", ErrRadiusRetirementGenerationUnavailable, err)
+		}
+		var generation model.CollectorGeneration
+		if err := o.DB.WithContext(ctx).
+			Where("source_id = ? AND generation_key = ?", source.Id, currentIntent.CounterGeneration).
+			First(&generation).Error; err != nil {
+			return fmt.Errorf("%w: load generation %q: %v", ErrRadiusRetirementGenerationUnavailable, currentIntent.CounterGeneration, err)
+		}
+		if generation.State != model.CollectorGenerationOpen || generation.BaselineCapturedAt <= 0 {
+			return fmt.Errorf("%w: generation %q state=%q", ErrRadiusRetirementGenerationUnavailable, currentIntent.CounterGeneration, generation.State)
+		}
+
+		var checkpoint model.CollectorCheckpoint
+		if err := o.DB.WithContext(ctx).
+			Where("source_id = ? AND generation_id = ? AND stream_key = ?", source.Id, generation.Id, nftQuotaStreamKey).
+			First(&checkpoint).Error; err != nil {
+			return fmt.Errorf("radius retirement fold: load checkpoint: %w", err)
+		}
+		var previous nftQuotaCheckpoint
+		if err := json.Unmarshal([]byte(checkpoint.SnapshotJSON), &previous); err != nil || previous.Version != 1 {
+			return fmt.Errorf("%w: invalid checkpoint snapshot", ErrNftQuotaCounterIdentity)
+		}
+
+		currentSnapshots, err := reader.ReadQuotaSnapshots(ctx)
+		if err != nil {
+			return fmt.Errorf("radius retirement fold: read nft snapshots: %w", err)
+		}
+
+		now := o.now()
+		if now.Unix() < currentIntent.TunnelTerminatedAt {
+			return database.ErrRadiusAllocationState
+		}
+
+		sampleID := strings.TrimSpace(currentIntent.CounterSampleID)
+		if sampleID == "" {
+			sampleID = radiusRetirementSampleID(idempotencyKey, currentIntent.IntentKey)
+			snap, found, matchErr := findUniqueClientSnapshot(currentSnapshots, currentIntent.ClientIdentity, currentIntent.GroupID)
+			if matchErr != nil {
+				return matchErr
+			}
+			if !found {
+				return fmt.Errorf("%w: missing live counter snapshot for client %q group %d", ErrNftQuotaCounterIdentity, currentIntent.ClientIdentity, currentIntent.GroupID)
+			}
+			if snap.Counters.Identity.GenerationKey != currentIntent.CounterGeneration {
+				return fmt.Errorf("%w: snapshot generation %q != intent generation %q", ErrNftQuotaCounterIdentity, snap.Counters.Identity.GenerationKey, currentIntent.CounterGeneration)
+			}
+			if err := database.StageRadiusAllocationFoldSample(o.DB, database.RadiusAllocationFoldSampleInput{
+				IntentID:           currentIntent.Id,
+				WorkerID:           currentIntent.ClaimedBy,
+				ClaimToken:         currentIntent.ClaimToken,
+				SampleID:           sampleID,
+				VictimSessionKey:   currentIntent.VictimSessionKey,
+				VictimOwnerVersion: currentIntent.VictimOwnerVersion,
+				CounterGeneration:  currentIntent.CounterGeneration,
+				KernelBootID:       snap.Counters.Identity.KernelBootID,
+				RulesetIdentity:    snap.Counters.Identity.RulesetIdentity,
+				UpCounterName:      snap.Counters.Identity.UpCounterName,
+				DownCounterName:    snap.Counters.Identity.DownCounterName,
+				UpBytes:            int64(snap.Counters.Up.Bytes),
+				DownBytes:          int64(snap.Counters.Down.Bytes),
+				SampledAt:          now,
+				Now:                now,
+			}); err != nil {
+				return err
+			}
+		}
+
+		loadedIntent, sample, err := database.LoadRadiusAllocationFoldSample(
+			o.DB, currentIntent.Id, sampleID, currentIntent.ClaimedBy, currentIntent.ClaimToken, now,
+		)
+		if err != nil {
+			return err
+		}
+
+		// If another authenticated session still shares this client/group counter,
+		// complete the fold without moving the shared checkpoint.
+		err = database.CommitRadiusRetirementSharedCounterFold(o.DB, database.RadiusRetirementNoTrafficCheckpointInput{
+			IntentID:           loadedIntent.Id,
+			WorkerID:           loadedIntent.ClaimedBy,
+			ClaimToken:         loadedIntent.ClaimToken,
+			ExpectedCheckpoint: checkpoint,
+			Now:                now,
+		})
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, database.ErrRadiusAllocationNoSharedCounterSession) {
+			return err
+		}
+
+		final, err := nftQuotaRetirementFinalSampleFromStored(loadedIntent, sample)
+		if err != nil {
+			return err
+		}
+		cursor := database.CollectorCursor{
+			SourceID:     source.Id,
+			GenerationID: generation.Id,
+			StreamKey:    nftQuotaStreamKey,
+			LastSequence: checkpoint.LastSequence,
+		}
+		batch, err := buildNftQuotaRetirementSourceBatch(cursor, previous.Clients, currentSnapshots, final, sampleID+"-batch", now)
+		if errors.Is(err, ErrNftQuotaNoTraffic) {
+			nextCheckpoint, cpErr := buildNftQuotaRetirementCheckpoint(cursor, previous.Clients, currentSnapshots, final, now)
+			if cpErr != nil {
+				return cpErr
+			}
+			return database.CommitRadiusRetirementNoTrafficCheckpoint(o.DB, database.RadiusRetirementNoTrafficCheckpointInput{
+				IntentID:           loadedIntent.Id,
+				WorkerID:           loadedIntent.ClaimedBy,
+				ClaimToken:         loadedIntent.ClaimToken,
+				ExpectedCheckpoint: checkpoint,
+				NextCheckpoint:     nextCheckpoint,
+				Now:                now,
+			})
+		}
+		if err != nil {
+			return err
+		}
+
+		mapper := o.Mapper
+		if mapper == nil {
+			mapper = &database.NftQuotaEventMapper{DB: o.DB}
+		}
+		descriptor := database.CollectorSourceDescriptor{
+			SourceKey:       nftQuotaSourceKey,
+			SourceType:      nftQuotaSourceType,
+			NodeID:          source.NodeID,
+			InstanceKey:     source.InstanceKey,
+			GenerationKey:   currentIntent.CounterGeneration,
+			ProcessIdentity: localNftQuotaProcessIdentity,
+			StreamKey:       nftQuotaStreamKey,
+		}
+		commit, err := mapper.MapBatch(ctx, descriptor, batch)
+		if err != nil {
+			return err
+		}
+		var expectedUp, expectedDown int64
+		for _, ev := range commit.Events {
+			if ev.Journal.ClientIdentity != loadedIntent.ClientIdentity || ev.Journal.GroupID != loadedIntent.GroupID {
+				continue
+			}
+			switch strings.ToLower(ev.Journal.Direction) {
+			case "up":
+				expectedUp += ev.Journal.Bytes
+			case "down":
+				expectedDown += ev.Journal.Bytes
+			}
+		}
+		commit.RetirementFold = &database.RadiusRetirementBatchFold{
+			IntentID:          loadedIntent.Id,
+			WorkerID:          loadedIntent.ClaimedBy,
+			ClaimToken:        loadedIntent.ClaimToken,
+			SampleID:          sample.SampleID,
+			ExpectedUpBytes:   expectedUp,
+			ExpectedDownBytes: expectedDown,
+			Now:               now,
+		}
+		return database.CommitQuotaBatch(o.DB, commit)
+	})
+}
+
+// DetachAccounting releases the retired victim session by VictimSessionKey (never
+// by raw VictimIP) and converges nftables rules only after traffic_fold has completed.
+func (o *LocalRadiusRetirementOperations) DetachAccounting(
+	ctx context.Context,
+	intent model.RadiusRetirementIntent,
+	idempotencyKey string,
+) error {
+	if err := o.validateBase(ctx); err != nil {
+		return err
+	}
+	if intent.AccountingDetachState == "completed" {
+		return nil
+	}
+	var currentIntent model.RadiusRetirementIntent
+	if err := o.DB.WithContext(ctx).Where("id = ?", intent.Id).First(&currentIntent).Error; err != nil {
+		return err
+	}
+	if currentIntent.AccountingDetachState == "completed" {
+		return nil
+	}
+	if currentIntent.TrafficFoldState != "completed" {
+		return database.ErrRadiusAllocationState
+	}
+	if strings.TrimSpace(currentIntent.VictimSessionKey) == "" || currentIntent.VictimOwnerVersion == 0 {
+		return database.ErrRadiusAllocationInput
+	}
+	if strings.TrimSpace(currentIntent.CounterGeneration) == "" {
+		return ErrRadiusRetirementGenerationUnavailable
+	}
+
+	coordinator, _, err := o.coordinatorForGeneration(currentIntent.CounterGeneration)
+	if err != nil {
+		return err
+	}
+
+	return coordinator.withLifecycleLock(ctx, func() error {
+		if _, err := database.ReleaseNftQuotaAuthenticatedSession(o.DB, currentIntent.VictimSessionKey, o.now()); err != nil {
+			return err
+		}
+		return coordinator.reconciler.Reconcile(ctx)
+	})
+}
+
+func radiusRetirementSampleID(idempotencyKey, intentKey string) string {
+	seed := strings.TrimSpace(idempotencyKey)
+	if seed == "" {
+		seed = strings.TrimSpace(intentKey) + ":traffic_fold"
+	}
+	sum := sha256.Sum256([]byte(seed))
+	return "fold-" + hex.EncodeToString(sum[:])[:24]
+}
+
+func findUniqueClientSnapshot(snapshots []nftQuotaClientSnapshot, clientIdentity string, groupID int) (nftQuotaClientSnapshot, bool, error) {
+	var matched nftQuotaClientSnapshot
+	count := 0
+	for _, snap := range snapshots {
+		if snap.ClientIdentity == clientIdentity && snap.GroupID == groupID {
+			matched = snap
+			count++
+		}
+	}
+	if count > 1 {
+		return nftQuotaClientSnapshot{}, false, fmt.Errorf("%w: duplicate counter snapshot for client %q group %d", ErrNftQuotaCounterIdentity, clientIdentity, groupID)
+	}
+	return matched, count == 1, nil
+}
+
+type productionRadiusTunnelTerminator struct {
+	now          func() time.Time
+	runCmd       func(ctx context.Context, name string, args ...string) ([]byte, error)
+	ocservKill   func(inboundID int, ip string)
+	ocservActive func(ip string) bool
+	pppKill      func(ip string)
+	pppActive    func(ip string) bool
+	sstpKill     func(inboundID int, ip string) error
+	sstpActive   func(inboundID int, ip string) bool
+	swanctlBin   string
+}
+
+func (t *productionRadiusTunnelTerminator) execCmd(ctx context.Context, name string, args ...string) ([]byte, error) {
+	if t.runCmd != nil {
+		return t.runCmd(ctx, name, args...)
+	}
+	return exec.CommandContext(ctx, name, args...).CombinedOutput()
+}
+
+func (t *productionRadiusTunnelTerminator) TerminateTunnel(
+	ctx context.Context,
+	intent model.RadiusRetirementIntent,
+	_ string,
+) error {
+	proto := strings.ToLower(strings.TrimSpace(intent.Protocol))
+	ip := strings.TrimSpace(intent.VictimIP)
+	switch proto {
+	case "openconnect":
+		if t.ocservKill != nil {
+			t.ocservKill(intent.GroupID, ip)
+		} else {
+			killOcservByIP(intent.GroupID, ip)
+		}
+		active := false
+		if t.ocservActive != nil {
+			active = t.ocservActive(ip)
+		} else {
+			active = (&RadiusService{}).isIPActive(ip, "openconnect")
+		}
+		if active {
+			return fmt.Errorf("radius retirement: openconnect tunnel %s still active after disconnect", ip)
+		}
+		return nil
+
+	case "l2tp", "pptp":
+		if t.pppKill != nil {
+			t.pppKill(ip)
+		} else {
+			killPPPByIP(ip)
+		}
+		active := false
+		if t.pppActive != nil {
+			active = t.pppActive(ip)
+		} else {
+			active = pppRouteActive(ip)
+		}
+		if active {
+			return fmt.Errorf("radius retirement: %s tunnel %s still active after disconnect", proto, ip)
+		}
+		return nil
+
+	case "sstp":
+		if t.sstpKill != nil {
+			if err := t.sstpKill(intent.GroupID, ip); err != nil {
+				return err
+			}
+		} else {
+			inbound := &model.Inbound{Id: intent.GroupID}
+			if found := sstpInboundForIP(ip); found != nil {
+				inbound = found
+			}
+			if err := (&SstpService{}).KillClientIP(inbound, ip); err != nil {
+				return err
+			}
+		}
+		if t.sstpActive != nil && t.sstpActive(intent.GroupID, ip) {
+			return fmt.Errorf("radius retirement: sstp tunnel %s still active after disconnect", ip)
+		}
+		return nil
+
+	case "ikev2":
+		return t.terminateIkev2Victim(ctx, intent)
+
+	default:
+		// OpenVPN (username-only kill), WireGuard, AmneziaWG, and unknown protocols
+		// remain fail-closed until exact per-session termination is supported.
+		return fmt.Errorf("%w: %s", ErrRadiusRetirementUnsupportedProtocol, proto)
+	}
+}
+
+func pppRouteActive(ip string) bool {
+	if net.ParseIP(ip) == nil {
+		return false
+	}
+	out, err := exec.Command("ip", "-o", "route", "show", "to", "exact", ip).CombinedOutput()
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(string(out)) != ""
+}
+
+type ikev2RetiredCandidate struct {
+	id                 int
+	vip                string
+	establishedSeconds int
+	hasEstablished     bool
+}
+
+var ikev2EstablishedRe = regexp.MustCompile(`established:\s*(\d+)s\s+ago`)
+
+func parseIkev2SAsForTermination(output string) []ikev2RetiredCandidate {
+	var out []ikev2RetiredCandidate
+	cur := -1
+	for _, ln := range strings.Split(output, "\n") {
+		if m := ikeSAConnHeaderRe.FindStringSubmatch(ln); m != nil {
+			id, err := strconv.Atoi(m[2])
+			if err == nil {
+				out = append(out, ikev2RetiredCandidate{id: id})
+				cur = len(out) - 1
+			} else {
+				cur = -1
+			}
+			continue
+		}
+		if cur < 0 {
+			continue
+		}
+		if out[cur].vip == "" {
+			if m := ikev2VipRe.FindStringSubmatch(ln); m != nil {
+				out[cur].vip = m[1]
+			}
+		}
+		if !out[cur].hasEstablished {
+			if m := ikev2EstablishedRe.FindStringSubmatch(ln); m != nil {
+				if secs, err := strconv.Atoi(m[1]); err == nil {
+					out[cur].establishedSeconds = secs
+					out[cur].hasEstablished = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+// selectIkev2VictimSAID selects the victim SA holding VictimIP without risking
+// termination of a newer replacement SA that already owns the same virtual IP.
+func selectIkev2VictimSAID(sas []ikev2RetiredCandidate, ip string, intentCreatedAt, nowUnix int64) (id int, found bool, err error) {
+	var matching []ikev2RetiredCandidate
+	for _, sa := range sas {
+		if sa.vip == ip {
+			matching = append(matching, sa)
+		}
+	}
+	if len(matching) == 0 {
+		return 0, false, nil
+	}
+
+	// Pick the oldest SA (lowest charon unique-id).
+	oldest := matching[0]
+	for _, sa := range matching[1:] {
+		if sa.id < oldest.id {
+			oldest = sa
+		}
+	}
+
+	// If only one SA holds the IP and we know it was established after the
+	// retirement intent was created, the victim is already gone and this SA is
+	// the replacement owner—do not terminate it.
+	if len(matching) == 1 && intentCreatedAt > 0 {
+		if oldest.hasEstablished {
+			establishedAt := nowUnix - int64(oldest.establishedSeconds)
+			if establishedAt > intentCreatedAt+2 {
+				return 0, false, nil
+			}
+		} else {
+			return 0, false, errors.New("radius retirement: ambiguous single ikev2 SA without establishment age")
+		}
+	}
+	return oldest.id, true, nil
+}
+
+func (t *productionRadiusTunnelTerminator) terminateIkev2Victim(ctx context.Context, intent model.RadiusRetirementIntent) error {
+	swanctl := t.swanctlBin
+	if swanctl == "" {
+		swanctl = (&Ikev2Service{}).swanctlBin()
+	}
+	nowUnix := time.Now().Unix()
+	if t.now != nil {
+		nowUnix = t.now().Unix()
+	}
+	out, err := t.execCmd(ctx, swanctl, "--list-sas")
+	if err != nil {
+		return fmt.Errorf("radius retirement: swanctl --list-sas failed: %w", err)
+	}
+	victimID, found, err := selectIkev2VictimSAID(parseIkev2SAsForTermination(string(out)), intent.VictimIP, intent.CreatedAt, nowUnix)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return nil
+	}
+	if _, err := t.execCmd(ctx, swanctl, "--terminate", "--ike-id", strconv.Itoa(victimID)); err != nil {
+		return fmt.Errorf("radius retirement: swanctl --terminate --ike-id %d failed: %w", victimID, err)
+	}
+	verifyOut, err := t.execCmd(ctx, swanctl, "--list-sas")
+	if err != nil {
+		return fmt.Errorf("radius retirement: swanctl post-terminate check failed: %w", err)
+	}
+	for _, sa := range parseIkev2SAsForTermination(string(verifyOut)) {
+		if sa.id == victimID {
+			return fmt.Errorf("radius retirement: ikev2 SA #%d still present after terminate", victimID)
+		}
+	}
+	return nil
+}
