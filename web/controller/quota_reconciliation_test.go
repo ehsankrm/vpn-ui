@@ -70,6 +70,15 @@ func TestQuotaReconciliationOwnerResolveIsAuditedAndIdempotentlyRejected(t *test
 	})
 	registerQuotaReconciliationRoutes(r.Group("/panel/api"))
 
+	// The owner can inspect open cases through the real list endpoint.
+	list := httptest.NewRecorder()
+	listReq := httptest.NewRequest(http.MethodGet, "/panel/api/quota/reconciliations?state=open&limit=1", nil)
+	listReq.Header.Set("Accept", "application/json")
+	r.ServeHTTP(list, listReq)
+	if !strings.Contains(list.Body.String(), `"success":true`) || !strings.Contains(list.Body.String(), caseRow.ReconciliationKey) {
+		t.Fatalf("owner could not list open reconciliation: %s", list.Body.String())
+	}
+
 	var beforeLedger int64
 	if err := db.Model(&model.QuotaLedgerEntry{}).Count(&beforeLedger).Error; err != nil {
 		t.Fatalf("count ledger before resolution: %v", err)
@@ -94,6 +103,27 @@ func TestQuotaReconciliationOwnerResolveIsAuditedAndIdempotentlyRejected(t *test
 	var decisionCount int64
 	if err := db.Model(&model.CollectorReconciliationDecision{}).Count(&decisionCount).Error; err != nil || decisionCount != 0 {
 		t.Fatalf("invalid request created %d decisions (err %v)", decisionCount, err)
+	}
+
+	// A failure after the decision insert must roll the entire transaction back.
+	// This trigger simulates a reconciliation-state write failure at the last step.
+	if err := db.Exec(`CREATE TRIGGER test_fail_reconciliation_resolve BEFORE UPDATE OF state ON collector_reconciliations
+		WHEN NEW.state = 'resolved' BEGIN SELECT RAISE(ABORT, 'injected state write failure'); END`).Error; err != nil {
+		t.Fatalf("install rollback test trigger: %v", err)
+	}
+	rollback := post(`{"decision":"accepted","reason":"must roll back"}`)
+	if !strings.Contains(rollback.Body.String(), `"success":false`) {
+		t.Fatalf("injected state failure unexpectedly resolved the case: %s", rollback.Body.String())
+	}
+	if err := db.Exec("DROP TRIGGER test_fail_reconciliation_resolve").Error; err != nil {
+		t.Fatalf("remove rollback test trigger: %v", err)
+	}
+	if err := db.Model(&model.CollectorReconciliationDecision{}).Count(&decisionCount).Error; err != nil || decisionCount != 0 {
+		t.Fatalf("failed transaction left %d audit decisions (err %v), want zero", decisionCount, err)
+	}
+	var stillOpen model.CollectorReconciliation
+	if err := db.First(&stillOpen, caseRow.Id).Error; err != nil || stillOpen.State != "open" {
+		t.Fatalf("failed transaction changed reconciliation state to %q (err %v)", stillOpen.State, err)
 	}
 
 	// Identity fields supplied by the caller are untrusted; the authenticated owner is authoritative.
