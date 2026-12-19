@@ -85,7 +85,7 @@ func TestQuotaReconciliationOwnerResolveIsAuditedAndIdempotentlyRejected(t *test
 	}
 	post := func(body string) *httptest.ResponseRecorder {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodPost, "/panel/api/quota/reconciliations/"+jsonNumber(caseRow.Id)+"/resolve", strings.NewReader(body))
+		req := httptest.NewRequest(http.MethodPost, "/panel/api/quota/reconciliations/"+quotaReconciliationJSONNumber(caseRow.Id)+"/resolve", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json")
 		w := httptest.NewRecorder()
@@ -163,6 +163,6 @@ func TestQuotaReconciliationOwnerResolveIsAuditedAndIdempotentlyRejected(t *test
 	}
 }
 
-func jsonNumber(value int) string {
+func quotaReconciliationJSONNumber(value int) string {
 	return strings.TrimSpace(strconv.Itoa(value))
 }
