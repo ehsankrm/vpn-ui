@@ -263,6 +263,21 @@ type CollectorReconciliation struct {
 }
 
 
+
+// CollectorReconciliationDecision is the immutable, owner-attributed disposition of
+// one reconciliation case. A unique reconciliation ID permits exactly one final
+// decision; corrections must be represented by a separate audited workflow.
+type CollectorReconciliationDecision struct {
+	Id int `json:"id" gorm:"primaryKey;autoIncrement"`
+	ReconciliationID int `json:"reconciliationId" gorm:"not null;uniqueIndex;index"`
+	ActorID int `json:"actorId" gorm:"not null;index"`
+	ActorUsername string `json:"actorUsername" gorm:"not null"`
+	Decision string `json:"decision" gorm:"not null;index"`
+	Reason string `json:"reason" gorm:"not null"`
+	EvidenceJSON string `json:"evidenceJson" gorm:"not null;default:''"`
+	CreatedAt int64 `json:"createdAt" gorm:"not null;index"`
+}
+
 // SSHCollectorPendingBatch is a durable source-side hand-off. It stores immutable SSH
 // counter snapshots until the quota CollectorEngine has committed the matching journal
 // batch and acknowledged this token. It contains source facts only, never financial data.
