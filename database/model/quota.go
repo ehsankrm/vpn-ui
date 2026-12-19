@@ -457,6 +457,7 @@ type RadiusRetirementAuditLog struct {
 	IntentID                  int    `json:"intentId" gorm:"not null;index"`
 	IntentKey                 string `json:"intentKey" gorm:"not null;index"`
 	Action                    string `json:"action" gorm:"not null"`
+	ActorID                   int    `json:"actorId" gorm:"not null;default:0;index"`
 	Actor                     string `json:"actor" gorm:"not null"`
 	Reason                    string `json:"reason" gorm:"not null"`
 	PreviousState             string `json:"previousState" gorm:"not null"`

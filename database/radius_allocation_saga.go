@@ -776,11 +776,29 @@ func QuarantineRadiusRetirement(gdb *gorm.DB, intentID int, workerID, claimToken
 	return nil
 }
 
+const (
+	DefaultRadiusRetirementFailureWarnThreshold = 5
+	DefaultRadiusRetirementReclaimWarnThreshold = 3
+)
+
 // RequeueQuarantinedRadiusRetirement atomically transitions a quarantined intent
 // back to pending with a fresh retry-cycle baseline while preserving Attempts,
 // FailureCount, LeaseReclaimCount, LastError, completed step states, and appending
 // an immutable audit row in radius_retirement_audit_logs.
 func RequeueQuarantinedRadiusRetirement(gdb *gorm.DB, intentID int, actor, reason string, now time.Time) error {
+	return requeueQuarantinedRadiusRetirement(gdb, intentID, 0, actor, reason, now)
+}
+
+// RequeueQuarantinedRadiusRetirementWithActor is the authenticated operator
+// requeue path recording both the immutable ActorID and Actor username.
+func RequeueQuarantinedRadiusRetirementWithActor(gdb *gorm.DB, intentID, actorID int, actor, reason string, now time.Time) error {
+	if actorID <= 0 {
+		return ErrRadiusAllocationInput
+	}
+	return requeueQuarantinedRadiusRetirement(gdb, intentID, actorID, actor, reason, now)
+}
+
+func requeueQuarantinedRadiusRetirement(gdb *gorm.DB, intentID, actorID int, actor, reason string, now time.Time) error {
 	actor = strings.TrimSpace(actor)
 	reason = strings.TrimSpace(reason)
 	if gdb == nil || intentID <= 0 || actor == "" || reason == "" {
@@ -835,6 +853,7 @@ func RequeueQuarantinedRadiusRetirement(gdb *gorm.DB, intentID int, actor, reaso
 			IntentID:                  intent.Id,
 			IntentKey:                 intent.IntentKey,
 			Action:                    "requeue",
+			ActorID:                   actorID,
 			Actor:                     actor,
 			Reason:                    reason,
 			PreviousState:             intent.State,
@@ -853,16 +872,27 @@ func RequeueQuarantinedRadiusRetirement(gdb *gorm.DB, intentID int, actor, reaso
 	})
 }
 
+type RadiusRetirementQuarantineReasonCount struct {
+	Reason string `json:"reason"`
+	Count  int64  `json:"count"`
+}
+
 // RadiusRetirementAttentionSummary reports queue counts and stuck/crash-looping
 // signals without mutating any retirement state.
 type RadiusRetirementAttentionSummary struct {
-	PendingCount            int64 `json:"pendingCount"`
-	ProcessingCount         int64 `json:"processingCount"`
-	QuarantinedCount        int64 `json:"quarantinedCount"`
-	CompletedCount          int64 `json:"completedCount"`
-	HighFailurePendingCount int64 `json:"highFailurePendingCount"`
-	RepeatedCrashCount      int64 `json:"repeatedCrashCount"`
-	ExpiredLeaseCount       int64 `json:"expiredLeaseCount"`
+	PendingCount                     int64                                   `json:"pendingCount"`
+	ProcessingCount                  int64                                   `json:"processingCount"`
+	QuarantinedCount                 int64                                   `json:"quarantinedCount"`
+	CompletedCount                   int64                                   `json:"completedCount"`
+	HighFailurePendingCount          int64                                   `json:"highFailurePendingCount"`
+	RepeatedCrashCount               int64                                   `json:"repeatedCrashCount"`
+	ExpiredLeaseCount                int64                                   `json:"expiredLeaseCount"`
+	AttentionCount                   int64                                   `json:"attentionCount"`
+	QuarantineReasons                []RadiusRetirementQuarantineReasonCount `json:"quarantineReasons"`
+	HistoricalTotalFailureCount      int64                                   `json:"historicalTotalFailureCount"`
+	HistoricalTotalLeaseReclaimCount int64                                   `json:"historicalTotalLeaseReclaimCount"`
+	ActiveFailureCount               int64                                   `json:"activeFailureCount"`
+	ActiveLeaseReclaimCount          int64                                   `json:"activeLeaseReclaimCount"`
 }
 
 func GetRadiusRetirementAttentionSummary(gdb *gorm.DB, now time.Time, failureWarnThreshold, reclaimWarnThreshold int) (RadiusRetirementAttentionSummary, error) {
@@ -874,10 +904,10 @@ func GetRadiusRetirementAttentionSummary(gdb *gorm.DB, now time.Time, failureWar
 		now = time.Now()
 	}
 	if failureWarnThreshold <= 0 {
-		failureWarnThreshold = 5
+		failureWarnThreshold = DefaultRadiusRetirementFailureWarnThreshold
 	}
 	if reclaimWarnThreshold <= 0 {
-		reclaimWarnThreshold = 3
+		reclaimWarnThreshold = DefaultRadiusRetirementReclaimWarnThreshold
 	}
 	if err := gdb.Model(&model.RadiusRetirementIntent{}).Where("state = ?", radiusRetirementPending).Count(&out.PendingCount).Error; err != nil {
 		return out, err
@@ -906,7 +936,106 @@ func GetRadiusRetirementAttentionSummary(gdb *gorm.DB, now time.Time, failureWar
 		Count(&out.ExpiredLeaseCount).Error; err != nil {
 		return out, err
 	}
+	// Unique intents requiring operator attention (avoids double-counting overlaps).
+	if err := gdb.Model(&model.RadiusRetirementIntent{}).
+		Where("state = ? OR (state = ? AND (failure_count - requeue_failure_baseline) >= ?) OR (state = ? AND lease_expires_at <= ?)",
+			radiusRetirementQuarantined,
+			radiusRetirementPending, failureWarnThreshold,
+			radiusRetirementProcessing, now.Unix()).
+		Count(&out.AttentionCount).Error; err != nil {
+		return out, err
+	}
+	var reasons []RadiusRetirementQuarantineReasonCount
+	if err := gdb.Model(&model.RadiusRetirementIntent{}).
+		Select("quarantine_reason AS reason, COUNT(*) AS count").
+		Where("state = ?", radiusRetirementQuarantined).
+		Group("quarantine_reason").
+		Order("count DESC, quarantine_reason ASC").
+		Scan(&reasons).Error; err != nil {
+		return out, err
+	}
+	if reasons == nil {
+		reasons = []RadiusRetirementQuarantineReasonCount{}
+	}
+	out.QuarantineReasons = reasons
+
+	var historical struct {
+		Failures int64
+		Reclaims int64
+	}
+	if err := gdb.Model(&model.RadiusRetirementIntent{}).
+		Select("COALESCE(SUM(failure_count), 0) AS failures, COALESCE(SUM(lease_reclaim_count), 0) AS reclaims").
+		Scan(&historical).Error; err != nil {
+		return out, err
+	}
+	out.HistoricalTotalFailureCount = historical.Failures
+	out.HistoricalTotalLeaseReclaimCount = historical.Reclaims
+
+	var active struct {
+		Failures int64
+		Reclaims int64
+	}
+	if err := gdb.Model(&model.RadiusRetirementIntent{}).
+		Select("COALESCE(SUM(failure_count), 0) AS failures, COALESCE(SUM(lease_reclaim_count), 0) AS reclaims").
+		Where("state <> ?", radiusRetirementCompleted).
+		Scan(&active).Error; err != nil {
+		return out, err
+	}
+	out.ActiveFailureCount = active.Failures
+	out.ActiveLeaseReclaimCount = active.Reclaims
 	return out, nil
+}
+
+// ListRadiusRetirementAttentionIntents returns intents requiring operator attention
+// with cursor-based pagination (id < beforeID, ordered by id DESC).
+func ListRadiusRetirementAttentionIntents(gdb *gorm.DB, filter string, beforeID, limit int, now time.Time, failureWarnThreshold int) ([]model.RadiusRetirementIntent, bool, error) {
+	if gdb == nil || beforeID < 0 {
+		return nil, false, ErrRadiusAllocationInput
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if failureWarnThreshold <= 0 {
+		failureWarnThreshold = DefaultRadiusRetirementFailureWarnThreshold
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	filter = strings.TrimSpace(filter)
+	if filter == "" {
+		filter = "attention"
+	}
+	query := gdb.Model(&model.RadiusRetirementIntent{})
+	switch filter {
+	case "attention":
+		query = query.Where("state = ? OR (state = ? AND (failure_count - requeue_failure_baseline) >= ?) OR (state = ? AND lease_expires_at <= ?)",
+			radiusRetirementQuarantined,
+			radiusRetirementPending, failureWarnThreshold,
+			radiusRetirementProcessing, now.Unix())
+	case "quarantined":
+		query = query.Where("state = ?", radiusRetirementQuarantined)
+	case "high_failure":
+		query = query.Where("state = ? AND (failure_count - requeue_failure_baseline) >= ?", radiusRetirementPending, failureWarnThreshold)
+	case "expired_lease":
+		query = query.Where("state = ? AND lease_expires_at <= ?", radiusRetirementProcessing, now.Unix())
+	default:
+		return nil, false, ErrRadiusAllocationInput
+	}
+	if beforeID > 0 {
+		query = query.Where("id < ?", beforeID)
+	}
+	var rows []model.RadiusRetirementIntent
+	if err := query.Order("id DESC").Limit(limit + 1).Find(&rows).Error; err != nil {
+		return nil, false, err
+	}
+	more := len(rows) > limit
+	if more {
+		rows = rows[:limit]
+	}
+	return rows, more, nil
 }
 
 func ListRadiusRetirementAuditLogs(gdb *gorm.DB, intentID int, limit int) ([]model.RadiusRetirementAuditLog, error) {
@@ -921,6 +1050,33 @@ func ListRadiusRetirementAuditLogs(gdb *gorm.DB, intentID int, limit int) ([]mod
 		return nil, err
 	}
 	return logs, nil
+}
+
+// ListRadiusRetirementAuditLogsPage returns audit logs for an intent in reverse
+// chronological order (id DESC) with cursor-based pagination (id < beforeID).
+func ListRadiusRetirementAuditLogsPage(gdb *gorm.DB, intentID, beforeID, limit int) ([]model.RadiusRetirementAuditLog, bool, error) {
+	if gdb == nil || intentID <= 0 || beforeID < 0 {
+		return nil, false, ErrRadiusAllocationInput
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	query := gdb.Model(&model.RadiusRetirementAuditLog{}).Where("intent_id = ?", intentID)
+	if beforeID > 0 {
+		query = query.Where("id < ?", beforeID)
+	}
+	var logs []model.RadiusRetirementAuditLog
+	if err := query.Order("id DESC").Limit(limit + 1).Find(&logs).Error; err != nil {
+		return nil, false, err
+	}
+	more := len(logs) > limit
+	if more {
+		logs = logs[:limit]
+	}
+	return logs, more, nil
 }
 
 func migrateRadiusAllocationIndexes(gdb *gorm.DB) error {

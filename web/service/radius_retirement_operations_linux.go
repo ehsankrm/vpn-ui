@@ -627,17 +627,20 @@ func (t *productionRadiusTunnelTerminator) TerminateTunnel(
 	_ string,
 ) error {
 	proto := strings.ToLower(strings.TrimSpace(intent.Protocol))
+	if !IsSupportedRadiusRetirementProtocol(proto) {
+		// L2TP/PPTP (raw-IP ppp interface without daemon session identity),
+		// SSTP (raw-IP accel-cmd without verified session-identity/liveness),
+		// OpenVPN (username-only kill), WireGuard, AmneziaWG, and unknown
+		// protocols remain fail-closed until exact per-session identity and
+		// liveness verification are supported.
+		return fmt.Errorf("%w: %s", ErrRadiusRetirementUnsupportedProtocol, proto)
+	}
 	switch proto {
 	case "openconnect":
 		return t.terminateOcservVictim(ctx, intent)
 	case "ikev2":
 		return t.terminateIkev2Victim(ctx, intent)
 	default:
-		// L2TP/PPTP (raw-IP ppp interface without daemon session identity),
-		// SSTP (raw-IP accel-cmd without verified session-identity/liveness),
-		// OpenVPN (username-only kill), WireGuard, AmneziaWG, and unknown
-		// protocols remain fail-closed until exact per-session identity and
-		// liveness verification are supported.
 		return fmt.Errorf("%w: %s", ErrRadiusRetirementUnsupportedProtocol, proto)
 	}
 }

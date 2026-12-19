@@ -1262,3 +1262,302 @@ func TestRadiusRetirementReleaseAndQuarantineConcurrentFencingRace(t *testing.T)
 		}
 	}
 }
+
+func TestRadiusRetirementStage3CSummaryListAuditAndActorRequeue(t *testing.T) {
+	g := radiusSagaTestDB(t)
+	now := time.Unix(8000, 0)
+
+	// Seed intents covering all summary categories + overlaps:
+	// 1. Quarantined (unsupported_protocol)
+	// 2. Quarantined (max_cycle_failures)
+	// 3. Pending with high failure (5 - 0 >= 5) AND high reclaim (repeated crash)
+	// 4. Processing with expired lease AND high reclaim (repeated crash)
+	// 5. Completed with historical failures/reclaims
+	rows := []model.RadiusRetirementIntent{
+		{
+			IntentKey: "s3c-q1", VictimSessionKey: "s3c-v1", VictimOwnerVersion: 1,
+			VictimIP: "10.10.3.1", Protocol: "wireguard", GroupID: 1, NASIdentity: "n1", ClientIdentity: "c1",
+			State: radiusRetirementQuarantined, QuarantineReason: "unsupported_protocol", QuarantinedAt: 7900,
+			FailureCount: 1, LeaseReclaimCount: 0, CreatedAt: 7800, UpdatedAt: 7900,
+		},
+		{
+			IntentKey: "s3c-q2", VictimSessionKey: "s3c-v2", VictimOwnerVersion: 1,
+			VictimIP: "10.10.3.2", Protocol: "openconnect", GroupID: 1, NASIdentity: "n1", ClientIdentity: "c2",
+			State: radiusRetirementQuarantined, QuarantineReason: "max_cycle_failures", QuarantinedAt: 7910,
+			FailureCount: 20, LeaseReclaimCount: 1, CreatedAt: 7801, UpdatedAt: 7910,
+		},
+		{
+			IntentKey: "s3c-hf", VictimSessionKey: "s3c-v3", VictimOwnerVersion: 1,
+			VictimIP: "10.10.3.3", Protocol: "openconnect", GroupID: 1, NASIdentity: "n1", ClientIdentity: "c3",
+			State: radiusRetirementPending, FailureCount: 5, RequeueFailureBaseline: 0, LeaseReclaimCount: 3,
+			CreatedAt: 7802, UpdatedAt: 7920,
+		},
+		{
+			IntentKey: "s3c-exp", VictimSessionKey: "s3c-v4", VictimOwnerVersion: 1,
+			VictimIP: "10.10.3.4", Protocol: "ikev2", GroupID: 1, NASIdentity: "n1", ClientIdentity: "c4",
+			State: radiusRetirementProcessing, ClaimedBy: "w1", ClaimToken: "tok-exp", LeaseExpiresAt: 7999,
+			FailureCount: 2, LeaseReclaimCount: 4, CreatedAt: 7803, UpdatedAt: 7930,
+		},
+		{
+			IntentKey: "s3c-done", VictimSessionKey: "s3c-v5", VictimOwnerVersion: 1,
+			VictimIP: "10.10.3.5", Protocol: "openconnect", GroupID: 1, NASIdentity: "n1", ClientIdentity: "c5",
+			State: radiusRetirementCompleted, FailureCount: 7, LeaseReclaimCount: 2, CompletedAt: 7950,
+			CreatedAt: 7804, UpdatedAt: 7950,
+		},
+	}
+	for i := range rows {
+		if err := g.Create(&rows[i]).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	summary, err := GetRadiusRetirementAttentionSummary(g, now, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.PendingCount != 1 || summary.ProcessingCount != 1 || summary.QuarantinedCount != 2 || summary.CompletedCount != 1 {
+		t.Fatalf("unexpected state counts: %+v", summary)
+	}
+	if summary.HighFailurePendingCount != 1 || summary.RepeatedCrashCount != 2 || summary.ExpiredLeaseCount != 1 {
+		t.Fatalf("unexpected warning counts: %+v", summary)
+	}
+	// Unique attention intents: q1, q2, hf, exp => 4 (not double-counted with repeatedCrashCount).
+	if summary.AttentionCount != 4 {
+		t.Fatalf("expected unique AttentionCount=4, got %d", summary.AttentionCount)
+	}
+	if summary.HistoricalTotalFailureCount != 35 || summary.HistoricalTotalLeaseReclaimCount != 10 {
+		t.Fatalf("unexpected historical totals: %+v", summary)
+	}
+	if summary.ActiveFailureCount != 28 || summary.ActiveLeaseReclaimCount != 8 {
+		t.Fatalf("unexpected active totals: %+v", summary)
+	}
+	if len(summary.QuarantineReasons) != 2 {
+		t.Fatalf("expected 2 quarantine reasons, got %+v", summary.QuarantineReasons)
+	}
+
+	// Cursor pagination for Attention list (4 items total, page size 2).
+	page1, more1, err := ListRadiusRetirementAttentionIntents(g, "attention", 0, 2, now, 0)
+	if err != nil || !more1 || len(page1) != 2 {
+		t.Fatalf("page1 unexpected: len=%d more=%v err=%v", len(page1), more1, err)
+	}
+	if page1[0].Id <= page1[1].Id {
+		t.Fatalf("expected DESC ordering, got %d, %d", page1[0].Id, page1[1].Id)
+	}
+	page2, more2, err := ListRadiusRetirementAttentionIntents(g, "attention", page1[1].Id, 2, now, 0)
+	if err != nil || more2 || len(page2) != 2 {
+		t.Fatalf("page2 unexpected: len=%d more=%v err=%v", len(page2), more2, err)
+	}
+
+	// RequeueWithActor must reject actorID <= 0.
+	if err := RequeueQuarantinedRadiusRetirementWithActor(g, rows[1].Id, 0, "owner", "reason", now); !errors.Is(err, ErrRadiusAllocationInput) {
+		t.Fatalf("expected ErrRadiusAllocationInput for actorID<=0, got %v", err)
+	}
+
+	// Requeue s3c-q2 twice across cycles to test reverse-chronological Audit pagination.
+	if err := RequeueQuarantinedRadiusRetirementWithActor(g, rows[1].Id, 42, "owner-admin", "first fix", now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	claimed, ok, err := ClaimNextRadiusRetirement(g, "w-requeue", "tok-rq-1", now.Add(2*time.Second), 30*time.Second)
+	if err != nil || !ok || claimed.Id != rows[1].Id {
+		t.Fatalf("claim after requeue failed: ok=%v err=%v claimed=%+v", ok, err, claimed)
+	}
+	if err := QuarantineRadiusRetirement(g, claimed.Id, "w-requeue", "tok-rq-1", "max_cycle_failures", "second failure", now.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := RequeueQuarantinedRadiusRetirementWithActor(g, rows[1].Id, 99, "second-owner", "second fix", now.Add(4*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	audits1, auditMore1, err := ListRadiusRetirementAuditLogsPage(g, rows[1].Id, 0, 1)
+	if err != nil || !auditMore1 || len(audits1) != 1 {
+		t.Fatalf("audit page1 failed: len=%d more=%v err=%v", len(audits1), auditMore1, err)
+	}
+	if audits1[0].ActorID != 99 || audits1[0].Actor != "second-owner" || audits1[0].Reason != "second fix" {
+		t.Fatalf("expected newest audit log first, got %+v", audits1[0])
+	}
+	audits2, auditMore2, err := ListRadiusRetirementAuditLogsPage(g, rows[1].Id, audits1[0].Id, 1)
+	if err != nil || auditMore2 || len(audits2) != 1 {
+		t.Fatalf("audit page2 failed: len=%d more=%v err=%v", len(audits2), auditMore2, err)
+	}
+	if audits2[0].ActorID != 42 || audits2[0].Actor != "owner-admin" || audits2[0].Reason != "first fix" {
+		t.Fatalf("expected older audit log second, got %+v", audits2[0])
+	}
+}
+
+func TestRadiusRetirementRequeueConcurrentRace(t *testing.T) {
+	g := radiusSagaTestDB(t)
+	now := time.Unix(8500, 0)
+	intent := model.RadiusRetirementIntent{
+		IntentKey: "s3c-race-rq", VictimSessionKey: "s3c-race-v", VictimOwnerVersion: 1,
+		VictimIP: "10.10.3.99", Protocol: "openconnect", GroupID: 1, NASIdentity: "n1", ClientIdentity: "c1",
+		State: radiusRetirementQuarantined, QuarantineReason: "max_cycle_failures", QuarantinedAt: 8400,
+		FailureCount: 20, CreatedAt: 8300, UpdatedAt: 8400,
+	}
+	if err := g.Create(&intent).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	for i, actorID := range []int{11, 22} {
+		go func(idx, id int) {
+			<-start
+			errs <- RequeueQuarantinedRadiusRetirementWithActor(g, intent.Id, id, fmt.Sprintf("owner-%d", idx), "concurrent requeue", now.Add(time.Duration(idx)*time.Second))
+		}(i, actorID)
+	}
+	close(start)
+	err1, err2 := <-errs, <-errs
+	if (err1 == nil) == (err2 == nil) {
+		t.Fatalf("expected exactly one concurrent requeue to succeed, got err1=%v err2=%v", err1, err2)
+	}
+	if err1 != nil && !errors.Is(err1, ErrRadiusAllocationState) {
+		t.Fatalf("expected ErrRadiusAllocationState on loser, got %v", err1)
+	}
+	if err2 != nil && !errors.Is(err2, ErrRadiusAllocationState) {
+		t.Fatalf("expected ErrRadiusAllocationState on loser, got %v", err2)
+	}
+	logs, err := ListRadiusRetirementAuditLogs(g, intent.Id, 10)
+	if err != nil || len(logs) != 1 {
+		t.Fatalf("expected exactly 1 audit log from winning requeue, got len=%d err=%v", len(logs), err)
+	}
+}
+
+func TestRadiusRetirementAuditLogMigrationAddsActorIDAndPreservesRows(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "stage3a-audit.db")
+	gdb, err := gorm.Open(sqlite.Open(dbPath+sqliteDSNParams), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Stage 3A/3B DDL for radius_retirement_intents and radius_retirement_audit_logs (WITHOUT actor_id).
+	stage3ABDDL := `
+CREATE TABLE radius_retirement_intents (id integer PRIMARY KEY AUTOINCREMENT, intent_key text NOT NULL, victim_session_key text NOT NULL, victim_owner_version integer NOT NULL, victim_ip text NOT NULL, protocol text NOT NULL, group_id integer NOT NULL, nas_identity text NOT NULL, client_identity text NOT NULL, counter_generation text NOT NULL DEFAULT '', counter_sample_id text NOT NULL DEFAULT '', traffic_fold_state text NOT NULL DEFAULT 'pending', accounting_detach_state text NOT NULL DEFAULT 'pending', tunnel_termination_state text NOT NULL DEFAULT 'pending', tunnel_terminated_at integer NOT NULL DEFAULT 0, state text NOT NULL DEFAULT 'prepared', attempts integer NOT NULL DEFAULT 0, failure_count integer NOT NULL DEFAULT 0, lease_reclaim_count integer NOT NULL DEFAULT 0, requeue_count integer NOT NULL DEFAULT 0, requeue_failure_baseline integer NOT NULL DEFAULT 0, last_error text NOT NULL DEFAULT '', quarantined_at integer NOT NULL DEFAULT 0, quarantine_reason text NOT NULL DEFAULT '', claim_token text NOT NULL DEFAULT '', claimed_by text NOT NULL DEFAULT '', lease_expires_at integer NOT NULL DEFAULT 0, next_attempt_at integer NOT NULL DEFAULT 0, created_at integer NOT NULL DEFAULT 0, updated_at integer NOT NULL DEFAULT 0, completed_at integer NOT NULL DEFAULT 0);
+CREATE TABLE radius_retirement_audit_logs (id integer PRIMARY KEY AUTOINCREMENT, intent_id integer NOT NULL, intent_key text NOT NULL, action text NOT NULL, actor text NOT NULL, reason text NOT NULL, previous_state text NOT NULL, new_state text NOT NULL, previous_quarantine_reason text NOT NULL DEFAULT '', previous_last_error text NOT NULL DEFAULT '', attempts_snapshot integer NOT NULL DEFAULT 0, failure_count_snapshot integer NOT NULL DEFAULT 0, lease_reclaim_count_snapshot integer NOT NULL DEFAULT 0, created_at integer NOT NULL);
+`
+	if err := gdb.Exec(stage3ABDDL).Error; err != nil {
+		t.Fatalf("create Stage 3A/3B DDL: %v", err)
+	}
+
+	// Seed 1 quarantined intent + 2 legacy audit rows (without actor_id).
+	if err := gdb.Exec(`
+INSERT INTO radius_retirement_intents (
+	id, intent_key, victim_session_key, victim_owner_version, victim_ip, protocol, group_id,
+	nas_identity, client_identity, state, attempts, failure_count, lease_reclaim_count,
+	requeue_count, requeue_failure_baseline, last_error, quarantined_at, quarantine_reason,
+	created_at, updated_at
+) VALUES (
+	10, 'mig-s3c-1', 'mig-v-1', 1, '10.10.5.10', 'openconnect', 17,
+	'nas-mig', 'alice', 'quarantined', 22, 20, 2,
+	2, 10, 'ambiguous session', 9100, 'max_cycle_failures',
+	9000, 9100
+)`).Error; err != nil {
+		t.Fatalf("seed intent: %v", err)
+	}
+
+	if err := gdb.Exec(`
+INSERT INTO radius_retirement_audit_logs (
+	id, intent_id, intent_key, action, actor, reason, previous_state, new_state,
+	previous_quarantine_reason, previous_last_error, attempts_snapshot,
+	failure_count_snapshot, lease_reclaim_count_snapshot, created_at
+) VALUES
+	(1, 10, 'mig-s3c-1', 'requeue', 'legacy-admin-1', 'first recovery', 'quarantined', 'pending', 'max_cycle_failures', 'err-1', 11, 10, 1, 9050),
+	(2, 10, 'mig-s3c-1', 'requeue', 'legacy-admin-2', 'second recovery', 'quarantined', 'pending', 'manual_hold', 'err-2', 20, 18, 2, 9080)
+`).Error; err != nil {
+		t.Fatalf("seed legacy audit rows: %v", err)
+	}
+
+	// Run real project migration (AutoMigrate + migrateRadiusAllocationIndexes).
+	if err := gdb.AutoMigrate(&model.RadiusAllocationTransaction{}, &model.RadiusRetirementIntent{}, &model.RadiusRetirementAuditLog{}); err != nil {
+		t.Fatalf("Stage 3C AutoMigrate failed: %v", err)
+	}
+	if err := migrateRadiusAllocationIndexes(gdb); err != nil {
+		t.Fatalf("Stage 3C index/trigger migration failed: %v", err)
+	}
+
+	// Verify actor_id column exists.
+	var cols []struct {
+		Name string `gorm:"column:name"`
+	}
+	if err := gdb.Raw("PRAGMA table_info(radius_retirement_audit_logs)").Scan(&cols).Error; err != nil {
+		t.Fatal(err)
+	}
+	hasActorID := false
+	for _, c := range cols {
+		if c.Name == "actor_id" {
+			hasActorID = true
+			break
+		}
+	}
+	if !hasActorID {
+		t.Fatal("expected actor_id column in radius_retirement_audit_logs after migration")
+	}
+
+	// Verify legacy rows preserved intact with ActorID == 0.
+	legacyLogs, err := ListRadiusRetirementAuditLogs(gdb, 10, 10)
+	if err != nil || len(legacyLogs) != 2 {
+		t.Fatalf("expected 2 legacy audit rows, got len=%d err=%v", len(legacyLogs), err)
+	}
+	if legacyLogs[0].Id != 1 || legacyLogs[0].ActorID != 0 || legacyLogs[0].Actor != "legacy-admin-1" ||
+		legacyLogs[0].Reason != "first recovery" || legacyLogs[0].PreviousQuarantineReason != "max_cycle_failures" ||
+		legacyLogs[0].PreviousLastError != "err-1" || legacyLogs[0].AttemptsSnapshot != 11 ||
+		legacyLogs[0].FailureCountSnapshot != 10 || legacyLogs[0].LeaseReclaimCountSnapshot != 1 ||
+		legacyLogs[0].CreatedAt != 9050 {
+		t.Fatalf("legacy audit row 1 altered: %+v", legacyLogs[0])
+	}
+	if legacyLogs[1].Id != 2 || legacyLogs[1].ActorID != 0 || legacyLogs[1].Actor != "legacy-admin-2" ||
+		legacyLogs[1].Reason != "second recovery" || legacyLogs[1].PreviousQuarantineReason != "manual_hold" ||
+		legacyLogs[1].PreviousLastError != "err-2" || legacyLogs[1].AttemptsSnapshot != 20 ||
+		legacyLogs[1].FailureCountSnapshot != 18 || legacyLogs[1].LeaseReclaimCountSnapshot != 2 ||
+		legacyLogs[1].CreatedAt != 9080 {
+		t.Fatalf("legacy audit row 2 altered: %+v", legacyLogs[1])
+	}
+
+	// Verify audit index and append-only triggers exist.
+	var master []struct {
+		Type string
+		Name string
+	}
+	if err := gdb.Raw("SELECT type, name FROM sqlite_master WHERE tbl_name = 'radius_retirement_audit_logs'").Scan(&master).Error; err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, m := range master {
+		found[m.Type+":"+m.Name] = true
+	}
+	for _, req := range []string{
+		"index:idx_radius_retirement_audit_intent",
+		"trigger:trg_radius_retirement_audit_no_update",
+		"trigger:trg_radius_retirement_audit_no_delete",
+	} {
+		if !found[req] {
+			t.Fatalf("missing %s after migration, got %+v", req, found)
+		}
+	}
+
+	// Insert new audit row via RequeueQuarantinedRadiusRetirementWithActor with real ActorID.
+	if err := RequeueQuarantinedRadiusRetirementWithActor(gdb, 10, 77, "owner-migrated", "post-migration requeue", time.Unix(9200, 0)); err != nil {
+		t.Fatalf("requeue with actor failed after migration: %v", err)
+	}
+	allLogs, err := ListRadiusRetirementAuditLogs(gdb, 10, 10)
+	if err != nil || len(allLogs) != 3 {
+		t.Fatalf("expected 3 audit rows after new requeue, got len=%d err=%v", len(allLogs), err)
+	}
+	newest := allLogs[2]
+	if newest.ActorID != 77 || newest.Actor != "owner-migrated" || newest.Reason != "post-migration requeue" {
+		t.Fatalf("unexpected migrated new audit row: %+v", newest)
+	}
+
+	// Verify GORM and raw SQL UPDATE/DELETE remain blocked.
+	if err := gdb.Model(&newest).Update("reason", "tampered").Error; err == nil {
+		t.Fatal("expected GORM Update on migrated audit log to fail")
+	}
+	if err := gdb.Delete(&newest).Error; err == nil {
+		t.Fatal("expected GORM Delete on migrated audit log to fail")
+	}
+	if err := gdb.Exec("UPDATE radius_retirement_audit_logs SET reason = 'tampered' WHERE id = ?", newest.Id).Error; err == nil {
+		t.Fatal("expected raw SQL UPDATE on migrated audit log to fail")
+	}
+	if err := gdb.Exec("DELETE FROM radius_retirement_audit_logs WHERE id = ?", newest.Id).Error; err == nil {
+		t.Fatal("expected raw SQL DELETE on migrated audit log to fail")
+	}
+}
