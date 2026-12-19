@@ -339,43 +339,110 @@ func TestLocalRadiusRetirementDetachAccountingPreservesNewOwnerAndIsIdempotent(t
 func TestLocalRadiusRetirementTerminateTunnelProtocolsAndIkev2Safety(t *testing.T) {
 	env := setupRetirementOpsTestEnv(t, 0, 0)
 
-	// 1. Unsupported protocols remain fail-closed
-	for _, proto := range []string{"openvpn", "wireguard", "awg", "unknown"} {
+	// 1. Protocols without provable per-session identity/liveness remain fail-closed
+	for _, proto := range []string{"l2tp", "pptp", "sstp", "openvpn", "wireguard", "awg", "unknown"} {
 		ops := &LocalRadiusRetirementOperations{DB: env.db}
 		intent := model.RadiusRetirementIntent{
-			VictimIP: "10.10.1.10", Protocol: proto, TunnelTerminationState: "pending",
+			VictimSessionKey: "sess-" + proto, VictimOwnerVersion: 1,
+			ClientIdentity: env.account.Email, VictimIP: "10.10.1.10",
+			Protocol: proto, TunnelTerminationState: "pending",
 		}
 		if err := ops.TerminateTunnel(context.Background(), intent, "k:"+proto); !errors.Is(err, ErrRadiusRetirementUnsupportedProtocol) {
 			t.Fatalf("protocol %q expected ErrRadiusRetirementUnsupportedProtocol, got %v", proto, err)
 		}
 	}
 
-	// 2. OpenConnect: fails if still active, succeeds once confirmed inactive
-	ocKilled := false
-	ocActive := true
+	// 2. OpenConnect: disconnects ONLY victim session ID matching ClientIdentity, preserves newcomer on same IP
+	var ocDisconnectedID string
+	ocUsers := `[{"ID":42,"Username":"alice@example.test","IPv4":"10.10.1.11","raw_connected_at":1699999900},{"ID":99,"Username":"bob@example.test","IPv4":"10.10.1.11","raw_connected_at":1700000005}]`
+	ocAfter := `[{"ID":99,"Username":"bob@example.test","IPv4":"10.10.1.11","raw_connected_at":1700000005}]`
+	ocCalls := 0
 	ocOps := &LocalRadiusRetirementOperations{
 		DB: env.db,
 		Terminator: &productionRadiusTunnelTerminator{
-			ocservKill:   func(int, string) { ocKilled = true; ocActive = false },
-			ocservActive: func(string) bool { return ocActive },
+			occtlBin:  "occtl",
+			occtlSock: func(int) string { return "/tmp/test-occtl.sock" },
+			runCmd: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+				if len(args) >= 4 && args[2] == "-j" && args[3] == "show" {
+					ocCalls++
+					if ocCalls == 1 {
+						return []byte(ocUsers), nil
+					}
+					return []byte(ocAfter), nil
+				}
+				if len(args) >= 4 && args[2] == "disconnect" && args[3] == "id" {
+					ocDisconnectedID = args[4]
+					return nil, nil
+				}
+				return nil, nil
+			},
 		},
 	}
-	if err := ocOps.TerminateTunnel(context.Background(), model.RadiusRetirementIntent{
-		VictimIP: "10.10.1.11", Protocol: "openconnect", GroupID: env.groupID, TunnelTerminationState: "pending",
-	}, "k:oc"); err != nil || !ocKilled {
-		t.Fatalf("openconnect terminate failed: killed=%v err=%v", ocKilled, err)
+	ocIntent := model.RadiusRetirementIntent{
+		VictimSessionKey: "oc-victim-11", VictimOwnerVersion: 1,
+		ClientIdentity: "alice@example.test", VictimIP: "10.10.1.11",
+		Protocol: "openconnect", GroupID: env.groupID,
+		CreatedAt: 1_700_000_000, TunnelTerminationState: "pending",
+	}
+	if err := ocOps.TerminateTunnel(context.Background(), ocIntent, "k:oc"); err != nil {
+		t.Fatalf("openconnect terminate failed: %v", err)
+	}
+	if ocDisconnectedID != "42" {
+		t.Fatalf("expected ocserv victim ID 42 to be disconnected, got %q", ocDisconnectedID)
+	}
+	// Replay on already-gone victim (only bob holds 10.10.1.11) must NOT disconnect bob
+	ocDisconnectedID = ""
+	if err := ocOps.TerminateTunnel(context.Background(), ocIntent, "k:oc-replay"); err != nil {
+		t.Fatalf("openconnect replay failed: %v", err)
+	}
+	if ocDisconnectedID != "" {
+		t.Fatalf("openconnect replay wrongly disconnected %q", ocDisconnectedID)
 	}
 
-	// 3. IKEv2: kills ONLY victim SA #7 and leaves newer SA #12 untouched
+	// OpenConnect ambiguity (same user reconnected without timestamp in DB) & command error fail closed
+	env.attachTestAuthSession(t, "oc-reconn-new", "alice@example.test", "10.10.1.12", env.now)
+	ocAmbigOps := &LocalRadiusRetirementOperations{
+		DB: env.db,
+		Terminator: &productionRadiusTunnelTerminator{
+			occtlBin:  "occtl",
+			occtlSock: func(int) string { return "/tmp/test-occtl.sock" },
+			runCmd: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+				return []byte(`[{"ID":55,"Username":"alice@example.test","IPv4":"10.10.1.12"}]`), nil
+			},
+		},
+	}
+	if err := ocAmbigOps.TerminateTunnel(context.Background(), model.RadiusRetirementIntent{
+		VictimSessionKey: "oc-victim-12", VictimOwnerVersion: 1, CounterGeneration: env.genKey,
+		ClientIdentity: "alice@example.test", VictimIP: "10.10.1.12",
+		Protocol: "openconnect", GroupID: env.groupID, TunnelTerminationState: "pending",
+	}, "k:oc-ambig"); !errors.Is(err, ErrRadiusRetirementAmbiguousSession) {
+		t.Fatalf("expected ErrRadiusRetirementAmbiguousSession, got %v", err)
+	}
+	ocErrOps := &LocalRadiusRetirementOperations{
+		DB: env.db,
+		Terminator: &productionRadiusTunnelTerminator{
+			occtlBin:  "occtl",
+			occtlSock: func(int) string { return "/tmp/test-occtl.sock" },
+			runCmd:    func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("occtl unavailable") },
+		},
+	}
+	if err := ocErrOps.TerminateTunnel(context.Background(), ocIntent, "k:oc-err"); err == nil {
+		t.Fatal("expected error when occtl fails")
+	}
+
+	// 3. IKEv2: terminates ONLY victim SA matching VIP + conn + remote identity + age, preserves newcomer
 	const twoSAs = `ikev2-17: #7, ESTABLISHED, IKEv2, abc
   established: 120s ago, auth
+  remote 'alice@example.test' @ 198.51.100.10[4500]
   remote-vips: [10.6.0.5]
 ikev2-17: #12, ESTABLISHED, IKEv2, def
   established: 2s ago, auth
+  remote 'bob@example.test' @ 198.51.100.20[4500]
   remote-vips: [10.6.0.5]
 `
 	const oneNewSA = `ikev2-17: #12, ESTABLISHED, IKEv2, def
   established: 2s ago, auth
+  remote 'bob@example.test' @ 198.51.100.20[4500]
   remote-vips: [10.6.0.5]
 `
 	var terminatedID string
@@ -401,16 +468,19 @@ ikev2-17: #12, ESTABLISHED, IKEv2, def
 			},
 		},
 	}
-	if err := ikeOps.TerminateTunnel(context.Background(), model.RadiusRetirementIntent{
+	ikeIntent := model.RadiusRetirementIntent{
+		VictimSessionKey: "ike-victim-5", VictimOwnerVersion: 1,
+		ClientIdentity: "alice@example.test", GroupID: env.groupID,
 		VictimIP: "10.6.0.5", Protocol: "ikev2", CreatedAt: 1_700_000_090, TunnelTerminationState: "pending",
-	}, "k:ike2"); err != nil {
+	}
+	if err := ikeOps.TerminateTunnel(context.Background(), ikeIntent, "k:ike2"); err != nil {
 		t.Fatalf("ikev2 terminate failed: %v", err)
 	}
 	if terminatedID != "7" {
 		t.Fatalf("expected victim SA #7 to be terminated, got %q", terminatedID)
 	}
 
-	// 4. IKEv2: if only the newer replacement SA remains, must NOT kill it!
+	// 4. IKEv2: if only newcomer SA remains, must NOT kill it; if identity/age is ambiguous, must fail closed
 	killedNewcomer := false
 	ikeSafeOps := &LocalRadiusRetirementOperations{
 		DB: env.db,
@@ -428,13 +498,27 @@ ikev2-17: #12, ESTABLISHED, IKEv2, def
 			},
 		},
 	}
-	if err := ikeSafeOps.TerminateTunnel(context.Background(), model.RadiusRetirementIntent{
-		VictimIP: "10.6.0.5", Protocol: "ikev2", CreatedAt: 1_700_000_090, TunnelTerminationState: "pending",
-	}, "k:ike-safe"); err != nil {
+	if err := ikeSafeOps.TerminateTunnel(context.Background(), ikeIntent, "k:ike-safe"); err != nil {
 		t.Fatalf("ikev2 safe-skip failed: %v", err)
 	}
 	if killedNewcomer {
 		t.Fatal("ikev2 wrongly terminated newcomer replacement SA")
+	}
+
+	const ambiguousIkeOutput = `ikev2-17: #8, ESTABLISHED, IKEv2, abc
+  established: 50s ago, auth
+  remote-vips: [10.6.0.5]
+`
+	ikeAmbigOps := &LocalRadiusRetirementOperations{
+		DB: env.db,
+		Terminator: &productionRadiusTunnelTerminator{
+			now:        func() time.Time { return time.Unix(1_700_000_100, 0) },
+			swanctlBin: "swanctl",
+			runCmd:     func(context.Context, string, ...string) ([]byte, error) { return []byte(ambiguousIkeOutput), nil },
+		},
+	}
+	if err := ikeAmbigOps.TerminateTunnel(context.Background(), ikeIntent, "k:ike-ambig"); !errors.Is(err, ErrRadiusRetirementAmbiguousSession) {
+		t.Fatalf("expected ErrRadiusRetirementAmbiguousSession for missing remote identity, got %v", err)
 	}
 }
 
@@ -454,14 +538,30 @@ func TestRadiusRetirementWorkerWithProductionOpsConcurrencyAndE2E(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	active := true
+	var ocMu sync.Mutex
+	ocDisconnected := false
 	ops := &LocalRadiusRetirementOperations{
 		DB: env.db, LockPath: env.lockPath,
 		Reader:      &staticSnapshotReader{snaps: []nftQuotaClientSnapshot{runtimeTestClientSnapshot(env.genKey, env.account.Email, env.groupID, 1250, 2750)}},
 		RuleManager: &fakeNftQuotaRuleManager{},
 		Terminator: &productionRadiusTunnelTerminator{
-			ocservKill:   func(int, string) { active = false },
-			ocservActive: func(string) bool { return active },
+			occtlBin:  "occtl",
+			occtlSock: func(int) string { return "/tmp/e2e-occtl.sock" },
+			runCmd: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+				ocMu.Lock()
+				defer ocMu.Unlock()
+				if len(args) >= 4 && args[2] == "-j" && args[3] == "show" {
+					if !ocDisconnected {
+						return []byte(`[{"ID":77,"Username":"alice@example.test","IPv4":"10.10.1.77","raw_connected_at":1699999980}]`), nil
+					}
+					return []byte(`[]`), nil
+				}
+				if len(args) >= 4 && args[2] == "disconnect" && args[3] == "id" && args[4] == "77" {
+					ocDisconnected = true
+					return nil, nil
+				}
+				return nil, nil
+			},
 		},
 		Now: func() time.Time { return env.now },
 	}
