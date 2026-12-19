@@ -28,8 +28,9 @@ func TestQuotaReconciliationRoutesRejectNonOwner(t *testing.T) {
 		req.Header.Set("Accept", "application/json")
 		response := httptest.NewRecorder()
 		r.ServeHTTP(response, req)
-		if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), "pages.admins.ownerOnly") {
-			t.Errorf("%s %s: status=%d body=%s", tc.method, tc.path, response.Code, response.Body.String())
+		body := response.Body.String()
+		if response.Code != http.StatusOK || !strings.Contains(body, `"success":false`) || !strings.Contains(body, "pages.admins.ownerOnly") {
+			t.Errorf("%s %s: status=%d body=%s", tc.method, tc.path, response.Code, body)
 		}
 	}
 }
