@@ -30,7 +30,7 @@ func quotaTestDB(t *testing.T, dbPath string) *gorm.DB {
 	sqlDB.SetMaxOpenConns(8)
 	if err := gdb.AutoMigrate(&model.CollectorSource{}, &model.CollectorGeneration{},
 		&model.CollectorBatch{}, &model.CollectorJournal{}, &model.CollectorCheckpoint{},
-		&model.QuotaLedgerEntry{}, &model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaAllocation{}, &model.QuotaCreditLot{}, &model.RadiusRetirementIntent{}, &model.RadiusAllocationFoldSample{}, &model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}); err != nil { t.Fatal(err) }
+		&model.CollectorReconciliation{}, &model.QuotaLedgerEntry{}, &model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaAllocation{}, &model.QuotaCreditLot{}, &model.RadiusRetirementIntent{}, &model.RadiusAllocationFoldSample{}, &model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}); err != nil { t.Fatal(err) }
 	return gdb
 }
 
