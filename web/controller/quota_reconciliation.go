@@ -3,7 +3,6 @@ package controller
 import (
 	"encoding/json"
 	"errors"
-	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -163,4 +162,3 @@ func resolveQuotaReconciliation(c *gin.Context) {
 	jsonObj(c, gin.H{"id": id, "state": "resolved", "resolvedAt": now}, nil)
 }
 
-var _ = http.StatusOK
