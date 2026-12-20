@@ -373,3 +373,34 @@ func TestQuotaEndToEndFinancialAndRecoveryScenarios(t *testing.T) {
 		t.Fatalf("expected ErrQuotaDashboardAccessDenied for cross-owner query, got %v", err)
 	}
 }
+
+
+func TestGetQuotaDetailsPropagatesAllocationQueryErrors(t *testing.T) {
+	db, _ := openQuotaScenarioDB(t)
+	now := time.Now().Unix()
+	owner := model.User{Id: 9001, Username: "details-owner", IsSuperAdmin: true}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	quota := model.Quota{Id: 9002, OwnerUserID: owner.Id, Name: "details", State: model.QuotaStateActive, CreatedAt: now}
+	if err := db.Create(&quota).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	queryCount := 0
+	if err := db.Callback().Query().Before("gorm:query").Register("test:fail_second_quota_allocation_query", func(tx *gorm.DB) {
+		if tx.Statement != nil && tx.Statement.Table == "quota_allocations" {
+			queryCount++
+			if queryCount == 2 {
+				tx.AddError(errors.New("injected allocation query failure"))
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := GetQuotaDetails(db, &owner, quota.Id)
+	if err == nil || !strings.Contains(err.Error(), "injected allocation query failure") {
+		t.Fatalf("expected allocation query failure to propagate, got %v", err)
+	}
+}

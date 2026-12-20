@@ -722,23 +722,32 @@ func GetQuotaDetails(db *gorm.DB, caller *model.User, quotaID int) (*QuotaDetail
 
 	var allocs []model.QuotaAllocation
 	if db.Migrator().HasTable(&model.QuotaAllocation{}) {
-		_ = db.Where("quota_id = ?", quotaID).Order("id DESC").Limit(200).Find(&allocs).Error
+		if err := db.Where("quota_id = ?", quotaID).Order("id DESC").Limit(200).Find(&allocs).Error; err != nil {
+			return nil, fmt.Errorf("load quota allocations: %w", err)
+		}
 	}
 	var lots []model.QuotaCreditLot
 	if db.Migrator().HasTable(&model.QuotaCreditLot{}) {
-		_ = db.Where("quota_id = ?", quotaID).Order("id DESC").Limit(100).Find(&lots).Error
+		if err := db.Where("quota_id = ?", quotaID).Order("id DESC").Limit(100).Find(&lots).Error; err != nil {
+			return nil, fmt.Errorf("load quota credit lots: %w", err)
+		}
 	}
 	var ops []model.QuotaOperation
 	if db.Migrator().HasTable(&model.QuotaOperation{}) && db.Migrator().HasTable(&model.QuotaLedgerEntry{}) {
-		_ = db.Where("id IN (?)",
+		if err := db.Where("id IN (?)",
 			db.Model(&model.QuotaLedgerEntry{}).
 				Distinct("operation_id").
 				Where("quota_id = ? AND operation_id > 0", quotaID),
-		).Order("id DESC").Limit(100).Find(&ops).Error
+		).Order("id DESC").Limit(100).Find(&ops).Error; err != nil {
+			return nil, fmt.Errorf("load quota operations: %w", err)
+		}
 	}
 	ledgerResp, err := ListQuotaLedgerEntries(db, caller, quotaID, "all", 50, 0)
+	if err != nil {
+		return nil, fmt.Errorf("load quota ledger: %w", err)
+	}
 	var ledger []QuotaLedgerHistoryEntry
-	if err == nil && ledgerResp != nil {
+	if ledgerResp != nil {
 		ledger = ledgerResp.Rows
 	}
 
