@@ -12,12 +12,12 @@ import (
 var ErrNftQuotaAuthSessionConflict = errors.New("nft quota auth session: identity or active IP conflict")
 
 type NftQuotaAuthSessionInput struct {
-	SessionKey string
-	Protocol string
-	GroupID int
-	NASIdentity string
+	SessionKey     string
+	Protocol       string
+	GroupID        int
+	NASIdentity    string
 	ClientIdentity string
-	MatchIP string
+	MatchIP        string
 }
 
 // CreateNftQuotaAuthSession persists the authenticated lifetime before a
@@ -151,7 +151,6 @@ func ReleaseNftQuotaAuthSession(gdb *gorm.DB, sessionKey string, now time.Time) 
 		Where("session_key = ? AND state = ?", strings.TrimSpace(sessionKey), "active").
 		Updates(map[string]any{"state": "released", "updated_at": now.Unix(), "ended_at": now.Unix()}).Error
 }
-
 
 // ReleaseNftQuotaAuthenticatedSession retires one authenticated lifetime and
 // its NFT binding/daemon aliases in the same transaction. The session key is the

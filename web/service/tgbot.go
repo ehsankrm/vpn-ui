@@ -2246,7 +2246,7 @@ func (t *Tgbot) telegramMainKeyboard(isAdmin bool, chatIDs ...int64) *telego.Inl
 }
 
 // SendMsgToTgbot sends a message to the Telegram bot with optional reply markup.
- 
+
 // SendQuotaRenewalNotices delivers queued reseller quota renewals at most once.
 // The database claim moves pending -> unknown before the network call. Any crash
 // or ambiguous Telegram error therefore requires explicit manual reconciliation;
@@ -2294,6 +2294,40 @@ func (t *Tgbot) SendQuotaRenewalNotices() {
 			logger.Warningf("quota renewal Telegram notice %d was sent but state update failed: %v", notice.Id, err)
 		}
 	}
+}
+
+// SendQuotaNotifications evaluates threshold alerts and delivers pending
+// QuotaNotification records through the existing main Telegram bot.
+func (t *Tgbot) SendQuotaNotifications() (int, int, error) {
+	db := database.GetDB()
+	if db == nil {
+		return 0, 0, nil
+	}
+	if _, err := database.EvaluateQuotaThresholdAlerts(db, time.Now().Unix()); err != nil {
+		logger.Warning("evaluate quota threshold alerts:", err)
+	}
+	tgBotMutex.Lock()
+	running, client := isRunning, bot
+	chatIsAdmin := slices.Clone(adminIds)
+	tgBotMutex.Unlock()
+	if !running || client == nil {
+		return 0, 0, errors.New("telegram bot is not running")
+	}
+	if _, recErr := database.RecoverStaleSendingQuotaNotifications(db, 2*time.Minute); recErr != nil {
+		logger.Warning("recover stale sending quota notifications:", recErr)
+	}
+	return database.DispatchPendingQuotaNotifications(db, 25, func(n model.QuotaNotification) error {
+		msg := fmt.Sprintf("<b>%s</b>\n<pre>%s</pre>", html.EscapeString(n.Title), html.EscapeString(n.Message))
+		if n.RecipientTelegramID > 0 && !slices.Contains(chatIsAdmin, n.RecipientTelegramID) {
+			msg += t.telegramBrandForChat(n.RecipientTelegramID).footer(t.I18nBot("tgbot.supportContact"))
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, err := client.SendMessage(ctx, &telego.SendMessageParams{
+			ChatID: tu.ID(n.RecipientTelegramID), Text: msg, ParseMode: "HTML",
+		})
+		return err
+	})
 }
 
 func (t *Tgbot) SendMsgToTgbot(chatId int64, msg string, replyMarkup ...telego.ReplyMarkup) {

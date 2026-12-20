@@ -819,7 +819,7 @@ func (s *InboundService) checkPPPUsernamesForDuplicates(protocol string, clients
 // would refuse names nobody can log in with.
 var vpnLoginProtocols = []model.Protocol{
 	model.L2TP, model.PPTP, model.OPENVPN, model.OPENCONNECT,
-	model.SSTP, model.IKEV2, model.SSH,
+	model.SSTP, model.IKEV2, model.IPSEC, model.SOFTETHER, model.SSH,
 }
 
 func isVpnLoginProtocol(protocol model.Protocol) bool {
@@ -1094,7 +1094,7 @@ func firstNaiveUsernameFault(clients []model.Client) (string, string) {
 // protocols), silently killing the clients' route to the internet. Changes to
 // them are applied by a full Xray restart instead.
 func isVpnProtocol(p model.Protocol) bool {
-	return p == model.L2TP || p == model.PPTP || p == model.OPENVPN || p == model.OPENCONNECT || p == model.SSTP || p == model.IKEV2 || p == model.WGC || p == model.AWG || p == model.GRE
+	return p == model.L2TP || p == model.PPTP || p == model.OPENVPN || p == model.OPENCONNECT || p == model.SSTP || p == model.IKEV2 || p == model.IPSEC || p == model.SOFTETHER || p == model.WGC || p == model.AWG || p == model.GRE
 }
 
 // isRelayProtocol reports whether p is a relay: it terminates its own protocol outside
@@ -1466,10 +1466,9 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 
 	db := database.GetDB()
 	tx := db.Begin()
+	committed := false
 	defer func() {
-		if err == nil {
-			tx.Commit()
-		} else {
+		if !committed {
 			tx.Rollback()
 		}
 	}()
@@ -1487,6 +1486,11 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 	} else {
 		return inbound, false, err
 	}
+
+	if err = tx.Commit().Error; err != nil {
+		return inbound, false, err
+	}
+	committed = true
 
 	needRestart := false
 	if inbound.Enable && inbound.NodeID == 0 {
@@ -1514,13 +1518,14 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 		}
 	}
 
-	return inbound, needRestart, err
+	return inbound, needRestart, nil
 }
 
 // DelInbound deletes an inbound configuration by ID.
 // It removes the inbound from the database and the running Xray instance if active.
 // Returns whether Xray needs restart and any error.
 func (s *InboundService) DelInbound(id int, audit ...database.AccountAudit) (bool, error) {
+	defer database.LockQuotaMutation()()
 	// Drop every admin's grant for this inbound. Ids are AUTOINCREMENT so they are
 	// not reissued, but leaving the rows means a stale grant lingers forever and the
 	// Admins modal would tick a checkbox for an inbound that no longer exists.
@@ -1530,10 +1535,69 @@ func (s *InboundService) DelInbound(id int, audit ...database.AccountAudit) (boo
 	}
 	db := database.GetDB()
 
+	inbound, err := s.GetInbound(id)
+	if err != nil {
+		return false, err
+	}
+	clients, err := s.GetClients(inbound)
+	if err != nil {
+		return false, err
+	}
+
 	var tag string
+	hasEnabledTag := db.Model(model.Inbound{}).Select("tag").Where("id = ? and enable = ? AND node_id = 0", id, true).First(&tag).Error == nil
+
+	if err := database.AccountAuditTransaction(db, func(tx *gorm.DB) error {
+		for _, client := range clients {
+			if _, rerr := database.RefundQuotaClientByEmailTx(tx, id, client.Email, "inbound_deleted", fmt.Sprintf("del-inbound:%d:%s", id, accountKey(client.Email))); rerr != nil {
+				return rerr
+			}
+		}
+
+		// A traffic row belongs to the account, not its historical home inbound.
+		// Move surviving accounts to another membership (or park them at zero).
+		if err := tx.Exec(`UPDATE client_traffics SET inbound_id = COALESCE(
+        (SELECT MIN(ai.inbound_id) FROM account_inbounds ai
+         JOIN accounts a ON a.id = ai.account_id
+         JOIN inbounds i ON i.id = ai.inbound_id
+         WHERE lower(a.email) = lower(client_traffics.email) AND ai.inbound_id != ?), 0)
+        WHERE inbound_id = ? AND EXISTS
+        (SELECT 1 FROM accounts a WHERE lower(a.email) = lower(client_traffics.email))`, id, id).Error; err != nil {
+			return err
+		}
+		// Legacy rows without an account still follow the legacy inbound lifecycle.
+		if err := tx.Where("inbound_id = ?", id).Delete(xray.ClientTraffic{}).Error; err != nil {
+			return err
+		}
+		// And the memberships on it, which carry this inbound's share of each account's
+		// usage. SyncInboundAccounts drops them too when the controller reaches it, but
+		// not every caller of DelInbound does, and a membership left pointing at a
+		// deleted inbound keeps its bytes out of the Xray-native remainder for good.
+		if err := tx.Where("inbound_id = ?", id).Delete(&model.AccountInbound{}).Error; err != nil {
+			return err
+		}
+		for _, client := range clients {
+			served, err := s.emailServedOutside(tx, id, client.Email)
+			if err != nil {
+				return err
+			}
+			if served {
+				continue
+			}
+			if err := s.DelClientIPs(tx, client.Email); err != nil {
+				return err
+			}
+		}
+		if err := tx.Where("inbound_id = ?", id).Delete(&model.GroupInbound{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(model.Inbound{}, id).Error
+	}, audit...); err != nil {
+		return false, err
+	}
+
 	needRestart := false
-	result := db.Model(model.Inbound{}).Select("tag").Where("id = ? and enable = ? AND node_id = 0", id, true).First(&tag)
-	if result.Error == nil {
+	if hasEnabledTag {
 		s.xrayApi.Init(p.GetAPIPort())
 		err1 := s.xrayApi.DelInbound(tag)
 		if err1 == nil {
@@ -1546,59 +1610,7 @@ func (s *InboundService) DelInbound(id int, audit ...database.AccountAudit) (boo
 	} else {
 		logger.Debug("No enabled inbound founded to removing by api", tag)
 	}
-
-	// A traffic row belongs to the account, not its historical home inbound.
-	// Move surviving accounts to another membership (or park them at zero).
-	err := db.Exec(`UPDATE client_traffics SET inbound_id = COALESCE(
-        (SELECT MIN(ai.inbound_id) FROM account_inbounds ai
-         JOIN accounts a ON a.id = ai.account_id
-         JOIN inbounds i ON i.id = ai.inbound_id
-         WHERE lower(a.email) = lower(client_traffics.email) AND ai.inbound_id != ?), 0)
-        WHERE inbound_id = ? AND EXISTS
-        (SELECT 1 FROM accounts a WHERE lower(a.email) = lower(client_traffics.email))`, id, id).Error
-	if err != nil {
-		return false, err
-	}
-	// Legacy rows without an account still follow the legacy inbound lifecycle.
-	err = db.Where("inbound_id = ?", id).Delete(xray.ClientTraffic{}).Error
-	if err != nil {
-		return false, err
-	}
-	// And the memberships on it, which carry this inbound's share of each account's
-	// usage. SyncInboundAccounts drops them too when the controller reaches it, but
-	// not every caller of DelInbound does, and a membership left pointing at a
-	// deleted inbound keeps its bytes out of the Xray-native remainder for good.
-	if err := database.AccountAuditTransaction(db, func(tx *gorm.DB) error {
-		return tx.Where("inbound_id = ?", id).Delete(&model.AccountInbound{}).Error
-	}, audit...); err != nil {
-		return false, err
-	}
-	inbound, err := s.GetInbound(id)
-	if err != nil {
-		return false, err
-	}
-	clients, err := s.GetClients(inbound)
-	if err != nil {
-		return false, err
-	}
-	for _, client := range clients {
-		served, err := s.emailServedOutside(db, id, client.Email)
-		if err != nil {
-			return false, err
-		}
-		if served {
-			continue
-		}
-		err = s.DelClientIPs(db, client.Email)
-		if err != nil {
-			return false, err
-		}
-	}
-
-	if err := db.Where("inbound_id = ?", id).Delete(&model.GroupInbound{}).Error; err != nil {
-		return false, err
-	}
-	return needRestart, db.Delete(model.Inbound{}, id).Error
+	return needRestart, nil
 }
 
 // LoadClientStats fills in an inbound's traffic rows, for the callers that fetched the
@@ -1635,7 +1647,12 @@ func (s *InboundService) GetInbound(id int) (*model.Inbound, error) {
 // UpdateInbound modifies an existing inbound configuration.
 // It validates changes, updates the database, and syncs with the running Xray instance.
 // Returns the updated inbound, whether Xray needs restart, and any error.
-func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, bool, error) {
+func (s *InboundService) UpdateInbound(inbound *model.Inbound, ownerIDs ...int) (*model.Inbound, bool, error) {
+	defer database.LockQuotaMutation()()
+	ownerID := 0
+	if len(ownerIDs) > 0 && ownerIDs[0] > 0 {
+		ownerID = ownerIDs[0]
+	}
 	// Before anything parses the settings, so the emails checked below and the ones
 	// persisted are the same strings.
 	inbound.Settings = normalizeClientEmails(inbound.Settings)
@@ -1740,14 +1757,15 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 
 	db := database.GetDB()
 	tx := db.Begin()
+	committed := false
 
 	defer func() {
-		if err != nil {
+		if !committed {
 			tx.Rollback()
-		} else {
-			tx.Commit()
 		}
 	}()
+
+	oldClients, _ := s.GetClients(oldInbound)
 
 	err = s.updateClientTraffics(tx, oldInbound, inbound)
 	if err != nil {
@@ -1809,9 +1827,7 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 				// posts EVERY client, so without it a save would re-derive addresses from
 				// the posted order. Matched by email; a genuinely new account here takes
 				// the lowest free slot.
-				if oldClients, gerr := s.GetClients(oldInbound); gerr == nil {
-					assignSlotsToClientMaps(inbound.Protocol, oldClients, nSlice)
-				}
+				assignSlotsToClientMaps(inbound.Protocol, oldClients, nSlice)
 				newSettings["clients"] = nSlice
 				if bs, err3 := json.MarshalIndent(newSettings, "", "  "); err3 == nil {
 					inbound.Settings = string(bs)
@@ -1853,7 +1869,82 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 	}
 
 	oldInbound.Tag = nodeInboundTag(oldInbound.NodeID, oldInbound.Tag)
+	if err = tx.Save(oldInbound).Error; err != nil {
+		return inbound, false, err
+	}
+
+	// Enforce quota limits and refund unused allocations atomically for any
+	// clients added, modified, or removed through UpdateInbound.
+	oldByEmail := make(map[string]model.Client, len(oldClients))
+	for _, oc := range oldClients {
+		if k := accountKey(oc.Email); k != "" {
+			oldByEmail[k] = oc
+		}
+	}
+	newByEmail := make(map[string]model.Client, len(updatedClients))
+	var addedClients []model.Client
+	for _, nc := range updatedClients {
+		k := accountKey(nc.Email)
+		if k == "" {
+			continue
+		}
+		newByEmail[k] = nc
+		if oc, existed := oldByEmail[k]; existed {
+			if err = database.EnforceQuotaClientUpdateTx(tx, oldInbound.Id, oc, nc, ""); err != nil {
+				return inbound, false, err
+			}
+		} else {
+			addedClients = append(addedClients, nc)
+		}
+	}
+	for k, oc := range oldByEmail {
+		if _, kept := newByEmail[k]; !kept {
+			if _, err = database.RefundQuotaClientByEmailTx(tx, oldInbound.Id, oc.Email, "inbound_update_client_removed", ""); err != nil {
+				return inbound, false, err
+			}
+		}
+	}
+	if len(addedClients) > 0 && ownerID > 0 {
+		accounts := &AccountService{}
+		for _, ac := range addedClients {
+			if err = accounts.syncClientOnInbound(tx, oldInbound.Id, ac.Email, ownerID); err != nil {
+				return inbound, false, err
+			}
+			if err = tx.Model(&model.Account{}).Where("LOWER(TRIM(email)) = ?", accountKey(ac.Email)).Update("owner_admin_id", ownerID).Error; err != nil {
+				return inbound, false, err
+			}
+		}
+		if err = database.EnforceQuotaClientCreateTx(tx, ownerID, oldInbound.Id, addedClients, ""); err != nil {
+			return inbound, false, err
+		}
+		if err = persistClientQuotaOverridesInInboundTx(tx, oldInbound.Id, addedClients); err != nil {
+			return inbound, false, err
+		}
+	}
+
 	needRestart := false
+	var runtimeConfigJSON []byte
+	if oldInbound.NodeID == 0 && !hasDerivedXrayInbound(oldInbound.Protocol) && inbound.Enable {
+		runtimeInbound, err2 := s.buildRuntimeInboundForAPI(tx, oldInbound)
+		if err2 != nil {
+			logger.Debug("Unable to prepare runtime inbound config:", err2)
+			needRestart = true
+		} else {
+			inboundJson, err2 := json.MarshalIndent(runtimeInbound.GenXrayInboundConfig(), "", "  ")
+			if err2 != nil {
+				logger.Debug("Unable to marshal updated inbound config:", err2)
+				needRestart = true
+			} else {
+				runtimeConfigJSON = inboundJson
+			}
+		}
+	}
+
+	if err = tx.Commit().Error; err != nil {
+		return inbound, false, err
+	}
+	committed = true
+
 	if oldInbound.NodeID != 0 {
 		// The agent pulls this committed change; do not call the local core.
 	} else if hasDerivedXrayInbound(oldInbound.Protocol) {
@@ -1867,31 +1958,19 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 		if s.xrayApi.DelInbound(tag) == nil {
 			logger.Debug("Old inbound deleted by api:", tag)
 		}
-		if inbound.Enable {
-			runtimeInbound, err2 := s.buildRuntimeInboundForAPI(tx, oldInbound)
-			if err2 != nil {
-				logger.Debug("Unable to prepare runtime inbound config:", err2)
-				needRestart = true
+		if inbound.Enable && len(runtimeConfigJSON) > 0 {
+			err2 := s.xrayApi.AddInbound(runtimeConfigJSON)
+			if err2 == nil {
+				logger.Debug("Updated inbound added by api:", oldInbound.Tag)
 			} else {
-				inboundJson, err2 := json.MarshalIndent(runtimeInbound.GenXrayInboundConfig(), "", "  ")
-				if err2 != nil {
-					logger.Debug("Unable to marshal updated inbound config:", err2)
-					needRestart = true
-				} else {
-					err2 = s.xrayApi.AddInbound(inboundJson)
-					if err2 == nil {
-						logger.Debug("Updated inbound added by api:", oldInbound.Tag)
-					} else {
-						logger.Debug("Unable to update inbound by api:", err2)
-						needRestart = true
-					}
-				}
+				logger.Debug("Unable to update inbound by api:", err2)
+				needRestart = true
 			}
 		}
 		s.xrayApi.Close()
 	}
 
-	return inbound, needRestart, tx.Save(oldInbound).Error
+	return inbound, needRestart, nil
 }
 
 func (s *InboundService) buildRuntimeInboundForAPI(tx *gorm.DB, inbound *model.Inbound) (*model.Inbound, error) {
@@ -2013,6 +2092,9 @@ func (s *InboundService) AddInboundClientForAdmin(data *model.Inbound, ownerID i
 }
 
 func (s *InboundService) addInboundClient(data *model.Inbound, ownerID int, syncAccount bool, operation ...database.AccountAudit) (needRestart bool, err error) {
+	if ownerID > 0 {
+		defer database.LockQuotaMutation()()
+	}
 	defer lockInboundClientMutation(data.Id)()
 
 	// Before anything parses the settings: interfaceClients below is spliced into the
@@ -2232,8 +2314,72 @@ func (s *InboundService) addInboundClient(data *model.Inbound, ownerID int, sync
 				return false, err
 			}
 		}
+		if err = database.EnforceQuotaClientCreateTx(tx, ownerID, data.Id, clients, ""); err != nil {
+			return false, err
+		}
+		if err = persistClientQuotaOverridesInInboundTx(tx, data.Id, clients); err != nil {
+			return false, err
+		}
 	}
 	return needRestart, nil
+}
+
+func persistClientQuotaOverridesInInboundTx(tx *gorm.DB, inboundID int, updatedClients []model.Client) error {
+	if tx == nil || inboundID <= 0 || len(updatedClients) == 0 {
+		return nil
+	}
+	byEmail := make(map[string]model.Client, len(updatedClients))
+	for _, c := range updatedClients {
+		if k := accountKey(c.Email); k != "" {
+			byEmail[k] = c
+		}
+	}
+	if len(byEmail) == 0 {
+		return nil
+	}
+	var inb model.Inbound
+	if err := tx.Select("id", "settings").First(&inb, inboundID).Error; err != nil {
+		return err
+	}
+	var root map[string]any
+	if err := json.Unmarshal([]byte(inb.Settings), &root); err != nil || root == nil {
+		return nil
+	}
+	list, _ := root["clients"].([]any)
+	changed := false
+	for i, item := range list {
+		entry, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		email, _ := entry["email"].(string)
+		c, matched := byEmail[accountKey(email)]
+		if !matched {
+			continue
+		}
+		if c.TotalGB > 0 {
+			entry["totalGB"] = c.TotalGB
+			changed = true
+		}
+		if c.SpeedLimitDown != nil {
+			entry["speedLimitDown"] = *c.SpeedLimitDown
+			changed = true
+		}
+		if c.SpeedLimitUp != nil {
+			entry["speedLimitUp"] = *c.SpeedLimitUp
+			changed = true
+		}
+		list[i] = entry
+	}
+	if !changed {
+		return nil
+	}
+	root["clients"] = list
+	raw, err := json.MarshalIndent(root, "", "  ")
+	if err != nil {
+		return err
+	}
+	return tx.Model(&model.Inbound{}).Where("id = ?", inboundID).Update("settings", string(raw)).Error
 }
 
 // clientIdentityKey returns the settings-JSON field a protocol's clients are
@@ -2253,7 +2399,7 @@ func clientIdentityKey(protocol model.Protocol) string {
 	// Username+password VPN protocols. The password is the identity rather than the
 	// username because the username is the field operators actually rename, and a key
 	// that moves mid-edit cannot be matched against the one the modal opened with.
-	case model.Trojan, model.L2TP, model.PPTP, model.OPENVPN, model.OPENCONNECT, model.SSTP, model.IKEV2:
+	case model.Trojan, model.L2TP, model.PPTP, model.OPENVPN, model.OPENCONNECT, model.SSTP, model.IKEV2, model.IPSEC, model.SOFTETHER:
 		return "password"
 	// Password-credential native Xray protocols. anytls authenticates on the password
 	// alone. naive now carries its own Basic-auth username, and it still must not be
@@ -2391,7 +2537,7 @@ func (s *InboundService) buildTargetClientFromSource(source model.Client, target
 		target.Password = s.generateRandomCredential(targetProtocol)
 	case model.Hysteria, model.Hysteria2:
 		target.Auth = s.generateRandomCredential(targetProtocol)
-	case model.L2TP, model.PPTP, model.OPENVPN, model.OPENCONNECT, model.SSTP, model.IKEV2:
+	case model.L2TP, model.PPTP, model.OPENVPN, model.OPENCONNECT, model.SSTP, model.IKEV2, model.IPSEC, model.SOFTETHER:
 		// These authenticate with a username AND a password, and both were wiped
 		// above. Only the username used to be minted back, so a copied account was
 		// created, listed in the table, and could never log in: RADIUS had nothing
@@ -2566,6 +2712,7 @@ func (s *InboundService) CopyInboundClientsScoped(targetInboundID int, sourceInb
 }
 
 func (s *InboundService) DelInboundClient(inboundId int, clientId string, audit ...database.AccountAudit) (bool, error) {
+	defer database.LockQuotaMutation()()
 	oldInbound, err := s.GetInbound(inboundId)
 	if err != nil {
 		logger.Error("Load Old Data Error")
@@ -2678,6 +2825,9 @@ func (s *InboundService) persistInboundClientRemoval(inbound *model.Inbound, set
 			return err
 		}
 		notDepleted = len(stats) == 0 || stats[0].Enable
+		if _, err := database.RefundQuotaClientByEmailTx(tx, inbound.Id, email, "client_deleted", ""); err != nil {
+			return err
+		}
 		if err := (&AccountService{}).DropMembership(tx, inbound.Id, email); err != nil {
 			return err
 		}
@@ -2712,6 +2862,7 @@ func lockInboundClientMutation(inboundID int) func() {
 }
 
 func (s *InboundService) updateInboundClient(data *model.Inbound, clientId string, syncAccount bool, operation ...database.AccountAudit) (needRestart bool, err error) {
+	defer database.LockQuotaMutation()()
 	defer lockInboundClientMutation(data.Id)()
 
 	// TODO: check if TrafficReset field is updating
@@ -2949,6 +3100,9 @@ func (s *InboundService) updateInboundClient(data *model.Inbound, clientId strin
 
 	if err := tx.Save(oldInbound).Error; err != nil {
 		return needRestart, err
+	}
+	if err := database.EnforceQuotaClientUpdateTx(tx, data.Id, oldClients[clientIndex], clients[0], ""); err != nil {
+		return false, err
 	}
 	if syncAccount {
 		accounts := &AccountService{}
@@ -3517,6 +3671,19 @@ func (s *InboundService) AddTraffic(inboundTraffics []*xray.Traffic, clientTraff
 			tx.Commit()
 		}
 	}()
+	for _, t := range inboundTraffics {
+		if t != nil && t.IsInbound && t.CheckpointStreamKey != "" {
+			du, dd, _, ok, cpErr := database.RecordXrayCounterCheckpointTx(tx, t.CheckpointStreamKey, t.CheckpointUp, t.CheckpointDown)
+			if cpErr != nil {
+				err = cpErr
+				return err, false, nil, nil, nil
+			}
+			if ok {
+				t.Up = du
+				t.Down = dd
+			}
+		}
+	}
 	err = s.addInboundTraffic(tx, inboundTraffics)
 	if err != nil {
 		return err, false, nil, nil, nil
@@ -3526,8 +3693,33 @@ func (s *InboundService) AddTraffic(inboundTraffics []*xray.Traffic, clientTraff
 	// while the same tick's per-inbound evidence is still available to close it with.
 	// See web/service/coreattribution.go.
 	attributeCoreRecords(tx, inboundTraffics, clientTraffics)
+	for _, rec := range clientTraffics {
+		if rec != nil && rec.CheckpointStreamKey != "" {
+			var du, dd, seq int64
+			var ok bool
+			var cpErr error
+			if rec.CheckpointSource == "xray" {
+				du, dd, seq, ok, cpErr = database.RecordXrayCounterCheckpointTx(tx, rec.CheckpointStreamKey, rec.CheckpointUp, rec.CheckpointDown)
+			} else {
+				du, dd, seq, ok, cpErr = database.RecordMtprotoCounterCheckpointWithSeqTx(tx, rec.CheckpointStreamKey, rec.CheckpointUp, rec.CheckpointDown)
+			}
+			if cpErr != nil {
+				err = cpErr
+				return err, false, nil, nil, nil
+			}
+			if ok {
+				rec.Up = du
+				rec.Down = dd
+				rec.CheckpointSequence = seq
+			}
+		}
+	}
 	err = s.addClientTraffic(tx, clientTraffics)
 	if err != nil {
+		return err, false, nil, nil, nil
+	}
+	if ledgerErr := database.RecordCoreQuotaLedgerTx(tx, "", clientTraffics); ledgerErr != nil {
+		err = ledgerErr
 		return err, false, nil, nil, nil
 	}
 	importedResetChanged, resetErr := resetImportedUsage(tx)
@@ -5789,7 +5981,7 @@ func (s *InboundService) MigrationAccountSlots() {
 // The Xray protocols are deliberately absent. Their clients have always been given a
 // subId on creation, so an empty one there is an admin who cleared the field in the
 // client form, and minting one would undo that choice.
-var subBackfillProtocols = []string{"l2tp", "pptp", "openvpn", "openconnect", "sstp", "ikev2", "wg-c", "awg", "gre", "mtproto", "ssh"}
+var subBackfillProtocols = []string{"l2tp", "pptp", "openvpn", "openconnect", "sstp", "ikev2", "ipsec", "softether", "wg-c", "awg", "gre", "mtproto", "ssh"}
 
 // MigrationSubIds gives every VPN-protocol account that has none its own subscription
 // id. One id per client (clients that share a subId share one subscription link, which
@@ -6092,6 +6284,7 @@ func (s *InboundService) FilterAndSortClientEmails(emails []string) ([]string, [
 	return validEmails, extraEmails, nil
 }
 func (s *InboundService) DelInboundClientByEmail(inboundId int, email string, audit ...database.AccountAudit) (bool, error) {
+	defer database.LockQuotaMutation()()
 	oldInbound, err := s.GetInbound(inboundId)
 	if err != nil {
 		logger.Error("Load Old Data Error")

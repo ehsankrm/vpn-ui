@@ -468,3 +468,50 @@ func TestGatewaySettingsApplyAndRollbackOnRunningCore(t *testing.T) {
 		t.Fatalf("deleted gateway remains active: %+v, %v", overview, err)
 	}
 }
+
+func TestCompileFailoverBalancersPreservesExplicitObservatoryAndSelectsFastest(t *testing.T) {
+	// 1. Explicit 1m / 60s user observatory interval must be preserved when balancer has no custom probeInterval.
+	for _, explicit := range []string{"1m", "60s"} {
+		cfg := &xray.Config{
+			OutboundConfigs: []byte(`[{"tag":"p","protocol":"freedom"},{"tag":"b","protocol":"freedom"}]`),
+			RouterConfig:    []byte(`{"balancers":[{"tag":"edge","primaryTag":"p","selector":["b"],"strategy":{"type":"failover"}}]}`),
+			Observatory:     []byte(fmt.Sprintf(`{"probeInterval":%q,"probeURL":"https://www.google.com/generate_204"}`, explicit)),
+		}
+		if err := compileFailoverBalancers(cfg); err != nil {
+			t.Fatalf("compileFailoverBalancers(%s): %v", explicit, err)
+		}
+		var obs map[string]any
+		if err := json.Unmarshal(cfg.Observatory, &obs); err != nil {
+			t.Fatal(err)
+		}
+		if obs["probeInterval"] != explicit {
+			t.Fatalf("explicit observatory probeInterval %q was overwritten with %v", explicit, obs["probeInterval"])
+		}
+	}
+
+	// 2. Multiple failover balancers with different probeIntervals pick the fastest when observatory is at default 5s.
+	cfgMulti := &xray.Config{
+		OutboundConfigs: []byte(`[{"tag":"p","protocol":"freedom"},{"tag":"b","protocol":"freedom"}]`),
+		RouterConfig:    []byte(`{"balancers":[{"tag":"e1","primaryTag":"p","selector":["b"],"probeInterval":"15s","strategy":{"type":"failover"}},{"tag":"e2","primaryTag":"p","selector":["b"],"probeInterval":"2s","strategy":{"type":"failover"}}]}`),
+		Observatory:     []byte(`{"probeInterval":"5s"}`),
+	}
+	if err := compileFailoverBalancers(cfgMulti); err != nil {
+		t.Fatalf("compileFailoverBalancers(multi): %v", err)
+	}
+	var obsMulti map[string]any
+	if err := json.Unmarshal(cfgMulti.Observatory, &obsMulti); err != nil {
+		t.Fatal(err)
+	}
+	if obsMulti["probeInterval"] != "2s" {
+		t.Fatalf("expected fastest probeInterval 2s, got %v", obsMulti["probeInterval"])
+	}
+
+	// 3. Invalid probeInterval must be rejected.
+	cfgBad := &xray.Config{
+		OutboundConfigs: []byte(`[{"tag":"p","protocol":"freedom"},{"tag":"b","protocol":"freedom"}]`),
+		RouterConfig:    []byte(`{"balancers":[{"tag":"edge","primaryTag":"p","selector":["b"],"probeInterval":"not-a-duration","strategy":{"type":"failover"}}]}`),
+	}
+	if err := compileFailoverBalancers(cfgBad); err == nil {
+		t.Fatal("expected invalid probeInterval to be rejected")
+	}
+}

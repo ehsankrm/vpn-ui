@@ -47,11 +47,15 @@ func TestNftQuotaReconcileLockSerializesWriters(t *testing.T) {
 	}
 	select {
 	case err := <-secondDone:
-		if err != nil { t.Fatal(err) }
+		if err != nil {
+			t.Fatal(err)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("second writer did not enter after lock release")
 	}
-	if !secondEntered.Load() { t.Fatal("second writer callback was not invoked") }
+	if !secondEntered.Load() {
+		t.Fatal("second writer callback was not invoked")
+	}
 }
 
 func TestNftQuotaReconcileLockHonorsContextCancellation(t *testing.T) {
@@ -77,5 +81,7 @@ func TestNftQuotaReconcileLockHonorsContextCancellation(t *testing.T) {
 		t.Fatalf("expected deadline exceeded, got %v", err)
 	}
 	close(release)
-	if err := <-firstDone; err != nil { t.Fatal(err) }
+	if err := <-firstDone; err != nil {
+		t.Fatal(err)
+	}
 }

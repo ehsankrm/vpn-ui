@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/logger"
 	"github.com/mhsanaei/3x-ui/v2/web/service"
 	"github.com/mhsanaei/3x-ui/v2/web/service/rbridge"
@@ -18,26 +19,28 @@ import (
 
 // XrayTrafficJob collects and processes traffic statistics from Xray, updating the database and optionally informing external APIs.
 type XrayTrafficJob struct {
-	lastSample      atomic.Int64
-	adminService    service.AdminService
-	settingService  service.SettingService
-	xrayService     service.XrayService
-	inboundService  service.InboundService
-	outboundService service.OutboundService
-	l2tpService     service.L2tpService
-	pptpService     service.PptpService
-	openvpnService  service.OpenVpnService
-	ocservService   service.OcservService
-	sstpService     service.SstpService
-	ikev2Service    service.Ikev2Service
-	wgcService      service.WgcService
-	awgService      service.AwgService
-	greService      service.GreService
-	mtprotoService  service.MtprotoService
-	sshService      service.SshService
-	nftService      service.NftService
-	radiusService   *service.RadiusService
-	sweeper         *rbridge.Sweeper
+	lastSample          atomic.Int64
+	lastQuotaNotifyUnix atomic.Int64
+	adminService        service.AdminService
+	settingService      service.SettingService
+	xrayService         service.XrayService
+	inboundService      service.InboundService
+	outboundService     service.OutboundService
+	l2tpService         service.L2tpService
+	pptpService         service.PptpService
+	openvpnService      service.OpenVpnService
+	ocservService       service.OcservService
+	sstpService         service.SstpService
+	ikev2Service        service.Ikev2Service
+	softetherService    service.SoftEtherService
+	wgcService          service.WgcService
+	awgService          service.AwgService
+	greService          service.GreService
+	mtprotoService      service.MtprotoService
+	sshService          service.SshService
+	nftService          service.NftService
+	radiusService       *service.RadiusService
+	sweeper             *rbridge.Sweeper
 }
 
 // NewXrayTrafficJob creates a new traffic collection job instance.
@@ -63,6 +66,7 @@ func NewXrayTrafficJob(rs *service.RadiusService) *XrayTrafficJob {
 	// first such adapter; future non-RADIUS protocols (e.g. WireGuard) register here too.
 	j.sweeper = rbridge.New(rs)
 	j.sweeper.Register(&j.ikev2Service)
+	j.sweeper.Register(&j.softetherService)
 	j.sweeper.Register(&j.wgcService)
 	j.sweeper.Register(&j.awgService)
 	j.sweeper.Register(&j.greService)
@@ -193,6 +197,8 @@ func (j *XrayTrafficJob) Run() {
 		"wg-c":        j.radiusService.GetSessions("wg-c"),
 		"awg":         j.radiusService.GetSessions("awg"),
 		"gre":         j.radiusService.GetSessions("gre"),
+		"ipsec":       j.radiusService.GetSessions("ipsec"),
+		"softether":   j.radiusService.GetSessions("softether"),
 	}
 	// Which inbound each tunnel address belongs to, so every collected record names
 	// the SOURCE of its bytes. Two things read it: the traffic multiplier, which
@@ -521,6 +527,28 @@ func (j *XrayTrafficJob) broadcastTrafficScoped(
 			"clientRates":       myRates,
 		})
 	}
+	nowUnix := time.Now().Unix()
+	if db := database.GetDB(); db != nil {
+		if rerr := database.ReconcileAllQuotaPeriodLimitsTx(db, nowUnix); rerr != nil {
+			logger.Warning("reconcile quota period limits:", rerr)
+		}
+		if suspEmails, serr := database.ListPeriodSuspendedAccountEmails(db); serr == nil && len(suspEmails) > 0 {
+			evict := make(map[string]bool, len(suspEmails))
+			for _, e := range suspEmails {
+				evict[e] = true
+			}
+			j.radiusService.KillSessionsByEmail(evict)
+		}
+	}
+	prev := j.lastQuotaNotifyUnix.Load()
+	if nowUnix-prev >= 60 && j.lastQuotaNotifyUnix.CompareAndSwap(prev, nowUnix) {
+		var bot service.Tgbot
+		if bot.IsRunning() {
+			if _, _, nerr := bot.SendQuotaNotifications(); nerr != nil {
+				logger.Warning("periodic quota notification dispatch:", nerr)
+			}
+		}
+	}
 }
 
 // wireguardSessionOnline uses the survivors of the enforcing sweep, not raw peers:
@@ -540,7 +568,7 @@ func wireguardSessionOnline(sessions map[string]map[string]string, inbounds map[
 				continue
 			}
 			seen[key] = true
-			records = append(records, &xray.ClientTraffic{Email: email, InboundId: id, Online: true})
+			records = append(records, &xray.ClientTraffic{Email: email, InboundId: id, Online: true, CheckpointSource: "nftables"})
 		}
 	}
 	return records

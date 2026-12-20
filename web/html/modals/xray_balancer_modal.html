@@ -84,6 +84,9 @@
                 <a-input-number v-model="balancerModal.gateway.emergencyAttempts" :min="1" :max="10" @change="balancerModal.check()"></a-input-number>
             </a-form-item>
         </template>
+        <a-form-item v-if="balancerModal.balancer.strategy === 'failover'" label='Probe Interval (s)'>
+            <a-input-number v-model="balancerModal.failoverIntervalSeconds" :min="1" :max="300" @change="balancerModal.check()"></a-input-number>
+        </a-form-item>
         <a-form-item v-if="!balancerModal.exactStrategy" label="{{ i18n "pages.interface.fallback" }}">
             <a-select v-model="balancerModal.balancer.fallbackTag" clearable
                 :dropdown-class-name="themeSwitcher.currentTheme">
@@ -112,6 +115,7 @@
         },
         outboundTags: [],
         failoverTags: [],
+        failoverIntervalSeconds: 5,
         gateway: {},
         get isGateway() { return this.balancer.strategy === 'gateway'; },
         get exactStrategy() { return this.isGateway || this.balancer.strategy === 'failover'; },
@@ -133,7 +137,12 @@
                 emergencyIntervalSeconds: options.emergencyInterval * options.emergencyUnit,
                 emergencyAttempts: options.emergencyAttempts, emergencyTags: options.emergencyTags,
             };
-            ObjectUtil.execute(balancerModal.confirm, { ...balancerModal.balancer, gatewaySettings });
+            const payload = { ...balancerModal.balancer, gatewaySettings };
+            if (balancerModal.balancer.strategy === 'failover') {
+                const sec = Math.max(1, Math.min(300, Math.trunc(Number(balancerModal.failoverIntervalSeconds) || 5)));
+                payload.probeInterval = sec + 's';
+            }
+            ObjectUtil.execute(balancerModal.confirm, payload);
         },
         show({ title = '', okText = '{{ i18n "sure" }}', balancerTags = [], balancer, confirm = (balancer) => { }, isEdit = false }) {
             this.title = title;
@@ -141,14 +150,19 @@
             this.confirm = confirm;
             this.visible = true;
             const saved = balancer.gatewaySettings || {};
-            const interval = saved.intervalSeconds ?? 10;
-            const emergencyInterval = saved.emergencyIntervalSeconds ?? 10;
+            const interval = saved.intervalSeconds ?? 3;
+            const emergencyInterval = saved.emergencyIntervalSeconds ?? 3;
             const unit = interval % 60 === 0 ? 60 : 1;
             const emergencyUnit = emergencyInterval % 60 === 0 ? 60 : 1;
+            this.failoverIntervalSeconds = (() => {
+                const raw = String(balancer.probeInterval || '').trim();
+                const m = raw.match(/^(\d+)s$/);
+                return m ? Number(m[1]) : 5;
+            })();
             this.gateway = {
-                latencyMs: saved.latencyMs ?? 500, attempts: saved.attempts ?? 3,
+                latencyMs: saved.latencyMs ?? 500, attempts: saved.attempts ?? 2,
                 interval: interval / unit, unit, emergencyInterval: emergencyInterval / emergencyUnit, emergencyUnit,
-                emergencyAttempts: saved.emergencyAttempts ?? 3, emergencyTags: [...(saved.emergencyTags || [])],
+                emergencyAttempts: saved.emergencyAttempts ?? 2, emergencyTags: [...(saved.emergencyTags || [])],
             };
             if (isEdit) {
                 balancerModal.balancer = { ...balancer, selector: [...balancer.selector] };

@@ -581,8 +581,10 @@ func requireRepresentativeClientRoute(prefix string) gin.HandlerFunc {
 		"/updateClientTraffic/:email": true, "/:id/delClientByEmail/:email": true,
 		"/:id/ovpn/:proto": true, "/:id/wgc-configs": true, "/:id/wgxray-configs": true,
 		"/:id/awg-configs": true, "/:id/gre-configs": true, "/:id/ssh-configs": true,
-		"/:id/gre-peer-ip/:email": true,
-		"/:id/ikev2-remote-id":    true,
+		"/:id/gre-peer-ip/:email":        true,
+		"/:id/ikev2-remote-id":           true,
+		"/:id/ikev2-mobileconfig/:email": true,
+		"/:id/ikev2-sswan/:email":        true,
 	}
 	return func(c *gin.Context) {
 		if isRepresentative(session.GetLoginUser(c)) && !allowed[strings.TrimPrefix(c.FullPath(), prefix)] {

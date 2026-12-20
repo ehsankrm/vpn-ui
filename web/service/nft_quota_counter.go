@@ -7,9 +7,9 @@ import (
 )
 
 var (
-	ErrNftQuotaCounterMissing = errors.New("nft quota counter missing")
-	ErrNftQuotaCounterDuplicate = errors.New("duplicate nft quota counter")
-	ErrNftQuotaCounterIdentity = errors.New("nft quota counter identity mismatch")
+	ErrNftQuotaCounterMissing    = errors.New("nft quota counter missing")
+	ErrNftQuotaCounterDuplicate  = errors.New("duplicate nft quota counter")
+	ErrNftQuotaCounterIdentity   = errors.New("nft quota counter identity mismatch")
 	ErrNftQuotaCounterRegression = errors.New("nft quota counter regressed; generation is no longer trustworthy")
 )
 
@@ -17,7 +17,7 @@ var (
 // one provisioned generation. A counter name alone is not a generation identity:
 // names can be deleted and recreated, and all volatile counters disappear on reboot.
 type nftQuotaCounterIdentity struct {
-	KernelBootID     string
+	KernelBootID    string
 	RulesetIdentity string
 	GenerationKey   string
 	UpCounterName   string

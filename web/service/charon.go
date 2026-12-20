@@ -56,7 +56,7 @@ func charonNeeded() bool {
 		return true
 	}
 	var ikev2Count int64
-	db.Model(&model.Inbound{}).Where("protocol = ? AND enable = ?", "ikev2", true).Count(&ikev2Count)
+	db.Model(&model.Inbound{}).Where("protocol IN ? AND enable = ?", []string{"ikev2", "ipsec"}, true).Count(&ikev2Count)
 	if ikev2Count > 0 {
 		return true
 	}

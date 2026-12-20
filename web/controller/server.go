@@ -736,6 +736,7 @@ func (a *ServerController) schedulePanelRestartAfterRestore() error {
 // accounts come from the backup, the operator signs in afterwards with the
 // imported panel's login. activate=true regenerates daemon configs + restarts Xray.
 func (a *ServerController) importForeignDB(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 513<<20)
 	file, _, err := c.Request.FormFile("db")
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.index.readDatabaseError"), err)

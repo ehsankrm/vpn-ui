@@ -1,0 +1,910 @@
+package database
+
+import (
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"github.com/mhsanaei/3x-ui/v2/xray"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+func openStagesEFGTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	dbPath := filepath.Join(t.TempDir(), "stages_efg.db")
+	db, err := gorm.Open(sqlite.Open(dbPath+"?_journal_mode=WAL&_busy_timeout=10000"), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if sqlDB, err := db.DB(); err == nil {
+		sqlDB.SetMaxOpenConns(1)
+		t.Cleanup(func() { _ = sqlDB.Close() })
+	}
+	if err := db.AutoMigrate(
+		&model.User{},
+		&model.ResellerProfile{},
+		&model.ResellerClient{},
+		&model.Account{},
+		&xray.ClientTraffic{},
+		&model.Quota{},
+		&model.QuotaGroupScope{},
+		&model.QuotaCreditLot{},
+		&model.QuotaAllocation{},
+		&model.QuotaOperation{},
+		&model.QuotaLedgerEntry{},
+		&model.CollectorSource{},
+		&model.CollectorGeneration{},
+		&model.CollectorCheckpoint{},
+		&model.RadiusRequestDedup{},
+	); err != nil {
+		t.Fatalf("automigrate: %v", err)
+	}
+	return db
+}
+
+func TestStageEMtprotoCheckpointPreventsPanelRestartDoubleCount(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+
+	// First tick: telemt reports cumulative (1000, 2000).
+	du1, dd1, ok1 := RecordMtprotoCounterCheckpoint(db, "15/alice", 1000, 2000)
+	if !ok1 || du1 != 1000 || dd1 != 2000 {
+		t.Fatalf("tick1: got (%d,%d,%v) want (1000,2000,true)", du1, dd1, ok1)
+	}
+
+	// Panel restarts while telemt stays up and reports same cumulative (1000, 2000): delta MUST be (0, 0).
+	du2, dd2, ok2 := RecordMtprotoCounterCheckpoint(db, "15/alice", 1000, 2000)
+	if !ok2 || du2 != 0 || dd2 != 0 {
+		t.Fatalf("panel restart same counters: got (%d,%d,%v) want (0,0,true)", du2, dd2, ok2)
+	}
+
+	// Panel advances by (300, 400): delta MUST be (300, 400).
+	du3, dd3, ok3 := RecordMtprotoCounterCheckpoint(db, "15/alice", 1300, 2400)
+	if !ok3 || du3 != 300 || dd3 != 400 {
+		t.Fatalf("tick3: got (%d,%d,%v) want (300,400,true)", du3, dd3, ok3)
+	}
+
+	// telemt itself restarts and resets cumulative counters to (150, 250): delta MUST be (150, 250).
+	du4, dd4, ok4 := RecordMtprotoCounterCheckpoint(db, "15/alice", 150, 250)
+	if !ok4 || du4 != 150 || dd4 != 250 {
+		t.Fatalf("telemt restart: got (%d,%d,%v) want (150,250,true)", du4, dd4, ok4)
+	}
+}
+
+func TestStageECoreQuotaLedgerTxDebitsAndPreservesLegacy(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	now := time.Now().Unix()
+
+	accQuota := model.Account{Id: 10, Email: "vless@example.test"}
+	accLegacy := model.Account{Id: 11, Email: "legacy-vmess@example.test"}
+	for _, a := range []model.Account{accQuota, accLegacy} {
+		if err := db.Create(&a).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	qt := model.Quota{Id: 20, OwnerUserID: 1, Name: "Core Pool", GroupID: 5, State: model.QuotaStateActive, CreatedAt: now}
+	if err := db.Create(&qt).Error; err != nil {
+		t.Fatal(err)
+	}
+	alloc := model.QuotaAllocation{
+		Id: 30, QuotaID: qt.Id, AccountID: accQuota.Id, AccountEmail: accQuota.Email, GroupID: 5,
+		AssignedBytes: 5000, State: model.QuotaAllocationActive, CreatedAt: now,
+	}
+	if err := db.Create(&alloc).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	records := []*xray.ClientTraffic{
+		{Email: accQuota.Email, InboundId: 5, Up: 400, Down: 600},
+		{Email: accLegacy.Email, InboundId: 5, Up: 100, Down: 200},
+	}
+
+	// Apply with deterministic sourceKey and replay twice -> single debit of 1000.
+	for i := 0; i < 2; i++ {
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			return RecordCoreQuotaLedgerTx(tx, "xray-tick-1", records)
+		}); err != nil {
+			t.Fatalf("RecordCoreQuotaLedgerTx pass %d: %v", i, err)
+		}
+	}
+
+	var gotAlloc model.QuotaAllocation
+	if err := db.First(&gotAlloc, alloc.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotAlloc.ConsumedBytes != 1000 {
+		t.Fatalf("expected ConsumedBytes=1000 without double count, got %d", gotAlloc.ConsumedBytes)
+	}
+	var ledgerCount int64
+	if err := db.Model(&model.QuotaLedgerEntry{}).Where("quota_id = ?", qt.Id).Count(&ledgerCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if ledgerCount != 1 {
+		t.Fatalf("expected 1 ledger entry, got %d", ledgerCount)
+	}
+}
+
+func TestStageFDurableRadiusRequestDedupConcurrentAndReplay(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	auth := []byte("0123456789abcdef")
+	key := CanonicalRadiusRequestKey("auth", "127.0.0.1", "openconnect-7", 42, auth, 0, "")
+
+	const workers = 6
+	var wg sync.WaitGroup
+	winners := make(chan bool, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, isDup, err := ReserveRadiusRequestDedup(db, model.RadiusRequestDedup{
+				RequestKey: key, PacketType: "auth", Protocol: "openconnect", InboundID: 7, Username: "alice",
+			})
+			if err != nil {
+				t.Errorf("ReserveRadiusRequestDedup error: %v", err)
+				return
+			}
+			winners <- !isDup
+		}()
+	}
+	wg.Wait()
+	close(winners)
+
+	winCount := 0
+	for w := range winners {
+		if w {
+			winCount++
+		}
+	}
+	if winCount != 1 {
+		t.Fatalf("expected exactly 1 dedup reservation winner, got %d", winCount)
+	}
+
+	if err := CompleteRadiusRequestDedup(db, key, "accepted", "10.66.0.10", "oc:10.66.0.10", 2); err != nil {
+		t.Fatalf("CompleteRadiusRequestDedup: %v", err)
+	}
+
+	existing, isDup, err := ReserveRadiusRequestDedup(db, model.RadiusRequestDedup{
+		RequestKey: key, PacketType: "auth", Protocol: "openconnect", InboundID: 7, Username: "alice",
+	})
+	if err != nil || !isDup || existing == nil || existing.AssignedIP != "10.66.0.10" || existing.State != "accepted" {
+		t.Fatalf("expected cached accepted replay 10.66.0.10, got existing=%+v isDup=%v err=%v", existing, isDup, err)
+	}
+	// Reclaim stale 'processing' row after simulated crash.
+	staleKey := CanonicalRadiusRequestKey("auth", "127.0.0.1", "openconnect-7", 99, auth, 0, "")
+	if _, isDup, err := ReserveRadiusRequestDedup(db, model.RadiusRequestDedup{
+		RequestKey: staleKey, PacketType: "auth", Protocol: "openconnect", InboundID: 7, Username: "bob",
+	}); err != nil || isDup {
+		t.Fatalf("expected initial reserve for staleKey, got isDup=%v err=%v", isDup, err)
+	}
+	if err := ReclaimStaleRadiusRequestDedup(db, 0); err != nil {
+		t.Fatalf("ReclaimStaleRadiusRequestDedup: %v", err)
+	}
+	if _, isDup, err := ReserveRadiusRequestDedup(db, model.RadiusRequestDedup{
+		RequestKey: staleKey, PacketType: "auth", Protocol: "openconnect", InboundID: 7, Username: "bob",
+	}); err != nil || isDup {
+		t.Fatalf("expected reclaimed aborted dedup row to allow retry, got isDup=%v err=%v", isDup, err)
+	}
+}
+
+func TestStageGMigrationIdempotentSkipsAmbiguousAndRollback(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+
+	// Reseller 1: provable 10 GiB allowance, 2 GiB spent -> 8 GiB remaining.
+	// Reseller 2: unlimited (must be skipped, no auto-grant).
+	for _, u := range []model.User{
+		{Id: 1, Username: "owner", IsSuperAdmin: true},
+		{Id: 2, Username: "res-provable", IsReseller: true},
+		{Id: 3, Username: "res-unlimited", IsReseller: true},
+	} {
+		if err := db.Create(&u).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	const twoGiB = int64(2) * 1024 * 1024 * 1024
+	const tenGiB = int64(10) * 1024 * 1024 * 1024
+	for _, p := range []model.ResellerProfile{
+		{UserId: 2, AllowanceBytes: tenGiB, Unlimited: false, CreatedBy: 1},
+		{UserId: 3, AllowanceBytes: 0, Unlimited: true, CreatedBy: 1},
+	} {
+		if err := db.Create(&p).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	acc := model.Account{Id: 50, Email: "res2-client@example.test"}
+	if err := db.Create(&acc).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ResellerClient{UserId: 2, Email: acc.Email}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&xray.ClientTraffic{Email: acc.Email, InboundId: 1, Up: twoGiB / 2, Down: twoGiB / 2, Enable: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// DryRun makes zero changes.
+	dryRes, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "mig-v113", ActorUserID: 1, DryRun: true})
+	if err != nil || dryRes.MigratedQuotas != 1 || len(dryRes.Skipped) != 1 {
+		t.Fatalf("unexpected dry-run result: %+v err=%v", dryRes, err)
+	}
+	var qCount int64
+	_ = db.Model(&model.Quota{}).Count(&qCount).Error
+	if qCount != 0 {
+		t.Fatalf("dry-run must not write quotas, got %d", qCount)
+	}
+
+	// Real migration.
+	res, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "mig-v113", ActorUserID: 1})
+	if err != nil || res.MigratedQuotas != 1 || res.MigratedLots != 1 || len(res.Skipped) != 1 {
+		t.Fatalf("unexpected migration result: %+v err=%v", res, err)
+	}
+	var lot model.QuotaCreditLot
+	if err := db.First(&lot, res.CreatedLotIDs[0]).Error; err != nil {
+		t.Fatal(err)
+	}
+	if lot.GrantedBytes != tenGiB || lot.ConsumedBytes != twoGiB || lot.AvailableBytes != (tenGiB-twoGiB) {
+		t.Fatalf("unexpected migrated lot balances: %+v", lot)
+	}
+
+	// Re-running same OperationKey is idempotent (no duplicate migration).
+	replay, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "mig-v113", ActorUserID: 1})
+	if err != nil || !replay.AlreadyApplied {
+		t.Fatalf("expected AlreadyApplied=true on replay, got %+v err=%v", replay, err)
+	}
+
+	// Rollback closes migrated quotas, zeroes lots, and appends immutable reversal ledger entries.
+	if err := RollbackStageGMigration(db, "mig-v113"); err != nil {
+		t.Fatalf("RollbackStageGMigration failed: %v", err)
+	}
+	var qt model.Quota
+	if err := db.First(&qt, res.CreatedQuotaIDs[0]).Error; err != nil || qt.State != model.QuotaStateClosed {
+		t.Fatalf("expected closed quota after rollback, got %+v err=%v", qt, err)
+	}
+	dash, err := GetQuotaDashboard(db, &model.User{Id: 1, IsSuperAdmin: true}, 0, false, 10)
+	if err != nil || len(dash.Quotas) != 1 || !dash.Quotas[0].AccountingBalanced || dash.Quotas[0].TotalBalanceBytes != 0 {
+		t.Fatalf("expected balanced zeroed quota after rollback, got %+v err=%v", dash, err)
+	}
+	var prof model.ResellerProfile
+	if err := db.Where("user_id = ?", 2).First(&prof).Error; err != nil || prof.AllowanceBytes != tenGiB {
+		t.Fatalf("legacy ResellerProfile must be preserved after rollback: %+v err=%v", prof, err)
+	}
+}
+
+func TestStageEMtprotoPeekAndTxAtomicRollbackAndNoDoubleCount(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	now := time.Now().Unix()
+
+	acc := model.Account{Id: 101, Email: "mtp@example.test"}
+	if err := db.Create(&acc).Error; err != nil {
+		t.Fatal(err)
+	}
+	qt := model.Quota{Id: 201, OwnerUserID: 1, Name: "MTProto Pool", GroupID: 15, State: model.QuotaStateActive, CreatedAt: now}
+	if err := db.Create(&qt).Error; err != nil {
+		t.Fatal(err)
+	}
+	alloc := model.QuotaAllocation{
+		Id: 301, QuotaID: qt.Id, AccountID: acc.Id, AccountEmail: acc.Email, GroupID: 15,
+		AssignedBytes: 10000, State: model.QuotaAllocationActive, CreatedAt: now,
+	}
+	if err := db.Create(&alloc).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Peek does NOT advance the checkpoint in SQLite.
+	du, dd, ok := PeekMtprotoCounterDelta(db, "15/mtp@example.test", 1000, 2000)
+	if !ok || du != 1000 || dd != 2000 {
+		t.Fatalf("peek1: got (%d,%d,%v) want (1000,2000,true)", du, dd, ok)
+	}
+
+	// Simulate crash/rollback inside AddTraffic transaction after checkpoint write.
+	_ = db.Transaction(func(tx *gorm.DB) error {
+		cdu, cdd, cok, err := RecordMtprotoCounterCheckpointTx(tx, "15/mtp@example.test", 1000, 2000)
+		if err != nil || !cok || cdu != 1000 || cdd != 2000 {
+			t.Fatalf("tx checkpoint: got (%d,%d,%v,%v)", cdu, cdd, cok, err)
+		}
+		if err := RecordCoreQuotaLedgerTx(tx, "", []*xray.ClientTraffic{{
+			Email: acc.Email, InboundId: 15, Up: cdu, Down: cdd,
+		}}); err != nil {
+			t.Fatalf("ledger tx: %v", err)
+		}
+		return gorm.ErrInvalidTransaction // force rollback
+	})
+
+	// Next tick MUST still see full (1000, 2000) delta because tx rolled back!
+	du2, dd2, ok2 := PeekMtprotoCounterDelta(db, "15/mtp@example.test", 1000, 2000)
+	if !ok2 || du2 != 1000 || dd2 != 2000 {
+		t.Fatalf("after rollback peek: got (%d,%d,%v) want (1000,2000,true)", du2, dd2, ok2)
+	}
+
+	// Now commit atomically.
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		cdu, cdd, cok, err := RecordMtprotoCounterCheckpointTx(tx, "15/mtp@example.test", 1000, 2000)
+		if err != nil || !cok || cdu != 1000 || cdd != 2000 {
+			t.Fatalf("commit checkpoint: got (%d,%d,%v,%v)", cdu, cdd, cok, err)
+		}
+		return RecordCoreQuotaLedgerTx(tx, "", []*xray.ClientTraffic{{
+			Email: acc.Email, InboundId: 15, Up: cdu, Down: cdd,
+		}})
+	}); err != nil {
+		t.Fatalf("commit tx: %v", err)
+	}
+
+	// Panel restart with same counters -> (0, 0) delta, no double counting.
+	du3, dd3, ok3 := PeekMtprotoCounterDelta(db, "15/mtp@example.test", 1000, 2000)
+	if !ok3 || du3 != 0 || dd3 != 0 {
+		t.Fatalf("after commit peek: got (%d,%d,%v) want (0,0,true)", du3, dd3, ok3)
+	}
+
+	// Independent up reset (1000 -> 200) while down advances (2000 -> 2500).
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		cdu, cdd, cok, err := RecordMtprotoCounterCheckpointTx(tx, "15/mtp@example.test", 200, 2500)
+		if err != nil || !cok || cdu != 200 || cdd != 500 {
+			t.Fatalf("independent reset: got (%d,%d,%v,%v) want (200,500,true,nil)", cdu, cdd, cok, err)
+		}
+		return RecordCoreQuotaLedgerTx(tx, "", []*xray.ClientTraffic{{
+			Email: acc.Email, InboundId: 15, Up: cdu, Down: cdd,
+		}})
+	}); err != nil {
+		t.Fatalf("independent reset tx: %v", err)
+	}
+
+	var gotAlloc model.QuotaAllocation
+	if err := db.First(&gotAlloc, alloc.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotAlloc.ConsumedBytes != 3700 {
+		t.Fatalf("expected ConsumedBytes=3700, got %d", gotAlloc.ConsumedBytes)
+	}
+}
+
+func TestStageGMigrationHardenedEdgeCases(t *testing.T) {
+	// Case 1: Missing client_traffics table -> must skip, never assume spentBytes=0.
+	dbMissing := openStagesEFGTestDB(t)
+	if err := dbMissing.Create(&model.User{Id: 1, Username: "owner", IsSuperAdmin: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := dbMissing.Create(&model.User{Id: 2, Username: "res-missing-tbl", IsReseller: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := dbMissing.Create(&model.ResellerProfile{UserId: 2, AllowanceBytes: 10000, CreatedBy: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := dbMissing.Migrator().DropTable(&xray.ClientTraffic{}); err != nil {
+		t.Fatal(err)
+	}
+	resMissing, err := MigrateLegacyQuotasToStageG(dbMissing, StageGMigrationOptions{OperationKey: "mig-missing", ActorUserID: 1})
+	if err != nil {
+		t.Fatalf("MigrateLegacyQuotasToStageG missing table err: %v", err)
+	}
+	if resMissing.MigratedQuotas != 0 || len(resMissing.Skipped) != 1 {
+		t.Fatalf("expected 0 migrated and 1 skipped when client_traffics missing, got %+v", resMissing)
+	}
+
+	// Case 2: SpentBytes > 0 with empty client_traffics, negative traffic, and over-allowance spent.
+	db := openStagesEFGTestDB(t)
+	for _, u := range []model.User{
+		{Id: 1, Username: "owner", IsSuperAdmin: true},
+		{Id: 10, Username: "res-prof-spent", IsReseller: true},
+		{Id: 11, Username: "res-neg-traffic", IsReseller: true},
+		{Id: 12, Username: "res-over-spent", IsReseller: true},
+	} {
+		if err := db.Create(&u).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []model.ResellerProfile{
+		{UserId: 10, AllowanceBytes: 10000, SpentBytes: 4000, CreatedBy: 1},
+		{UserId: 11, AllowanceBytes: 10000, SpentBytes: 0, CreatedBy: 1},
+		{UserId: 12, AllowanceBytes: 5000, SpentBytes: 6000, CreatedBy: 1},
+	} {
+		if err := db.Create(&p).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.AutoMigrate(&model.Inbound{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Inbound{Id: 99, UserId: 10, Tag: "in-99", Port: 20099, Protocol: model.VLESS, Enable: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ResellerClient{UserId: 11, Email: "neg@example.test"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&xray.ClientTraffic{Email: "neg@example.test", InboundId: 1, Up: -100, Down: 50}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "mig-edge", ActorUserID: 1})
+	if err != nil {
+		t.Fatalf("MigrateLegacyQuotasToStageG edge err: %v", err)
+	}
+	if res.MigratedQuotas != 1 || len(res.Skipped) != 2 {
+		t.Fatalf("expected 1 migrated (res-prof-spent) and 2 skipped, got %+v", res)
+	}
+	var lot model.QuotaCreditLot
+	if err := db.First(&lot, res.CreatedLotIDs[0]).Error; err != nil {
+		t.Fatal(err)
+	}
+	if lot.ConsumedBytes != 4000 || lot.AvailableBytes != 6000 {
+		t.Fatalf("expected ResellerProfile.SpentBytes=4000 preserved, got %+v", lot)
+	}
+}
+
+func TestStageEXrayPeekAndTxAtomicRollbackAndRestart(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	now := time.Now().Unix()
+
+	acc := model.Account{Id: 102, Email: "vless-cp@example.test"}
+	if err := db.Create(&acc).Error; err != nil {
+		t.Fatal(err)
+	}
+	qt := model.Quota{Id: 202, OwnerUserID: 1, Name: "Xray Pool", GroupID: 8, State: model.QuotaStateActive, CreatedAt: now}
+	if err := db.Create(&qt).Error; err != nil {
+		t.Fatal(err)
+	}
+	alloc := model.QuotaAllocation{
+		Id: 302, QuotaID: qt.Id, AccountID: acc.Id, AccountEmail: acc.Email, GroupID: 8,
+		AssignedBytes: 20000, State: model.QuotaAllocationActive, CreatedAt: now,
+	}
+	if err := db.Create(&alloc).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	streamKey := "xray:client:" + acc.Email
+	// 1. Peek does NOT advance checkpoint in SQLite.
+	du1, dd1, ok1 := PeekXrayCounterDelta(db, streamKey, 1000, 2000)
+	if !ok1 || du1 != 1000 || dd1 != 2000 {
+		t.Fatalf("peek1: got (%d,%d,%v) want (1000,2000,true)", du1, dd1, ok1)
+	}
+
+	// 2. Simulate crash/rollback between GetTraffic(false) and AddTraffic commit.
+	_ = db.Transaction(func(tx *gorm.DB) error {
+		cdu, cdd, seq, cok, err := RecordXrayCounterCheckpointTx(tx, streamKey, 1000, 2000)
+		if err != nil || !cok || seq != 1 || cdu != 1000 || cdd != 2000 {
+			t.Fatalf("tx checkpoint: got (%d,%d,%d,%v,%v)", cdu, cdd, seq, cok, err)
+		}
+		if err := RecordCoreQuotaLedgerTx(tx, "", []*xray.ClientTraffic{{
+			Email: acc.Email, InboundId: 8, Up: cdu, Down: cdd,
+			CheckpointSource: "xray", CheckpointStreamKey: streamKey, CheckpointSequence: seq,
+		}}); err != nil {
+			t.Fatalf("ledger tx: %v", err)
+		}
+		return gorm.ErrInvalidTransaction
+	})
+
+	// Next tick MUST still see full (1000, 2000) because tx rolled back!
+	du2, dd2, ok2 := PeekXrayCounterDelta(db, streamKey, 1000, 2000)
+	if !ok2 || du2 != 1000 || dd2 != 2000 {
+		t.Fatalf("after rollback peek: got (%d,%d,%v) want (1000,2000,true)", du2, dd2, ok2)
+	}
+
+	// 3. Commit atomically -> seq=1, ConsumedBytes=3000.
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		cdu, cdd, seq, cok, err := RecordXrayCounterCheckpointTx(tx, streamKey, 1000, 2000)
+		if err != nil || !cok || seq != 1 || cdu != 1000 || cdd != 2000 {
+			t.Fatalf("commit checkpoint: got (%d,%d,%d,%v,%v)", cdu, cdd, seq, cok, err)
+		}
+		return RecordCoreQuotaLedgerTx(tx, "", []*xray.ClientTraffic{{
+			Email: acc.Email, InboundId: 8, Up: cdu, Down: cdd,
+			CheckpointSource: "xray", CheckpointStreamKey: streamKey, CheckpointSequence: seq,
+		}})
+	}); err != nil {
+		t.Fatalf("commit tx: %v", err)
+	}
+
+	// 4. Panel restart while Xray stays up with same cumulative (1000, 2000) -> (0, 0).
+	du3, dd3, ok3 := PeekXrayCounterDelta(db, streamKey, 1000, 2000)
+	if !ok3 || du3 != 0 || dd3 != 0 {
+		t.Fatalf("after commit peek: got (%d,%d,%v) want (0,0,true)", du3, dd3, ok3)
+	}
+
+	// 5. Xray core restarts and resets counters to (150, 250) -> seq=2, delta=(150, 250).
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		cdu, cdd, seq, cok, err := RecordXrayCounterCheckpointTx(tx, streamKey, 150, 250)
+		if err != nil || !cok || seq != 2 || cdu != 150 || cdd != 250 {
+			t.Fatalf("core restart checkpoint: got (%d,%d,%d,%v,%v)", cdu, cdd, seq, cok, err)
+		}
+		return RecordCoreQuotaLedgerTx(tx, "", []*xray.ClientTraffic{{
+			Email: acc.Email, InboundId: 8, Up: cdu, Down: cdd,
+			CheckpointSource: "xray", CheckpointStreamKey: streamKey, CheckpointSequence: seq,
+		}})
+	}); err != nil {
+		t.Fatalf("core restart tx: %v", err)
+	}
+
+	var gotAlloc model.QuotaAllocation
+	if err := db.First(&gotAlloc, alloc.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotAlloc.ConsumedBytes != 3400 {
+		t.Fatalf("expected ConsumedBytes=3400, got %d", gotAlloc.ConsumedBytes)
+	}
+}
+
+func TestStageGBackupRestoreUpgradeAndLegacyPreservation(t *testing.T) {
+	dir := t.TempDir()
+	livePath := filepath.Join(dir, "live.db")
+	bakPath := filepath.Join(dir, "backup.db")
+
+	db, err := gorm.Open(sqlite.Open(livePath+"?_journal_mode=WAL&_busy_timeout=10000"), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatalf("open live sqlite: %v", err)
+	}
+	if sqlDB, err := db.DB(); err == nil {
+		sqlDB.SetMaxOpenConns(1)
+		t.Cleanup(func() { _ = sqlDB.Close() })
+	}
+	if err := db.AutoMigrate(
+		&model.User{},
+		&model.Setting{},
+		&model.Inbound{},
+		&model.ResellerProfile{},
+		&model.ResellerClient{},
+		&model.Account{},
+		&xray.ClientTraffic{},
+		&model.Quota{},
+		&model.QuotaGroupScope{},
+		&model.QuotaCreditLot{},
+		&model.QuotaAllocation{},
+		&model.QuotaOperation{},
+		&model.QuotaLedgerEntry{},
+	); err != nil {
+		t.Fatalf("automigrate: %v", err)
+	}
+
+	// Seed legacy users, settings, inbound, and reseller profile.
+	if err := db.Create(&model.User{Id: 1, Username: "admin", IsSuperAdmin: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.User{Id: 2, Username: "reseller1", IsReseller: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Setting{Id: 1, Key: "webPort", Value: "2053"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ResellerProfile{UserId: 2, AllowanceBytes: 50000, SpentBytes: 12000, CreatedBy: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Account{Id: 1, Email: "legacy-keep@example.test"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ResellerClient{UserId: 2, Email: "legacy-keep@example.test"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&xray.ClientTraffic{Email: "legacy-keep@example.test", InboundId: 1, Up: 6000, Down: 6000, Enable: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Create consistent SQLite backup before migration.
+	if err := db.Exec("VACUUM INTO ?", bakPath).Error; err != nil {
+		t.Fatalf("VACUUM INTO backup: %v", err)
+	}
+
+	// Run DryRun + Migration on live DB.
+	res, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "mig-backup-test", ActorUserID: 1})
+	if err != nil || res.MigratedQuotas != 1 {
+		t.Fatalf("migration failed: %+v err=%v", res, err)
+	}
+	dash, err := GetQuotaDashboard(db, &model.User{Id: 1, IsSuperAdmin: true}, 0, true, 20)
+	if err != nil || len(dash.Quotas) != 1 || !dash.Quotas[0].AccountingBalanced || dash.Quotas[0].InvariantDeltaBytes != 0 {
+		t.Fatalf("expected balanced dashboard after migration: %+v err=%v", dash, err)
+	}
+
+	// Open restored backup DB and verify zero quota rows + intact legacy settings/accounts.
+	restoredDB, err := gorm.Open(sqlite.Open(bakPath+"?_busy_timeout=10000"), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatalf("open restored backup: %v", err)
+	}
+	if sqlDB, err := restoredDB.DB(); err == nil {
+		sqlDB.SetMaxOpenConns(1)
+		t.Cleanup(func() { _ = sqlDB.Close() })
+	}
+	var qCount int64
+	_ = restoredDB.Model(&model.Quota{}).Count(&qCount).Error
+	if qCount != 0 {
+		t.Fatalf("expected 0 quotas in pre-migration backup, got %d", qCount)
+	}
+	var setting model.Setting
+	if err := restoredDB.Where("key = ?", "webPort").First(&setting).Error; err != nil || setting.Value != "2053" {
+		t.Fatalf("legacy setting lost in backup: %+v err=%v", setting, err)
+	}
+	var acc model.Account
+	if err := restoredDB.Where("email = ?", "legacy-keep@example.test").First(&acc).Error; err != nil {
+		t.Fatalf("legacy account lost in backup: %v", err)
+	}
+
+	// Re-running migration on restored backup produces identical balanced quota.
+	res2, err := MigrateLegacyQuotasToStageG(restoredDB, StageGMigrationOptions{OperationKey: "mig-backup-test", ActorUserID: 1})
+	if err != nil || res2.MigratedQuotas != 1 {
+		t.Fatalf("re-migration on restored backup failed: %+v err=%v", res2, err)
+	}
+	dash2, err := GetQuotaDashboard(restoredDB, &model.User{Id: 1, IsSuperAdmin: true}, 0, false, 10)
+	if err != nil || len(dash2.Quotas) != 1 || !dash2.Quotas[0].AccountingBalanced || dash2.Quotas[0].TotalBalanceBytes != 38000 {
+		t.Fatalf("expected balanced 38000 balance after restore+migration: %+v err=%v", dash2, err)
+	}
+}
+
+func TestStageGMigrationPreservesActiveClientChargedBytesAndHistory(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	if err := db.AutoMigrate(&model.Setting{}, &model.Inbound{}); err != nil {
+		t.Fatalf("automigrate setting/inbound: %v", err)
+	}
+	const giB = int64(1) << 30
+	if err := db.Create(&model.User{Id: 1, Username: "admin", IsSuperAdmin: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.User{Id: 2, Username: "reseller-active", IsReseller: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 100 GiB allowance, 25 GiB spent (20 GiB active client + 5 GiB deleted history), active client used 3 GiB.
+	if err := db.Create(&model.ResellerProfile{
+		UserId: 2, AllowanceBytes: 100 * giB, SpentBytes: 25 * giB, CreatedBy: 1,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Account{Id: 10, Email: "active@example.test", OwnerAdminID: 2}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ResellerClient{
+		UserId: 2, Email: "active@example.test", ChargedBytes: 20 * giB,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&xray.ClientTraffic{
+		Email: "active@example.test", InboundId: 1, Up: 1 * giB, Down: 2 * giB, Enable: true,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "mig-active-preserve", ActorUserID: 1})
+	if err != nil || res.MigratedQuotas != 1 {
+		t.Fatalf("migration failed: %+v err=%v", res, err)
+	}
+
+	var alloc model.QuotaAllocation
+	if err := db.Where("LOWER(account_email) = ?", "active@example.test").First(&alloc).Error; err != nil {
+		t.Fatalf("expected active QuotaAllocation: %v", err)
+	}
+	if alloc.AssignedBytes != 20*giB || alloc.ConsumedBytes != 3*giB {
+		t.Fatalf("unexpected allocation: assigned=%d consumed=%d", alloc.AssignedBytes, alloc.ConsumedBytes)
+	}
+
+	dash, err := GetQuotaDashboard(db, &model.User{Id: 1, IsSuperAdmin: true}, 0, false, 10)
+	if err != nil || len(dash.Quotas) != 1 {
+		t.Fatalf("dashboard error: %+v err=%v", dash, err)
+	}
+	q := dash.Quotas[0]
+	if q.UnallocatedBalanceBytes != 75*giB || q.ClientRealRemainingBytes != 17*giB || q.TotalBalanceBytes != 92*giB || !q.AccountingBalanced {
+		t.Fatalf("unexpected dashboard balance: unalloc=%d clientRem=%d total=%d balanced=%v",
+			q.UnallocatedBalanceBytes, q.ClientRealRemainingBytes, q.TotalBalanceBytes, q.AccountingBalanced)
+	}
+
+	if err := RollbackStageGMigration(db, "mig-active-preserve"); err != nil {
+		t.Fatalf("rollback failed: %v", err)
+	}
+	var allocCount int64
+	if err := db.Model(&model.QuotaAllocation{}).Where("quota_id = ?", alloc.QuotaID).Count(&allocCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if allocCount != 0 {
+		t.Fatalf("expected 0 allocations after rollback, got %d", allocCount)
+	}
+}
+
+func TestMultiInboundSameQuotaReuseAndNoPrematureRefund(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	if err := db.AutoMigrate(&model.Inbound{}, &model.AccountInbound{}); err != nil {
+		t.Fatalf("automigrate Inbound/AccountInbound: %v", err)
+	}
+	const giB = int64(1) << 30
+	now := time.Now().Unix()
+
+	owner := model.User{Id: 20, Username: "multi-owner", IsReseller: true}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	qt := model.Quota{
+		Id: 201, OwnerUserID: owner.Id, Name: "MultiInboundQuota", GroupID: 12,
+		MaxClients: 1, State: model.QuotaStateActive, CreatedAt: now,
+	}
+	if err := db.Create(&qt).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Inbound{Id: 101, UserId: owner.Id, Tag: "in-101", Port: 20101, Protocol: model.VLESS, Enable: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Inbound{Id: 102, UserId: owner.Id, Tag: "in-102", Port: 20102, Protocol: model.VLESS, Enable: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: qt.Id, GroupID: 101}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: qt.Id, GroupID: 102}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.QuotaCreditLot{
+		LotKey: "lot-201", QuotaID: qt.Id, OwnerUserID: owner.Id,
+		GrantedBytes: 10 * giB, AvailableBytes: 10 * giB, State: model.QuotaLotAvailable, CreatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.QuotaLedgerEntry{
+		IdempotencyKey: "grant-201", OwnerUserID: owner.Id, QuotaID: qt.Id,
+		EntryType: "grant", DeltaBytes: 10 * giB, CreatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	acc := model.Account{Id: 301, Email: "multi@test", OwnerAdminID: owner.Id, Enable: true}
+	if err := db.Create(&acc).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := EnforceQuotaClientCreateTx(tx, owner.Id, 101, []model.Client{{Email: "multi@test", TotalGB: 4 * giB, Enable: true}}, "c1"); err != nil {
+			return err
+		}
+		return tx.Create(&model.AccountInbound{AccountId: acc.Id, InboundId: 101}).Error
+	}); err != nil {
+		t.Fatalf("first inbound create failed: %v", err)
+	}
+
+	// Second inbound in the same quota must reuse the existing allocation without double-charging or hitting MaxClients=1.
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := EnforceQuotaClientCreateTx(tx, owner.Id, 102, []model.Client{{Email: "multi@test", TotalGB: 4 * giB, Enable: true}}, "c2"); err != nil {
+			return err
+		}
+		return tx.Create(&model.AccountInbound{AccountId: acc.Id, InboundId: 102}).Error
+	}); err != nil {
+		t.Fatalf("second inbound create in same quota failed: %v", err)
+	}
+
+	var lot model.QuotaCreditLot
+	if err := db.Where("quota_id = ?", qt.Id).First(&lot).Error; err != nil {
+		t.Fatal(err)
+	}
+	if lot.AvailableBytes != 6*giB {
+		t.Fatalf("expected 6 GiB unallocated (no double charge), got %d", lot.AvailableBytes)
+	}
+
+	// Deleting inbound 101 while inbound 102 remains in the same quota must NOT refund yet.
+	var r1 int64
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("account_id = ? AND inbound_id = ?", acc.Id, 101).Delete(&model.AccountInbound{}).Error; err != nil {
+			return err
+		}
+		var err error
+		r1, err = RefundQuotaClientByEmailTx(tx, 101, "multi@test", "client_deleted", "del-101")
+		return err
+	}); err != nil || r1 != 0 {
+		t.Fatalf("expected 0 premature refund while inbound 102 active, got %d err=%v", r1, err)
+	}
+
+	// Deleting the last inbound 102 in the quota must refund the 4 GiB.
+	var r2 int64
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("account_id = ? AND inbound_id = ?", acc.Id, 102).Delete(&model.AccountInbound{}).Error; err != nil {
+			return err
+		}
+		var err error
+		r2, err = RefundQuotaClientByEmailTx(tx, 102, "multi@test", "client_deleted", "del-102")
+		return err
+	}); err != nil || r2 != 4*giB {
+		t.Fatalf("expected 4 GiB refund when last inbound deleted, got %d err=%v", r2, err)
+	}
+}
+
+func TestRecordCoreQuotaLedgerNoOverdrawOnLastAllocation(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	if err := db.AutoMigrate(&model.Inbound{}); err != nil {
+		t.Fatalf("automigrate Inbound: %v", err)
+	}
+	const giB = int64(1) << 30
+	now := time.Now().Unix()
+
+	owner := model.User{Id: 30, Username: "over-owner", IsReseller: true}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	qt := model.Quota{
+		Id: 301, OwnerUserID: owner.Id, Name: "OverQuota", GroupID: 150,
+		State: model.QuotaStateActive, CreatedAt: now,
+	}
+	if err := db.Create(&qt).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Inbound{Id: 150, UserId: owner.Id, Tag: "in-150", Port: 20150, Protocol: model.VLESS, Enable: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	lot := model.QuotaCreditLot{
+		LotKey: "lot-301", QuotaID: qt.Id, OwnerUserID: owner.Id,
+		GrantedBytes: 1 * giB, AvailableBytes: 0, State: model.QuotaLotExhausted, CreatedAt: now,
+	}
+	if err := db.Create(&lot).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.QuotaLedgerEntry{
+		IdempotencyKey: "grant-301", OwnerUserID: owner.Id, QuotaID: qt.Id, CreditLotID: lot.Id,
+		EntryType: "grant", DeltaBytes: 1 * giB, CreatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	acc := model.Account{Id: 401, Email: "over@test", OwnerAdminID: owner.Id, Enable: true}
+	if err := db.Create(&acc).Error; err != nil {
+		t.Fatal(err)
+	}
+	alloc := model.QuotaAllocation{
+		QuotaID: qt.Id, AccountID: acc.Id, AccountEmail: acc.Email,
+		AssignedBytes: 1 * giB, ConsumedBytes: 0, State: model.QuotaAllocationActive, CreatedAt: now,
+	}
+	if err := db.Create(&alloc).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		du, dd, seq, ok, err := RecordXrayCounterCheckpointTx(tx, "xray:client:over@test", 2*giB, 0)
+		if err != nil || !ok {
+			return err
+		}
+		return RecordCoreQuotaLedgerTx(tx, "", []*xray.ClientTraffic{{
+			Email: acc.Email, InboundId: 150, Up: du, Down: dd,
+			CheckpointSource: "xray", CheckpointStreamKey: "xray:client:over@test", CheckpointSequence: seq,
+		}})
+	}); err != nil {
+		t.Fatalf("RecordCoreQuotaLedgerTx failed: %v", err)
+	}
+
+	// Idle replay and simulated restart with 0 new bytes must NOT double-count overage.
+	if du, dd, ok := PeekXrayCounterDelta(db, "xray:client:over@test", 2*giB, 0); !ok || du != 0 || dd != 0 {
+		t.Fatalf("expected 0 delta on idle replay, got (%d,%d,%v)", du, dd, ok)
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		du, dd, seq, ok, err := RecordXrayCounterCheckpointTx(tx, "xray:client:over@test", 0, 0)
+		if err != nil || !ok {
+			return err
+		}
+		if du+dd == 0 {
+			return nil
+		}
+		return RecordCoreQuotaLedgerTx(tx, "", []*xray.ClientTraffic{{
+			Email: acc.Email, InboundId: 150, Up: du, Down: dd,
+			CheckpointSource: "xray", CheckpointStreamKey: "xray:client:over@test", CheckpointSequence: seq,
+		}})
+	}); err != nil {
+		t.Fatalf("restart checkpoint tx failed: %v", err)
+	}
+
+	var gotAlloc model.QuotaAllocation
+	if err := db.First(&gotAlloc, alloc.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotAlloc.ConsumedBytes != 1*giB {
+		t.Fatalf("expected ConsumedBytes capped at 1 GiB (no overdraw), got %d", gotAlloc.ConsumedBytes)
+	}
+
+	var overageCount int64
+	if err := db.Model(&model.QuotaLedgerEntry{}).
+		Where("quota_id = ? AND entry_type = ? AND delta_bytes = 0", qt.Id, "usage_overage").
+		Count(&overageCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if overageCount != 1 {
+		t.Fatalf("expected 1 usage_overage ledger entry, got %d", overageCount)
+	}
+
+	dash, err := GetQuotaDashboard(db, &model.User{Id: 1, IsSuperAdmin: true}, 0, false, 10)
+	if err != nil || len(dash.Quotas) != 1 || !dash.Quotas[0].AccountingBalanced {
+		t.Fatalf("expected balanced dashboard after capped overage, got %+v err=%v", dash, err)
+	}
+	if dash.Quotas[0].ConsumedBytes != 1*giB || dash.Quotas[0].OverageBytes != 1*giB {
+		t.Fatalf("expected ConsumedBytes=1GiB and OverageBytes=1GiB, got consumed=%d overage=%d",
+			dash.Quotas[0].ConsumedBytes, dash.Quotas[0].OverageBytes)
+	}
+}

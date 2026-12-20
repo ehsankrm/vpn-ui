@@ -192,7 +192,6 @@ func sameSet(a, b []string) bool {
 	return sameSlice(ac, bc)
 }
 
-
 // A single accounting IP/CIDR cannot be attributed to different accounts or groups.
 // The sweeper must fail closed instead of allowing map iteration order to choose a biller.
 func TestSweeperTickRejectsConflictingIPOwnership(t *testing.T) {

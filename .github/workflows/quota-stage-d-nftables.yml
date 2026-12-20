@@ -4,6 +4,7 @@
 name: Quota Stage D NFTables counters
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - feature/quota-stage-d-nftables
@@ -76,7 +77,22 @@ on:
       - "database/radius_quota_debit_plan*.go"
       - "database/radius_quota_debit_candidates*.go"
       - "database/radius_quota_event_mapper*.go"
-      - "database/nft_quota_event_mapper*.go"
+      - "database/quota_dashboard.go"
+      - "database/quota_stage_e.go"
+      - "database/quota_migration_stage_g.go"
+      - "database/radius_request_dedup.go"
+      - "database/quota_*_test.go"
+      - "web/controller/quota_dashboard*.go"
+      - "web/service/xray.go"
+      - "web/service/inbound.go"
+      - "web/service/outbound.go"
+      - "web/service/mtproto.go"
+      - "web/service/radius_stagef_dedup_test.go"
+      - "web/service/xray_stagee_checkpoint_test.go"
+      - "web/service/coretraffic_integration_test.go"
+      - "xray/traffic.go"
+      - "xray/client_traffic.go"
+      - "nodeagent/agent_test.go"
       - ".github/workflows/quota-stage-d-nftables.yml"
       - "go.mod"
       - "go.sum"
@@ -122,3 +138,67 @@ jobs:
           cache: true
       - name: Run Stage 4B protocol, legacy fold, and concurrency race tests
         run: go test -race ./web/service -run 'Test(Stage4B|LegacyFold|CleanStaleSessions|AllocateBlockIP|IKEv2StageD|OpenvpnStageD|WgAndAwg|L2TP|PPP|ReadCounterWithRunner)' -count=1 -timeout 15m
+
+  patched-xray-core-e2e:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build patched Xray Core and verify patch set
+        run: |
+          git -C third_party/Xray-core rev-parse HEAD
+          GEO_LEAN=1 bash build/core/build.sh amd64
+          sha256sum corebundle/core/amd64/xray
+          grep -q "XRAY_CLIENT_ACTIVITY_DIR" xray/process.go
+          grep -q "SourceTagged" xray/client_traffic.go
+      - name: Run patched Xray real concurrent protocol & crash recovery tests
+        run: |
+          RUN_CORE_TRAFFIC_INTEGRATION=1 XRAY_TRAFFIC_BINARY="$PWD/corebundle/core/amd64/xray" \
+            go test -v -race ./web/service -run 'TestCoreTrafficRealConcurrentProtocols|TestStageEXrayRealCoreNonDestructiveAndCrashRecovery' -count=1 -timeout 10m
+
+  stages-efgh-race:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run Stage E-H database, controller, service, and nodeagent race tests
+        run: |
+          go build ./...
+          go test -race ./database/... -count=1 -timeout 10m
+          go test -race ./web/controller -run 'TestQuota' -count=1 -timeout 5m
+          go test -race ./web/service -run 'Test(StageEXray|StageFRadius|Mtproto)' -count=1 -timeout 10m
+          go test -race ./nodeagent/... -count=1 -timeout 5m
+
+  runner-protocol-capability-probe:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Probe kernel modules, root, netns, and VPN daemon capabilities
+        run: |
+          set +e
+          echo "kernel=$(uname -r)"
+          echo "sudo_uid=$(sudo -n id -u 2>&1)"
+          sudo ip netns add rr_ci_probe && sudo ip netns del rr_ci_probe && echo "netns=OK" || echo "netns=FAIL"
+          sudo nft list tables >/dev/null 2>&1 && echo "nf_tables=OK" || echo "nf_tables=FAIL"
+          test -c /dev/net/tun && echo "tun=OK" || echo "tun=FAIL"
+          sudo modprobe wireguard 2>/dev/null || true
+          sudo ip link add wg_ci_probe type wireguard 2>/dev/null && sudo ip link del wg_ci_probe && echo "wireguard=OK" || echo "wireguard=UNSUPPORTED"
+          sudo modprobe xfrm_user 2>/dev/null || true
+          sudo ip xfrm state >/dev/null 2>&1 && echo "xfrm_user=OK" || echo "xfrm_user=UNSUPPORTED"
+          sudo modprobe ppp_generic 2>/dev/null || true
+          test -c /dev/ppp && echo "ppp_generic=OK" || echo "ppp_generic=UNSUPPORTED"
+          for bin in openvpn swanctl wg awg ocserv occtl pppd xl2tpd telemt; do
+            command -v "$bin" >/dev/null 2>&1 && echo "$bin=PRESENT" || echo "$bin=MISSING"
+          done

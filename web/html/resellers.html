@@ -152,6 +152,197 @@
               <a-card hoverable v-else>
                 <a-empty :description="`{{ i18n "noData" }}`"></a-empty>
               </a-card>
+
+              <a-card hoverable :style="{ marginTop: '16px', marginBottom: '16px' }">
+                <template slot="title">
+                  <span>Financial Quota Dashboard (Ledger-Backed)</span>
+                </template>
+                <template slot="extra">
+                  <div :style="{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }">
+                    {{if .perms.superAdmin}}
+                    <a-select v-model="quotaDash.ownerFilter" allow-clear placeholder="All Admins / Resellers" style="width: 200px" @change="loadQuotaDashboard()">
+                      <a-select-option v-for="o in quotaDash.owners" :key="o.ownerUserId" :value="o.ownerUserId">
+                        [[ o.ownerUsername ]] ([[ o.quotaCount ]])
+                      </a-select-option>
+                    </a-select>
+                    {{end}}
+                    <a-button icon="reload" :loading="quotaDash.loading" @click="loadQuotaDashboard()"></a-button>
+                  </div>
+                </template>
+
+                <div v-if="quotaDash.owners && quotaDash.owners.length" :style="{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '12px', marginBottom: '16px' }">
+                  <div v-for="o in quotaDash.owners" :key="'owner-' + o.ownerUserId" :style="{ border: '1px solid var(--border, #e8e8e8)', borderRadius: '8px', padding: '12px' }">
+                    <div :style="{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }">
+                      <strong>[[ o.ownerUsername ]]</strong>
+                      <a-tag :color="o.allAccountingBalanced ? 'green' : 'red'">[[ o.allAccountingBalanced ? 'Balanced' : 'Invariant Delta' ]]</a-tag>
+                    </div>
+                    <div class="bo-muted" style="font-size: 12px;">
+                      Total: [[ fmtBytes(o.totalBalanceBytes) ]] | Free: [[ fmtBytes(o.unallocatedBalanceBytes) ]] | Client Rem: [[ fmtBytes(o.clientRealRemainingBytes) ]]
+                    </div>
+                    <div class="bo-muted" style="font-size: 12px;">
+                      Consumed: [[ fmtBytes(o.consumedBytes) ]] | Refunded: [[ fmtBytes(o.refundedBytes) ]] | Reserved: [[ fmtBytes(o.reservedBytes) ]]
+                    </div>
+                  </div>
+                </div>
+
+                <a-empty v-if="!quotaDash.quotas.length" description="No Ledger Quotas Found"></a-empty>
+                <div v-else :style="{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '12px' }">
+                  <div v-for="q in quotaDash.quotas" :key="'q-' + q.quotaId" :style="{ border: '1px solid var(--border, #e8e8e8)', borderRadius: '8px', padding: '14px' }">
+                    <div :style="{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }">
+                      <div>
+                        <strong>[[ q.name ]]</strong> <span class="bo-muted">#[[ q.quotaId ]]</span>
+                        <div class="bo-muted" style="font-size: 12px;">Owner: [[ q.ownerUsername || ('User #' + q.ownerUserId) ]]</div>
+                      </div>
+                      <div>
+                        <a-tag :color="q.state === 'active' ? 'blue' : 'orange'">[[ q.state ]]</a-tag>
+                        <a-tag :color="q.accountingBalanced ? 'green' : 'red'">[[ q.accountingBalanced ? 'Balanced' : ('Delta ' + fmtBytes(q.invariantDeltaBytes)) ]]</a-tag>
+                      </div>
+                    </div>
+                    <div style="font-size: 12px; line-height: 1.7;">
+                      <div>Initial Credit: <b>[[ fmtBytes(q.initialCreditBytes) ]]</b> | Assigned to Clients: <b>[[ fmtBytes(q.clientAssignedBytes) ]]</b></div>
+                      <div>Consumed: <b>[[ fmtBytes(q.consumedBytes) ]]</b> | Refunded: <b>[[ fmtBytes(q.refundedBytes) ]]</b> | Adjustments: <b>[[ fmtBytes(q.adjustmentBytes) ]]</b></div>
+                      <div>Total Balance: <b>[[ fmtBytes(q.totalBalanceBytes) ]]</b> | Unallocated (Free): <b>[[ fmtBytes(q.unallocatedBalanceBytes) ]]</b></div>
+                      <div>Client Real Remaining: <b>[[ fmtBytes(q.clientRealRemainingBytes) ]]</b> | Reserved: <b>[[ fmtBytes(q.reservedBytes) ]]</b></div>
+                      <div>Clients: <b>[[ q.clientCount ]] / [[ q.maxClients || '∞' ]]</b> | Capacity Left: <b>[[ q.maxClients > 0 ? q.remainingClientCapacity : '∞' ]]</b> | Groups: <b>[[ (q.allowedGroupIds || []).join(', ') || '-' ]]</b></div>
+                      <div>Limits (D/M/Y): [[ fmtBytes(q.dailyLimitBytes) ]] / [[ fmtBytes(q.monthlyLimitBytes) ]] / [[ fmtBytes(q.yearlyLimitBytes) ]]</div>
+                      <div>Speed (Up/Down): <b>[[ fmtMbps(q.speedLimitUpBytesPerSecond) ]]</b> / <b>[[ fmtMbps(q.speedLimitDownBytesPerSecond) ]]</b> <span class="bo-muted">([[ fmtBytes(q.speedLimitUpBytesPerSecond) ]]/s / [[ fmtBytes(q.speedLimitDownBytesPerSecond) ]]/s)</span></div>
+                      <div>Auto-Renew: <b>[[ q.autoRenewEnabled ? ('ON (' + q.autoRenewCount + '/' + (q.autoRenewLimit || '∞') + ')') : 'OFF' ]]</b></div>
+                      <div class="bo-muted">Start: [[ fmtUnix(q.startsAt) ]] | Expires: [[ fmtUnix(q.expiresAt) ]]</div>
+                    </div>
+                    <div :style="{ marginTop: '10px', display: 'flex', justifyContent: 'flex-end', gap: '8px' }">
+                      <a-button size="small" icon="eye" @click="openQuotaDetails(q)">Details</a-button>
+                      <a-button size="small" icon="unordered-list" @click="openQuotaLedger(q)">Ledger History ([[ q.history ? q.history.totalEntries : 0 ]])</a-button>
+                    </div>
+                  </div>
+                </div>
+              </a-card>
+
+              <a-card hoverable :style="{ marginBottom: '16px' }">
+                <template slot="title">
+                  <span>Quota Telegram Alerts &amp; Thresholds</span>
+                </template>
+                <template slot="extra">
+                  <div :style="{ display: 'flex', gap: '8px' }">
+                    {{if .perms.superAdmin}}
+                    <a-button size="small" type="primary" icon="notification" :loading="quotaAlerts.evaluating" @click="evaluateAndSendQuotaAlerts()">Evaluate &amp; Send Alerts</a-button>
+                    {{end}}
+                    <a-button size="small" icon="reload" :loading="quotaAlerts.loading" @click="loadQuotaNotifications()"></a-button>
+                  </div>
+                </template>
+
+                {{if .perms.superAdmin}}
+                <div :style="{ border: '1px solid var(--border, #e8e8e8)', borderRadius: '8px', padding: '12px', marginBottom: '14px' }">
+                  <div :style="{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center' }">
+                    <div>
+                      <span class="bo-muted" style="font-size:12px;">Owner (0 = Global):</span>
+                      <a-input-number v-model.number="quotaAlertForm.ownerUserId" :min="0" style="width:90px"></a-input-number>
+                    </div>
+                    <div>
+                      <a-switch v-model="quotaAlertForm.volumeAlertEnabled" checked-children="Vol ON" un-checked-children="Vol OFF"></a-switch>
+                      <span class="bo-muted" style="font-size:12px; margin-left:6px;">Volume Threshold (GiB):</span>
+                      <a-input-number v-model.number="quotaAlertForm.volumeThresholdGiB" :min="0" :step="1" style="width:90px"></a-input-number>
+                    </div>
+                    <div>
+                      <a-switch v-model="quotaAlertForm.expiryAlertEnabled" checked-children="Exp ON" un-checked-children="Exp OFF"></a-switch>
+                      <span class="bo-muted" style="font-size:12px; margin-left:6px;">Expiry Threshold (Hours):</span>
+                      <a-input-number v-model.number="quotaAlertForm.expiryThresholdHours" :min="0" :step="1" style="width:90px"></a-input-number>
+                    </div>
+                    <a-button size="small" type="primary" :loading="quotaAlertForm.saving" @click="saveQuotaAlertSettings()">Save Thresholds</a-button>
+                  </div>
+                </div>
+                {{end}}
+
+                <a-empty v-if="!quotaAlerts.rows.length" description="No Quota Notifications Queued"></a-empty>
+                <div v-else :style="{ display: 'flex', flexDirection: 'column', gap: '8px' }">
+                  <div v-for="n in quotaAlerts.rows" :key="'notif-' + n.id" :style="{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border, #f0f0f0)', paddingBottom: '6px' }">
+                    <div style="font-size:12px;">
+                      <a-tag :color="n.state === 'sent' ? 'green' : (n.state === 'failed' ? 'red' : 'blue')">[[ n.state ]]</a-tag>
+                      <strong>[[ n.title ]]</strong>
+                      <span class="bo-muted">([[ n.eventType ]] · Quota #[[ n.quotaId ]] · Owner #[[ n.ownerUserId ]])</span>
+                      <div class="bo-muted" v-if="n.lastError">Error: [[ n.lastError ]] (retries: [[ n.retryCount ]])</div>
+                    </div>
+                    <a-button v-if="n.state === 'failed' || n.state === 'pending'" size="small" @click="retryQuotaNotification(n.id)">Retry</a-button>
+                  </div>
+                </div>
+              </a-card>
+
+              <a-modal
+                :visible="quotaDetails.visible"
+                :title="'Quota Details: ' + quotaDetails.quotaName"
+                :footer="null"
+                width="820px"
+                :class="themeSwitcher.currentTheme"
+                @cancel="quotaDetails.visible = false">
+                <a-spin :spinning="quotaDetails.loading">
+                  <div v-if="quotaDetails.data">
+                    <div style="font-size:12px; margin-bottom:12px; line-height:1.7;">
+                      <strong>Specs:</strong>
+                      Total: [[ fmtBytes(quotaDetails.data.quota.totalBalanceBytes) ]] |
+                      Free: [[ fmtBytes(quotaDetails.data.quota.unallocatedBalanceBytes) ]] |
+                      Reserved: [[ fmtBytes(quotaDetails.data.quota.reservedBytes) ]] |
+                      Clients: [[ quotaDetails.data.quota.clientCount ]] / [[ quotaDetails.data.quota.maxClients || '∞' ]] (Free Slots: [[ quotaDetails.data.quota.maxClients > 0 ? quotaDetails.data.quota.remainingClientCapacity : '∞' ]]) |
+                      Speed: [[ fmtMbps(quotaDetails.data.quota.speedLimitDownBytesPerSecond) ]]
+                    </div>
+                    <a-tabs default-active-key="allocs" size="small">
+                      <a-tab-pane key="allocs" :tab="'Clients (' + (quotaDetails.data.allocations || []).length + ')'">
+                        <div v-for="a in (quotaDetails.data.allocations || [])" :key="'al-' + a.id" style="font-size:12px; padding:4px 0; border-bottom:1px solid var(--border, rgba(128,128,128,0.2));">
+                          <b>[[ a.accountEmail ]]</b> ([[ a.state ]]) — Assigned: [[ fmtBytes(a.assignedBytes) ]] | Consumed: [[ fmtBytes(a.consumedBytes) ]] | Reserved: [[ fmtBytes(a.reservedBytes) ]]
+                        </div>
+                      </a-tab-pane>
+                      <a-tab-pane key="lots" :tab="'Lots &amp; Renewals (' + (quotaDetails.data.lots || []).length + ')'">
+                        <div v-for="l in (quotaDetails.data.lots || [])" :key="'lt-' + l.id" style="font-size:12px; padding:4px 0; border-bottom:1px solid var(--border, rgba(128,128,128,0.2));">
+                          Lot #[[ l.id ]] ([[ l.lotKey ]] / [[ l.state ]]) — Granted: [[ fmtBytes(l.grantedBytes) ]] | Available: [[ fmtBytes(l.availableBytes) ]] | Reserved: [[ fmtBytes(l.reservedBytes) ]]
+                        </div>
+                      </a-tab-pane>
+                      <a-tab-pane key="ops" :tab="'Operations (' + (quotaDetails.data.operations || []).length + ')'">
+                        <div v-for="op in (quotaDetails.data.operations || [])" :key="'op-' + op.id" style="font-size:12px; padding:4px 0; border-bottom:1px solid var(--border, rgba(128,128,128,0.2));">
+                          #[[ op.id ]] [[ op.operationType ]] ([[ op.state ]]) — [[ fmtUnix(op.createdAt) ]]
+                        </div>
+                      </a-tab-pane>
+                    </a-tabs>
+                  </div>
+                </a-spin>
+              </a-modal>
+
+              <a-modal
+                :visible="quotaLedger.visible"
+                :title="'Ledger History: ' + quotaLedger.quotaName"
+                :footer="null"
+                width="780px"
+                :class="themeSwitcher.currentTheme"
+                @cancel="quotaLedger.visible = false">
+                <div :style="{ display: 'flex', gap: '8px', marginBottom: '12px', alignItems: 'center' }">
+                  <a-select v-model="quotaLedger.category" style="width: 180px" @change="loadQuotaLedger(true)">
+                    <a-select-option value="all">All Categories</a-select-option>
+                    <a-select-option value="allocations">Allocations</a-select-option>
+                    <a-select-option value="reductions">Reductions</a-select-option>
+                    <a-select-option value="deletions">Deletions</a-select-option>
+                    <a-select-option value="consumption">Consumption</a-select-option>
+                    <a-select-option value="refunds">Refunds</a-select-option>
+                    <a-select-option value="adjustments">Adjustments</a-select-option>
+                    <a-select-option value="grants">Grants / Renewals</a-select-option>
+                  </a-select>
+                  <a-button icon="reload" :loading="quotaLedger.loading" @click="loadQuotaLedger(true)"></a-button>
+                </div>
+                <a-list :data-source="quotaLedger.rows" :loading="quotaLedger.loading" size="small">
+                  <a-list-item slot="renderItem" slot-scope="item">
+                    <div :style="{ width: '100%', display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }">
+                      <div>
+                        <a-tag>[[ item.category ]]</a-tag>
+                        <strong>[[ item.entryType ]]</strong>
+                        <span class="bo-muted" v-if="item.accountId"> · Account #[[ item.accountId ]]</span>
+                      </div>
+                      <div>
+                        <b>[[ item.deltaBytes >= 0 ? '+' : '-' ]][[ fmtBytes(Math.abs(item.deltaBytes)) ]]</b>
+                        <span class="bo-muted" style="margin-left: 8px;">[[ fmtUnix(item.createdAt) ]]</span>
+                      </div>
+                    </div>
+                  </a-list-item>
+                </a-list>
+                <div v-if="quotaLedger.more" :style="{ marginTop: '12px', textAlign: 'center' }">
+                  <a-button :loading="quotaLedger.loading" @click="loadQuotaLedger(false)">Load More</a-button>
+                </div>
+              </a-modal>
             </a-col>
           </a-row>
         </transition>
@@ -307,6 +498,11 @@
       // Cascade-or-keep choice for deleting a reseller that still owns accounts;
       // mode defaults to the non-destructive 'keep'.
       del: { visible: false, confirmLoading: false, id: 0, username: '', clientCount: 0, mode: 'keep' },
+      quotaDash: { loading: false, ownerFilter: undefined, quotas: [], owners: [] },
+      quotaLedger: { visible: false, loading: false, quotaId: 0, quotaName: '', category: 'all', rows: [], more: false, nextBefore: 0 },
+      quotaDetails: { visible: false, loading: false, quotaName: '', data: null },
+      quotaAlertForm: { ownerUserId: 0, volumeAlertEnabled: true, volumeThresholdGiB: 10, expiryAlertEnabled: true, expiryThresholdHours: 24, saving: false },
+      quotaAlerts: { loading: false, evaluating: false, rows: [] },
     },
     computed: {
       renewalSource() {
@@ -342,10 +538,118 @@
         const msg = await HttpUtil.get('/panel/resellers/groups');
         if (msg && msg.success) this.allGroups = msg.obj || [];
       },
+      fmtUnix(ts) {
+        const n = Number(ts) || 0;
+        if (n <= 0) return '-';
+        return new Date(n * 1000).toLocaleString();
+      },
+      async loadQuotaDashboard() {
+        this.quotaDash.loading = true;
+        let url = '/panel/api/quota/dashboard?history=true&historyLimit=20';
+        if (this.quotaDash.ownerFilter) {
+          url += '&ownerId=' + encodeURIComponent(this.quotaDash.ownerFilter);
+        }
+        const msg = await HttpUtil.get(url);
+        this.quotaDash.loading = false;
+        if (msg && msg.success && msg.obj) {
+          this.quotaDash.quotas = msg.obj.quotas || [];
+          this.quotaDash.owners = msg.obj.owners || [];
+        }
+      },
+      openQuotaLedger(q) {
+        this.quotaLedger.quotaId = q.quotaId;
+        this.quotaLedger.quotaName = q.name;
+        this.quotaLedger.category = 'all';
+        this.quotaLedger.rows = [];
+        this.quotaLedger.more = false;
+        this.quotaLedger.nextBefore = 0;
+        this.quotaLedger.visible = true;
+        this.loadQuotaLedger(true);
+      },
+      async loadQuotaLedger(reset) {
+        if (!this.quotaLedger.quotaId) return;
+        this.quotaLedger.loading = true;
+        if (reset) {
+          this.quotaLedger.rows = [];
+          this.quotaLedger.nextBefore = 0;
+        }
+        let url = '/panel/api/quota/dashboard/' + this.quotaLedger.quotaId + '/ledger?category=' + encodeURIComponent(this.quotaLedger.category) + '&limit=20';
+        if (!reset && this.quotaLedger.nextBefore > 0) {
+          url += '&before=' + this.quotaLedger.nextBefore;
+        }
+        const msg = await HttpUtil.get(url);
+        this.quotaLedger.loading = false;
+        if (msg && msg.success && msg.obj) {
+          const incoming = msg.obj.rows || [];
+          this.quotaLedger.rows = reset ? incoming : this.quotaLedger.rows.concat(incoming);
+          this.quotaLedger.more = !!msg.obj.more;
+          this.quotaLedger.nextBefore = msg.obj.nextBefore || 0;
+        }
+      },
       // Called as a method rather than passed around as a reference: sizeFormat reads
       // this.ONE_KB off the class, so a detached copy formats every size as NaN.
       fmtBytes(bytes) {
         return SizeFormatter.sizeFormat(Number(bytes) || 0);
+      },
+      fmtMbps(bytesPerSec) {
+        const bps = Number(bytesPerSec) || 0;
+        if (bps <= 0) return '∞';
+        return ((bps * 8) / 1000000).toFixed(2) + ' Mbps';
+      },
+      async openQuotaDetails(q) {
+        this.quotaDetails.quotaName = q.name;
+        this.quotaDetails.data = null;
+        this.quotaDetails.visible = true;
+        this.quotaDetails.loading = true;
+        const msg = await HttpUtil.get('/panel/api/quota/dashboard/' + q.quotaId + '/details');
+        this.quotaDetails.loading = false;
+        if (msg && msg.success && msg.obj) {
+          this.quotaDetails.data = msg.obj;
+        }
+      },
+      async loadQuotaAlertSettings() {
+        const msg = await HttpUtil.get('/panel/api/quota/alerts/settings');
+        if (msg && msg.success && Array.isArray(msg.obj) && msg.obj.length) {
+          const g = msg.obj.find(x => x.ownerUserId === 0) || msg.obj[0];
+          this.quotaAlertForm.ownerUserId = g.ownerUserId || 0;
+          this.quotaAlertForm.volumeAlertEnabled = !!g.volumeAlertEnabled;
+          this.quotaAlertForm.volumeThresholdGiB = Math.round(((Number(g.volumeThresholdBytes) || 0) / 1073741824) * 100) / 100;
+          this.quotaAlertForm.expiryAlertEnabled = !!g.expiryAlertEnabled;
+          this.quotaAlertForm.expiryThresholdHours = Math.round(((Number(g.expiryThresholdSeconds) || 0) / 3600) * 100) / 100;
+        }
+      },
+      async saveQuotaAlertSettings() {
+        this.quotaAlertForm.saving = true;
+        const payload = {
+          ownerUserId: Number(this.quotaAlertForm.ownerUserId) || 0,
+          volumeAlertEnabled: !!this.quotaAlertForm.volumeAlertEnabled,
+          volumeThresholdBytes: Math.round((Number(this.quotaAlertForm.volumeThresholdGiB) || 0) * 1073741824),
+          expiryAlertEnabled: !!this.quotaAlertForm.expiryAlertEnabled,
+          expiryThresholdSeconds: Math.round((Number(this.quotaAlertForm.expiryThresholdHours) || 0) * 3600),
+        };
+        const msg = await HttpUtil.post('/panel/api/quota/alerts/settings', payload);
+        this.quotaAlertForm.saving = false;
+        if (msg && msg.success) {
+          await this.loadQuotaAlertSettings();
+        }
+      },
+      async loadQuotaNotifications() {
+        this.quotaAlerts.loading = true;
+        const msg = await HttpUtil.get('/panel/api/quota/alerts?limit=25');
+        this.quotaAlerts.loading = false;
+        if (msg && msg.success) {
+          this.quotaAlerts.rows = msg.obj || [];
+        }
+      },
+      async evaluateAndSendQuotaAlerts() {
+        this.quotaAlerts.evaluating = true;
+        await HttpUtil.post('/panel/api/quota/alerts/evaluate', {});
+        this.quotaAlerts.evaluating = false;
+        await this.loadQuotaNotifications();
+      },
+      async retryQuotaNotification(id) {
+        await HttpUtil.post('/panel/api/quota/alerts/' + id + '/retry', {});
+        await this.loadQuotaNotifications();
       },
       usedPercent(reseller) {
         const total = Number(reseller.allowanceBytes) || 0;
@@ -515,6 +819,9 @@
       await resellerModal.loadRoles();
       await this.loadGroups();
       await this.loadResellers(true);
+      await this.loadQuotaDashboard();
+      await this.loadQuotaAlertSettings();
+      await this.loadQuotaNotifications();
     },
   });
 </script>

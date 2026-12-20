@@ -14,7 +14,7 @@ func allocationRuleFixture(comment, ip, counter string, handle int) string {
 func allocationRuleExpectation() NftQuotaAllocationRuleExpectation {
 	return NftQuotaAllocationRuleExpectation{
 		Family: "ip", Table: "vpn", Chain: "l2tp_acct_in",
-		Comment: "vpn-ui-radius-allocation:v1:expected",
+		Comment:    "vpn-ui-radius-allocation:v1:expected",
 		MatchField: "saddr", MatchIP: "10.44.0.7", CounterName: "q_abc_up",
 	}
 }
@@ -25,24 +25,34 @@ func TestNftQuotaAllocationCommentIsStableAndBindsEveryOwnerField(t *testing.T) 
 		Protocol: "l2tp", GroupID: 9, MatchIP: "10.44.0.7",
 	}
 	comment, err := NftQuotaAllocationComment(base)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	again, err := NftQuotaAllocationComment(base)
-	if err != nil { t.Fatal(err) }
-	if comment != again { t.Fatal("same immutable allocation identity produced a different comment") }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if comment != again {
+		t.Fatal("same immutable allocation identity produced a different comment")
+	}
 	if !strings.HasPrefix(comment, nftQuotaAllocationCommentPrefix) || len(comment) != len(nftQuotaAllocationCommentPrefix)+64 {
 		t.Fatalf("unexpected allocation comment format: %q", comment)
 	}
 	changes := []NftQuotaAllocationIdentity{
-		{ReservationToken:"reservation-b", SessionKey:base.SessionKey, OwnerVersion:base.OwnerVersion, Protocol:base.Protocol, GroupID:base.GroupID, MatchIP:base.MatchIP},
-		{ReservationToken:base.ReservationToken, SessionKey:"session-b", OwnerVersion:base.OwnerVersion, Protocol:base.Protocol, GroupID:base.GroupID, MatchIP:base.MatchIP},
-		{ReservationToken:base.ReservationToken, SessionKey:base.SessionKey, OwnerVersion:5, Protocol:base.Protocol, GroupID:base.GroupID, MatchIP:base.MatchIP},
-		{ReservationToken:base.ReservationToken, SessionKey:base.SessionKey, OwnerVersion:base.OwnerVersion, Protocol:base.Protocol, GroupID:10, MatchIP:base.MatchIP},
-		{ReservationToken:base.ReservationToken, SessionKey:base.SessionKey, OwnerVersion:base.OwnerVersion, Protocol:base.Protocol, GroupID:base.GroupID, MatchIP:"10.44.0.8"},
+		{ReservationToken: "reservation-b", SessionKey: base.SessionKey, OwnerVersion: base.OwnerVersion, Protocol: base.Protocol, GroupID: base.GroupID, MatchIP: base.MatchIP},
+		{ReservationToken: base.ReservationToken, SessionKey: "session-b", OwnerVersion: base.OwnerVersion, Protocol: base.Protocol, GroupID: base.GroupID, MatchIP: base.MatchIP},
+		{ReservationToken: base.ReservationToken, SessionKey: base.SessionKey, OwnerVersion: 5, Protocol: base.Protocol, GroupID: base.GroupID, MatchIP: base.MatchIP},
+		{ReservationToken: base.ReservationToken, SessionKey: base.SessionKey, OwnerVersion: base.OwnerVersion, Protocol: base.Protocol, GroupID: 10, MatchIP: base.MatchIP},
+		{ReservationToken: base.ReservationToken, SessionKey: base.SessionKey, OwnerVersion: base.OwnerVersion, Protocol: base.Protocol, GroupID: base.GroupID, MatchIP: "10.44.0.8"},
 	}
 	for i, changed := range changes {
 		got, err := NftQuotaAllocationComment(changed)
-		if err != nil { t.Fatalf("changed identity %d rejected: %v", i, err) }
-		if got == comment { t.Fatalf("changed identity %d reused the same comment", i) }
+		if err != nil {
+			t.Fatalf("changed identity %d rejected: %v", i, err)
+		}
+		if got == comment {
+			t.Fatalf("changed identity %d reused the same comment", i)
+		}
 	}
 	if strings.Contains(comment, base.ReservationToken) || strings.Contains(comment, base.SessionKey) {
 		t.Fatal("opaque kernel comment must not expose raw reservation/session identifiers")
@@ -51,10 +61,10 @@ func TestNftQuotaAllocationCommentIsStableAndBindsEveryOwnerField(t *testing.T) 
 
 func TestNftQuotaAllocationCommentRejectsIncompleteIdentity(t *testing.T) {
 	for _, identity := range []NftQuotaAllocationIdentity{
-		{SessionKey:"s", OwnerVersion:1, Protocol:"l2tp", GroupID:1, MatchIP:"10.0.0.1"},
-		{ReservationToken:"r", OwnerVersion:1, Protocol:"l2tp", GroupID:1, MatchIP:"10.0.0.1"},
-		{ReservationToken:"r", SessionKey:"s", Protocol:"l2tp", GroupID:1, MatchIP:"10.0.0.1"},
-		{ReservationToken:"r", SessionKey:"s", OwnerVersion:1, Protocol:"l2tp", GroupID:1, MatchIP:"10.0.0.0/24"},
+		{SessionKey: "s", OwnerVersion: 1, Protocol: "l2tp", GroupID: 1, MatchIP: "10.0.0.1"},
+		{ReservationToken: "r", OwnerVersion: 1, Protocol: "l2tp", GroupID: 1, MatchIP: "10.0.0.1"},
+		{ReservationToken: "r", SessionKey: "s", Protocol: "l2tp", GroupID: 1, MatchIP: "10.0.0.1"},
+		{ReservationToken: "r", SessionKey: "s", OwnerVersion: 1, Protocol: "l2tp", GroupID: 1, MatchIP: "10.0.0.0/24"},
 	} {
 		if _, err := NftQuotaAllocationComment(identity); err == nil {
 			t.Fatalf("incomplete or non-host identity accepted: %+v", identity)
@@ -77,10 +87,10 @@ func duplicateAllocationRuleFixture(expected NftQuotaAllocationRuleExpectation) 
 
 func TestClassifyNftQuotaAllocationRuleListing(t *testing.T) {
 	expected := allocationRuleExpectation()
-	tests := []struct{
-		name string
+	tests := []struct {
+		name    string
 		listing string
-		want NftQuotaAllocationRuleState
+		want    NftQuotaAllocationRuleState
 	}{
 		{"exact tagged rule", allocationRuleFixture(expected.Comment, expected.MatchIP, expected.CounterName, 17), NftQuotaAllocationRuleExactMatch},
 		{"no matching rule in complete chain", `{"nftables":[{"metainfo":{"json_schema_version":1}},{"chain":{"family":"ip","table":"vpn","name":"l2tp_acct_in","handle":3}}]}`, NftQuotaAllocationRuleDefinitelyAbsent},

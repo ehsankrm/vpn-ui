@@ -1614,31 +1614,31 @@ func (s *ResellerService) UpdateReseller(caller *model.User, id int, spec Resell
 
 // QuotaCreditRenewalLotOption is a source lot that can still fund a renewal.
 type QuotaCreditRenewalLotOption struct {
-	ID int `json:"id"`
+	ID             int   `json:"id"`
 	AvailableBytes int64 `json:"availableBytes"`
-	ExpiresAt int64 `json:"expiresAt"`
+	ExpiresAt      int64 `json:"expiresAt"`
 }
 
 // QuotaCreditRenewalSourceOption exposes only the manager's own active quotas and
 // their spendable lots, together with destination quota IDs whose group scopes match.
 type QuotaCreditRenewalSourceOption struct {
-	ID int `json:"id"`
-	Name string `json:"name"`
-	GroupIDs []int `json:"groupIds"`
-	Lots []QuotaCreditRenewalLotOption `json:"lots"`
-	CompatibleDestinationQuotaIDs []int `json:"compatibleDestinationQuotaIds"`
+	ID                            int                           `json:"id"`
+	Name                          string                        `json:"name"`
+	GroupIDs                      []int                         `json:"groupIds"`
+	Lots                          []QuotaCreditRenewalLotOption `json:"lots"`
+	CompatibleDestinationQuotaIDs []int                         `json:"compatibleDestinationQuotaIds"`
 }
 
 // QuotaCreditRenewalDestinationOption is an existing active reseller quota.
 type QuotaCreditRenewalDestinationOption struct {
-	ID int `json:"id"`
-	Name string `json:"name"`
-	GroupIDs []int `json:"groupIds"`
+	ID       int    `json:"id"`
+	Name     string `json:"name"`
+	GroupIDs []int  `json:"groupIds"`
 }
 
 // QuotaCreditRenewalOptions is the least information the renewal form needs.
 type QuotaCreditRenewalOptions struct {
-	Sources []QuotaCreditRenewalSourceOption `json:"sources"`
+	Sources      []QuotaCreditRenewalSourceOption      `json:"sources"`
 	Destinations []QuotaCreditRenewalDestinationOption `json:"destinations"`
 }
 
@@ -1646,7 +1646,7 @@ type QuotaCreditRenewalOptions struct {
 // selected reseller's existing quotas. It never trusts caller-supplied owner IDs.
 func (s *ResellerService) QuotaCreditRenewalOptions(caller *model.User, resellerID int) (QuotaCreditRenewalOptions, error) {
 	out := QuotaCreditRenewalOptions{
-		Sources: []QuotaCreditRenewalSourceOption{},
+		Sources:      []QuotaCreditRenewalSourceOption{},
 		Destinations: []QuotaCreditRenewalDestinationOption{},
 	}
 	if caller == nil || caller.Id <= 0 {
@@ -1664,7 +1664,9 @@ func (s *ResellerService) QuotaCreditRenewalOptions(caller *model.User, reseller
 	destGroups := make(map[int][]int, len(destinations))
 	for _, q := range destinations {
 		ids, err := quotaRenewalGroupIDs(db, q)
-		if err != nil { return out, err }
+		if err != nil {
+			return out, err
+		}
 		destGroups[q.Id] = ids
 		out.Destinations = append(out.Destinations, QuotaCreditRenewalDestinationOption{
 			ID: q.Id, Name: q.Name, GroupIDs: ids,
@@ -1678,14 +1680,22 @@ func (s *ResellerService) QuotaCreditRenewalOptions(caller *model.User, reseller
 	now := time.Now().Unix()
 	for _, q := range sources {
 		groups, err := quotaRenewalGroupIDs(db, q)
-		if err != nil { return out, err }
-		if len(groups) == 0 { continue }
+		if err != nil {
+			return out, err
+		}
+		if len(groups) == 0 {
+			continue
+		}
 		compatible := make([]int, 0)
 		for _, destination := range destinations {
 			id := destination.Id
-			if sameQuotaRenewalGroups(groups, destGroups[id]) { compatible = append(compatible, id) }
+			if sameQuotaRenewalGroups(groups, destGroups[id]) {
+				compatible = append(compatible, id)
+			}
 		}
-		if len(compatible) == 0 { continue }
+		if len(compatible) == 0 {
+			continue
+		}
 		var lots []model.QuotaCreditLot
 		if err := db.Where("quota_id = ? AND owner_user_id = ? AND state = ? AND available_bytes > 0 AND (expires_at = 0 OR expires_at > ?)",
 			q.Id, caller.Id, model.QuotaLotAvailable, now).Order("id ASC").Find(&lots).Error; err != nil {
@@ -1693,7 +1703,7 @@ func (s *ResellerService) QuotaCreditRenewalOptions(caller *model.User, reseller
 		}
 		option := QuotaCreditRenewalSourceOption{
 			ID: q.Id, Name: q.Name, GroupIDs: groups,
-			Lots: []QuotaCreditRenewalLotOption{},
+			Lots:                          []QuotaCreditRenewalLotOption{},
 			CompatibleDestinationQuotaIDs: compatible,
 		}
 		for _, lot := range lots {
@@ -1706,7 +1716,9 @@ func (s *ResellerService) QuotaCreditRenewalOptions(caller *model.User, reseller
 				ID: lot.Id, AvailableBytes: lot.AvailableBytes, ExpiresAt: lot.ExpiresAt,
 			})
 		}
-		if len(option.Lots) > 0 { out.Sources = append(out.Sources, option) }
+		if len(option.Lots) > 0 {
+			out.Sources = append(out.Sources, option)
+		}
 	}
 	return out, nil
 }
@@ -1717,13 +1729,21 @@ func quotaRenewalGroupIDs(db *gorm.DB, quota model.Quota) ([]int, error) {
 		Order("group_id ASC").Pluck("group_id", &ids).Error; err != nil {
 		return nil, err
 	}
-	if len(ids) == 0 && quota.GroupID > 0 { ids = []int{quota.GroupID} }
+	if len(ids) == 0 && quota.GroupID > 0 {
+		ids = []int{quota.GroupID}
+	}
 	return ids, nil
 }
 
 func sameQuotaRenewalGroups(a, b []int) bool {
-	if len(a) == 0 || len(a) != len(b) { return false }
-	for i := range a { if a[i] != b[i] { return false } }
+	if len(a) == 0 || len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
 	return true
 }
 

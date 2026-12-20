@@ -634,6 +634,9 @@ func newAccountFromEntry(entry map[string]any) *model.Account {
 		SpeedLimitDown:    nullableRate("speedLimitDown"),
 		SpeedLimitUp:      nullableRate("speedLimitUp"),
 		UserLimitOverride: nullableInt("userLimitOverride"),
+		WgConfigCount:     nullableInt("wgConfigCount"),
+		AwgConfigCount:    nullableInt("awgConfigCount"),
+		GreConfigCount:    nullableInt("greConfigCount"),
 	}
 }
 

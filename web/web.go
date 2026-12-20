@@ -116,6 +116,8 @@ type Server struct {
 	ocservService      service.OcservService
 	sstpService        service.SstpService
 	ikev2Service       service.Ikev2Service
+	ipsecService       service.IpsecService
+	softetherService   service.SoftEtherService
 	wgcService         service.WgcService
 	awgService         service.AwgService
 	greService         service.GreService
@@ -405,6 +407,8 @@ func (s *Server) startRuntimeTasks() {
 	s.ocservService.InitOcserv()
 	s.sstpService.InitSstp()
 	s.ikev2Service.InitIkev2()
+	s.ipsecService.InitIpsec()
+	s.softetherService.InitSoftEther()
 	s.wgcService.InitWgc()
 	s.awgService.InitAwg()
 	s.greService.InitGre()

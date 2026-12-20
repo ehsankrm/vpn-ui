@@ -11,7 +11,7 @@ import (
 
 func TestGrePeerIPEditPersistsAndRendersWithoutChangingOtherFields(t *testing.T) {
 	newAccountsDB(t)
-	inbound := model.Inbound{Protocol: model.GRE, Listen: "192.0.2.1", Settings: `{"ipRanges":["10.9.0.0/24"],"ipsecEnable":true,"ipsecPsk":"fixture-only-key","userLimit":2,"futureFlag":9007199254740993,"clients":[{"email":"customer","enable":false,"slot":3,"subId":"keep-sub","totalGB":10737418240,"futureField":9007199254740993,"peers":[{"peerIp":"","remark":"branch","futurePeer":true},{"peerIp":"198.51.100.8","remark":"other"}]},{"email":"other","slot":4,"peers":[{},{}]}]}`}
+	inbound := model.Inbound{Protocol: model.GRE, Listen: "192.0.2.1", Settings: `{"ipRanges":["10.9.0.0/24"],"ipsecEnable":true,"ipsecPsk":"fixture-only-key","userLimit":2,"futureFlag":9007199254740993,"clients":[{"email":"customer","enable":false,"slot":3,"subId":"keep-sub","totalGB":10737418240,"greConfigCount":2,"futureField":9007199254740993,"peers":[{"peerIp":"","remark":"branch","futurePeer":true},{"peerIp":"198.51.100.8","remark":"other"}]},{"email":"other","slot":4,"peers":[{},{}]}]}`}
 	if err := database.GetDB().Create(&inbound).Error; err != nil {
 		t.Fatal(err)
 	}

@@ -79,13 +79,16 @@ const (
 
 // CoreStatus is the status of a single backend core shown in the Core Settings panel.
 type CoreStatus struct {
-	Name            string         `json:"name"`    // xray | l2tp | pptp | openvpn | openconnect | radius
-	State           CoreState      `json:"state"`   //
-	Detail          string         `json:"detail"`  // human-readable extra info / error
-	Version         string         `json:"version"` // where available (xray)
-	EnabledInbounds int            `json:"enabledInbounds"`
-	Inbounds        int            `json:"inbounds"` // number of inbounds of this type
-	Extra           map[string]any `json:"extra,omitempty"`
+	Name             string         `json:"name"`    // xray | l2tp | pptp | openvpn | openconnect | radius | ipsec | softether
+	State            CoreState      `json:"state"`   //
+	Detail           string         `json:"detail"`  // human-readable extra info / error
+	Version          string         `json:"version"` // where available (xray)
+	AvailableVersion string         `json:"availableVersion,omitempty"`
+	HealthOK         bool           `json:"healthOk"`
+	HealthDetail     string         `json:"healthDetail,omitempty"`
+	EnabledInbounds  int            `json:"enabledInbounds"`
+	Inbounds         int            `json:"inbounds"` // number of inbounds of this type
+	Extra            map[string]any `json:"extra,omitempty"`
 }
 
 // ModuleStatus reports whether a kernel module is loaded. Optional modules (e.g.
@@ -123,18 +126,20 @@ type ProvisionStep struct {
 // Like the other services it is a zero-value-usable value type; its methods are
 // stateless (they read the DB and probe the host), so a fresh copy works.
 type CoreService struct {
-	l2tpService    L2tpService
-	pptpService    PptpService
-	openvpnService OpenVpnService
-	ocservService  OcservService
-	sstpService    SstpService
-	ikev2Service   Ikev2Service
-	wgcService     WgcService
-	awgService     AwgService
-	greService     GreService
-	mtprotoService MtprotoService
-	sshService     SshService
-	xrayService    XrayService
+	l2tpService      L2tpService
+	pptpService      PptpService
+	openvpnService   OpenVpnService
+	ocservService    OcservService
+	sstpService      SstpService
+	ikev2Service     Ikev2Service
+	ipsecService     IpsecService
+	softetherService SoftEtherService
+	wgcService       WgcService
+	awgService       AwgService
+	greService       GreService
+	mtprotoService   MtprotoService
+	sshService       SshService
+	xrayService      XrayService
 }
 
 // --------------------------------------------------------------------------- //
@@ -316,6 +321,20 @@ func (s *CoreService) MissingDokodemoPorts() []int {
 			}
 		}
 	}
+	if ins, err := s.ipsecService.GetIpsecInbounds(); err == nil {
+		for _, in := range ins {
+			if port := s.ipsecService.GetTproxyPort(in); in.Enable && !dokodemoPortBound(port) {
+				missing = append(missing, port)
+			}
+		}
+	}
+	if ins, err := s.softetherService.GetSoftEtherInbounds(); err == nil {
+		for _, in := range ins {
+			if port := s.softetherService.GetTproxyPort(in); in.Enable && !dokodemoPortBound(port) {
+				missing = append(missing, port)
+			}
+		}
+	}
 	return missing
 }
 
@@ -325,6 +344,7 @@ func (s *CoreService) GetCoresStatus() []CoreStatus {
 		s.xrayStatus(),
 		s.l2tpStatus(),
 		s.ipsecStatus(),
+		s.softetherStatus(),
 		s.pptpStatus(),
 		s.openvpnStatus(),
 		s.ocservStatus(),
@@ -347,10 +367,14 @@ func (s *CoreService) GetCoresStatus() []CoreStatus {
 	enabledCounts := localEnabledCoreInbounds()
 	for i := range all {
 		all[i].EnabledInbounds = enabledCounts[all[i].Name]
+		if all[i].State == CoreRunning {
+			all[i].HealthOK = true
+		}
 		if coreInstalled(all[i].Name, installed, installedNames) {
 			continue
 		}
 		all[i].State = CoreNotInstalled
+		all[i].HealthOK = false
 		all[i].Version = ""
 		if all[i].Detail == "" {
 			all[i].Detail = "not installed on this host"
@@ -507,37 +531,43 @@ func (s *CoreService) l2tpStatus() CoreStatus {
 // or as the host's ipsec.service — either way it underpins L2TP/IPsec but
 // installs, versions and runs independently of xl2tpd, so it gets its own card.
 func (s *CoreService) ipsecStatus() CoreStatus {
-	cs := CoreStatus{Name: "ipsec"}
-	// Bundled-strongSwan path (amd64): L2TP/IPsec is served by the SAME charon as IKEv2
-	// (one daemon on UDP 500/4500). Report the charon process + strongSwan version so this
-	// core reflects reality instead of the retired libreswan/pluto. Note for the UI: ipsec
-	// and ikev2 now share one daemon, so stopping one stops both.
-	if backend.HasStrongswanBundle() {
+	cs := CoreStatus{
+		Name:             "ipsec",
+		AvailableVersion: ipsecAvailableVersion(),
+		Inbounds:         ipsecInboundCount(),
+	}
+	if backend.HasStrongswanBundle() || daemonInstalled("charon") {
 		if v := daemonVersion("charon"); v != "" {
 			cs.Version = v
 		}
+		ok, detail := IpsecHealthCheck()
+		cs.HealthOK = ok
+		cs.HealthDetail = detail
 		switch {
 		case procMgr.IsRunning(ikev2ProcName):
 			cs.State = CoreRunning
 		case !charonNeeded():
-			// No enabled inbound wants IPsec (no IKEv2, and no L2TP or GRE with
-			// ipsecEnable), so charon is MEANT to be down. "Idle" says that; amber
-			// "Stopped" reads as a fault the operator is supposed to go and fix.
 			cs.State = CoreIdle
 		default:
 			cs.State = CoreStopped
+			if !ok {
+				cs.Detail = detail
+			}
 		}
 		return cs
 	}
 	// Host libreswan path (arches without the strongSwan bundle).
 	if !ipsecAvailable() {
 		cs.State = CoreNotInstalled
-		cs.Detail = "libreswan (ipsec) not installed"
+		cs.Detail = "strongSwan / libreswan (ipsec) not installed"
 		return cs
 	}
 	if maj, min, ok := libreswanVersion(); ok {
 		cs.Version = fmt.Sprintf("%d.%d", maj, min)
 	}
+	ok, detail := IpsecHealthCheck()
+	cs.HealthOK = ok
+	cs.HealthDetail = detail
 	running := systemctlActive("ipsec")
 	if usingBundledIpsec() {
 		running = bundledPlutoRunning()
@@ -546,6 +576,43 @@ func (s *CoreService) ipsecStatus() CoreStatus {
 		cs.State = CoreRunning
 	} else {
 		cs.State = CoreStopped
+		if !ok {
+			cs.Detail = detail
+		}
+	}
+	return cs
+}
+
+func (s *CoreService) softetherStatus() CoreStatus {
+	cs := CoreStatus{
+		Name:             "softether",
+		AvailableVersion: softetherAvailableVer,
+	}
+	inbounds, _ := s.softetherService.GetSoftEtherInbounds()
+	cs.Inbounds = len(inbounds)
+	if !softetherInstalled() {
+		cs.State = CoreNotInstalled
+		cs.Detail = "softether vpnserver not installed"
+		return cs
+	}
+	cs.Version = softetherInstalledVersion()
+	ok, detail := SoftEtherHealthCheck()
+	cs.HealthOK = ok
+	cs.HealthDetail = detail
+	running := procMgr.IsRunning(softetherProcName) || systemctlActive(softetherSystemdUnit)
+	switch {
+	case running && ok:
+		cs.State = CoreRunning
+	case running && !ok:
+		cs.State = CoreError
+		cs.Detail = detail
+	case cs.Inbounds == 0:
+		cs.State = CoreIdle
+	default:
+		cs.State = CoreStopped
+		if !ok {
+			cs.Detail = detail
+		}
 	}
 	return cs
 }
@@ -984,8 +1051,9 @@ func (s *CoreService) RestartCore(name string) error {
 	case "radius":
 		return RestartRadius()
 	case "ipsec":
-		_, err := restartIpsecService()
-		return err
+		return s.ipsecService.RestartServices()
+	case "softether":
+		return s.softetherService.RestartServices()
 	default:
 		return fmt.Errorf("unknown core: %s", name)
 	}
@@ -995,7 +1063,7 @@ func (s *CoreService) RestartCore(name string) error {
 // one failing core doesn't abort the rest.
 func (s *CoreService) RestartAll() error {
 	var errs []string
-	for _, name := range []string{"xray", "l2tp", "pptp", "openvpn", "openconnect", "sstp", "ikev2", "wgc", "awg", "gre", "mtproto", "ssh", "radius"} {
+	for _, name := range []string{"xray", "l2tp", "pptp", "openvpn", "openconnect", "sstp", "ikev2", "ipsec", "softether", "wgc", "awg", "gre", "mtproto", "ssh", "radius"} {
 		if err := s.RestartCore(name); err != nil {
 			errs = append(errs, fmt.Sprintf("%s: %v", name, err))
 		}
@@ -1041,7 +1109,9 @@ func (s *CoreService) StopCore(name string) error {
 	case "radius":
 		return StopRadius()
 	case "ipsec":
-		return stopIpsecService()
+		return s.ipsecService.StopServices()
+	case "softether":
+		return s.softetherService.StopServices()
 	default:
 		return fmt.Errorf("core %s does not support stop", name)
 	}
@@ -1064,6 +1134,23 @@ func (s *CoreService) CoreLogs(name string) string {
 		return procMgr.LogsByPrefix("sstp-server-")
 	case "ikev2":
 		return procMgr.Logs(ikev2ProcName)
+	case "ipsec":
+		if logs := procMgr.Logs(ikev2ProcName); logs != "" {
+			return logs
+		}
+		if logs := procMgr.Logs(ipsecProcName); logs != "" {
+			return logs
+		}
+		return ipsecFailureDiagnostics()
+	case "softether":
+		if logs := procMgr.Logs(softetherProcName); logs != "" {
+			return logs
+		}
+		if commandExists("journalctl") {
+			out, _ := exec.Command("journalctl", "-u", softetherSystemdUnit, "-n", "120", "--no-pager").CombinedOutput()
+			return sanitizeSecretLog(string(out))
+		}
+		return ""
 	case "wgc":
 		if !s.wgcService.WireguardAvailable() {
 			return "WireGuard (C): kernel module 'wireguard' not available on this host."
@@ -1111,8 +1198,6 @@ func (s *CoreService) CoreLogs(name string) string {
 		return out
 	case "radius":
 		return filterLogs("radius")
-	case "ipsec":
-		return ipsecFailureDiagnostics()
 	}
 	return ""
 }
@@ -1338,6 +1423,12 @@ func (s *CoreService) runProvisionSteps(emit func(ProvisionStep), cores []string
 	if needsFeature(selected, featStrongswan) && !backend.HasStrongswanBundle() {
 		emit(ensureLibreswan())
 	}
+	for _, n := range selected {
+		if n == "softether" {
+			_ = InstallSoftEther(emit, "install")
+			break
+		}
+	}
 
 	// L2TP/PPTP need PPP kernel modules that minimal/cloud kernels omit. Best-
 	// effort install of the distro's full kernel-modules package. When the modules
@@ -1550,6 +1641,8 @@ func (s *CoreService) StartProvision(cores []string) bool {
 			cs.ocservService.InitOcserv()
 			cs.sstpService.InitSstp()
 			cs.ikev2Service.InitIkev2()
+			cs.ipsecService.InitIpsec()
+			cs.softetherService.InitSoftEther()
 			if err := cs.xrayService.RestartXray(true); err != nil {
 				logger.Warning("provision: failed to restart xray after setup:", err)
 			}
@@ -1564,6 +1657,49 @@ func (s *CoreService) StartProvision(cores []string) bool {
 		provisionRun.mu.Unlock()
 	}()
 	return true
+}
+
+// StartCoreAction runs install, update, or reinstall for a single core under the shared
+// provision lock so concurrent operations cannot race.
+func (s *CoreService) StartCoreAction(name, mode string) (bool, error) {
+	spec := coreSpecFor(name)
+	if spec == nil || spec.builtin {
+		return false, fmt.Errorf("core %s cannot be %sed", name, mode)
+	}
+	if mode == "install" {
+		return s.StartProvision([]string{name}), nil
+	}
+	if name == "softether" {
+		provisionRun.mu.Lock()
+		if provisionRun.running {
+			provisionRun.mu.Unlock()
+			return false, nil
+		}
+		provisionRun.running = true
+		provisionRun.done = false
+		provisionRun.steps = nil
+		provisionRun.rebootRequired = false
+		provisionRun.rebootModules = nil
+		provisionRun.rebootPkg = ""
+		provisionRun.mu.Unlock()
+
+		go func() {
+			err := InstallSoftEther(func(st ProvisionStep) {
+				provisionRun.mu.Lock()
+				provisionRun.steps = append(provisionRun.steps, st)
+				provisionRun.mu.Unlock()
+			}, mode)
+			if err == nil {
+				(&SoftEtherService{}).InitSoftEther()
+			}
+			provisionRun.mu.Lock()
+			provisionRun.running = false
+			provisionRun.done = true
+			provisionRun.mu.Unlock()
+		}()
+		return true, nil
+	}
+	return s.StartProvision([]string{name}), nil
 }
 
 // ProvisionRunState is a snapshot of the background provisioning run, returned to

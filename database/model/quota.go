@@ -581,3 +581,72 @@ type QuotaRenewalNotice struct {
 	SentAt              int64  `json:"sentAt" gorm:"not null;default:0"`
 	LastError           string `json:"lastError" gorm:"not null;default:''"`
 }
+
+// RadiusRequestDedup persists RADIUS Access-Request and Accounting-Request
+// identities so retransmissions or post-restart replays never re-allocate IPs
+// or double-count accounting.
+type RadiusRequestDedup struct {
+	Id           int    `json:"id" gorm:"primaryKey;autoIncrement"`
+	RequestKey   string `json:"requestKey" gorm:"not null;uniqueIndex"`
+	PacketType   string `json:"packetType" gorm:"not null;index"`
+	StatusType   uint32 `json:"statusType" gorm:"not null;default:0"`
+	Protocol     string `json:"protocol" gorm:"not null;default:''"`
+	InboundID    int    `json:"inboundId" gorm:"not null;default:0"`
+	Username     string `json:"username" gorm:"not null;default:''"`
+	State        string `json:"state" gorm:"not null;default:'processing';index"`
+	AssignedIP   string `json:"assignedIp" gorm:"not null;default:''"`
+	SessionKey   string `json:"sessionKey" gorm:"not null;default:''"`
+	ResponseCode int    `json:"responseCode" gorm:"not null;default:0"`
+	CreatedAt    int64  `json:"createdAt" gorm:"not null;default:0;index"`
+	UpdatedAt    int64  `json:"updatedAt" gorm:"not null;default:0"`
+}
+
+const (
+	QuotaAlertEventVolumeLow        = "quota_volume_low"
+	QuotaAlertEventExpirySoon       = "quota_expiry_soon"
+	QuotaAlertEventCreated          = "quota_created"
+	QuotaAlertEventAutoRenewSuccess = "quota_auto_renew_success"
+	QuotaAlertEventReserveSuccess   = "quota_reserve_success"
+	QuotaAlertEventAutoRenewFailed  = "quota_auto_renew_failed"
+	QuotaAlertEventLimitsChanged    = "quota_limits_changed"
+
+	QuotaNotificationPending = "pending"
+	QuotaNotificationSending = "sending"
+	QuotaNotificationSent    = "sent"
+	QuotaNotificationFailed  = "failed"
+	QuotaNotificationUnknown = "unknown"
+
+	DefaultQuotaVolumeThresholdBytes int64 = 10 * 1024 * 1024 * 1024 // 10 GiB
+	DefaultQuotaExpiryThresholdSecs  int64 = 86400                   // 1 day
+)
+
+// QuotaAlertSetting stores global (OwnerUserID=0) and per-owner alert thresholds.
+type QuotaAlertSetting struct {
+	Id                     int   `json:"id" gorm:"primaryKey;autoIncrement"`
+	OwnerUserID            int   `json:"ownerUserId" gorm:"not null;uniqueIndex"`
+	VolumeAlertEnabled     bool  `json:"volumeAlertEnabled" gorm:"not null;default:true"`
+	VolumeThresholdBytes   int64 `json:"volumeThresholdBytes" gorm:"not null;default:10737418240"`
+	ExpiryAlertEnabled     bool  `json:"expiryAlertEnabled" gorm:"not null;default:true"`
+	ExpiryThresholdSeconds int64 `json:"expiryThresholdSeconds" gorm:"not null;default:86400"`
+	UpdatedBy              int   `json:"updatedBy" gorm:"not null;default:0"`
+	UpdatedAt              int64 `json:"updatedAt" gorm:"not null;default:0"`
+}
+
+// QuotaNotification is a durable, idempotent Telegram notification outbox record.
+type QuotaNotification struct {
+	Id                  int    `json:"id" gorm:"primaryKey;autoIncrement"`
+	IdempotencyKey      string `json:"idempotencyKey" gorm:"not null;uniqueIndex"`
+	EventType           string `json:"eventType" gorm:"not null;index"`
+	OwnerUserID         int    `json:"ownerUserId" gorm:"not null;index"`
+	QuotaID             int    `json:"quotaId" gorm:"not null;index"`
+	QuotaName           string `json:"quotaName" gorm:"not null;default:''"`
+	RecipientTelegramID int64  `json:"recipientTelegramId" gorm:"not null;default:0;index"`
+	Title               string `json:"title" gorm:"not null;default:''"`
+	Message             string `json:"message" gorm:"type:text;not null"`
+	State               string `json:"state" gorm:"not null;default:'pending';index"`
+	RetryCount          int    `json:"retryCount" gorm:"not null;default:0"`
+	LastError           string `json:"lastError" gorm:"type:text;not null;default:''"`
+	SentAt              int64  `json:"sentAt" gorm:"not null;default:0"`
+	CreatedAt           int64  `json:"createdAt" gorm:"not null;default:0;index"`
+	UpdatedAt           int64  `json:"updatedAt" gorm:"not null;default:0"`
+}

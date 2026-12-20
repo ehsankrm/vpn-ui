@@ -22,7 +22,9 @@ func TestBuildNftQuotaRetirementSourceBatchUsesExactDurableFinalSample(t *testin
 		DownCounterName: id.DownCounterName, UpBytes: 1350, DownBytes: 2600,
 	}
 	got, err := buildNftQuotaRetirementSourceBatch(cursor, previous, current, final, "ack-final", time.Unix(300, 0))
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(got.Events) != 2 || got.Events[0].Bytes != 350 || got.Events[1].Bytes != 600 {
 		t.Fatalf("final sample delta was not calculated against the committed checkpoint: %+v", got.Events)
 	}
@@ -47,7 +49,6 @@ func TestBuildNftQuotaRetirementSourceBatchRejectsCounterReadDifferentFromFinalS
 	}
 }
 
-
 func TestNftQuotaRetirementFinalSampleFromStoredBindsExactIntent(t *testing.T) {
 	intent := model.RadiusRetirementIntent{
 		Id: 7, GroupID: 21, ClientIdentity: "retired@example.test",
@@ -63,7 +64,9 @@ func TestNftQuotaRetirementFinalSampleFromStoredBindsExactIntent(t *testing.T) {
 		UpBytes: 1350, DownBytes: 2600, SampledAt: 110,
 	}
 	got, err := nftQuotaRetirementFinalSampleFromStored(intent, sample)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if got.ClientIdentity != intent.ClientIdentity || got.GroupID != intent.GroupID ||
 		got.GenerationKey != sample.CounterGeneration || got.UpBytes != 1350 || got.DownBytes != 2600 {
 		t.Fatalf("stored sample mapping lost exact identity or counters: %+v", got)
@@ -79,7 +82,6 @@ func TestNftQuotaRetirementFinalSampleFromStoredBindsExactIntent(t *testing.T) {
 		t.Fatalf("generation mismatch error=%v want identity rejection", err)
 	}
 }
-
 
 func TestBuildNftQuotaRetirementSourceBatchRemovesRetiredClientFromCheckpoint(t *testing.T) {
 	cursor := database.CollectorCursor{SourceID: 4, GenerationID: 9, StreamKey: "nft:cumulative", LastSequence: 20}
@@ -105,9 +107,13 @@ func TestBuildNftQuotaRetirementSourceBatchRemovesRetiredClientFromCheckpoint(t 
 		DownCounterName: id.DownCounterName, UpBytes: 1350, DownBytes: 2600,
 	}
 	got, err := buildNftQuotaRetirementSourceBatch(cursor, previous, current, final, "ack-retire", time.Unix(300, 0))
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	var checkpoint nftQuotaCheckpoint
-	if err := json.Unmarshal([]byte(got.Checkpoint.SnapshotJSON), &checkpoint); err != nil { t.Fatal(err) }
+	if err := json.Unmarshal([]byte(got.Checkpoint.SnapshotJSON), &checkpoint); err != nil {
+		t.Fatal(err)
+	}
 	if checkpoint.Version != 1 || len(checkpoint.Clients) != 1 ||
 		checkpoint.Clients[0].ClientIdentity != "keep@example.test" || checkpoint.Clients[0].GroupID != 22 {
 		t.Fatalf("retirement checkpoint retained retired client or lost other clients: %+v", checkpoint)
@@ -116,7 +122,6 @@ func TestBuildNftQuotaRetirementSourceBatchRemovesRetiredClientFromCheckpoint(t 
 		t.Fatalf("expected final deltas for retired and retained clients, got %d events", len(got.Events))
 	}
 }
-
 
 func TestBuildNftQuotaRetirementCheckpointHandlesNoNewTraffic(t *testing.T) {
 	cursor := database.CollectorCursor{SourceID: 4, GenerationID: 9, StreamKey: "nft:cumulative", LastSequence: 27}
@@ -140,9 +145,13 @@ func TestBuildNftQuotaRetirementCheckpointHandlesNoNewTraffic(t *testing.T) {
 		DownCounterName: id.DownCounterName, UpBytes: 1000, DownBytes: 2000,
 	}
 	got, err := buildNftQuotaRetirementCheckpoint(cursor, previous, current, final, time.Unix(500, 0))
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	var checkpoint nftQuotaCheckpoint
-	if err := json.Unmarshal([]byte(got.SnapshotJSON), &checkpoint); err != nil { t.Fatal(err) }
+	if err := json.Unmarshal([]byte(got.SnapshotJSON), &checkpoint); err != nil {
+		t.Fatal(err)
+	}
 	if got.LastSequence != cursor.LastSequence || checkpoint.Version != 1 || len(checkpoint.Clients) != 1 ||
 		checkpoint.Clients[0].ClientIdentity != "keep@example.test" || checkpoint.Clients[0].GroupID != 22 {
 		t.Fatalf("no-traffic retirement checkpoint mismatch: checkpoint=%+v db=%+v", checkpoint, got)

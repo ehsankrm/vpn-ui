@@ -108,6 +108,9 @@ func initModels() error {
 		&model.RadiusAllocationFoldSample{},
 		&model.RadiusLegacyFoldLedger{},
 		&model.RadiusLegacyIPRetirement{},
+		&model.RadiusRequestDedup{},
+		&model.QuotaAlertSetting{},
+		&model.QuotaNotification{},
 	}
 	for _, model := range models {
 		if err := db.AutoMigrate(model); err != nil {

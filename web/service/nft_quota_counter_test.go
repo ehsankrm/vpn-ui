@@ -7,10 +7,10 @@ import (
 
 func testNftQuotaIdentity() nftQuotaCounterIdentity {
 	return nftQuotaCounterIdentity{
-		KernelBootID: "boot-a",
+		KernelBootID:    "boot-a",
 		RulesetIdentity: "ruleset-a",
-		GenerationKey: "generation-a",
-		UpCounterName: "quota_g1_up",
+		GenerationKey:   "generation-a",
+		UpCounterName:   "quota_g1_up",
 		DownCounterName: "quota_g1_down",
 	}
 }
@@ -69,11 +69,11 @@ func TestParseNftQuotaCounterSnapshotRejectsWrongTable(t *testing.T) {
 func TestNftQuotaCounterDeltaIsCumulativeAndIndependent(t *testing.T) {
 	id := testNftQuotaIdentity()
 	previous := nftQuotaCounterSnapshot{Identity: id,
-		Up: nftQuotaCounterValue{Packets: 10, Bytes: 1000},
+		Up:   nftQuotaCounterValue{Packets: 10, Bytes: 1000},
 		Down: nftQuotaCounterValue{Packets: 20, Bytes: 2000},
 	}
 	current := nftQuotaCounterSnapshot{Identity: id,
-		Up: nftQuotaCounterValue{Packets: 13, Bytes: 1450},
+		Up:   nftQuotaCounterValue{Packets: 13, Bytes: 1450},
 		Down: nftQuotaCounterValue{Packets: 25, Bytes: 2700},
 	}
 	up, down, err := nftQuotaCounterDelta(previous, current)
@@ -99,11 +99,11 @@ func TestNftQuotaCounterDeltaRejectsGenerationChange(t *testing.T) {
 func TestNftQuotaCounterDeltaTreatsCounterResetAsLost(t *testing.T) {
 	id := testNftQuotaIdentity()
 	previous := nftQuotaCounterSnapshot{Identity: id,
-		Up: nftQuotaCounterValue{Bytes: 5000},
+		Up:   nftQuotaCounterValue{Bytes: 5000},
 		Down: nftQuotaCounterValue{Bytes: 7000},
 	}
 	current := nftQuotaCounterSnapshot{Identity: id,
-		Up: nftQuotaCounterValue{Bytes: 100},
+		Up:   nftQuotaCounterValue{Bytes: 100},
 		Down: nftQuotaCounterValue{Bytes: 7100},
 	}
 	_, _, err := nftQuotaCounterDelta(previous, current)

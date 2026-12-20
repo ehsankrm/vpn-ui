@@ -462,16 +462,16 @@ if (window.nodeXrayId) axios.interceptors.request.use(config => {
       defaultObservatory: {
         subjectSelector: [],
         probeURL: "https://www.google.com/generate_204",
-        probeInterval: "1m",
+        probeInterval: "5s",
         enableConcurrency: true
       },
       defaultBurstObservatory: {
         subjectSelector: [],
         pingConfig: {
           destination: "https://www.google.com/generate_204",
-          interval: "1m",
+          interval: "10s",
           connectivity: "http://connectivitycheck.platform.hicloud.com/generate_204",
-          timeout: "5s",
+          timeout: "3s",
           sampling: 2
         }
       }
@@ -1403,12 +1403,13 @@ if (window.nodeXrayId) axios.interceptors.request.use(config => {
         }
       },
       balancerTemplate(balancer) {
-        const { tag, selector, strategy, primaryTag, fallbackTag, gatewaySettings } = balancer;
+        const { tag, selector, strategy, primaryTag, fallbackTag, gatewaySettings, probeInterval } = balancer;
         const exact = strategy === 'failover' || strategy === 'gateway';
         const configured = { tag, selector, fallbackTag: exact ? '' : fallbackTag };
         if (exact) configured.primaryTag = primaryTag;
         if (strategy && strategy !== 'random') configured.strategy = { type: strategy };
         if (strategy === 'gateway') configured.strategy.settings = gatewaySettings;
+        if (strategy === 'failover' && probeInterval) configured.probeInterval = probeInterval;
         return configured;
       },
       addBalancer() {
@@ -1482,9 +1483,15 @@ if (window.nodeXrayId) axios.interceptors.request.use(config => {
           b.strategy === 'random'
         );
         if (leastPings.length > 0) {
+          const failoverBalancers = leastPings.filter(b => b.strategy === 'failover');
+          const explicitFailoverInterval = failoverBalancers.map(b => b.probeInterval).find(Boolean);
           if (!newTemplateSettings.observatory) {
-            const interval = leastPings.some(b => b.strategy === 'failover') ? '10s' : this.defaultObservatory.probeInterval;
+            const interval = explicitFailoverInterval || (failoverBalancers.length > 0 ? '5s' : this.defaultObservatory.probeInterval);
             newTemplateSettings.observatory = { ...this.defaultObservatory, probeInterval: interval };
+          } else if (!newTemplateSettings.observatory.probeInterval) {
+            newTemplateSettings.observatory.probeInterval = explicitFailoverInterval || (failoverBalancers.length > 0 ? '5s' : this.defaultObservatory.probeInterval);
+          } else if (explicitFailoverInterval && newTemplateSettings.observatory.probeInterval === this.defaultObservatory.probeInterval) {
+            newTemplateSettings.observatory.probeInterval = explicitFailoverInterval;
           }
           newTemplateSettings.observatory.subjectSelector = [];
           leastPings.forEach((b) => {

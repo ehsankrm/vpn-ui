@@ -112,13 +112,14 @@ func (o *wgcSettings) mtu() int {
 // Email (no username/password — the public key is the credential). A dedicated struct
 // (like ikev2Client) so the UI's extra string fields don't break json.Unmarshal.
 type wgcClient struct {
-	Email   string      `json:"email"`
-	Enable  bool        `json:"enable"`
-	PrivKey string      `json:"privKey"`
-	PubKey  string      `json:"pubKey"`
-	Psk     string      `json:"psk"`
-	Devices []wgcDevice `json:"devices"`
-	Slot    *int        `json:"slot"` // address-pool slot; nil = fall back to list index
+	Email         string      `json:"email"`
+	Enable        bool        `json:"enable"`
+	PrivKey       string      `json:"privKey"`
+	PubKey        string      `json:"pubKey"`
+	Psk           string      `json:"psk"`
+	Devices       []wgcDevice `json:"devices"`
+	Slot          *int        `json:"slot"` // address-pool slot; nil = fall back to list index
+	WgConfigCount *int        `json:"wgConfigCount,omitempty"`
 }
 
 // wgcDevice is ONE device slot of an account: its own keypair (and optional preshared key)
@@ -744,6 +745,9 @@ func (s *WgcService) RenderClientConfigs(inbound *model.Inbound, email, endpoint
 		}
 		ips := s.wgcDeviceIPs(inbound, settings, slotOr(client.Slot, i))
 		devices := client.deviceList()
+		if limit := effectiveProtocolConfigCount(client.WgConfigCount); limit < len(devices) {
+			devices = devices[:limit]
+		}
 		if len(ips) == 0 || len(devices) == 0 {
 			break
 		}
@@ -865,6 +869,9 @@ func (s *WgcService) RenderClientParams(inbound *model.Inbound, email, endpointH
 		}
 		ips := s.wgcDeviceIPs(inbound, settings, slotOr(client.Slot, i))
 		devices := client.deviceList()
+		if limit := effectiveProtocolConfigCount(client.WgConfigCount); limit < len(devices) {
+			devices = devices[:limit]
+		}
 		if len(ips) == 0 || len(devices) == 0 {
 			break
 		}

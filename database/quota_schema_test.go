@@ -21,10 +21,10 @@ func TestQuotaLedgerDatabaseGuards(t *testing.T) {
 	}
 	entry := model.QuotaLedgerEntry{
 		IdempotencyKey: "test:immutable:0",
-		OwnerUserID: 1,
-		QuotaID: 1,
-		EntryType: "grant",
-		DeltaBytes: 1024,
+		OwnerUserID:    1,
+		QuotaID:        1,
+		EntryType:      "grant",
+		DeltaBytes:     1024,
 	}
 	if err := gdb.Create(&entry).Error; err != nil {
 		t.Fatal(err)

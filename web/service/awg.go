@@ -112,13 +112,14 @@ type awgDevice struct {
 // The legacy top-level PrivKey/PubKey/Psk are the pre-per-device shape and are read as
 // device 0 when Devices is empty, so an inbound created before this change keeps working.
 type awgClient struct {
-	Email   string      `json:"email"`
-	Enable  bool        `json:"enable"`
-	PrivKey string      `json:"privKey"`
-	PubKey  string      `json:"pubKey"`
-	Psk     string      `json:"psk"`
-	Devices []awgDevice `json:"devices"`
-	Slot    *int        `json:"slot"` // address-pool slot; nil = fall back to list index
+	Email          string      `json:"email"`
+	Enable         bool        `json:"enable"`
+	PrivKey        string      `json:"privKey"`
+	PubKey         string      `json:"pubKey"`
+	Psk            string      `json:"psk"`
+	Devices        []awgDevice `json:"devices"`
+	Slot           *int        `json:"slot"` // address-pool slot; nil = fall back to list index
+	AwgConfigCount *int        `json:"awgConfigCount,omitempty"`
 }
 
 // deviceList returns the account's device slots, seeding from the legacy single-keypair
@@ -685,6 +686,9 @@ func (s *AwgService) RenderClientConfigs(inbound *model.Inbound, email, endpoint
 		}
 		ips := s.awgDeviceIPs(inbound, settings, slotOr(client.Slot, i))
 		devices := client.deviceList()
+		if limit := effectiveProtocolConfigCount(client.AwgConfigCount); limit < len(devices) {
+			devices = devices[:limit]
+		}
 		if len(ips) == 0 || len(devices) == 0 {
 			break
 		}
@@ -811,6 +815,9 @@ func (s *AwgService) RenderClientParams(inbound *model.Inbound, email, endpointH
 		}
 		ips := s.awgDeviceIPs(inbound, settings, slotOr(client.Slot, i))
 		devices := client.deviceList()
+		if limit := effectiveProtocolConfigCount(client.AwgConfigCount); limit < len(devices) {
+			devices = devices[:limit]
+		}
 		if len(ips) == 0 || len(devices) == 0 {
 			break
 		}

@@ -96,6 +96,7 @@ func TestNodeEnrollmentRetriesSameCredentialAfterLostResponse(t *testing.T) {
 func TestNodeDurablePendingReportSurvivesRestartWithoutCoreInstall(t *testing.T) {
 	t.Setenv("VPNUI_DB_FOLDER", t.TempDir())
 	t.Setenv("VPNUI_BIN_FOLDER", t.TempDir())
+	t.Setenv("PATH", t.TempDir())
 	if err := database.InitDB(config.GetDBPath()); err != nil {
 		t.Fatal(err)
 	}

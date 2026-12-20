@@ -34,9 +34,9 @@ type NftQuotaAllocationRuleExpectation struct {
 type NftQuotaAllocationRuleState string
 
 const (
-	NftQuotaAllocationRuleExactMatch      NftQuotaAllocationRuleState = "exact_match"
+	NftQuotaAllocationRuleExactMatch       NftQuotaAllocationRuleState = "exact_match"
 	NftQuotaAllocationRuleDefinitelyAbsent NftQuotaAllocationRuleState = "definitely_absent"
-	NftQuotaAllocationRuleAmbiguous       NftQuotaAllocationRuleState = "ambiguous_or_unavailable"
+	NftQuotaAllocationRuleAmbiguous        NftQuotaAllocationRuleState = "ambiguous_or_unavailable"
 )
 
 type nftQuotaJSONListing struct {

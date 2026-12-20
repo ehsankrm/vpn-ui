@@ -27,7 +27,9 @@ func TestNftQuotaSessionCoordinatorRejectsCollectorFromDifferentGeneration(t *te
 	seedOpenCoordinatorTestGeneration(t, db, "generation-lifecycle-a")
 	coordinator, err := NewNftQuotaSessionCoordinator(db, "generation-lifecycle-a",
 		filepath.Join(t.TempDir(), "lifecycle.lock"), &fakeNftQuotaRuleManager{})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	engine := &database.CollectorEngine{
 		DB: db,

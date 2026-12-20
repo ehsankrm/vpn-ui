@@ -32,7 +32,7 @@ func greInbound(remark string, userLimit int, peers string) *model.Inbound {
 		Protocol: model.GRE,
 		Listen:   "203.0.113.9",
 		Settings: `{"userLimit":` + strconv.Itoa(userLimit) +
-			`,"clients":[{"email":"alice","enable":true,"slot":0,"peers":[` + peers + `]}]}`,
+			`,"clients":[{"email":"alice","enable":true,"slot":0,"greConfigCount":` + strconv.Itoa(userLimit) + `,"peers":[` + peers + `]}]}`,
 	}
 }
 

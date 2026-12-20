@@ -67,6 +67,7 @@ const AccountExport = {
         const vpnUserPass = (proto === Protocols.L2TP || proto === Protocols.PPTP
           || proto === Protocols.OPENVPN || proto === Protocols.OPENCONNECT
           || proto === Protocols.SSTP || proto === Protocols.IKEV2
+          || proto === Protocols.IPSEC || proto === Protocols.SOFTETHER
           || proto === Protocols.SSH);
         const isWgc = (proto === Protocols.WGC || proto === Protocols.WIREGUARD);
         const isAwg = (proto === Protocols.AWG);
@@ -346,6 +347,8 @@ const AccountExport = {
       case Protocols.OPENCONNECT: return 'OpenConnect';
       case Protocols.SSTP: return 'SSTP';
       case Protocols.IKEV2: return 'IKEv2';
+      case Protocols.IPSEC: return 'IPsec';
+      case Protocols.SOFTETHER: return 'SoftEther VPN';
       case Protocols.WGC: return 'WireGuard (C)';
       case Protocols.AWG: return 'AmneziaWG';
       case Protocols.GRE: {

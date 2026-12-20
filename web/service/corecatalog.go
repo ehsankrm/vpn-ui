@@ -99,9 +99,19 @@ type coreSpec struct {
 var coreCatalog = []coreSpec{
 	{
 		name: "ipsec", title: "IPsec", backend: "strongSwan",
-		desc:       "Shared IPsec engine for L2TP, IKEv2 and encrypted GRE",
+		desc:       "Shared IPsec engine and sellable IPsec/XAuth/IKEv2 service",
+		usesRadius: false,
 		optModules: []string{"af_key", "esp4", "xfrm_user"},
 		feats:      []string{featStrongswan},
+		globs:      []string{"/etc/swanctl/conf.d/ipsec-*.conf"},
+	},
+	{
+		name: "softether", title: "SoftEther VPN", backend: "SoftEther vpnserver",
+		desc:       "Multi-protocol SoftEther VPN server (SSL-VPN, L2TP/IPsec, OpenVPN)",
+		usesRadius: false,
+		optModules: []string{"tun"},
+		paths:      []string{"/etc/vpn-ui-softether"},
+		globs:      []string{"/etc/vpn-ui-softether/server-*.json"},
 	},
 	{
 		name: "l2tp", title: "L2TP", backend: "xl2tpd",
@@ -482,6 +492,10 @@ func (s *CoreService) inboundCountsByCore() map[string]int {
 	add("sstp", len(sstp), err)
 	ike, err := s.ikev2Service.GetIkev2Inbounds()
 	add("ikev2", len(ike), err)
+	ipsecInb, err := s.ipsecService.GetIpsecInbounds()
+	add("ipsec", len(ipsecInb), err)
+	seInb, err := s.softetherService.GetSoftEtherInbounds()
+	add("softether", len(seInb), err)
 	wgc, err := s.wgcService.GetWgcInbounds()
 	add("wgc", len(wgc), err)
 	awg, err := s.awgService.GetAwgInbounds()
@@ -659,6 +673,9 @@ func corePrerequisitePresent(kind, name string) bool {
 			return cs.greService.GreAvailable()
 		}
 	case "daemon":
+		if name == "vpnserver" || name == "vpncmd" {
+			return softetherBin(name) != ""
+		}
 		return daemonInstalled(name)
 	case "module":
 		return moduleLoaded(name)

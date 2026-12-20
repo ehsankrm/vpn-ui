@@ -20,8 +20,9 @@ const (
 )
 
 var (
-	logger  *logging.Logger
-	logFile *os.File
+	loggerMu sync.RWMutex
+	logger   *logging.Logger
+	logFile  *os.File
 
 	logBufferMu sync.RWMutex
 
@@ -32,6 +33,13 @@ var (
 		log   string
 	}
 )
+
+func currentLogger() *logging.Logger {
+	loggerMu.RLock()
+	l := logger
+	loggerMu.RUnlock()
+	return l
+}
 
 // InitLogger initializes dual logging backends: console/syslog and file.
 // Console logging uses the specified level, file logging always uses DEBUG level.
@@ -46,6 +54,8 @@ func InitLogger(level logging.Level) {
 		backends = append(backends, leveledBackend)
 	}
 
+	loggerMu.Lock()
+	defer loggerMu.Unlock()
 	// File backend with DEBUG level for comprehensive logging
 	if fileBackend := initFileBackend(); fileBackend != nil {
 		leveledBackend := logging.AddModuleLevel(fileBackend)
@@ -113,6 +123,8 @@ func newFormatter(withTime bool) logging.Formatter {
 // CloseLogger closes the log file and cleans up resources.
 // Should be called during application shutdown.
 func CloseLogger() {
+	loggerMu.Lock()
+	defer loggerMu.Unlock()
 	if logFile != nil {
 		_ = logFile.Close()
 		logFile = nil
@@ -121,61 +133,81 @@ func CloseLogger() {
 
 // Debug logs a debug message and adds it to the log buffer.
 func Debug(args ...any) {
-	logger.Debug(args...)
+	if l := currentLogger(); l != nil {
+		l.Debug(args...)
+	}
 	addToBuffer("DEBUG", fmt.Sprint(args...))
 }
 
 // Debugf logs a formatted debug message and adds it to the log buffer.
 func Debugf(format string, args ...any) {
-	logger.Debugf(format, args...)
+	if l := currentLogger(); l != nil {
+		l.Debugf(format, args...)
+	}
 	addToBuffer("DEBUG", fmt.Sprintf(format, args...))
 }
 
 // Info logs an info message and adds it to the log buffer.
 func Info(args ...any) {
-	logger.Info(args...)
+	if l := currentLogger(); l != nil {
+		l.Info(args...)
+	}
 	addToBuffer("INFO", fmt.Sprint(args...))
 }
 
 // Infof logs a formatted info message and adds it to the log buffer.
 func Infof(format string, args ...any) {
-	logger.Infof(format, args...)
+	if l := currentLogger(); l != nil {
+		l.Infof(format, args...)
+	}
 	addToBuffer("INFO", fmt.Sprintf(format, args...))
 }
 
 // Notice logs a notice message and adds it to the log buffer.
 func Notice(args ...any) {
-	logger.Notice(args...)
+	if l := currentLogger(); l != nil {
+		l.Notice(args...)
+	}
 	addToBuffer("NOTICE", fmt.Sprint(args...))
 }
 
 // Noticef logs a formatted notice message and adds it to the log buffer.
 func Noticef(format string, args ...any) {
-	logger.Noticef(format, args...)
+	if l := currentLogger(); l != nil {
+		l.Noticef(format, args...)
+	}
 	addToBuffer("NOTICE", fmt.Sprintf(format, args...))
 }
 
 // Warning logs a warning message and adds it to the log buffer.
 func Warning(args ...any) {
-	logger.Warning(args...)
+	if l := currentLogger(); l != nil {
+		l.Warning(args...)
+	}
 	addToBuffer("WARNING", fmt.Sprint(args...))
 }
 
 // Warningf logs a formatted warning message and adds it to the log buffer.
 func Warningf(format string, args ...any) {
-	logger.Warningf(format, args...)
+	if l := currentLogger(); l != nil {
+		l.Warningf(format, args...)
+	}
 	addToBuffer("WARNING", fmt.Sprintf(format, args...))
 }
 
 // Error logs an error message and adds it to the log buffer.
 func Error(args ...any) {
-	logger.Error(args...)
+	if l := currentLogger(); l != nil {
+		l.Error(args...)
+	}
 	addToBuffer("ERROR", fmt.Sprint(args...))
 }
 
 // Errorf logs a formatted error message and adds it to the log buffer.
 func Errorf(format string, args ...any) {
-	logger.Errorf(format, args...)
+	if l := currentLogger(); l != nil {
+		l.Errorf(format, args...)
+	}
 	addToBuffer("ERROR", fmt.Sprintf(format, args...))
 }
 

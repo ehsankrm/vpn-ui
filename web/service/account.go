@@ -274,6 +274,31 @@ func validateClientLimits(clients []model.Client) error {
 		if c.UserLimitOverride != nil && *c.UserLimitOverride < 0 {
 			return common.NewErrorf("the device limit for %q cannot be negative.", c.Email)
 		}
+		userDevLimit := 0
+		if c.UserLimitOverride != nil && *c.UserLimitOverride > 0 {
+			userDevLimit = *c.UserLimitOverride
+		}
+		for _, spec := range []struct {
+			label string
+			val   *int
+		}{
+			{"WireGuard", c.WgConfigCount},
+			{"AmneziaWG", c.AwgConfigCount},
+			{"GRE", c.GreConfigCount},
+		} {
+			if spec.val == nil {
+				continue
+			}
+			if *spec.val < 1 {
+				return common.NewErrorf("the %s config count for %q must be at least 1.", spec.label, c.Email)
+			}
+			if *spec.val > maxUserLimit {
+				return common.NewErrorf("the %s config count for %q cannot exceed %d.", spec.label, c.Email, maxUserLimit)
+			}
+			if userDevLimit > 0 && *spec.val > userDevLimit {
+				return common.NewErrorf("the %s config count (%d) for %q cannot exceed the device limit (%d).", spec.label, *spec.val, c.Email, userDevLimit)
+			}
+		}
 	}
 	return nil
 }
@@ -323,7 +348,7 @@ func validateChangedClientIdentities(protocol model.Protocol, clients []model.Cl
 			return err
 		}
 		switch protocol {
-		case model.L2TP, model.PPTP, model.OPENVPN, model.OPENCONNECT, model.SSTP, model.IKEV2, model.SSH:
+		case model.L2TP, model.PPTP, model.OPENVPN, model.OPENCONNECT, model.SSTP, model.IKEV2, model.IPSEC, model.SOFTETHER, model.SSH:
 			if err := ValidateVpnUsername(client.ID); err != nil {
 				return err
 			}
@@ -369,7 +394,7 @@ func validateChangedClientIdentities(protocol model.Protocol, clients []model.Cl
 // main.go's RADIUS packets, openconnect.go's nas-identifier and sstp.go's
 // accel-ppp config), so they resolve exactly and are safe to have twice.
 func sameProtocolAmbiguous(p model.Protocol) bool {
-	return p == model.L2TP || p == model.PPTP || p == model.IKEV2
+	return p == model.L2TP || p == model.PPTP || p == model.IKEV2 || p == model.IPSEC || p == model.SOFTETHER
 }
 
 // ValidateMembershipSet refuses a membership set the data plane cannot serve.

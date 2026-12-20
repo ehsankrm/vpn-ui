@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/backend"
@@ -1401,22 +1402,39 @@ func (s *MtprotoService) CollectTraffic() []*xray.ClientTraffic {
 			if du == 0 && dd == 0 && !live[user] {
 				continue
 			}
-			// Stamped with the inbound the bytes were scraped from. The delta key
-			// above is already per inbound, so the record was the only place the
-			// source was being dropped.
-			out = append(out, &xray.ClientTraffic{Email: email, InboundId: inbound.Id, Up: du, Down: dd, Online: live[user]})
+			// Stamped with the inbound and cumulative checkpoint metadata so
+			// AddTraffic commits ClientTraffic, QuotaLedgerEntry, and
+			// CollectorCheckpoint in one atomic SQLite transaction.
+			out = append(out, &xray.ClientTraffic{
+				Email:               email,
+				InboundId:           inbound.Id,
+				Up:                  du,
+				Down:                dd,
+				Online:              live[user],
+				CheckpointStreamKey: key,
+				CheckpointUp:        u,
+				CheckpointDown:      d,
+			})
 		}
 	}
 	return out
 }
 
-// mtprotoCounters remembers the last scraped absolute counters per account, so
-// CollectTraffic can emit deltas. telemt's counters are cumulative and reset when
-// the process restarts, so a value that went BACKWARDS means a restart: the new
-// value is the delta, not a negative.
-var mtprotoCounters = map[string][2]int64{}
+// mtprotoCounters remembers the last scraped absolute counters per account when no
+// SQLite database is attached (unit tests). When SQLite is attached, PeekMtprotoCounterDelta
+// reads the durable CollectorCheckpoint without advancing it until AddTraffic commits.
+var (
+	mtprotoMu       sync.Mutex
+	mtprotoCounters = map[string][2]int64{}
+)
 
 func (s *MtprotoService) delta(key string, up, down int64) (int64, int64) {
+	mtprotoMu.Lock()
+	defer mtprotoMu.Unlock()
+	if du, dd, ok := database.PeekMtprotoCounterDelta(database.GetDB(), key, up, down); ok {
+		mtprotoCounters[key] = [2]int64{up, down}
+		return du, dd
+	}
 	prev, seen := mtprotoCounters[key]
 	mtprotoCounters[key] = [2]int64{up, down}
 	if !seen {

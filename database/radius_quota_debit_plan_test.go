@@ -14,8 +14,12 @@ func TestPlanRadiusQuotaUsageDebitsSplitsAcrossOldestSameGroupQuotas(t *testing.
 			AvailableBytes: 500 * mb, Lots: []RadiusQuotaDebitLot{{ID: 12, QuotaID: 100, AvailableBytes: 500 * mb, CreatedAt: 10}}},
 	}
 	effects, err := PlanRadiusQuotaUsageDebits(4, 2*1024*mb, candidates)
-	if err != nil { t.Fatal(err) }
-	if len(effects) != 2 { t.Fatalf("effects=%d want 2: %+v", len(effects), effects) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(effects) != 2 {
+		t.Fatalf("effects=%d want 2: %+v", len(effects), effects)
+	}
 	if effects[0].AllocationID != 10 || effects[0].CreditLotID != 12 || effects[0].Bytes != 500*mb {
 		t.Fatalf("first effect did not exhaust oldest quota: %+v", effects[0])
 	}
@@ -27,13 +31,15 @@ func TestPlanRadiusQuotaUsageDebitsSplitsAcrossOldestSameGroupQuotas(t *testing.
 func TestPlanRadiusQuotaUsageDebitsUsesOldestLotsAndNeverBorrowsAcrossGroups(t *testing.T) {
 	const mb = int64(1024 * 1024)
 	candidate := RadiusQuotaDebitCandidate{AllocationID: 1, AccountID: 2, QuotaID: 3, OwnerUserID: 4,
-		GroupID: 8, QuotaCreatedAt: 1, AvailableBytes: 1000*mb,
+		GroupID: 8, QuotaCreatedAt: 1, AvailableBytes: 1000 * mb,
 		Lots: []RadiusQuotaDebitLot{
-			{ID: 2, QuotaID: 3, AvailableBytes: 600*mb, CreatedAt: 20},
-			{ID: 1, QuotaID: 3, AvailableBytes: 400*mb, CreatedAt: 10},
+			{ID: 2, QuotaID: 3, AvailableBytes: 600 * mb, CreatedAt: 20},
+			{ID: 1, QuotaID: 3, AvailableBytes: 400 * mb, CreatedAt: 10},
 		}}
 	effects, err := PlanRadiusQuotaUsageDebits(8, 700*mb, []RadiusQuotaDebitCandidate{candidate})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(effects) != 2 || effects[0].CreditLotID != 1 || effects[0].Bytes != 400*mb ||
 		effects[1].CreditLotID != 2 || effects[1].Bytes != 300*mb {
 		t.Fatalf("oldest-lot order incorrect: %+v", effects)

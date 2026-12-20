@@ -23,20 +23,22 @@ import (
 
 // InboundController handles HTTP requests related to Xray inbounds management.
 type InboundController struct {
-	clientEdits    *clientEditReconciliation
-	inboundService service.InboundService
-	xrayService    service.XrayService
-	l2tpService    service.L2tpService
-	pptpService    service.PptpService
-	openvpnService service.OpenVpnService
-	ocservService  service.OcservService
-	sstpService    service.SstpService
-	ikev2Service   service.Ikev2Service
-	wgcService     service.WgcService
-	awgService     service.AwgService
-	greService     service.GreService
-	mtprotoService service.MtprotoService
-	sshService     service.SshService
+	clientEdits      *clientEditReconciliation
+	inboundService   service.InboundService
+	xrayService      service.XrayService
+	l2tpService      service.L2tpService
+	pptpService      service.PptpService
+	openvpnService   service.OpenVpnService
+	ocservService    service.OcservService
+	sstpService      service.SstpService
+	ikev2Service     service.Ikev2Service
+	ipsecService     service.IpsecService
+	softetherService service.SoftEtherService
+	wgcService       service.WgcService
+	awgService       service.AwgService
+	greService       service.GreService
+	mtprotoService   service.MtprotoService
+	sshService       service.SshService
 }
 
 // NewInboundController creates a new InboundController and sets up its routes.
@@ -169,6 +171,8 @@ func (a *InboundController) initRouter(g *gin.RouterGroup) {
 	// it only when settings.serverAddr is blank, since that fallback is a server-side
 	// default-route probe a browser cannot reproduce.
 	g.GET("/:id/ikev2-remote-id", read, owns, a.getIkev2RemoteId)
+	g.GET("/:id/ikev2-mobileconfig/:email", read, owns, ownsClient, a.getIkev2MobileConfig)
+	g.GET("/:id/ikev2-sswan/:email", read, owns, ownsClient, a.getIkev2StrongSwan)
 
 	// Address-plane introspection (web/controller/addressing.go). The pool, the slot
 	// and the tunnel address an account lands on are all decided by the panel and were
@@ -331,6 +335,44 @@ func (a *InboundController) ikev2Changed(clientOnly bool) {
 		service.ResetAllocations("ikev2")
 	}
 	a.ikev2Service.KillDisabledSessions()
+	a.xrayService.SetToNeedRestart()
+}
+
+func (a *InboundController) onIpsecChanged()       { a.ipsecChanged(false) }
+func (a *InboundController) onIpsecClientChanged() { a.ipsecChanged(true) }
+func (a *InboundController) ipsecChanged(clientOnly bool) {
+	expanded := service.AutoExpandVpnRanges("ipsec")
+	if err := a.ipsecService.GenerateAllConfigs(); err != nil {
+		logger.Warning("IPsec: config generation failed:", err)
+	}
+	if err := a.ipsecService.SetupRouting(); err != nil {
+		logger.Warning("IPsec: routing setup failed:", err)
+	}
+	if err := a.ipsecService.RestartServices(); err != nil {
+		logger.Warning("IPsec: service restart failed:", err)
+	}
+	if !clientOnly || expanded {
+		service.ResetAllocations("ipsec")
+	}
+	a.xrayService.SetToNeedRestart()
+}
+
+func (a *InboundController) onSoftEtherChanged()       { a.softetherChanged(false) }
+func (a *InboundController) onSoftEtherClientChanged() { a.softetherChanged(true) }
+func (a *InboundController) softetherChanged(clientOnly bool) {
+	expanded := service.AutoExpandVpnRanges("softether")
+	if err := a.softetherService.GenerateAllConfigs(); err != nil {
+		logger.Warning("SoftEther: config generation failed:", err)
+	}
+	if err := a.softetherService.SetupRouting(); err != nil {
+		logger.Warning("SoftEther: routing setup failed:", err)
+	}
+	if err := a.softetherService.RestartServices(); err != nil {
+		logger.Warning("SoftEther: service restart failed:", err)
+	}
+	if !clientOnly || expanded {
+		service.ResetAllocations("softether")
+	}
 	a.xrayService.SetToNeedRestart()
 }
 
@@ -740,6 +782,10 @@ func (a *InboundController) addInbound(c *gin.Context) {
 		a.onSstpChanged()
 	} else if inbound.Protocol == model.IKEV2 {
 		a.onIkev2Changed()
+	} else if inbound.Protocol == model.IPSEC {
+		a.onIpsecChanged()
+	} else if inbound.Protocol == model.SOFTETHER {
+		a.onSoftEtherChanged()
 	} else if inbound.Protocol == model.WGC {
 		a.onWgcChanged()
 	} else if inbound.Protocol == model.AWG {
@@ -825,6 +871,10 @@ func (a *InboundController) delInbound(c *gin.Context) {
 		a.onSstpChanged()
 	} else if oldInbound != nil && oldInbound.Protocol == model.IKEV2 {
 		a.onIkev2Changed()
+	} else if oldInbound != nil && oldInbound.Protocol == model.IPSEC {
+		a.onIpsecChanged()
+	} else if oldInbound != nil && oldInbound.Protocol == model.SOFTETHER {
+		a.onSoftEtherChanged()
 	} else if oldInbound != nil && oldInbound.Protocol == model.WGC {
 		a.onWgcChanged()
 	} else if oldInbound != nil && oldInbound.Protocol == model.AWG {
@@ -919,7 +969,7 @@ func (a *InboundController) updateInbound(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
-	inbound, needRestart, err := a.inboundService.UpdateInbound(inbound)
+	inbound, needRestart, err := a.inboundService.UpdateInbound(inbound, currentUserId(c))
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
@@ -938,6 +988,10 @@ func (a *InboundController) updateInbound(c *gin.Context) {
 		a.onSstpChanged()
 	} else if inbound.Protocol == model.IKEV2 {
 		a.onIkev2Changed()
+	} else if inbound.Protocol == model.IPSEC {
+		a.onIpsecChanged()
+	} else if inbound.Protocol == model.SOFTETHER {
+		a.onSoftEtherChanged()
 	} else if inbound.Protocol == model.WGC {
 		a.onWgcChanged()
 	} else if inbound.Protocol == model.AWG {
@@ -3119,6 +3173,46 @@ func (a *InboundController) getIkev2RemoteId(c *gin.Context) {
 	jsonObj(c, map[string]string{"remoteId": remoteId}, nil)
 }
 
+func (a *InboundController) getIkev2MobileConfig(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		jsonMsg(c, "Invalid inbound ID", err)
+		return
+	}
+	inbound, err := a.inboundService.GetInbound(id)
+	if err != nil {
+		jsonMsg(c, "Inbound not found", err)
+		return
+	}
+	data, filename, err := a.ikev2Service.BuildIkev2MobileConfig(inbound, c.Param("email"))
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	c.Data(http.StatusOK, "application/x-apple-aspen-config", data)
+}
+
+func (a *InboundController) getIkev2StrongSwan(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		jsonMsg(c, "Invalid inbound ID", err)
+		return
+	}
+	inbound, err := a.inboundService.GetInbound(id)
+	if err != nil {
+		jsonMsg(c, "Inbound not found", err)
+		return
+	}
+	data, filename, err := a.ikev2Service.BuildIkev2StrongSwanProfile(inbound, c.Param("email"))
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	c.Data(http.StatusOK, "application/vnd.strongswan.profile", data)
+}
+
 // checkIkev2Cert inspects the supplied IKEv2 server certificate's public-key type
 // and returns a device-compatibility warning (non-RSA → iOS silently rejects it).
 // Non-blocking: the UI surfaces the warning; it does not prevent saving.
@@ -3445,6 +3539,10 @@ func (a *InboundController) reconcileForInbounds(inboundIds []int, needRestart b
 			reconcile = a.onSstpClientChanged
 		case model.IKEV2:
 			reconcile = a.onIkev2ClientChanged
+		case model.IPSEC:
+			reconcile = a.onIpsecClientChanged
+		case model.SOFTETHER:
+			reconcile = a.onSoftEtherClientChanged
 		case model.WGC:
 			reconcile = a.onWgcClientChanged
 		case model.AWG:

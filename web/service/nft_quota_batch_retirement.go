@@ -92,7 +92,6 @@ func buildNftQuotaRetirementSourceBatch(
 	return batch, nil
 }
 
-
 // nftQuotaRetirementFinalSampleFromStored converts database-verified immutable
 // evidence into the collector's counter identity. The database loader must have
 // already checked the live claim and payload hash; this second boundary binds the
@@ -124,7 +123,6 @@ func nftQuotaRetirementFinalSampleFromStored(
 		DownBytes: uint64(sample.DownBytes),
 	}, nil
 }
-
 
 // buildNftQuotaRetirementCheckpoint handles a valid final sample that contains
 // no new bytes since the last committed checkpoint. There is no financial batch

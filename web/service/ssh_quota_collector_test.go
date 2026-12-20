@@ -13,9 +13,9 @@ import (
 
 	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"golang.org/x/crypto/ssh"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"golang.org/x/crypto/ssh"
 )
 
 type sshQuotaTestMapper struct{}
@@ -27,7 +27,7 @@ func (sshQuotaTestMapper) MapBatch(_ context.Context, _ database.CollectorSource
 			Journal: event,
 			Ledger: model.QuotaLedgerEntry{
 				IdempotencyKey: "ssh-test:" + event.EventKey,
-				OwnerUserID: 1, QuotaID: 1, AccountID: 1,
+				OwnerUserID:    1, QuotaID: 1, AccountID: 1,
 				EntryType: "usage", DeltaBytes: -event.Bytes,
 			},
 		})
@@ -38,14 +38,18 @@ func (sshQuotaTestMapper) MapBatch(_ context.Context, _ database.CollectorSource
 func openSSHQuotaTestDB(t *testing.T, path string) *gorm.DB {
 	t.Helper()
 	gdb, err := gorm.Open(sqlite.Open(path+"?_journal_mode=WAL&_synchronous=NORMAL&_busy_timeout=10000"), &gorm.Config{})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	models := []any{
 		&model.CollectorSource{}, &model.CollectorGeneration{}, &model.CollectorBatch{},
 		&model.CollectorJournal{}, &model.CollectorCheckpoint{}, &model.QuotaLedgerEntry{},
 		&model.SSHCollectorPendingBatch{},
 	}
 	for _, item := range models {
-		if err := gdb.AutoMigrate(item); err != nil { t.Fatalf("migrate %T: %v", item, err) }
+		if err := gdb.AutoMigrate(item); err != nil {
+			t.Fatalf("migrate %T: %v", item, err)
+		}
 	}
 	return gdb
 }
@@ -58,28 +62,44 @@ func sshQuotaTestEngine(gdb *gorm.DB, adapter database.CollectorAdapter) *databa
 	if err := gdb.Where("source_key = ?", desc.SourceKey).First(&source).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		source = model.CollectorSource{SourceKey: desc.SourceKey, SourceType: desc.SourceType,
 			NodeID: desc.NodeID, InstanceKey: desc.InstanceKey, State: model.CollectorSourceActive}
-		if err := gdb.Create(&source).Error; err != nil { panic(err) }
-	} else if err != nil { panic(err) }
+		if err := gdb.Create(&source).Error; err != nil {
+			panic(err)
+		}
+	} else if err != nil {
+		panic(err)
+	}
 	var generation model.CollectorGeneration
 	if err := gdb.Where("source_id = ? AND generation_key = ?", source.Id, desc.GenerationKey).First(&generation).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		generation = model.CollectorGeneration{SourceID: source.Id, GenerationKey: desc.GenerationKey,
 			ProcessIdentity: desc.ProcessIdentity, State: model.CollectorGenerationOpen, StartedAt: time.Now().Unix()}
-		if err := gdb.Create(&generation).Error; err != nil { panic(err) }
-	} else if err != nil { panic(err) }
+		if err := gdb.Create(&generation).Error; err != nil {
+			panic(err)
+		}
+	} else if err != nil {
+		panic(err)
+	}
 	return &database.CollectorEngine{DB: gdb, Adapter: adapter, Mapper: sshQuotaTestMapper{}}
 }
 
 func assertSSHQuotaCounts(t *testing.T, gdb *gorm.DB, batches, events, ledgers, checkpoints int64) {
 	t.Helper()
-	for _, item := range []struct{name string; model any; want int64}{
+	for _, item := range []struct {
+		name  string
+		model any
+		want  int64
+	}{
 		{"batches", &model.CollectorBatch{}, batches},
 		{"events", &model.CollectorJournal{}, events},
 		{"ledgers", &model.QuotaLedgerEntry{}, ledgers},
 		{"checkpoints", &model.CollectorCheckpoint{}, checkpoints},
 	} {
 		var got int64
-		if err := gdb.Model(item.model).Count(&got).Error; err != nil { t.Fatal(err) }
-		if got != item.want { t.Fatalf("%s=%d want %d", item.name, got, item.want) }
+		if err := gdb.Model(item.model).Count(&got).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got != item.want {
+			t.Fatalf("%s=%d want %d", item.name, got, item.want)
+		}
 	}
 }
 
@@ -98,12 +118,18 @@ func TestSSHQuotaCollectorStagesSourceFactsAndAcknowledgesAfterCommit(t *testing
 	}
 	engine := sshQuotaTestEngine(gdb, adapter)
 
-	if err := engine.IngestOnce(context.Background()); err != nil { t.Fatal(err) }
+	if err := engine.IngestOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	assertSSHQuotaCounts(t, gdb, 1, 2, 2, 1)
 
 	var rows []model.CollectorJournal
-	if err := gdb.Order("sequence asc").Find(&rows).Error; err != nil { t.Fatal(err) }
-	if len(rows) != 2 { t.Fatalf("journal rows=%d want 2", len(rows)) }
+	if err := gdb.Order("sequence asc").Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("journal rows=%d want 2", len(rows))
+	}
 	if rows[0].Direction != "up" || rows[0].Bytes != 1200 || rows[1].Direction != "down" || rows[1].Bytes != 3400 {
 		t.Fatalf("unexpected source facts: %+v", rows)
 	}
@@ -113,8 +139,12 @@ func TestSSHQuotaCollectorStagesSourceFactsAndAcknowledgesAfterCommit(t *testing
 		}
 	}
 	var pendingCount int64
-	if err := gdb.Model(&model.SSHCollectorPendingBatch{}).Count(&pendingCount).Error; err != nil { t.Fatal(err) }
-	if pendingCount != 0 { t.Fatalf("acknowledged source spool rows=%d want 0", pendingCount) }
+	if err := gdb.Model(&model.SSHCollectorPendingBatch{}).Count(&pendingCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if pendingCount != 0 {
+		t.Fatalf("acknowledged source spool rows=%d want 0", pendingCount)
+	}
 
 	if err := engine.IngestOnce(context.Background()); !errors.Is(err, ErrSSHCollectorNoTraffic) {
 		t.Fatalf("empty poll error=%v want ErrSSHCollectorNoTraffic", err)
@@ -135,23 +165,35 @@ func TestSSHQuotaCollectorReplaysCommittedBatchAfterAckFailureAndRestart(t *test
 	}
 	assertSSHQuotaCounts(t, gdb, 1, 2, 2, 1)
 	var pendingBeforeRestart int64
-	if err := gdb.Model(&model.SSHCollectorPendingBatch{}).Count(&pendingBeforeRestart).Error; err != nil { t.Fatal(err) }
-	if pendingBeforeRestart != 1 { t.Fatalf("pending source spool rows=%d want 1 after ACK failure", pendingBeforeRestart) }
+	if err := gdb.Model(&model.SSHCollectorPendingBatch{}).Count(&pendingBeforeRestart).Error; err != nil {
+		t.Fatal(err)
+	}
+	if pendingBeforeRestart != 1 {
+		t.Fatalf("pending source spool rows=%d want 1 after ACK failure", pendingBeforeRestart)
+	}
 
 	// Simulate a fresh process: its live counters are empty, but the old generation's
 	// immutable source batch remains in SQLite and Descriptor must select that generation.
 	restartedManager := newSshManager()
 	restarted := newActiveSSHQuotaCollectorAdapter(gdb, restartedManager, "boot-after-restart")
-	if err := sshQuotaTestEngine(gdb, restarted).IngestOnce(context.Background()); err != nil { t.Fatal(err) }
+	if err := sshQuotaTestEngine(gdb, restarted).IngestOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	assertSSHQuotaCounts(t, gdb, 1, 2, 2, 1)
 	var pendingCount int64
-	if err := gdb.Model(&model.SSHCollectorPendingBatch{}).Count(&pendingCount).Error; err != nil { t.Fatal(err) }
-	if pendingCount != 0 { t.Fatalf("replayed source spool rows=%d want 0", pendingCount) }
+	if err := gdb.Model(&model.SSHCollectorPendingBatch{}).Count(&pendingCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if pendingCount != 0 {
+		t.Fatalf("replayed source spool rows=%d want 0", pendingCount)
+	}
 }
 
 func TestSSHQuotaCollectorCrashHelper(t *testing.T) {
 	path := os.Getenv("SSH_QUOTA_CRASH_DB")
-	if path == "" { return }
+	if path == "" {
+		return
+	}
 	gdb := openSSHQuotaTestDB(t, path)
 	manager := newSshManager()
 	acct := manager.acctFor(31, "crash@example.test")
@@ -176,34 +218,60 @@ func TestSSHQuotaCollectorProcessCrashRecoveryFromDurableSourceSpool(t *testing.
 	// engine commits Journal/Ledger/Checkpoint and only then ACKs the durable spool.
 	reopened := openSSHQuotaTestDB(t, path)
 	var staged model.SSHCollectorPendingBatch
-	if err := reopened.First(&staged).Error; err != nil { t.Fatalf("durable source batch missing after crash: %v", err) }
+	if err := reopened.First(&staged).Error; err != nil {
+		t.Fatalf("durable source batch missing after crash: %v", err)
+	}
 	restarted := newActiveSSHQuotaCollectorAdapter(reopened, newSshManager(), "boot-crash-parent")
-	if err := sshQuotaTestEngine(reopened, restarted).IngestOnce(context.Background()); err != nil { t.Fatal(err) }
+	if err := sshQuotaTestEngine(reopened, restarted).IngestOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	// ACK is idempotent even if the original successful delete is retried.
-	if err := restarted.Acknowledge(context.Background(), staged.AckToken); err != nil { t.Fatalf("duplicate ACK failed: %v", err) }
+	if err := restarted.Acknowledge(context.Background(), staged.AckToken); err != nil {
+		t.Fatalf("duplicate ACK failed: %v", err)
+	}
 	assertSSHQuotaCounts(t, reopened, 1, 2, 2, 1)
 
 	var batch model.CollectorBatch
-	if err := reopened.First(&batch).Error; err != nil { t.Fatal(err) }
+	if err := reopened.First(&batch).Error; err != nil {
+		t.Fatal(err)
+	}
 	var checkpoint model.CollectorCheckpoint
-	if err := reopened.First(&checkpoint).Error; err != nil { t.Fatal(err) }
+	if err := reopened.First(&checkpoint).Error; err != nil {
+		t.Fatal(err)
+	}
 	if checkpoint.LastSequence != batch.LastSequence || checkpoint.SnapshotJSON == "" {
 		t.Fatalf("recovered checkpoint does not match batch: batch=%+v checkpoint=%+v", batch, checkpoint)
 	}
 	var journals []model.CollectorJournal
-	if err := reopened.Order("sequence asc").Find(&journals).Error; err != nil { t.Fatal(err) }
+	if err := reopened.Order("sequence asc").Find(&journals).Error; err != nil {
+		t.Fatal(err)
+	}
 	for _, event := range journals {
-		if event.BatchID != batch.Id || event.State != model.CollectorEventApplied { t.Fatalf("recovered event not linked/applied: %+v", event) }
+		if event.BatchID != batch.Id || event.State != model.CollectorEventApplied {
+			t.Fatalf("recovered event not linked/applied: %+v", event)
+		}
 		var ledger model.QuotaLedgerEntry
-		if err := reopened.Where("source_event_id = ?", event.Id).First(&ledger).Error; err != nil { t.Fatal(err) }
-		if ledger.DeltaBytes != -event.Bytes { t.Fatalf("ledger delta mismatch: event=%+v ledger=%+v", event, ledger) }
+		if err := reopened.Where("source_event_id = ?", event.Id).First(&ledger).Error; err != nil {
+			t.Fatal(err)
+		}
+		if ledger.DeltaBytes != -event.Bytes {
+			t.Fatalf("ledger delta mismatch: event=%+v ledger=%+v", event, ledger)
+		}
 	}
 	var pendingCount int64
-	if err := reopened.Model(&model.SSHCollectorPendingBatch{}).Count(&pendingCount).Error; err != nil { t.Fatal(err) }
-	if pendingCount != 0 { t.Fatalf("crash-recovered source spool rows=%d want 0", pendingCount) }
+	if err := reopened.Model(&model.SSHCollectorPendingBatch{}).Count(&pendingCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if pendingCount != 0 {
+		t.Fatalf("crash-recovered source spool rows=%d want 0", pendingCount)
+	}
 	var integrity string
-	if err := reopened.Raw("PRAGMA integrity_check").Scan(&integrity).Error; err != nil { t.Fatal(err) }
-	if integrity != "ok" { t.Fatalf("integrity_check=%q", integrity) }
+	if err := reopened.Raw("PRAGMA integrity_check").Scan(&integrity).Error; err != nil {
+		t.Fatal(err)
+	}
+	if integrity != "ok" {
+		t.Fatalf("integrity_check=%q", integrity)
+	}
 }
 
 func TestSSHQuotaCollectorConcurrentCounterReaders(t *testing.T) {
@@ -225,7 +293,9 @@ func TestSSHQuotaCollectorConcurrentCounterReaders(t *testing.T) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		for i := 0; i < iterations; i++ { manager.collect() }
+		for i := 0; i < iterations; i++ {
+			manager.collect()
+		}
 	}()
 	go func() {
 		defer wg.Done()
@@ -234,8 +304,12 @@ func TestSSHQuotaCollectorConcurrentCounterReaders(t *testing.T) {
 		}
 	}()
 	wg.Wait()
-	if got := acct.up.Load(); got != workers*iterations { t.Fatalf("upload total=%d", got) }
-	if got := acct.down.Load(); got != workers*iterations*2 { t.Fatalf("download total=%d", got) }
+	if got := acct.up.Load(); got != workers*iterations {
+		t.Fatalf("upload total=%d", got)
+	}
+	if got := acct.down.Load(); got != workers*iterations*2 {
+		t.Fatalf("download total=%d", got)
+	}
 }
 
 func TestSSHQuotaCollectorBatchSequencesContinueAfterAcknowledgement(t *testing.T) {
@@ -245,19 +319,28 @@ func TestSSHQuotaCollectorBatchSequencesContinueAfterAcknowledgement(t *testing.
 	adapter := newActiveSSHQuotaCollectorAdapter(gdb, manager, "boot-sequence")
 	engine := sshQuotaTestEngine(gdb, adapter)
 	acct.up.Add(10)
-	if err := engine.IngestOnce(context.Background()); err != nil { t.Fatal(err) }
+	if err := engine.IngestOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	acct.down.Add(20)
-	if err := engine.IngestOnce(context.Background()); err != nil { t.Fatal(err) }
+	if err := engine.IngestOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	var rows []model.CollectorJournal
-	if err := gdb.Order("sequence asc").Find(&rows).Error; err != nil { t.Fatal(err) }
+	if err := gdb.Order("sequence asc").Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
 	if len(rows) != 2 || rows[0].Sequence != 1 || rows[1].Sequence != 2 {
 		t.Fatalf("SSH sequence did not advance monotonically: %+v", rows)
 	}
 	var batches int64
-	if err := gdb.Model(&model.CollectorBatch{}).Count(&batches).Error; err != nil { t.Fatal(err) }
-	if batches != 2 { t.Fatalf("batches=%d want 2", batches) }
+	if err := gdb.Model(&model.CollectorBatch{}).Count(&batches).Error; err != nil {
+		t.Fatal(err)
+	}
+	if batches != 2 {
+		t.Fatalf("batches=%d want 2", batches)
+	}
 }
-
 
 func TestSSHQuotaCollectorKeepsSameAccountSeparatedByInbound(t *testing.T) {
 	gdb := openSSHQuotaTestDB(t, filepath.Join(t.TempDir(), "ssh-inbounds.db"))
@@ -267,15 +350,18 @@ func TestSSHQuotaCollectorKeepsSameAccountSeparatedByInbound(t *testing.T) {
 	first.up.Add(100)
 	second.down.Add(200)
 	adapter := newActiveSSHQuotaCollectorAdapter(gdb, manager, "boot-inbounds")
-	if err := sshQuotaTestEngine(gdb, adapter).IngestOnce(context.Background()); err != nil { t.Fatal(err) }
+	if err := sshQuotaTestEngine(gdb, adapter).IngestOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	var rows []model.CollectorJournal
-	if err := gdb.Order("sequence asc").Find(&rows).Error; err != nil { t.Fatal(err) }
+	if err := gdb.Order("sequence asc").Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
 	if len(rows) != 2 || rows[0].GroupID != 61 || rows[1].GroupID != 62 ||
 		rows[0].ClientIdentity != rows[1].ClientIdentity {
 		t.Fatalf("same account was not split by source inbound: %+v", rows)
 	}
 }
-
 
 // newActiveSSHQuotaCollectorAdapter models the explicit worker-start transition in
 // tests that exercise an active collector. Production adapter construction is inert.
@@ -354,11 +440,11 @@ func TestSSHQuotaCollectorRealSSHUploadDownloadIntegration(t *testing.T) {
 	db := database.GetDB()
 
 	type testAccount struct {
-		inbound *model.Inbound
+		inbound  *model.Inbound
 		username string
 		password string
-		email string
-		payload []byte
+		email    string
+		payload  []byte
 	}
 	accounts := []testAccount{
 		{username: "alice", password: "alice-secret", email: "alice@ssh-test", payload: []byte("upload-from-alice-through-real-ssh")},
@@ -395,10 +481,10 @@ func TestSSHQuotaCollectorRealSSHUploadDownloadIntegration(t *testing.T) {
 	echoPort := startTCPEcho(t)
 	for _, account := range accounts {
 		cfg := &ssh.ClientConfig{
-			User: account.username,
-			Auth: []ssh.AuthMethod{ssh.Password(account.password)},
+			User:            account.username,
+			Auth:            []ssh.AuthMethod{ssh.Password(account.password)},
 			HostKeyCallback: ssh.InsecureIgnoreHostKey(),
-			Timeout: 5 * time.Second,
+			Timeout:         5 * time.Second,
 		}
 		client, err := ssh.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", account.inbound.Port), cfg)
 		if err != nil {
@@ -436,7 +522,9 @@ func TestSSHQuotaCollectorRealSSHUploadDownloadIntegration(t *testing.T) {
 				break
 			}
 		}
-		if complete { break }
+		if complete {
+			break
+		}
 		if time.Now().After(deadline) {
 			t.Fatalf("SSH counters did not reach expected upload/download totals: %+v", snapshot)
 		}
@@ -460,7 +548,9 @@ func TestSSHQuotaCollectorRealSSHUploadDownloadIntegration(t *testing.T) {
 	for _, event := range events {
 		matched := false
 		for _, account := range accounts {
-			if event.GroupID != account.inbound.Id || event.ClientIdentity != account.email { continue }
+			if event.GroupID != account.inbound.Id || event.ClientIdentity != account.email {
+				continue
+			}
 			want := int64(len(account.payload))
 			if event.Direction != "up" && event.Direction != "down" {
 				t.Fatalf("unexpected direction: %+v", event)
@@ -473,12 +563,16 @@ func TestSSHQuotaCollectorRealSSHUploadDownloadIntegration(t *testing.T) {
 			matched = true
 			break
 		}
-		if !matched { t.Fatalf("collector event lost account/inbound identity: %+v", event) }
+		if !matched {
+			t.Fatalf("collector event lost account/inbound identity: %+v", event)
+		}
 	}
 	for _, account := range accounts {
 		for _, direction := range []string{"up", "down"} {
 			key := fmt.Sprintf("%d:%s:%s", account.inbound.Id, account.email, direction)
-			if !seen[key] { t.Fatalf("missing raw source event %s", key) }
+			if !seen[key] {
+				t.Fatalf("missing raw source event %s", key)
+			}
 		}
 	}
 }

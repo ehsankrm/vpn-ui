@@ -157,7 +157,6 @@ func TestAllocationRollbackCannotRemoveNewerReservation(t *testing.T) {
 	}
 }
 
-
 func TestAllocationReservationBookConcurrentFreeIPHasSingleWinner(t *testing.T) {
 	book := newAllocationReservationBook()
 	const contenders = 32
@@ -486,14 +485,13 @@ func TestAllocationReservationBookRejectsStaleStationOrPendingPlanAtReserve(t *t
 	}
 }
 
-
 func TestAllocationReservationBookSnapshotsAreDetachedFromCallers(t *testing.T) {
 	book := newAllocationReservationBook()
 	ip := "10.4.1.2"
 	owner := allocationOwnerSnapshot{
-		SessionKey: "openconnect:" + ip + ":lifetime-a",
+		SessionKey:       "openconnect:" + ip + ":lifetime-a",
 		ReservationToken: "lifetime-a",
-		Protocol: "openconnect", GroupID: 12, ClientIdentity: "alice@example.test",
+		Protocol:         "openconnect", GroupID: 12, ClientIdentity: "alice@example.test",
 		IP: ip, Version: 3,
 	}
 	book.seedOwner(owner)
@@ -556,16 +554,15 @@ func TestAllocationReservationBookSnapshotsAreDetachedFromCallers(t *testing.T) 
 	}
 }
 
-
 func TestAllocationReservationBookReserveAndRollbackPreserveCommittedOwnerAndLeases(t *testing.T) {
 	book := newAllocationReservationBook()
 	ip := "10.4.1.2"
 	pendingUntil := time.Unix(1_800_000_100, 0)
 	stationSeen := time.Unix(1_800_000_050, 0)
 	owner := allocationOwnerSnapshot{
-		SessionKey: "openconnect:" + ip + ":lifetime-a",
+		SessionKey:       "openconnect:" + ip + ":lifetime-a",
 		ReservationToken: "lifetime-a",
-		Protocol: "openconnect", GroupID: 12, ClientIdentity: "alice@example.test",
+		Protocol:         "openconnect", GroupID: 12, ClientIdentity: "alice@example.test",
 		IP: ip, Version: 7,
 	}
 	book.seedOwner(owner)
@@ -629,7 +626,6 @@ func TestAllocationReservationBookReserveAndRollbackPreserveCommittedOwnerAndLea
 	}
 }
 
-
 func TestRadiusServiceReservationFenceAllowsOneConcurrentWinner(t *testing.T) {
 	s := &RadiusService{}
 	const contenders = 32
@@ -692,15 +688,15 @@ func TestRadiusServiceReservationFenceSnapshotsCallerPlan(t *testing.T) {
 	s := &RadiusService{}
 	plan := validAllocationPlan()
 	owner := &allocationOwnerSnapshot{
-		SessionKey: "openconnect:" + plan.IP + ":lifetime-a",
+		SessionKey:       "openconnect:" + plan.IP + ":lifetime-a",
 		ReservationToken: "lifetime-a",
-		Protocol: plan.Protocol, GroupID: plan.GroupID,
+		Protocol:         plan.Protocol, GroupID: plan.GroupID,
 		ClientIdentity: "alice@example.test", IP: plan.IP, Version: 2,
 	}
 	victim := &allocationOwnerSnapshot{
-		SessionKey: "openconnect:10.4.1.9:lifetime-v",
+		SessionKey:       "openconnect:10.4.1.9:lifetime-v",
 		ReservationToken: "lifetime-v",
-		Protocol: plan.Protocol, GroupID: plan.GroupID,
+		Protocol:         plan.Protocol, GroupID: plan.GroupID,
 		ClientIdentity: "victim@example.test", IP: "10.4.1.9", Version: 1,
 	}
 	plan.ExpectedOwner = owner
@@ -728,7 +724,6 @@ func TestRadiusServiceReservationFenceSnapshotsCallerPlan(t *testing.T) {
 		t.Fatal("owner token should release its provisional fence")
 	}
 }
-
 
 func TestRadiusServiceFreeSlotReservationRejectsStalePendingLease(t *testing.T) {
 	s := &RadiusService{pending: map[string]time.Time{
@@ -781,7 +776,6 @@ func TestRadiusServiceFreeSlotReservationAllowsUnchangedSnapshot(t *testing.T) {
 	}
 }
 
-
 func TestBuildDurableFreeSlotPrepareInput(t *testing.T) {
 	plan := validAllocationPlan()
 	now := time.Unix(900, 0)
@@ -806,9 +800,9 @@ func TestBuildDurableFreeSlotPrepareInput(t *testing.T) {
 
 func TestBuildDurableFreeSlotPrepareInputRejectsNonFreeOrIncompletePlans(t *testing.T) {
 	tests := []struct {
-		name       string
-		mutate     func(*allocationPlan)
-		nas        string
+		name   string
+		mutate func(*allocationPlan)
+		nas    string
 	}{
 		{name: "prior owner", mutate: func(p *allocationPlan) {
 			p.ExpectedOwner = &allocationOwnerSnapshot{SessionKey: "old", IP: p.IP, Version: 2}

@@ -291,7 +291,7 @@
       <template v-if="inbound.protocol === Protocols.OPENVPN">{{template "form/openvpn"}}</template>
       <template v-if="inbound.protocol === Protocols.OPENCONNECT">{{template "form/openconnect"}}</template>
       <template v-if="inbound.protocol === Protocols.SSTP">{{template "form/sstp"}}</template>
-      <template v-if="inbound.protocol === Protocols.IKEV2">{{template "form/ikev2"}}</template>
+      <template v-if="inbound.protocol === Protocols.IKEV2 || inbound.protocol === Protocols.IPSEC || inbound.protocol === Protocols.SOFTETHER">{{template "form/ikev2"}}</template>
       <template v-if="inbound.protocol === Protocols.WGC">{{template "form/wgc"}}</template>
       <template v-if="inbound.protocol === Protocols.AWG">{{template "form/awg"}}</template>
       <template v-if="inbound.protocol === Protocols.GRE">{{template "form/gre"}}</template>
@@ -329,7 +329,7 @@
       <template v-if="inbound.protocol === Protocols.OPENVPN">{{template "form/openvpn/security"}}</template>
       <template v-if="inbound.protocol === Protocols.OPENCONNECT">{{template "form/openconnect/security"}}</template>
       <template v-if="inbound.protocol === Protocols.SSTP">{{template "form/sstp/security"}}</template>
-      <template v-if="inbound.protocol === Protocols.IKEV2">{{template "form/ikev2/security"}}</template>
+      <template v-if="inbound.protocol === Protocols.IKEV2 || inbound.protocol === Protocols.IPSEC || inbound.protocol === Protocols.SOFTETHER">{{template "form/ikev2/security"}}</template>
       <template v-if="inbound.protocol === Protocols.L2TP">{{template "form/l2tp/security"}}</template>
       <template v-if="inbound.protocol === Protocols.WGC">{{template "form/wgc/security"}}</template>
       <template v-if="inbound.protocol === Protocols.AWG">{{template "form/awg/security"}}</template>
@@ -343,7 +343,7 @@
       <template v-if="inbound.protocol === Protocols.OPENVPN">{{template "form/openvpn/network"}}</template>
       <template v-if="inbound.protocol === Protocols.OPENCONNECT">{{template "form/openconnect/network"}}</template>
       <template v-if="inbound.protocol === Protocols.SSTP">{{template "form/sstp/network"}}</template>
-      <template v-if="inbound.protocol === Protocols.IKEV2">{{template "form/ikev2/network"}}</template>
+      <template v-if="inbound.protocol === Protocols.IKEV2 || inbound.protocol === Protocols.IPSEC || inbound.protocol === Protocols.SOFTETHER">{{template "form/ikev2/network"}}</template>
       <template v-if="inbound.protocol === Protocols.L2TP">{{template "form/l2tp/network"}}</template>
       <template v-if="inbound.protocol === Protocols.PPTP">{{template "form/pptp/network"}}</template>
       <template v-if="inbound.protocol === Protocols.WGC">{{template "form/wgc/network"}}</template>
@@ -424,7 +424,7 @@
       <template v-if="inbound.protocol === Protocols.OPENVPN">{{template "form/openvpn/access"}}</template>
       <template v-if="inbound.protocol === Protocols.OPENCONNECT">{{template "form/openconnect/access"}}</template>
       <template v-if="inbound.protocol === Protocols.SSTP">{{template "form/sstp/access"}}</template>
-      <template v-if="inbound.protocol === Protocols.IKEV2">{{template "form/ikev2/access"}}</template>
+      <template v-if="inbound.protocol === Protocols.IKEV2 || inbound.protocol === Protocols.IPSEC || inbound.protocol === Protocols.SOFTETHER">{{template "form/ikev2/access"}}</template>
       <template v-if="inbound.protocol === Protocols.L2TP">{{template "form/l2tp/access"}}</template>
       <template v-if="inbound.protocol === Protocols.PPTP">{{template "form/pptp/access"}}</template>
       <template v-if="inbound.protocol === Protocols.WGC">{{template "form/wgc/access"}}</template>
@@ -722,7 +722,7 @@
       <template v-if="inbound.protocol === Protocols.OPENVPN">{{template "form/openvpn/reach"}}</template>
       <template v-if="inbound.protocol === Protocols.OPENCONNECT">{{template "form/openconnect/reach"}}</template>
       <template v-if="inbound.protocol === Protocols.SSTP">{{template "form/sstp/reach"}}</template>
-      <template v-if="inbound.protocol === Protocols.IKEV2">{{template "form/ikev2/reach"}}</template>
+      <template v-if="inbound.protocol === Protocols.IKEV2 || inbound.protocol === Protocols.IPSEC || inbound.protocol === Protocols.SOFTETHER">{{template "form/ikev2/reach"}}</template>
       <template v-if="inbound.protocol === Protocols.L2TP">{{template "form/l2tp/reach"}}</template>
       <template v-if="inbound.protocol === Protocols.PPTP">{{template "form/pptp/reach"}}</template>
       <template v-if="inbound.protocol === Protocols.WGC">{{template "form/wgc/reach"}}</template>

@@ -13,17 +13,17 @@ import (
 )
 
 var (
-	ErrNftQuotaGenerationInput = errors.New("nft quota generation: invalid identity")
+	ErrNftQuotaGenerationInput      = errors.New("nft quota generation: invalid identity")
 	ErrNftQuotaGenerationTransition = errors.New("nft quota generation: previous generation requires explicit reconciliation")
 )
 
 type NftQuotaGenerationInput struct {
-	SourceKey string
-	SourceType string
-	NodeID int
-	InstanceKey string
+	SourceKey       string
+	SourceType      string
+	NodeID          int
+	InstanceKey     string
 	ProcessIdentity string
-	KernelBootID string
+	KernelBootID    string
 	RulesetIdentity string
 }
 

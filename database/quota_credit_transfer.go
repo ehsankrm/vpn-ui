@@ -16,7 +16,7 @@ var ErrQuotaCreditTransfer = errors.New("quota credit transfer rejected")
 
 const (
 	quotaCreditTransferOperation = "credit_transfer"
-	quotaCreditRenewalOperation = "credit_renewal"
+	quotaCreditRenewalOperation  = "credit_renewal"
 )
 
 // QuotaCreditTransferRequest moves available credit from one owner's quota to
@@ -24,13 +24,13 @@ const (
 // and destination account belongs to the calling service; this function enforces
 // the financial invariants and performs every balance/ledger write atomically.
 type QuotaCreditTransferRequest struct {
-	OperationKey        string
-	ActorUserID         int
-	SourceQuotaID       int
-	DestinationQuotaID  int
-	SourceCreditLotID   int
-	AmountBytes         int64
-	CreatedAt           int64
+	OperationKey       string
+	ActorUserID        int
+	SourceQuotaID      int
+	DestinationQuotaID int
+	SourceCreditLotID  int
+	AmountBytes        int64
+	CreatedAt          int64
 }
 
 type QuotaCreditTransferResult struct {
@@ -201,8 +201,8 @@ func applyQuotaCreditMovement(db *gorm.DB, req QuotaCreditTransferRequest, opera
 				sourceLot.Id, sourceQuota.Id, sourceQuota.OwnerUserID, model.QuotaLotAvailable, req.AmountBytes).
 			Updates(map[string]any{
 				"available_bytes": gorm.Expr("available_bytes - ?", req.AmountBytes),
-				"revoked_bytes": gorm.Expr("revoked_bytes + ?", req.AmountBytes),
-				"state": gorm.Expr("CASE WHEN available_bytes - ? = 0 THEN ? ELSE state END", req.AmountBytes, model.QuotaLotExhausted),
+				"revoked_bytes":   gorm.Expr("revoked_bytes + ?", req.AmountBytes),
+				"state":           gorm.Expr("CASE WHEN available_bytes - ? = 0 THEN ? ELSE state END", req.AmountBytes, model.QuotaLotExhausted),
 			})
 		if updated.Error != nil {
 			return updated.Error

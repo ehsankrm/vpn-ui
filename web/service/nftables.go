@@ -541,6 +541,16 @@ func (s *NftService) ApplyNftRules() error {
 	if err != nil {
 		return err
 	}
+	var ipsecSvc IpsecService
+	ipsecInbounds, err := ipsecSvc.GetIpsecInbounds()
+	if err != nil {
+		return err
+	}
+	var seSvc SoftEtherService
+	softetherInbounds, err := seSvc.GetSoftEtherInbounds()
+	if err != nil {
+		return err
+	}
 	wgcInbounds, err := wg.GetWgcInbounds()
 	if err != nil {
 		return err
@@ -555,7 +565,7 @@ func (s *NftService) ApplyNftRules() error {
 	}
 
 	// If no VPN inbounds, remove the table entirely
-	if len(l2tpInbounds) == 0 && len(pptpInbounds) == 0 && len(ovpnInbounds) == 0 && len(ocservInbounds) == 0 && len(sstpInbounds) == 0 && len(ikev2Inbounds) == 0 && len(wgcInbounds) == 0 && len(awgInbounds) == 0 && len(greInbounds) == 0 {
+	if len(l2tpInbounds) == 0 && len(pptpInbounds) == 0 && len(ovpnInbounds) == 0 && len(ocservInbounds) == 0 && len(sstpInbounds) == 0 && len(ikev2Inbounds) == 0 && len(ipsecInbounds) == 0 && len(softetherInbounds) == 0 && len(wgcInbounds) == 0 && len(awgInbounds) == 0 && len(greInbounds) == 0 {
 		s.runCmd("nft", "delete", "table", "ip", "vpn")
 		os.Remove(nftConfigFile)
 		return nil
@@ -664,6 +674,26 @@ func (s *NftService) ApplyNftRules() error {
 			continue
 		}
 		allNets = append(allNets, vpnNet{subnets: ikev2CIDRs(inbound, st), c2c: st.ClientToClient, cross: st.CrossInbound})
+	}
+	for _, inbound := range ipsecInbounds {
+		if !inbound.Enable {
+			continue
+		}
+		st, err := ipsecSvc.parseSettings(inbound)
+		if err != nil {
+			continue
+		}
+		allNets = append(allNets, vpnNet{subnets: ipsecSvc.GetSubnetsForInbound(inbound), c2c: st.ClientToClient, cross: st.CrossInbound})
+	}
+	for _, inbound := range softetherInbounds {
+		if !inbound.Enable {
+			continue
+		}
+		st, err := seSvc.parseSettings(inbound)
+		if err != nil {
+			continue
+		}
+		allNets = append(allNets, vpnNet{subnets: seSvc.GetSubnetsForInbound(inbound), c2c: st.ClientToClient, cross: st.CrossInbound})
 	}
 	for _, inbound := range wgcInbounds {
 		if !inbound.Enable {
@@ -837,6 +867,34 @@ func (s *NftService) ApplyNftRules() error {
 				"add rule ip vpn postrouting ip saddr %s tcp flags syn tcp option maxseg size gt %d tcp option maxseg size set %d counter comment \"ikev2-mss-clamp-out\"\n",
 				src, mss, mss))
 		}
+		writeClientToClientRules(&b, srcs, settings.ClientToClient)
+		writeVpnTproxyRules(&b, srcs, port)
+	}
+
+	for _, inbound := range ipsecInbounds {
+		if !inbound.Enable {
+			continue
+		}
+		settings, err := ipsecSvc.parseSettings(inbound)
+		if err != nil {
+			continue
+		}
+		port := ipsecSvc.GetTproxyPort(inbound)
+		srcs := ipsecSvc.GetSubnetsForInbound(inbound)
+		writeClientToClientRules(&b, srcs, settings.ClientToClient)
+		writeVpnTproxyRules(&b, srcs, port)
+	}
+
+	for _, inbound := range softetherInbounds {
+		if !inbound.Enable {
+			continue
+		}
+		settings, err := seSvc.parseSettings(inbound)
+		if err != nil {
+			continue
+		}
+		port := seSvc.GetTproxyPort(inbound)
+		srcs := seSvc.GetSubnetsForInbound(inbound)
 		writeClientToClientRules(&b, srcs, settings.ClientToClient)
 		writeVpnTproxyRules(&b, srcs, port)
 	}
@@ -1121,7 +1179,7 @@ func nftAcctChain(protocol, dir string) string {
 // hyphen-free so they match nftAcctChain's output ("wgc", not "wg-c"). Kept in one place
 // so adding a protocol means adding one entry rather than editing four rule blocks.
 var acctProtocols = []string{
-	"l2tp", "pptp", "openvpn", "openconnect", "sstp", "ikev2", "wgc", "awg", "gre",
+	"l2tp", "pptp", "openvpn", "openconnect", "sstp", "ikev2", "ipsec", "softether", "wgc", "awg", "gre",
 }
 
 // acctRuleHandles returns the handles of every rule in `chain` that references the named
@@ -1536,7 +1594,13 @@ func (s *NftService) CollectAndResetTraffic(byProto map[string]map[string]string
 	var out []*xray.ClientTraffic
 	for key, pair := range traffic {
 		if pair.up > 0 || pair.down > 0 {
-			out = append(out, &xray.ClientTraffic{Email: key.email, InboundId: key.inboundId, Up: pair.up, Down: pair.down})
+			out = append(out, &xray.ClientTraffic{
+				Email:            key.email,
+				InboundId:        key.inboundId,
+				Up:               pair.up,
+				Down:             pair.down,
+				CheckpointSource: "nftables",
+			})
 		}
 	}
 	if len(out) > 0 {

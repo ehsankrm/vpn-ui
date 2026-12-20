@@ -1,0 +1,547 @@
+package database
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"github.com/mhsanaei/3x-ui/v2/xray"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+const stageGMigrationOperationType = "stage_g_legacy_migration"
+
+// StageGMigrationOptions controls controlled migration from legacy ResellerProfile
+// and ClientTraffic structures into Stage A/B Quota, QuotaCreditLot, and QuotaLedgerEntry.
+type StageGMigrationOptions struct {
+	OperationKey string
+	ActorUserID  int
+	DryRun       bool
+	NowUnix      int64
+}
+
+// StageGMigrationSkipped records an ambiguous or unprovable legacy record that was
+// intentionally NOT auto-converted.
+type StageGMigrationSkipped struct {
+	Entity string `json:"entity"`
+	ID     int    `json:"id"`
+	Reason string `json:"reason"`
+}
+
+// StageGMigrationResult summarizes what was migrated, skipped, or replayed.
+type StageGMigrationResult struct {
+	OperationKey        string                   `json:"operationKey"`
+	AlreadyApplied      bool                     `json:"alreadyApplied"`
+	DryRun              bool                     `json:"dryRun"`
+	MigratedQuotas      int                      `json:"migratedQuotas"`
+	MigratedLots        int                      `json:"migratedLots"`
+	MigratedAllocations int                      `json:"migratedAllocations"`
+	CreatedQuotaIDs     []int                    `json:"createdQuotaIds,omitempty"`
+	CreatedLotIDs       []int                    `json:"createdLotIds,omitempty"`
+	CreatedAllocIDs     []int                    `json:"createdAllocIds,omitempty"`
+	Skipped             []StageGMigrationSkipped `json:"skipped,omitempty"`
+}
+
+// MigrateLegacyQuotasToStageG performs an idempotent, non-destructive migration
+// from legacy ResellerProfile/ClientTraffic into Quota/QuotaCreditLot/QuotaLedgerEntry:
+//   - Never auto-grants new credit.
+//   - Preserves ResellerProfile and ClientTraffic untouched.
+//   - Skips ambiguous/unlimited/unprovable balances instead of guessing.
+//   - Guards against duplicate execution via QuotaOperation.OperationKey.
+func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*StageGMigrationResult, error) {
+	if db == nil {
+		return nil, errors.New("database unavailable")
+	}
+	opKey := strings.TrimSpace(opts.OperationKey)
+	if opKey == "" {
+		opKey = "stage-g-legacy-migration-v1"
+	}
+	now := opts.NowUnix
+	if now <= 0 {
+		now = time.Now().Unix()
+	}
+
+	out := &StageGMigrationResult{
+		OperationKey: opKey,
+		DryRun:       opts.DryRun,
+	}
+
+	// Idempotency guard: if this migration operation already completed, return the
+	// recorded result without migrating again.
+	if db.Migrator().HasTable(&model.QuotaOperation{}) {
+		var existing model.QuotaOperation
+		err := db.Where("operation_key = ?", opKey).First(&existing).Error
+		if err == nil && existing.State == model.QuotaOperationCompleted {
+			var prev StageGMigrationResult
+			if existing.ResultJSON != "" {
+				_ = json.Unmarshal([]byte(existing.ResultJSON), &prev)
+			}
+			prev.AlreadyApplied = true
+			return &prev, nil
+		}
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
+	}
+
+	var users []model.User
+	if db.Migrator().HasTable(&model.User{}) {
+		if err := db.Where("is_reseller = ?", true).Order("id ASC").Find(&users).Error; err != nil {
+			return nil, err
+		}
+	}
+
+	profilesByUser := make(map[int]model.ResellerProfile)
+	if db.Migrator().HasTable(&model.ResellerProfile{}) {
+		var profiles []model.ResellerProfile
+		if err := db.Find(&profiles).Error; err != nil {
+			return nil, err
+		}
+		for _, p := range profiles {
+			profilesByUser[p.UserId] = p
+		}
+	}
+
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if !opts.DryRun {
+			op := model.QuotaOperation{
+				OperationKey:  opKey,
+				OperationType: stageGMigrationOperationType,
+				ActorUserID:   opts.ActorUserID,
+				State:         model.QuotaOperationPending,
+				CreatedAt:     now,
+			}
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&op).Error; err != nil {
+				return err
+			}
+		}
+
+		for _, u := range users {
+			prof, ok := profilesByUser[u.Id]
+			if !ok {
+				out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+					Entity: "reseller_user", ID: u.Id, Reason: "missing reseller_profile",
+				})
+				continue
+			}
+			if prof.AllowanceBytes < 0 || prof.Unlimited || prof.ConsumptionBased {
+				out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+					Entity: "reseller_profile", ID: u.Id, Reason: "unlimited, consumption-based, or ambiguous allowance",
+				})
+				continue
+			}
+			allowanceBytes := prof.AllowanceBytes
+			if allowanceBytes <= 0 {
+				out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+					Entity: "reseller_profile", ID: u.Id, Reason: "zero allowance (no auto-grant)",
+				})
+				continue
+			}
+
+			// Compute provable spent bytes from ResellerClient -> ClientTraffic and ResellerProfile.SpentBytes.
+			if !tx.Migrator().HasTable(&model.ResellerClient{}) || !tx.Migrator().HasTable(&xray.ClientTraffic{}) {
+				out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+					Entity: "reseller_profile", ID: u.Id,
+					Reason: "missing historical usage tables (reseller_clients or client_traffics)",
+				})
+				continue
+			}
+			if prof.SpentBytes < 0 || prof.SpentBytes > allowanceBytes {
+				out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+					Entity: "reseller_profile", ID: u.Id,
+					Reason: fmt.Sprintf("unprovable reseller_profile spent_bytes: spent=%d allowance=%d", prof.SpentBytes, allowanceBytes),
+				})
+				continue
+			}
+			var rcRows []model.ResellerClient
+			if err := tx.Model(&model.ResellerClient{}).
+				Where("user_id = ?", u.Id).
+				Order("id ASC").
+				Find(&rcRows).Error; err != nil {
+				return err
+			}
+			rcEmails := make([]string, 0, len(rcRows))
+			var activeChargedSum int64
+			for _, rc := range rcRows {
+				if rc.ChargedBytes < 0 {
+					out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+						Entity: "reseller_client", ID: rc.Id,
+						Reason: "negative charged_bytes",
+					})
+					rcEmails = nil
+					activeChargedSum = -1
+					break
+				}
+				activeChargedSum += rc.ChargedBytes
+				if strings.TrimSpace(rc.Email) != "" {
+					rcEmails = append(rcEmails, rc.Email)
+				}
+			}
+			if activeChargedSum < 0 {
+				continue
+			}
+
+			trafficByEmail := make(map[string]int64, len(rcEmails))
+			var activeTrafficSum int64
+			if len(rcEmails) > 0 {
+				var negCount int64
+				if err := tx.Model(&xray.ClientTraffic{}).
+					Where("email IN ? AND (up < 0 OR down < 0)", rcEmails).
+					Count(&negCount).Error; err != nil {
+					return err
+				}
+				if negCount > 0 {
+					out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+						Entity: "reseller_profile", ID: u.Id,
+						Reason: "negative historical client traffic",
+					})
+					continue
+				}
+				var trafficRows []xray.ClientTraffic
+				if err := tx.Model(&xray.ClientTraffic{}).
+					Select("email, up, down").
+					Where("email IN ?", rcEmails).
+					Find(&trafficRows).Error; err != nil {
+					return err
+				}
+				for _, tr := range trafficRows {
+					used := tr.Up + tr.Down
+					key := strings.ToLower(strings.TrimSpace(tr.Email))
+					trafficByEmail[key] += used
+					activeTrafficSum += used
+				}
+			}
+
+			// In legacy v1.1.3, ResellerProfile.SpentBytes tracks total deducted allowance
+			// (both active client ChargedBytes and deleted client historical consumption).
+			// When active clients carry ChargedBytes, preserve each client's remaining
+			// allocation (ChargedBytes - activeTraffic) as a QuotaAllocation so no active
+			// client credit is lost.
+			totalSpent := prof.SpentBytes
+			if activeChargedSum > totalSpent {
+				totalSpent = activeChargedSum
+			}
+			if activeChargedSum == 0 && activeTrafficSum > totalSpent {
+				totalSpent = activeTrafficSum
+			}
+			if totalSpent < 0 || totalSpent > allowanceBytes {
+				out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+					Entity: "reseller_profile", ID: u.Id,
+					Reason: fmt.Sprintf("unprovable balance: spent=%d allowance=%d", totalSpent, allowanceBytes),
+				})
+				continue
+			}
+			unallocatedBytes := allowanceBytes - totalSpent
+			historicalDeletedUsage := int64(0)
+			if prof.SpentBytes > activeChargedSum {
+				historicalDeletedUsage = prof.SpentBytes - activeChargedSum
+			}
+			if activeChargedSum == 0 {
+				historicalDeletedUsage = totalSpent
+			}
+			var activeConsumedSum int64
+			for _, rc := range rcRows {
+				if rc.ChargedBytes <= 0 {
+					continue
+				}
+				used := trafficByEmail[strings.ToLower(strings.TrimSpace(rc.Email))]
+				if used > rc.ChargedBytes {
+					used = rc.ChargedBytes
+				}
+				activeConsumedSum += used
+			}
+			totalConsumed := historicalDeletedUsage + activeConsumedSum
+
+			// Collect provable inbound/group scopes from ResellerClient -> ClientTraffic / AccountInbound.
+			groupSet := make(map[int]bool)
+			var provableGroups []int
+			addGroup := func(gid int) {
+				if gid > 0 && !groupSet[gid] {
+					groupSet[gid] = true
+					provableGroups = append(provableGroups, gid)
+				}
+			}
+			if len(rcEmails) > 0 {
+				var ctInbounds []int
+				if err := tx.Model(&xray.ClientTraffic{}).
+					Distinct("inbound_id").
+					Where("LOWER(TRIM(email)) IN ? AND inbound_id > 0", rcEmails).
+					Order("inbound_id ASC").
+					Pluck("inbound_id", &ctInbounds).Error; err != nil {
+					return err
+				}
+				for _, gid := range ctInbounds {
+					addGroup(gid)
+				}
+				if tx.Migrator().HasTable(&model.Account{}) && tx.Migrator().HasTable(&model.AccountInbound{}) {
+					var aiInbounds []int
+					if err := tx.Table("account_inbounds").
+						Select("DISTINCT account_inbounds.inbound_id").
+						Joins("JOIN accounts ON accounts.id = account_inbounds.account_id").
+						Where("LOWER(TRIM(accounts.email)) IN ? AND account_inbounds.inbound_id > 0", rcEmails).
+						Order("account_inbounds.inbound_id ASC").
+						Pluck("account_inbounds.inbound_id", &aiInbounds).Error; err != nil {
+						return err
+					}
+					for _, gid := range aiInbounds {
+						addGroup(gid)
+					}
+				}
+			}
+			if tx.Migrator().HasTable(&model.Inbound{}) {
+				var ownedInbounds []int
+				if err := tx.Model(&model.Inbound{}).
+					Where("user_id = ? AND id > 0", u.Id).
+					Order("id ASC").
+					Pluck("id", &ownedInbounds).Error; err != nil {
+					return err
+				}
+				for _, gid := range ownedInbounds {
+					addGroup(gid)
+				}
+			}
+			if len(provableGroups) == 0 {
+				out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+					Entity: "reseller_profile", ID: u.Id,
+					Reason: "missing provable group_id / inbound scope",
+				})
+				continue
+			}
+
+			if opts.DryRun {
+				out.MigratedQuotas++
+				out.MigratedLots++
+				continue
+			}
+
+			qtName := fmt.Sprintf("legacy-reseller-%d", u.Id)
+			var existingQ model.Quota
+			if err := tx.Where("owner_user_id = ? AND name = ?", u.Id, qtName).First(&existingQ).Error; err == nil {
+				out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+					Entity: "quota", ID: existingQ.Id, Reason: "quota already exists",
+				})
+				continue
+			}
+
+			qt := model.Quota{
+				OwnerUserID: u.Id,
+				Name:        qtName,
+				GroupID:     provableGroups[0],
+				State:       model.QuotaStateActive,
+				CreatedBy:   prof.CreatedBy,
+				CreatedAt:   now,
+				UpdatedAt:   now,
+			}
+			if err := tx.Create(&qt).Error; err != nil {
+				return err
+			}
+			if tx.Migrator().HasTable(&model.QuotaGroupScope{}) {
+				for _, gid := range provableGroups {
+					if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.QuotaGroupScope{
+						QuotaID:   qt.Id,
+						GroupID:   gid,
+						CreatedAt: now,
+					}).Error; err != nil {
+						return err
+					}
+				}
+			}
+			out.MigratedQuotas++
+			out.CreatedQuotaIDs = append(out.CreatedQuotaIDs, qt.Id)
+
+			lot := model.QuotaCreditLot{
+				LotKey:          fmt.Sprintf("%s:lot:%d", opKey, u.Id),
+				QuotaID:         qt.Id,
+				OwnerUserID:     u.Id,
+				GrantedByUserID: prof.CreatedBy,
+				GrantedBytes:    allowanceBytes,
+				AvailableBytes:  unallocatedBytes,
+				ConsumedBytes:   totalConsumed,
+				State:           model.QuotaLotAvailable,
+				CreatedAt:       now,
+			}
+			if unallocatedBytes == 0 {
+				lot.State = model.QuotaLotExhausted
+			}
+			if err := tx.Create(&lot).Error; err != nil {
+				return err
+			}
+			out.MigratedLots++
+			out.CreatedLotIDs = append(out.CreatedLotIDs, lot.Id)
+
+			if err := tx.Create(&model.QuotaLedgerEntry{
+				IdempotencyKey: fmt.Sprintf("%s:grant:%d", opKey, u.Id),
+				OwnerUserID:    u.Id,
+				QuotaID:        qt.Id,
+				CreditLotID:    lot.Id,
+				EntryType:      "lot_grant",
+				DeltaBytes:     allowanceBytes,
+				MetadataJSON:   `{"source":"stage_g_migration"}`,
+				CreatedAt:      now,
+			}).Error; err != nil {
+				return err
+			}
+			if totalConsumed > 0 {
+				if err := tx.Create(&model.QuotaLedgerEntry{
+					IdempotencyKey: fmt.Sprintf("%s:hist_usage:%d", opKey, u.Id),
+					OwnerUserID:    u.Id,
+					QuotaID:        qt.Id,
+					CreditLotID:    lot.Id,
+					EntryType:      "usage_debit",
+					DeltaBytes:     -totalConsumed,
+					MetadataJSON:   fmt.Sprintf(`{"source":"stage_g_migration_provable_history","historicalDeletedBytes":%d,"activeConsumedBytes":%d}`, historicalDeletedUsage, activeConsumedSum),
+					CreatedAt:      now,
+				}).Error; err != nil {
+					return err
+				}
+			}
+			hasAccountsTable := tx.Migrator().HasTable(&model.Account{})
+			for rcIdx, rc := range rcRows {
+				if rc.ChargedBytes <= 0 {
+					continue
+				}
+				emailKey := strings.ToLower(strings.TrimSpace(rc.Email))
+				used := trafficByEmail[emailKey]
+				if used > rc.ChargedBytes {
+					used = rc.ChargedBytes
+				}
+				var accID int
+				if hasAccountsTable && emailKey != "" {
+					var acc model.Account
+					if err := tx.Where("LOWER(TRIM(email)) = ?", emailKey).First(&acc).Error; err == nil {
+						accID = acc.Id
+					}
+				}
+				alloc := model.QuotaAllocation{
+					QuotaID:       qt.Id,
+					AccountID:     accID,
+					AccountEmail:  rc.Email,
+					AssignedBytes: rc.ChargedBytes,
+					ConsumedBytes: used,
+					State:         model.QuotaAllocationActive,
+					CreatedAt:     now,
+					UpdatedAt:     now,
+				}
+				if err := tx.Create(&alloc).Error; err != nil {
+					return err
+				}
+				if err := tx.Create(&model.QuotaLedgerEntry{
+					IdempotencyKey: fmt.Sprintf("%s:alloc:%d:%d:%d", opKey, u.Id, rcIdx, alloc.Id),
+					OwnerUserID:    u.Id,
+					QuotaID:        qt.Id,
+					CreditLotID:    lot.Id,
+					AllocationID:   alloc.Id,
+					AccountID:      accID,
+					EntryType:      "client_allocate",
+					DeltaBytes:     0,
+					MetadataJSON:   fmt.Sprintf(`{"assignedBytes":%d,"consumedBytes":%d,"source":"stage_g_migration"}`, rc.ChargedBytes, used),
+					CreatedAt:      now,
+				}).Error; err != nil {
+					return err
+				}
+			}
+		}
+
+		if !opts.DryRun {
+			resJSON, _ := json.Marshal(out)
+			return tx.Model(&model.QuotaOperation{}).
+				Where("operation_key = ?", opKey).
+				Updates(map[string]any{
+					"state":        model.QuotaOperationCompleted,
+					"result_json":  string(resJSON),
+					"completed_at": now,
+				}).Error
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// RollbackStageGMigration safely reverts a Stage G migration when no post-migration
+// consumption has occurred on the migrated quotas, preserving all legacy tables.
+func RollbackStageGMigration(db *gorm.DB, operationKey string) error {
+	if db == nil || strings.TrimSpace(operationKey) == "" {
+		return errors.New("invalid rollback arguments")
+	}
+	var op model.QuotaOperation
+	if err := db.Where("operation_key = ? AND operation_type = ?", operationKey, stageGMigrationOperationType).First(&op).Error; err != nil {
+		return err
+	}
+	var res StageGMigrationResult
+	if op.ResultJSON != "" {
+		_ = json.Unmarshal([]byte(op.ResultJSON), &res)
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		now := time.Now().Unix()
+		if len(res.CreatedQuotaIDs) > 0 {
+			// Ensure no post-migration ledger entries exist outside this operationKey.
+			var extraCount int64
+			if err := tx.Model(&model.QuotaLedgerEntry{}).
+				Where("quota_id IN ? AND idempotency_key NOT LIKE ?", res.CreatedQuotaIDs, operationKey+":%").
+				Count(&extraCount).Error; err != nil {
+				return err
+			}
+			if extraCount > 0 {
+				return fmt.Errorf("cannot rollback migration %q: %d post-migration ledger entries exist", operationKey, extraCount)
+			}
+
+			// Append offsetting reversal ledger entries so immutable QuotaLedgerEntry
+			// history remains balanced and auditable without deleting ledger rows.
+			var origEntries []model.QuotaLedgerEntry
+			if err := tx.Where("quota_id IN ?", res.CreatedQuotaIDs).Find(&origEntries).Error; err != nil {
+				return err
+			}
+			for _, e := range origEntries {
+				if e.DeltaBytes == 0 {
+					continue
+				}
+				rev := model.QuotaLedgerEntry{
+					IdempotencyKey: fmt.Sprintf("%s:rollback:%d", operationKey, e.Id),
+					OwnerUserID:    e.OwnerUserID,
+					QuotaID:        e.QuotaID,
+					CreditLotID:    e.CreditLotID,
+					EntryType:      "adjustment",
+					DeltaBytes:     -e.DeltaBytes,
+					MetadataJSON:   fmt.Sprintf(`{"source":"stage_g_rollback","reversedEntryId":%d}`, e.Id),
+					CreatedAt:      now,
+				}
+				if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rev).Error; err != nil {
+					return err
+				}
+			}
+
+			if len(res.CreatedLotIDs) > 0 {
+				if err := tx.Model(&model.QuotaCreditLot{}).
+					Where("id IN ?", res.CreatedLotIDs).
+					Updates(map[string]any{
+						"available_bytes": 0,
+						"reserved_bytes":  0,
+						"state":           model.QuotaLotRevoked,
+					}).Error; err != nil {
+					return err
+				}
+			}
+			if err := tx.Where("quota_id IN ?", res.CreatedQuotaIDs).Delete(&model.QuotaAllocation{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&model.Quota{}).
+				Where("id IN ?", res.CreatedQuotaIDs).
+				Updates(map[string]any{
+					"state":      model.QuotaStateClosed,
+					"updated_at": now,
+				}).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Model(&model.QuotaOperation{}).
+			Where("id = ?", op.Id).
+			Update("state", model.QuotaOperationFailed).Error
+	})
+}

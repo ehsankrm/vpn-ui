@@ -13,10 +13,10 @@ import (
 )
 
 var (
-	errAllocationPlanIncomplete = errors.New("allocation plan is incomplete")
+	errAllocationPlanIncomplete  = errors.New("allocation plan is incomplete")
 	errAllocationAlreadyReserved = errors.New("allocation IP is already reserved")
 	errAllocationReservationLost = errors.New("allocation reservation token no longer owns IP")
-	errAllocationOwnerChanged = errors.New("allocation IP owner changed since planning")
+	errAllocationOwnerChanged    = errors.New("allocation IP owner changed since planning")
 )
 
 // allocationOwnerSnapshot is an immutable identity/version of the owner observed
@@ -53,15 +53,15 @@ type allocationPlan struct {
 // future compare-and-swap implementation. Prior values are snapshots, not live
 // pointers, so rollback cannot accidentally mutate a newer owner's state.
 type allocationReservation struct {
-	Token                string
-	Plan                 allocationPlan
-	PriorStationOwner    string
+	Token             string
+	Plan              allocationPlan
+	PriorStationOwner string
 	// PriorStationSeen is a detached timestamp snapshot for every prior station claim.
-	PriorStationSeen     map[string]time.Time
+	PriorStationSeen map[string]time.Time
 	// PriorStationClaims is a detached snapshot of every station key claiming the IP.
-	PriorStationClaims   map[string]string
-	PriorPendingLease    time.Time
-	PriorSession         *allocationOwnerSnapshot
+	PriorStationClaims map[string]string
+	PriorPendingLease  time.Time
+	PriorSession       *allocationOwnerSnapshot
 }
 
 // allocationResult is the explicit outcome returned by the future allocator
@@ -140,7 +140,6 @@ func validateAllocationCommit(plan allocationPlan, currentReservationToken strin
 	return nil
 }
 
-
 // validateAllocationCommitState extends the IP-owner CAS fence to the other
 // mutable allocator inputs captured during planning. The station claim and
 // pending lease must still match exactly before the selected IP can be published.
@@ -161,7 +160,6 @@ func allocationRollbackOwns(reservationToken, currentReservationToken string) bo
 	return reservationToken != "" && reservationToken == currentReservationToken
 }
 
-
 // allocationSessionKey is stable for one authenticated lifetime and changes whenever
 // the same protocol/IP is assigned a new token. The key can be persisted before the
 // in-memory owner commit, allowing DB durability to precede Access-Accept.
@@ -176,9 +174,9 @@ type allocationReservationBook struct {
 	mu            sync.Mutex
 	provisional   map[string]allocationReservation // keyed by IP
 	owners        map[string]allocationOwnerSnapshot
-	stationOwners map[string]string                // station key -> IP
-	stationSeen   map[string]time.Time             // station key -> last authentication
-	pendingLeases map[string]time.Time             // IP -> lease deadline
+	stationOwners map[string]string    // station key -> IP
+	stationSeen   map[string]time.Time // station key -> last authentication
+	pendingLeases map[string]time.Time // IP -> lease deadline
 }
 
 // newAllocationReservationToken returns an unpredictable per-auth-lifetime token.
@@ -199,7 +197,7 @@ func newAllocationReservationBook() *allocationReservationBook {
 		stationOwners: make(map[string]string),
 		stationSeen:   make(map[string]time.Time),
 		pendingLeases: make(map[string]time.Time),
-}
+	}
 }
 
 // seedOwner installs a known owner for tests/recovery initialization. Production
@@ -210,10 +208,9 @@ func (b *allocationReservationBook) seedOwner(owner allocationOwnerSnapshot) {
 	b.owners[owner.IP] = owner
 }
 
-
- // seedAllocatorState installs the station and pending-lease snapshots observed
- // by a read-only planner. It is intentionally a test/recovery seam, not a live
- // allocator API.
+// seedAllocatorState installs the station and pending-lease snapshots observed
+// by a read-only planner. It is intentionally a test/recovery seam, not a live
+// allocator API.
 func (b *allocationReservationBook) seedAllocatorState(ip, stationKey, stationOwner string, pendingUntil time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -440,7 +437,6 @@ func (b *allocationReservationBook) rollback(token string, ip string) bool {
 	delete(b.provisional, ip)
 	return true
 }
-
 
 // buildDurableFreeSlotPrepareInput translates a validated free-slot proposal into
 // the SQLite saga's durable prepare request. It is deliberately not called by the

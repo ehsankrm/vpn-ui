@@ -290,6 +290,10 @@ func (s *RadiusService) killEvictedClient(protocol string, inboundId int, ip str
 		return (&SstpService{}).KillClientIP(&model.Inbound{Id: inboundId}, ip)
 	} else if protocol == "ikev2" {
 		return (&Ikev2Service{}).KillClientIP(nil, ip)
+	} else if protocol == "ipsec" {
+		return (&IpsecService{}).KillClientIP(nil, ip)
+	} else if protocol == "softether" {
+		return (&SoftEtherService{}).KillClientIP(&model.Inbound{Id: inboundId}, ip)
 	}
 	return killPPPByIPErr(ip)
 }
@@ -813,6 +817,9 @@ func (s *RadiusService) RecoverOnStartup(ctx context.Context) error {
 		ctx = context.Background()
 	}
 
+	_ = database.ReclaimStaleRadiusRequestDedup(db, time.Now().Unix())
+	_ = database.PruneExpiredRadiusRequestDedup(db, time.Now().Unix()-86400)
+
 	var firstErr error
 	if db.Migrator().HasTable(&model.RadiusLegacyIPRetirement{}) {
 		rows, err := database.ListActiveRadiusLegacyIPRetirements(db, 500)
@@ -1254,34 +1261,51 @@ func (s *RadiusService) handleAuth(w radius.ResponseWriter, r *radius.Request) {
 		// strategy). OpenVPN assigns IPs via CCD and enforces User Limit in its
 		// connect hook, so it keeps taking the bare accept unchanged.
 		if protocol == "openconnect" {
+			reqKey := database.CanonicalRadiusRequestKey("auth", activitySourceIP(station), nasID, r.Packet.Identifier, r.Packet.Authenticator[:], 0, "")
+			if existing, isDup, dErr := database.ReserveRadiusRequestDedup(s.effectiveDB(), model.RadiusRequestDedup{
+				RequestKey: reqKey,
+				PacketType: "auth",
+				Protocol:   protocol,
+				InboundID:  inboundId,
+				Username:   username,
+			}); dErr != nil {
+				logger.Warning("RADIUS: auth dedup reserve failed (fail-closed):", dErr)
+				w.Write(r.Response(radius.CodeAccessReject))
+				return
+			} else if isDup {
+				if existing != nil && existing.State == "accepted" && existing.AssignedIP != "" {
+					if cachedIP := net.ParseIP(existing.AssignedIP); cachedIP != nil {
+						rfc2865.FramedIPAddress_Set(accept, cachedIP)
+						rfc2869.AcctInterimInterval_Set(accept, rfc2869.AcctInterimInterval(ocInterimInterval))
+						w.Write(accept)
+						return
+					}
+				}
+				w.Write(r.Response(radius.CodeAccessReject))
+				return
+			}
 			clientIP, deny := s.getClientIP(protocol, inboundId, username, station, nasPort)
 			if deny {
+				_ = database.CompleteRadiusRequestDedup(s.effectiveDB(), reqKey, "rejected", "", "", int(radius.CodeAccessReject))
 				logger.Infof("RADIUS: auth rejected — user-limit reached (strategy=reject) user=%s nas=%s", username, nasID)
 				w.Write(r.Response(radius.CodeAccessReject))
 				return
 			}
-			// A keyless Access-Accept is not a safe fallback for OpenConnect. ocserv would
-			// then lease from its OWN pool, which spans the very block the panel hands out
-			// by account slot, and it registers no lease at all for an explicitly assigned
-			// address (ip-lease.c sets ->db only on the pool path), so its duplicate check
-			// cannot see the addresses we assign: it can pick one a live device already
-			// holds. Two tunnels on one address leaves the older one's return traffic on the
-			// newer tun, so it stays "connected" and passes nothing. Such an address is also
-			// outside the routing backstop's valid-IP list, so Xray blackholes it anyway.
 			if clientIP == nil {
+				_ = database.CompleteRadiusRequestDedup(s.effectiveDB(), reqKey, "rejected", "", "", int(radius.CodeAccessReject))
 				logger.Infof("RADIUS: auth rejected: no tunnel IP available (pool exhausted?) user=%s nas=%s", username, nasID)
 				w.Write(r.Response(radius.CodeAccessReject))
 				return
 			}
 			rfc2865.FramedIPAddress_Set(accept, clientIP)
-			// The session was recorded at auth (getClientIP -> allocateBlockIP). ocserv
-			// won't drive Acct-Start usefully, so create the nft accounting counters here
-			// too, off the lock, otherwise this device's traffic is never counted and
-			// account usage/quota enforcement silently no-ops for OpenConnect. Idempotent.
 			if err := s.addNftClientAccounting(protocol, clientIP.String()); err != nil {
+				_ = database.CompleteRadiusRequestDedup(s.effectiveDB(), reqKey, "rejected", "", "", int(radius.CodeAccessReject))
 				logger.Warning("RADIUS: failed to add openconnect nft accounting; rejecting authentication:", err)
 				w.Write(r.Response(radius.CodeAccessReject))
 				return
+			}
+			if err := database.CompleteRadiusRequestDedup(s.effectiveDB(), reqKey, "accepted", clientIP.String(), ocSessionKey(clientIP.String()), int(radius.CodeAccessAccept)); err != nil {
+				logger.Warningf("RADIUS: failed to complete auth dedup key=%s user=%s: %v", reqKey[:12], username, err)
 			}
 			// Interim accounting is not billing here (nft counters do that): it is the only
 			// liveness signal ocserv gives the panel, see handleOcservAcct.
@@ -1375,9 +1399,6 @@ func (s *RadiusService) handleAcct(w radius.ResponseWriter, r *radius.Request) {
 	framedIP := rfc2865.FramedIPAddress_Get(r.Packet)
 	sourceIP := activitySourceIP(rfc2865.CallingStationID_GetString(r.Packet))
 
-	// Always acknowledge
-	defer w.Write(r.Response(radius.CodeAccountingResponse))
-
 	// The inbound id is kept, not discarded. It is the only thing that lets this
 	// session's bytes be attributed to ONE membership instead of to the account as a
 	// whole, and openvpn, openconnect and sstp all put it right here in the
@@ -1386,201 +1407,238 @@ func (s *RadiusService) handleAcct(w radius.ResponseWriter, r *radius.Request) {
 	protocol, nasInboundId, err := parseNASIdentifier(nasID)
 	if err != nil {
 		logger.Debugf("RADIUS: acct ignored — invalid NAS-Identifier %q", nasID)
+		_ = w.Write(r.Response(radius.CodeAccountingResponse))
 		return
 	}
 
-	// OpenConnect sessions are CREATED by the AUTH path (see allocateBlockIP), because
-	// ocserv's Acct-Start identifies nothing: main opens the accounting session before it
-	// leases the tunnel IP, so that packet carries no Framed-IP-Address (and ocserv sends
-	// no NAS-Port at all). Its LATER packets do carry one: the worker reports its assigned
-	// address with every stats message, which sec-mod copies into the accounting info, so
-	// Interim-Update and Stop both name the tunnel IP that keys the session. Those two are
-	// the only word the panel ever gets from ocserv about a session it did not just
-	// authenticate, so they are handled rather than discarded. The deferred
-	// Accounting-Response above still ACKs every packet so ocserv does not retry.
-	if protocol == "openconnect" {
-		s.handleOcservAcct(statusType, sessionID, username, framedIP, nasInboundId, sourceIP)
+	acctKey := database.CanonicalRadiusRequestKey("acct", sourceIP, nasID, r.Packet.Identifier, r.Packet.Authenticator[:], uint32(statusType), sessionID)
+	existing, isDup, dErr := database.ReserveRadiusRequestDedup(s.effectiveDB(), model.RadiusRequestDedup{
+		RequestKey: acctKey,
+		PacketType: "acct",
+		StatusType: uint32(statusType),
+		Protocol:   protocol,
+		InboundID:  nasInboundId,
+		Username:   username,
+		SessionKey: sessionID,
+	})
+	if dErr != nil {
+		// Fail-closed: do not process accounting or send Accounting-Response so NAS retries.
+		logger.Warningf("RADIUS: acct dedup reserve failed (fail-closed) key=%s status=%d user=%s: %v", acctKey[:12], statusType, username, dErr)
 		return
 	}
-	if protocol == "ikev2" && s.handleIkev2StageDAcct(statusType, sessionID, username, framedIP, sourceIP) {
-		return
-	}
-	if protocol == "openvpn" && s.handleOpenvpnStageDAcct(statusType, sessionID, username, framedIP, nasInboundId, sourceIP) {
-		return
-	}
-	if isPPPStageDProtocol(protocol) && s.handlePPPStageDAcct(protocol, statusType, sessionID, username, framedIP, nasInboundId, sourceIP) {
+	if isDup {
+		logger.Debugf("RADIUS: duplicate acct packet ignored key=%s status=%d user=%s", acctKey[:12], statusType, username)
+		if existing != nil && existing.State == "acked" {
+			_ = w.Write(r.Response(radius.CodeAccountingResponse))
+		}
 		return
 	}
 
-	switch statusType {
-	case rfc2866.AcctStatusType_Value_Start:
-		ip := framedIP.String()
-		if ip == "<nil>" || ip == "" {
-			// NOTE: ocserv's Accounting-Request omits Framed-IP-Address, so OpenConnect
-			// sessions are not recorded here and User-Limit accept-eviction has nothing
-			// to evict (strategy-accept). A recovery keyed by Calling-Station-Id proved
-			// ambiguous when two devices share a station (handed the 2nd device the 1st's
-			// IP), so proper tracking needs the auth step to record the session directly.
-			logger.Debugf("RADIUS: acct-start missing Framed-IP user=%s", username)
+	func() {
+		// OpenConnect sessions are CREATED by the AUTH path (see allocateBlockIP), because
+		// ocserv's Acct-Start identifies nothing: main opens the accounting session before it
+		// leases the tunnel IP, so that packet carries no Framed-IP-Address (and ocserv sends
+		// no NAS-Port at all). Its LATER packets do carry one: the worker reports its assigned
+		// address with every stats message, which sec-mod copies into the accounting info, so
+		// Interim-Update and Stop both name the tunnel IP that keys the session. Those two are
+		// the only word the panel ever gets from ocserv about a session it did not just
+		// authenticate, so they are handled rather than discarded.
+		if protocol == "openconnect" {
+			s.handleOcservAcct(statusType, sessionID, username, framedIP, nasInboundId, sourceIP)
+			return
+		}
+		if protocol == "ikev2" && s.handleIkev2StageDAcct(statusType, sessionID, username, framedIP, sourceIP) {
+			return
+		}
+		if protocol == "openvpn" && s.handleOpenvpnStageDAcct(statusType, sessionID, username, framedIP, nasInboundId, sourceIP) {
+			return
+		}
+		if isPPPStageDProtocol(protocol) && s.handlePPPStageDAcct(protocol, statusType, sessionID, username, framedIP, nasInboundId, sourceIP) {
 			return
 		}
 
-		// Resolve the exact group before looking up the client. A protocol-wide
-		// username lookup can select another inbound when names are reused.
-		inboundId := nasInboundId
-		if inboundId == 0 {
-			inboundId = s.sessionInboundByIP(protocol, ip)
-		}
-		email := s.lookupEmailInInbound(protocol, inboundId, username)
-		if email == "" {
-			logger.Debugf("RADIUS: acct-start identity unresolved in inbound=%d user=%s nas=%s", inboundId, username, nasID)
-			return
-		}
-
-		// Install accounting before publishing the session. Accounting packets are
-		// acknowledged even on failure, but a failed provision must never create an
-		// apparently-live panel session with no traffic counters/rules.
-		s.mu.Lock()
-		if previous := s.sessions[sessionID]; previous != nil && previous.protocol == protocol &&
-			previous.ip == ip && previous.email == email {
-			s.mu.Unlock()
-			return // retransmitted Accounting-Start
-		}
-		s.mu.Unlock()
-		if err := s.nftService.AddClientAccounting(protocol, ip); err != nil {
-			logger.Warning("RADIUS: failed to add nft accounting; ignoring Accounting-Start:", err)
-			return
-		}
-
-		s.mu.Lock()
-		if previous := s.sessions[sessionID]; previous != nil && previous.protocol == protocol &&
-			previous.ip == ip && previous.email == email {
-			s.mu.Unlock()
-			return // another worker recorded the retransmission while counters were provisioned
-		}
-		if sink := activeNativeActivity.Load(); sink != nil {
-			if optedIn := sink.accounts.Load(); optedIn != nil && len(*optedIn) != 0 {
-				for sid, previous := range s.sessions {
-					if sid == sessionID || (previous.protocol == protocol && previous.ip == ip) {
-						previous.activity.invalidateTunnel()
-					}
-				}
-				if sourceIP == "" {
-					sourceIP = s.claimedActivitySource(protocol, inboundId, ip)
-				}
-			}
-		}
-		s.sessions[sessionID] = &radiusSession{
-			email:     email,
-			ip:        ip,
-			protocol:  protocol,
-			inboundId: inboundId,
-			started:   time.Now(),
-			sourceIP:  sourceIP,
-		}
-		s.sessions[sessionID].startActivity()
-		delete(s.pending, ip) // confirmed: the session now holds this block IP
-		s.mu.Unlock()
-
-		logger.Infof("RADIUS: acct-start user=%s email=%s ip=%s proto=%s session=%s", username, email, ip, protocol, sessionID)
-
-	case rfc2866.AcctStatusType_Value_Stop:
-		s.mu.Lock()
-		sess, ok := s.sessions[sessionID]
-		if ok {
-			delete(s.sessions, sessionID)
-			sess.activity.invalidateTunnel()
-		}
-		// Whose IP is being stopped, and does ANOTHER live session still own it? Under
-		// User-Limit "accept" a freed IP is immediately reassigned to a new device, and
-		// the evicted device's Acct-Stop can arrive AFTER the newcomer's Acct-Start (the
-		// evicted IKEv2 SA is torn down asynchronously — see allocateBlockIP). Removing
-		// the nft counter (or folding+resetting it) on that late stop would wipe the
-		// newcomer's accounting → its traffic counts as 0 (the multi-user regression).
-		// So if the IP is now held by a different session, this stop is stale: ACK it but
-		// touch nothing. The evicting path already folded the old device's bytes.
-		stopIP := framedIP.String()
-		if ok {
-			stopIP = sess.ip
-		}
-		reassigned := false
-		if stopIP != "" && stopIP != "<nil>" {
-			for sid, o := range s.sessions {
-				if sid != sessionID && o.ip == stopIP && o.protocol == protocol {
-					reassigned = true
-					break
-				}
-			}
-		}
-		s.mu.Unlock()
-
-		if reassigned {
-			if ok {
-				sess.activity.report(0, 0, true)
-			}
-			logger.Infof("RADIUS: acct-stop stale — ip=%s reassigned to a live session, keeping its accounting (user=%s session=%s)", stopIP, username, sessionID)
-			return
-		}
-
-		if ok {
-			// Fold the final counter bytes (accumulated since the last 10s collection)
-			// into the client's quota BEFORE the counters are deleted — otherwise a
-			// disconnect (or a rapid reconnect) silently drops that traffic, which
-			// under-counts usage and under-enforces limits.
-			up, down := s.nftService.ReadAndResetClientCounters(sess.protocol, sess.ip)
-			sess.activity.report(up, down, true)
-			foldClientTraffic(sess.email, sess.protocol, sess.inboundId, up, down)
-			// Remove nft accounting counters
-			if err := s.nftService.RemoveClientAccounting(sess.protocol, sess.ip); err != nil {
-				logger.Warning("RADIUS: failed to remove nft accounting:", err)
-			}
-			logger.Infof("RADIUS: acct-stop user=%s email=%s ip=%s proto=%s session=%s", username, sess.email, sess.ip, sess.protocol, sessionID)
-		} else {
-			// Unknown session (e.g. after panel restart) — try cleanup by IP if available
+		switch statusType {
+		case rfc2866.AcctStatusType_Value_Start:
 			ip := framedIP.String()
-			if ip != "<nil>" && ip != "" {
-				s.nftService.RemoveClientAccounting(protocol, ip)
-				logger.Infof("RADIUS: acct-stop (orphan) user=%s ip=%s proto=%s session=%s", username, ip, protocol, sessionID)
-			} else {
-				logger.Debugf("RADIUS: acct-stop unknown session=%s user=%s", sessionID, username)
+			if ip == "<nil>" || ip == "" {
+				// NOTE: ocserv's Accounting-Request omits Framed-IP-Address, so OpenConnect
+				// sessions are not recorded here and User-Limit accept-eviction has nothing
+				// to evict (strategy-accept). A recovery keyed by Calling-Station-Id proved
+				// ambiguous when two devices share a station (handed the 2nd device the 1st's
+				// IP), so proper tracking needs the auth step to record the session directly.
+				logger.Debugf("RADIUS: acct-start missing Framed-IP user=%s", username)
+				return
 			}
-		}
 
-	case rfc2866.AcctStatusType_Value_InterimUpdate:
-		// For L2TP/PPTP we use nft counters, so interim updates are logged but not processed.
-		logger.Debugf("RADIUS: acct-interim user=%s session=%s", username, sessionID)
+			// Resolve the exact group before looking up the client. A protocol-wide
+			// username lookup can select another inbound when names are reused.
+			inboundId := nasInboundId
+			if inboundId == 0 {
+				inboundId = s.sessionInboundByIP(protocol, ip)
+			}
+			email := s.lookupEmailInInbound(protocol, inboundId, username)
+			if email == "" {
+				logger.Debugf("RADIUS: acct-start identity unresolved in inbound=%d user=%s nas=%s", inboundId, username, nasID)
+				return
+			}
 
-		// Check the in-memory map under lock, but do all database and pool resolution
-		// outside it. A missing session can be adopted after a panel restart.
-		s.mu.Lock()
-		_, exists := s.sessions[sessionID]
-		s.mu.Unlock()
-		if !exists {
-			ip := framedIP.String()
-			if ip != "<nil>" && ip != "" {
-				inboundId := nasInboundId
-				if inboundId == 0 {
-					inboundId = s.sessionInboundByIP(protocol, ip)
-				}
-				email := s.lookupEmailInInbound(protocol, inboundId, username)
-				if email != "" {
-					adopted := false
-					s.mu.Lock()
-					if _, exists := s.sessions[sessionID]; !exists {
-						s.sessions[sessionID] = &radiusSession{
-							email: email, ip: ip, protocol: protocol, inboundId: inboundId,
-							started: time.Now(), sourceIP: sourceIP, observed: true,
+			// Install accounting before publishing the session. Accounting packets are
+			// acknowledged even on failure, but a failed provision must never create an
+			// apparently-live panel session with no traffic counters/rules.
+			s.mu.Lock()
+			if previous := s.sessions[sessionID]; previous != nil && previous.protocol == protocol &&
+				previous.ip == ip && previous.email == email {
+				s.mu.Unlock()
+				return // retransmitted Accounting-Start
+			}
+			s.mu.Unlock()
+			if err := s.nftService.AddClientAccounting(protocol, ip); err != nil {
+				logger.Warning("RADIUS: failed to add nft accounting; ignoring Accounting-Start:", err)
+				return
+			}
+
+			s.mu.Lock()
+			if previous := s.sessions[sessionID]; previous != nil && previous.protocol == protocol &&
+				previous.ip == ip && previous.email == email {
+				s.mu.Unlock()
+				return // another worker recorded the retransmission while counters were provisioned
+			}
+			if sink := activeNativeActivity.Load(); sink != nil {
+				if optedIn := sink.accounts.Load(); optedIn != nil && len(*optedIn) != 0 {
+					for sid, previous := range s.sessions {
+						if sid == sessionID || (previous.protocol == protocol && previous.ip == ip) {
+							previous.activity.invalidateTunnel()
 						}
-						adopted = true
 					}
-					s.mu.Unlock()
-					if adopted {
-						s.nftService.AddClientAccounting(protocol, ip)
-						logger.Infof("RADIUS: re-added session from interim user=%s email=%s ip=%s", username, email, ip)
+					if sourceIP == "" {
+						sourceIP = s.claimedActivitySource(protocol, inboundId, ip)
+					}
+				}
+			}
+			s.sessions[sessionID] = &radiusSession{
+				email:     email,
+				ip:        ip,
+				protocol:  protocol,
+				inboundId: inboundId,
+				started:   time.Now(),
+				sourceIP:  sourceIP,
+			}
+			s.sessions[sessionID].startActivity()
+			delete(s.pending, ip) // confirmed: the session now holds this block IP
+			s.mu.Unlock()
+
+			logger.Infof("RADIUS: acct-start user=%s email=%s ip=%s proto=%s session=%s", username, email, ip, protocol, sessionID)
+
+		case rfc2866.AcctStatusType_Value_Stop:
+			s.mu.Lock()
+			sess, ok := s.sessions[sessionID]
+			if ok {
+				delete(s.sessions, sessionID)
+				sess.activity.invalidateTunnel()
+			}
+			// Whose IP is being stopped, and does ANOTHER live session still own it? Under
+			// User-Limit "accept" a freed IP is immediately reassigned to a new device, and
+			// the evicted device's Acct-Stop can arrive AFTER the newcomer's Acct-Start (the
+			// evicted IKEv2 SA is torn down asynchronously — see allocateBlockIP). Removing
+			// the nft counter (or folding+resetting it) on that late stop would wipe the
+			// newcomer's accounting → its traffic counts as 0 (the multi-user regression).
+			// So if the IP is now held by a different session, this stop is stale: ACK it but
+			// touch nothing. The evicting path already folded the old device's bytes.
+			stopIP := framedIP.String()
+			if ok {
+				stopIP = sess.ip
+			}
+			reassigned := false
+			if stopIP != "" && stopIP != "<nil>" {
+				for sid, o := range s.sessions {
+					if sid != sessionID && o.ip == stopIP && o.protocol == protocol {
+						reassigned = true
+						break
+					}
+				}
+			}
+			s.mu.Unlock()
+
+			if reassigned {
+				if ok {
+					sess.activity.report(0, 0, true)
+				}
+				logger.Infof("RADIUS: acct-stop stale — ip=%s reassigned to a live session, keeping its accounting (user=%s session=%s)", stopIP, username, sessionID)
+				return
+			}
+
+			if ok {
+				// Fold the final counter bytes (accumulated since the last 10s collection)
+				// into the client's quota BEFORE the counters are deleted — otherwise a
+				// disconnect (or a rapid reconnect) silently drops that traffic, which
+				// under-counts usage and under-enforces limits.
+				up, down := s.nftService.ReadAndResetClientCounters(sess.protocol, sess.ip)
+				sess.activity.report(up, down, true)
+				foldClientTraffic(sess.email, sess.protocol, sess.inboundId, up, down)
+				// Remove nft accounting counters
+				if err := s.nftService.RemoveClientAccounting(sess.protocol, sess.ip); err != nil {
+					logger.Warning("RADIUS: failed to remove nft accounting:", err)
+				}
+				logger.Infof("RADIUS: acct-stop user=%s email=%s ip=%s proto=%s session=%s", username, sess.email, sess.ip, sess.protocol, sessionID)
+			} else {
+				// Unknown session (e.g. after panel restart) — try cleanup by IP if available
+				ip := framedIP.String()
+				if ip != "<nil>" && ip != "" {
+					s.nftService.RemoveClientAccounting(protocol, ip)
+					logger.Infof("RADIUS: acct-stop (orphan) user=%s ip=%s proto=%s session=%s", username, ip, protocol, sessionID)
+				} else {
+					logger.Debugf("RADIUS: acct-stop unknown session=%s user=%s", sessionID, username)
+				}
+			}
+
+		case rfc2866.AcctStatusType_Value_InterimUpdate:
+			// For L2TP/PPTP we use nft counters, so interim updates are logged but not processed.
+			logger.Debugf("RADIUS: acct-interim user=%s session=%s", username, sessionID)
+
+			// Check the in-memory map under lock, but do all database and pool resolution
+			// outside it. A missing session can be adopted after a panel restart.
+			s.mu.Lock()
+			_, exists := s.sessions[sessionID]
+			s.mu.Unlock()
+			if !exists {
+				ip := framedIP.String()
+				if ip != "<nil>" && ip != "" {
+					inboundId := nasInboundId
+					if inboundId == 0 {
+						inboundId = s.sessionInboundByIP(protocol, ip)
+					}
+					email := s.lookupEmailInInbound(protocol, inboundId, username)
+					if email != "" {
+						adopted := false
+						s.mu.Lock()
+						if _, exists := s.sessions[sessionID]; !exists {
+							s.sessions[sessionID] = &radiusSession{
+								email: email, ip: ip, protocol: protocol, inboundId: inboundId,
+								started: time.Now(), sourceIP: sourceIP, observed: true,
+							}
+							adopted = true
+						}
+						s.mu.Unlock()
+						if adopted {
+							s.nftService.AddClientAccounting(protocol, ip)
+							logger.Infof("RADIUS: re-added session from interim user=%s email=%s ip=%s", username, email, ip)
+						}
 					}
 				}
 			}
 		}
+	}()
+
+	if err := w.Write(r.Response(radius.CodeAccountingResponse)); err != nil {
+		logger.Warningf("RADIUS: failed to write Accounting-Response key=%s status=%d user=%s: %v", acctKey[:12], statusType, username, err)
+		return
+	}
+	framedIPStr := ""
+	if framedIP != nil {
+		framedIPStr = framedIP.String()
+	}
+	if err := database.CompleteRadiusRequestDedup(s.effectiveDB(), acctKey, "acked", framedIPStr, sessionID, int(radius.CodeAccountingResponse)); err != nil {
+		logger.Warningf("RADIUS: failed to complete acct dedup key=%s status=%d user=%s: %v", acctKey[:12], statusType, username, err)
 	}
 }
 
@@ -1882,6 +1940,7 @@ func (s *RadiusService) lookupClient(protocol string, inboundId int, username st
 			return "", err
 		}
 		inbound = *ib
+		protocol = string(inbound.Protocol)
 	}
 
 	if !inbound.Enable {
@@ -1894,6 +1953,10 @@ func (s *RadiusService) lookupClient(protocol string, inboundId int, username st
 	if protocol == "ikev2" {
 		if mode := ikev2AuthMode(&inbound); mode != "eap-mschapv2" {
 			return "", fmt.Errorf("ikev2 inbound %d authMode %s cannot use RADIUS", inbound.Id, mode)
+		}
+	} else if protocol == "ipsec" {
+		if st, err := (&IpsecService{}).parseSettings(&inbound); err == nil && st.authMode() == "psk" {
+			return "", fmt.Errorf("ipsec inbound %d authMode %s cannot use RADIUS", inbound.Id, st.authMode())
 		}
 	}
 
@@ -2009,7 +2072,7 @@ func (s *RadiusService) KillSessionsByEmail(emails map[string]bool) {
 		if sess.protocol == "openconnect" {
 			continue
 		}
-		if emails[sess.email] {
+		if emails[strings.ToLower(strings.TrimSpace(sess.email))] {
 			if sess.protocol == "sstp" {
 				sstpKill = append(sstpKill, sess.ip)
 			} else if sess.protocol == "ikev2" {
@@ -2263,6 +2326,10 @@ func (s *RadiusService) isIPActive(ip string, protocol string) bool {
 		// charon assigns the client's virtual IP as a remote vip (not a local addr),
 		// so ask swanctl whether any live IKE SA still holds it.
 		return ikev2IPActive(ip)
+	case "ipsec":
+		return ipsecIPActive(ip)
+	case "softether":
+		return softetherIPActive(ip)
 	default: // l2tp / pptp: the IP is assigned to a local PPP interface
 		output, err := exec.Command("ip", "-o", "addr", "show").Output()
 		if err != nil {
@@ -2280,7 +2347,7 @@ func (s *RadiusService) isIPActive(ip string, protocol string) bool {
 //     protocol on its single fixed port, so it can carry only ONE NAS-Identifier.
 //   - per-inbound, e.g. "l2tp-3" / "pptp-5": kept for backward compatibility.
 func parseNASIdentifier(nasID string) (protocol string, inboundId int, err error) {
-	if nasID == "l2tp" || nasID == "pptp" || nasID == "openvpn" || nasID == "openconnect" || nasID == "sstp" || nasID == "ikev2" {
+	if nasID == "l2tp" || nasID == "pptp" || nasID == "openvpn" || nasID == "openconnect" || nasID == "sstp" || nasID == "ikev2" || nasID == "ipsec" || nasID == "softether" {
 		return nasID, 0, nil
 	}
 
@@ -2290,7 +2357,7 @@ func parseNASIdentifier(nasID string) (protocol string, inboundId int, err error
 	}
 
 	protocol = parts[0]
-	if protocol != "l2tp" && protocol != "pptp" && protocol != "openvpn" && protocol != "openconnect" && protocol != "sstp" && protocol != "ikev2" {
+	if protocol != "l2tp" && protocol != "pptp" && protocol != "openvpn" && protocol != "openconnect" && protocol != "sstp" && protocol != "ikev2" && protocol != "ipsec" && protocol != "softether" {
 		return "", 0, fmt.Errorf("unknown protocol in NAS-Identifier: %s", protocol)
 	}
 
@@ -2314,7 +2381,11 @@ func (s *RadiusService) findClientInbound(protocol, username string) (*model.Inb
 		return nil, fmt.Errorf("database unavailable while resolving %s client", protocol)
 	}
 	var inbounds []*model.Inbound
-	if err := db.Where("protocol = ? AND enable = ?", protocol, true).Find(&inbounds).Error; err != nil {
+	if protocol == "ikev2" {
+		if err := db.Where("protocol IN ? AND enable = ?", []string{"ikev2", "ipsec"}, true).Find(&inbounds).Error; err != nil {
+			return nil, err
+		}
+	} else if err := db.Where("protocol = ? AND enable = ?", protocol, true).Find(&inbounds).Error; err != nil {
 		return nil, err
 	}
 	return findUniqueClientInbound(inbounds, username, protocol)
@@ -2420,6 +2491,10 @@ func vpnSubnetsForInbound(protocol string, inbound *model.Inbound) []string {
 		return (&PptpService{}).GetSubnetsForInbound(inbound)
 	case "ikev2":
 		return (&Ikev2Service{}).GetSubnetsForInbound(inbound)
+	case "ipsec":
+		return (&IpsecService{}).GetSubnetsForInbound(inbound)
+	case "softether":
+		return (&SoftEtherService{}).GetSubnetsForInbound(inbound)
 	}
 	return nil
 }
@@ -2465,6 +2540,7 @@ func (s *RadiusService) getClientIP(protocol string, inboundId int, username, st
 			return nil, false
 		}
 		inbound = *ib
+		protocol = string(inbound.Protocol)
 	}
 
 	type clientEntry struct {
@@ -2967,7 +3043,7 @@ func BuildVpnEmailToIPMap() map[string][]string {
 	// per-index/per-block IPs come out of computeVpnClientIP/vpnAccountDeviceIPs keyed
 	// on protocolBase(protocol), identical to the ppp path. ---
 	var pppInbounds []*model.Inbound
-	db.Where("protocol IN ? AND enable = ?", []string{"l2tp", "pptp", "openconnect", "sstp", "ikev2", "wg-c", "awg", "gre"}, true).Find(&pppInbounds)
+	db.Where("protocol IN ? AND enable = ?", []string{"l2tp", "pptp", "openconnect", "sstp", "ikev2", "ipsec", "softether", "wg-c", "awg", "gre"}, true).Find(&pppInbounds)
 
 	type pppSettingsJSON struct {
 		IpRanges  []string      `json:"ipRanges"`

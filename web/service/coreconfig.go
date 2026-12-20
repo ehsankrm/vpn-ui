@@ -780,7 +780,10 @@ func (s *CoreService) ApplyCoreConfig(core string) error {
 		// The shared charon. Restarting ikev2 runs syncCharon, which rewrites
 		// strongswan.conf and reloads every connection on it, l2tp's and gre's too.
 		genErr = writeCharonConf()
+		_ = s.ipsecService.GenerateAllConfigs()
 		core = "ikev2"
+	case "softether":
+		genErr = s.softetherService.GenerateAllConfigs()
 	default:
 		return common.NewErrorf("the %s core has no editable configuration", core)
 	}

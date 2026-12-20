@@ -6,9 +6,11 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"html"
 	"math/big"
 	"net"
 	"os"
@@ -802,13 +804,17 @@ func (s *Ikev2Service) buildConnConf(inbound *model.Inbound, settings *ikev2Sett
 		b.WriteString("        pools = radius\n")
 	}
 	b.WriteString("        rekey_time = 4h\n")
-	// IKE proposals. Strong groups (MODP2048/ECP256 + `default`) come first so capable
-	// clients negotiate them, but the tail explicitly includes MODP_1024 (DH group 2):
-	// the WINDOWS built-in IKEv2 client offers ONLY group 2 by default, and strongSwan
-	// drops MODP1024 from `default` as weak — so without these a stock Windows client
-	// gets "received proposals unacceptable" → NO_PROPOSAL_CHOSEN → "policy match error".
-	b.WriteString("        proposals = aes256-sha256-modp2048,aes256gcm16-prfsha256-ecp256,aes256gcm16-prfsha256-modp1024,aes256-sha256-modp1024,aes128-sha256-modp1024,aes256-sha1-modp1024,default\n")
+	// Native Android 12+ and iOS/iPadOS require strong AEAD/MODP2048/ECP256 proposals
+	// first, while keeping MODP1024 at the tail for Windows and `default` for StrongSwan.
+	b.WriteString("        proposals = aes256gcm16-prfsha256-modp2048,aes256gcm16-prfsha384-ecp384,aes256gcm16-prfsha256-ecp256,aes128gcm16-prfsha256-modp2048,aes256-sha256-modp2048,aes256-sha256-ecp256,aes128-sha256-modp2048,aes256gcm16-prfsha256-modp1024,aes256-sha256-modp1024,aes128-sha256-modp1024,aes256-sha1-modp1024,default\n")
 	b.WriteString("        send_cert = always\n")
+	// Native iOS/Android EAP-MSCHAPv2 clients must NOT receive a CERTREQ when only
+	// server-side certificate auth is expected, otherwise they stall or prompt for client cert.
+	if settings.authMode() != "eap-tls" {
+		b.WriteString("        send_certreq = no\n")
+	}
+	b.WriteString("        mobike = yes\n")
+	b.WriteString("        encap = yes\n")
 	b.WriteString("        fragmentation = yes\n")
 	b.WriteString("        dpd_delay = 300s\n")
 
@@ -837,9 +843,9 @@ func (s *Ikev2Service) buildConnConf(inbound *model.Inbound, settings *ikev2Sett
 	b.WriteString("        children {\n")
 	b.WriteString("            net {\n")
 	b.WriteString("                local_ts = 0.0.0.0/0\n")
-	// ESP proposals — include the AES-CBC + SHA1/SHA256 (no-PFS) suites the Windows
-	// client offers for the CHILD_SA, alongside AES-GCM for modern clients.
-	b.WriteString("                esp_proposals = aes256gcm16,aes256-sha256,aes256-sha1,aes128-sha256,aes128-sha1,default\n")
+	// ESP proposals: include PFS suites (modp2048/ecp256) required by Android 12+ Native
+	// IKEv2 alongside non-PFS suites for Windows/iOS/StrongSwan.
+	b.WriteString("                esp_proposals = aes256gcm16-modp2048,aes256gcm16-ecp256,aes128gcm16-modp2048,aes256-sha256-modp2048,aes256gcm16,aes256-sha256,aes256-sha1,aes128-sha256,aes128-sha1,default\n")
 	b.WriteString("                rekey_time = 1h\n")
 	b.WriteString("            }\n")
 	b.WriteString("        }\n")
@@ -1306,4 +1312,204 @@ func (s *Ikev2Service) runCmd(name string, args ...string) error {
 		return err
 	}
 	return nil
+}
+
+// BuildIkev2MobileConfig generates an Apple .mobileconfig profile for iOS / iPadOS / macOS
+// Native IKEv2 VPN, embedding the CA trust anchor so certificate validation remains enabled.
+func (s *Ikev2Service) BuildIkev2MobileConfig(inbound *model.Inbound, email string) ([]byte, string, error) {
+	if inbound == nil {
+		return nil, "", fmt.Errorf("inbound is required")
+	}
+	settings, err := s.parseSettings(inbound)
+	if err != nil {
+		return nil, "", err
+	}
+	server := s.serverID(settings)
+	var client *ikev2Client
+	for i := range settings.Clients {
+		if strings.EqualFold(settings.Clients[i].Email, email) || settings.Clients[i].ID == email {
+			client = &settings.Clients[i]
+			break
+		}
+	}
+	if client == nil {
+		return nil, "", fmt.Errorf("client %q not found", email)
+	}
+	caB64 := ""
+	if caPEM := strings.TrimSpace(settings.CaCert); caPEM != "" {
+		if blk, _ := pem.Decode([]byte(caPEM)); blk != nil {
+			caB64 = base64.StdEncoding.EncodeToString(blk.Bytes)
+		}
+	}
+	caBlock := ""
+	if caB64 != "" {
+		caBlock = fmt.Sprintf(`
+		<dict>
+			<key>PayloadCertificateFileName</key>
+			<string>vpn-ui-ca.cer</string>
+			<key>PayloadContent</key>
+			<data>%s</data>
+			<key>PayloadDescription</key>
+			<string>IKEv2 Root CA</string>
+			<key>PayloadDisplayName</key>
+			<string>%s IKEv2 CA</string>
+			<key>PayloadIdentifier</key>
+			<string>com.vpnui.ikev2.%d.ca</string>
+			<key>PayloadType</key>
+			<string>com.apple.security.root</string>
+			<key>PayloadUUID</key>
+			<string>CA000000-0000-4000-8000-%012d</string>
+			<key>PayloadVersion</key>
+			<integer>1</integer>
+		</dict>`, caB64, html.EscapeString(server), inbound.Id, inbound.Id)
+	}
+
+	authSection := ""
+	if settings.authMode() == "psk" {
+		authSection = fmt.Sprintf(`<key>AuthenticationMethod</key>
+				<string>SharedSecret</string>
+				<key>SharedSecret</key>
+				<string>%s</string>`, html.EscapeString(settings.Psk))
+	} else {
+		authSection = fmt.Sprintf(`<key>AuthenticationMethod</key>
+				<string>None</string>
+				<key>ExtendedAuthEnabled</key>
+				<integer>1</integer>
+				<key>AuthName</key>
+				<string>%s</string>
+				<key>AuthPassword</key>
+				<string>%s</string>`, html.EscapeString(client.ID), html.EscapeString(client.Password))
+	}
+
+	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>PayloadContent</key>
+	<array>%s
+		<dict>
+			<key>IKEv2</key>
+			<dict>
+				%s
+				<key>DeadPeerDetectionRate</key>
+				<string>Medium</string>
+				<key>DisableMOBIKE</key>
+				<integer>0</integer>
+				<key>DisableRedirect</key>
+				<integer>0</integer>
+				<key>EnableCertificateRevocationCheck</key>
+				<integer>0</integer>
+				<key>EnablePFS</key>
+				<integer>1</integer>
+				<key>IKESecurityAssociationParameters</key>
+				<dict>
+					<key>DiffieHellmanGroup</key>
+					<integer>14</integer>
+					<key>EncryptionAlgorithm</key>
+					<string>AES-256-GCM</string>
+					<key>IntegrityAlgorithm</key>
+					<string>SHA2-256</string>
+				</dict>
+				<key>ChildSecurityAssociationParameters</key>
+				<dict>
+					<key>DiffieHellmanGroup</key>
+					<integer>14</integer>
+					<key>EncryptionAlgorithm</key>
+					<string>AES-256-GCM</string>
+					<key>IntegrityAlgorithm</key>
+					<string>SHA2-256</string>
+				</dict>
+				<key>RemoteAddress</key>
+				<string>%s</string>
+				<key>RemoteIdentifier</key>
+				<string>%s</string>
+				<key>UseConfigurationAttributeInternalIPSubnet</key>
+				<integer>0</integer>
+			</dict>
+			<key>PayloadDescription</key>
+			<string>Configures IKEv2 VPN</string>
+			<key>PayloadDisplayName</key>
+			<string>%s</string>
+			<key>PayloadIdentifier</key>
+			<string>com.vpnui.ikev2.%d.vpn</string>
+			<key>PayloadType</key>
+			<string>com.apple.vpn.managed</string>
+			<key>PayloadUUID</key>
+			<string>AA000000-0000-4000-8000-%012d</string>
+			<key>PayloadVersion</key>
+			<integer>1</integer>
+			<key>UserDefinedName</key>
+			<string>%s</string>
+			<key>VPNType</key>
+			<string>IKEv2</string>
+		</dict>
+	</array>
+	<key>PayloadDisplayName</key>
+	<string>%s IKEv2</string>
+	<key>PayloadIdentifier</key>
+	<string>com.vpnui.ikev2.%d</string>
+	<key>PayloadRemovalDisallowed</key>
+	<false/>
+	<key>PayloadType</key>
+	<string>Configuration</string>
+	<key>PayloadUUID</key>
+	<string>BB000000-0000-4000-8000-%012d</string>
+	<key>PayloadVersion</key>
+	<integer>1</integer>
+</dict>
+</plist>
+`, caBlock, authSection, html.EscapeString(server), html.EscapeString(server),
+		html.EscapeString(inbound.Remark), inbound.Id, inbound.Id, html.EscapeString(inbound.Remark),
+		html.EscapeString(server), inbound.Id, inbound.Id)
+
+	return []byte(plist), fmt.Sprintf("ikev2-%s-native.mobileconfig", client.ID), nil
+}
+
+// BuildIkev2StrongSwanProfile generates a .sswan JSON profile for the StrongSwan app.
+func (s *Ikev2Service) BuildIkev2StrongSwanProfile(inbound *model.Inbound, email string) ([]byte, string, error) {
+	if inbound == nil {
+		return nil, "", fmt.Errorf("inbound is required")
+	}
+	settings, err := s.parseSettings(inbound)
+	if err != nil {
+		return nil, "", err
+	}
+	server := s.serverID(settings)
+	var client *ikev2Client
+	for i := range settings.Clients {
+		if strings.EqualFold(settings.Clients[i].Email, email) || settings.Clients[i].ID == email {
+			client = &settings.Clients[i]
+			break
+		}
+	}
+	if client == nil {
+		return nil, "", fmt.Errorf("client %q not found", email)
+	}
+	profType := "ikev2-eap"
+	if settings.authMode() == "eap-tls" {
+		profType = "ikev2-cert"
+	}
+	remoteObj := map[string]any{
+		"addr": server,
+		"id":   server,
+	}
+	if caPEM := strings.TrimSpace(settings.CaCert); caPEM != "" {
+		if blk, _ := pem.Decode([]byte(caPEM)); blk != nil {
+			remoteObj["cert"] = base64.StdEncoding.EncodeToString(blk.Bytes)
+		}
+	}
+	profile := map[string]any{
+		"uuid":   fmt.Sprintf("00000000-0000-4000-8000-%012d", inbound.Id),
+		"name":   inbound.Remark,
+		"type":   profType,
+		"remote": remoteObj,
+		"local": map[string]any{
+			"eap_id": client.ID,
+		},
+	}
+	raw, err := json.MarshalIndent(profile, "", "  ")
+	if err != nil {
+		return nil, "", err
+	}
+	return raw, fmt.Sprintf("ikev2-%s.sswan", client.ID), nil
 }

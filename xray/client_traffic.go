@@ -9,8 +9,13 @@ type ClientTraffic struct {
 	InboundTag     string `json:"inboundTag,omitempty" gorm:"-"`
 	// SourceTagged is a per-inbound byte counter from the patched core. An empty
 	// or unrecognised tag stays unattributed, rather than using a guessed source.
-	SourceTagged bool `json:"-" gorm:"-"`
-	Id           int  `json:"id" form:"id" gorm:"primaryKey;autoIncrement"`
+	SourceTagged        bool   `json:"-" gorm:"-"`
+	CheckpointSource    string `json:"-" gorm:"-"`
+	CheckpointStreamKey string `json:"-" gorm:"-"`
+	CheckpointUp        int64  `json:"-" gorm:"-"`
+	CheckpointDown      int64  `json:"-" gorm:"-"`
+	CheckpointSequence  int64  `json:"-" gorm:"-"`
+	Id                  int    `json:"id" form:"id" gorm:"primaryKey;autoIncrement"`
 	// InboundId is the account's HOME inbound: whichever one it was created on.
 	//
 	// It is not "the inbound this account is served on", and must not be used as

@@ -115,7 +115,7 @@ func TestCoreTrafficRealConcurrentProtocols(t *testing.T) {
 			inbound(ss.Tag, "shadowsocks", ssPort, map[string]any{"method": "chacha20-ietf-poly1305", "clients": []any{map[string]any{"method": "chacha20-ietf-poly1305", "password": "integration-secret", "email": email}}, "network": "tcp,udp"}),
 			inbound("api", "dokodemo-door", apiPort, map[string]any{"address": "127.0.0.1"}),
 		},
-		"outbounds": []any{map[string]any{"protocol": "freedom", "settings": map[string]any{"ipsBlocked": []string{}}}},
+		"outbounds": []any{map[string]any{"protocol": "freedom", "settings": map[string]any{"finalRules": []any{map[string]any{"action": "allow", "ip": []string{"127.0.0.1/32"}}}}}},
 		"routing":   map[string]any{"rules": []any{map[string]any{"type": "field", "inboundTag": []string{"api"}, "outboundTag": "api"}}},
 	}
 	entry := []int{port(), port(), port(), port()}

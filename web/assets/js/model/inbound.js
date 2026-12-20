@@ -18,6 +18,8 @@ const Protocols = {
     OPENCONNECT: 'openconnect',
     SSTP: 'sstp',
     IKEV2: 'ikev2',
+    IPSEC: 'ipsec',
+    SOFTETHER: 'softether',
     WGC: 'wg-c',
     AWG: 'awg',
     GRE: 'gre',
@@ -42,7 +44,7 @@ const Protocols = {
 // one says what a protocol is ADDRESSED by, this one says what its customer is given.
 const CLIENT_USERPASS_PROTOCOLS = [
     Protocols.L2TP, Protocols.PPTP, Protocols.OPENVPN, Protocols.OPENCONNECT,
-    Protocols.SSTP, Protocols.IKEV2, Protocols.SSH,
+    Protocols.SSTP, Protocols.IKEV2, Protocols.IPSEC, Protocols.SOFTETHER, Protocols.SSH,
 ];
 
 function getClientIdentity(protocol, client) {
@@ -56,6 +58,8 @@ function getClientIdentity(protocol, client) {
         case Protocols.OPENCONNECT:
         case Protocols.SSTP:
         case Protocols.IKEV2:
+        case Protocols.IPSEC:
+        case Protocols.SOFTETHER:
             return client.password;
         // Password-credential proxy protocols. AnyTLS authenticates on a bare
         // password; naive sends a Basic username:password, and the username is both
@@ -109,6 +113,8 @@ const ProtocolLabels = {
     openconnect: 'OpenConnect (cisco)',
     sstp: 'SSTP',
     ikev2: 'IKEv2',
+    ipsec: 'IPsec',
+    softether: 'SoftEther VPN',
     'wg-c': 'WireGuard (C)',
     'awg': 'AmneziaWG',
     gre: 'GRE',
@@ -2231,7 +2237,10 @@ class Inbound extends XrayCommonClass {
             case Protocols.OPENVPN: return this.settings.openvpnUsers;
             case Protocols.OPENCONNECT: return this.settings.ocservUsers;
             case Protocols.SSTP: return this.settings.sstpUsers;
-            case Protocols.IKEV2: return this.settings.ikev2Users;
+            case Protocols.IKEV2:
+            case Protocols.IPSEC:
+            case Protocols.SOFTETHER:
+                return this.settings.ikev2Users;
             case Protocols.WGC: return this.settings.wgcUsers;
             case Protocols.AWG: return this.settings.awgUsers;
             case Protocols.GRE: return this.settings.greUsers;
@@ -3237,7 +3246,10 @@ Inbound.Settings = class extends XrayCommonClass {
             case Protocols.OPENVPN: return new Inbound.OpenvpnSettings(protocol);
             case Protocols.OPENCONNECT: return new Inbound.OcservSettings(protocol);
             case Protocols.SSTP: return new Inbound.SstpSettings(protocol);
-            case Protocols.IKEV2: return new Inbound.Ikev2Settings(protocol);
+            case Protocols.IKEV2:
+            case Protocols.IPSEC:
+            case Protocols.SOFTETHER:
+                return new Inbound.Ikev2Settings(protocol);
             case Protocols.WGC: return new Inbound.WgcSettings(protocol);
             case Protocols.AWG: return new Inbound.AwgSettings(protocol);
             case Protocols.GRE: return new Inbound.GreSettings(protocol);
@@ -3267,7 +3279,10 @@ Inbound.Settings = class extends XrayCommonClass {
             case Protocols.OPENVPN: return Inbound.OpenvpnSettings.fromJson(json);
             case Protocols.OPENCONNECT: return Inbound.OcservSettings.fromJson(json);
             case Protocols.SSTP: return Inbound.SstpSettings.fromJson(json);
-            case Protocols.IKEV2: return Inbound.Ikev2Settings.fromJson(json);
+            case Protocols.IKEV2:
+            case Protocols.IPSEC:
+            case Protocols.SOFTETHER:
+                return Inbound.Ikev2Settings.fromJson(json);
             case Protocols.WGC: return Inbound.WgcSettings.fromJson(json);
             case Protocols.AWG: return Inbound.AwgSettings.fromJson(json);
             case Protocols.GRE: return Inbound.GreSettings.fromJson(json);
@@ -5589,6 +5604,7 @@ Inbound.WgcSettings.WgUser = class extends XrayCommonClass {
     slot = undefined,
     created_at = undefined,
     updated_at = undefined,
+    wgConfigCount = undefined,
   ) {
     super();
     this.email = email;
@@ -5620,6 +5636,7 @@ Inbound.WgcSettings.WgUser = class extends XrayCommonClass {
     this.slot = slot;
     this.created_at = created_at;
     this.updated_at = updated_at;
+    this.wgConfigCount = wgConfigCount;
   }
 
   // See MtprotoUser.id: same email-as-identity model, same reason. toJson() writes
@@ -5651,6 +5668,7 @@ Inbound.WgcSettings.WgUser = class extends XrayCommonClass {
           j.slot,
           j.created_at,
           j.updated_at,
+          j.wgConfigCount,
         ),
     );
   }
@@ -5678,6 +5696,7 @@ Inbound.WgcSettings.WgUser = class extends XrayCommonClass {
       slot: this.slot,
       created_at: this.created_at,
       updated_at: this.updated_at,
+      wgConfigCount: this.wgConfigCount,
     };
   }
 
@@ -5855,6 +5874,7 @@ Inbound.AwgSettings.AwgUser = class extends XrayCommonClass {
     slot = undefined,
     created_at = undefined,
     updated_at = undefined,
+    awgConfigCount = undefined,
   ) {
     super();
     this.email = email;
@@ -5886,6 +5906,7 @@ Inbound.AwgSettings.AwgUser = class extends XrayCommonClass {
     this.slot = slot;
     this.created_at = created_at;
     this.updated_at = updated_at;
+    this.awgConfigCount = awgConfigCount;
   }
 
   // See MtprotoUser.id: same email-as-identity model, same reason. toJson() writes
@@ -5917,6 +5938,7 @@ Inbound.AwgSettings.AwgUser = class extends XrayCommonClass {
           j.slot,
           j.created_at,
           j.updated_at,
+          j.awgConfigCount,
         ),
     );
   }
@@ -5944,6 +5966,7 @@ Inbound.AwgSettings.AwgUser = class extends XrayCommonClass {
       slot: this.slot,
       created_at: this.created_at,
       updated_at: this.updated_at,
+      awgConfigCount: this.awgConfigCount,
     };
   }
 
@@ -6088,6 +6111,7 @@ Inbound.GreSettings.GreUser = class extends XrayCommonClass {
     slot = undefined,
     created_at = undefined,
     updated_at = undefined,
+    greConfigCount = undefined,
   ) {
     super();
     this.email = email;
@@ -6109,6 +6133,7 @@ Inbound.GreSettings.GreUser = class extends XrayCommonClass {
     this.slot = slot;
     this.created_at = created_at;
     this.updated_at = updated_at;
+    this.greConfigCount = greConfigCount;
   }
 
   // See AwgUser.id / MtprotoUser.id: email-as-identity, so the live object needs this or
@@ -6136,6 +6161,7 @@ Inbound.GreSettings.GreUser = class extends XrayCommonClass {
           j.slot,
           j.created_at,
           j.updated_at,
+          j.greConfigCount,
         ),
     );
   }
@@ -6160,6 +6186,7 @@ Inbound.GreSettings.GreUser = class extends XrayCommonClass {
       slot: this.slot,
       created_at: this.created_at,
       updated_at: this.updated_at,
+      greConfigCount: this.greConfigCount,
     };
   }
 

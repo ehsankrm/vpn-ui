@@ -14,7 +14,7 @@ import (
 // several live tunnel IPs may feed that same pair and must therefore collapse
 // to one collector snapshot.
 type GormNftQuotaBindingRegistry struct {
-	DB           *gorm.DB
+	DB            *gorm.DB
 	GenerationKey string
 	Protocol      string
 	// IncludePending is used only while capturing the first baseline, before
@@ -63,10 +63,10 @@ func (r *GormNftQuotaBindingRegistry) QuotaCounterBindings(ctx context.Context) 
 		}
 		key := clientGroup{client: row.ClientIdentity, group: row.GroupID}
 		binding := NftQuotaCounterBinding{
-			ClientIdentity: row.ClientIdentity,
-			GroupID: row.GroupID,
-			GenerationKey: row.GenerationKey,
-			UpCounterName: row.UpCounterName,
+			ClientIdentity:  row.ClientIdentity,
+			GroupID:         row.GroupID,
+			GenerationKey:   row.GenerationKey,
+			UpCounterName:   row.UpCounterName,
 			DownCounterName: row.DownCounterName,
 		}
 		if previous, ok := byClient[key]; ok {

@@ -37,6 +37,10 @@ func (a *CoreController) initRouter(g *gin.RouterGroup) {
 	// Reboots the HOST: escalation-class.
 	g.POST("/reboot", requireSuperAdmin(), a.reboot)
 	g.POST("/restart/:core", a.restart)
+	g.POST("/start/:core", a.restart)
+	g.POST("/install/:core", requireSuperAdmin(), a.installCore)
+	g.POST("/update/:core", requireSuperAdmin(), a.updateCore)
+	g.POST("/reinstall/:core", requireSuperAdmin(), a.reinstallCore)
 	g.POST("/restart-all", a.restartAll)
 	g.POST("/stop/:core", a.stop)
 	g.GET("/logs/:core", a.logs)
@@ -252,5 +256,27 @@ func (a *CoreController) saveCoreConfig(c *gin.Context) {
 		// The refreshed list, so the editor re-renders against what the generator
 		// actually produced rather than against what it had before the save.
 		"targets": a.coreService.CoreConfigTargets(core),
+	}, nil)
+}
+
+func (a *CoreController) installCore(c *gin.Context)   { a.runCoreAction(c, "install") }
+func (a *CoreController) updateCore(c *gin.Context)    { a.runCoreAction(c, "update") }
+func (a *CoreController) reinstallCore(c *gin.Context) { a.runCoreAction(c, "reinstall") }
+
+func (a *CoreController) runCoreAction(c *gin.Context, mode string) {
+	started, err := a.coreService.StartCoreAction(c.Param("core"), mode)
+	if err != nil {
+		jsonMsg(c, mode, err)
+		return
+	}
+	st := a.coreService.ProvisionState()
+	jsonObj(c, gin.H{
+		"started":        started,
+		"running":        st.Running,
+		"done":           st.Done,
+		"steps":          st.Steps,
+		"rebootRequired": st.RebootRequired,
+		"rebootModules":  st.RebootModules,
+		"rebootPkg":      st.RebootPkg,
 	}, nil)
 }

@@ -36,11 +36,13 @@ func TestNftQuotaAllocationRuleInspectorFailsClosed(t *testing.T) {
 	expected := allocationRuleExpectation()
 	tests := []struct {
 		name string
-		run func(context.Context, ...string) ([]byte, error)
+		run  func(context.Context, ...string) ([]byte, error)
 	}{
 		{"command failure", func(context.Context, ...string) ([]byte, error) { return nil, errors.New("nft unavailable") }},
 		{"malformed output", func(context.Context, ...string) ([]byte, error) { return []byte(`{"nftables":[`), nil }},
-		{"incomplete chain", func(context.Context, ...string) ([]byte, error) { return []byte(`{"nftables":[{"metainfo":{"json_schema_version":1}}]}`), nil }},
+		{"incomplete chain", func(context.Context, ...string) ([]byte, error) {
+			return []byte(`{"nftables":[{"metainfo":{"json_schema_version":1}}]}`), nil
+		}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

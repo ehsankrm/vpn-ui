@@ -123,6 +123,7 @@
                     <div class="core-kv">
                       <span class="core-kv-label">{{ i18n "pages.core.version" }}</span>
                       <span class="core-kv-value">[[ core.version || '—' ]]
+                        <span v-if="core.availableVersion && core.availableVersion !== core.version" :style="{ opacity: 0.7, fontSize: '12px', marginInlineStart: '4px' }">([[ core.availableVersion ]])</span>
                         <a-tooltip v-if="core.name === 'xray'" title='{{ i18n "pages.index.xrayCoreLocked" }}'>
                           <a-tag color="blue" :style="{ marginInlineStart: '6px' }">
                             <a-icon type="lock"></a-icon> {{ i18n "pages.index.coreLockedTag" }}
@@ -134,7 +135,13 @@
                       <span class="core-kv-label">{{ i18n "pages.core.backend" }}</span>
                       <span class="core-kv-value">[[ coreBackend(core.name) ]]</span>
                     </div>
-                    <div class="core-kv" v-if="core.name !== 'xray' && core.name !== 'radius' && core.name !== 'ipsec'">
+                    <div class="core-kv" v-if="core.healthDetail">
+                      <span class="core-kv-label">Health</span>
+                      <span class="core-kv-value">
+                        <a-tag :color="core.healthOk ? 'green' : 'orange'">[[ core.healthDetail ]]</a-tag>
+                      </span>
+                    </div>
+                    <div class="core-kv" v-if="core.name !== 'xray' && core.name !== 'radius'">
                       <span class="core-kv-label">{{ i18n "pages.core.inbounds" }}</span>
                       <span class="core-kv-value">[[ core.inbounds ]]</span>
                     </div>
@@ -144,15 +151,36 @@
                     :style="{ marginTop: '10px' }"></a-alert>
 
                   <div class="core-actions">
-                    <a-space>
-                      <a-button size="small" type="primary" :disabled="!canRestart(core)"
-                        @click="restart(core.name)">
-                        <a-icon type="reload"></a-icon>{{ i18n "pages.core.restart" }}
+                    <a-space :style="{ flexWrap: 'wrap' }">
+                      <a-button v-if="core.state === 'not_installed'" size="small" type="primary" :loading="provisionRunning"
+                        @click="runCoreAction(core.name, 'install')">
+                        <a-icon type="download"></a-icon>{{ i18n "pages.core.pickerInstall" }}
                       </a-button>
-                      <a-button size="small" type="danger" :disabled="!canStop(core)"
-                        @click="stop(core.name)">
-                        <a-icon type="pause-circle"></a-icon>{{ i18n "pages.core.stop" }}
-                      </a-button>
+                      <template v-else>
+                        <a-button size="small" type="primary" :disabled="!canRestart(core)"
+                          @click="restart(core.name)">
+                          <a-icon type="reload"></a-icon>{{ i18n "pages.core.restart" }}
+                        </a-button>
+                        <a-button size="small" type="danger" :disabled="!canStop(core)"
+                          @click="stop(core.name)">
+                          <a-icon type="pause-circle"></a-icon>{{ i18n "pages.core.stop" }}
+                        </a-button>
+                        <a-button v-if="core.name === 'ipsec' || core.name === 'softether'" size="small" :loading="provisionRunning"
+                          @click="runCoreAction(core.name, 'update')">
+                          <a-icon type="sync"></a-icon>Update
+                        </a-button>
+                        <a-button v-if="core.name === 'ipsec' || core.name === 'softether'" size="small" :loading="provisionRunning"
+                          @click="runCoreAction(core.name, 'reinstall')">
+                          <a-icon type="redo"></a-icon>Reinstall
+                        </a-button>
+                        <a-popconfirm v-if="core.name === 'ipsec' || core.name === 'softether'"
+                          title='{{ i18n "pages.core.pickerUninstall" }}?' @confirm="startUninstall([core.name])"
+                          ok-text='{{ i18n "confirm" }}' cancel-text='{{ i18n "cancel" }}'>
+                          <a-button size="small" type="danger" ghost>
+                            <a-icon type="delete"></a-icon>{{ i18n "pages.core.pickerUninstall" }}
+                          </a-button>
+                        </a-popconfirm>
+                      </template>
                       <a-button size="small" @click="showLogs(core.name)">
                         <a-icon type="file-text"></a-icon>{{ i18n "pages.core.logs" }}
                       </a-button>
@@ -1221,7 +1249,7 @@
         this.reconnectTimer = setTimeout(probe, 20000);
       },
       coreTitle(name) {
-        return ({ xray: 'Xray', l2tp: 'L2TP', ipsec: 'IPsec', pptp: 'PPTP', openvpn: 'OpenVPN', openconnect: 'OpenConnect (cisco)', sstp: 'SSTP', ikev2: 'IKEv2', wgc: 'WireGuard (C)', awg: 'AmneziaWG', gre: 'GRE', mtproto: 'MTProto Proxy', ssh: 'SSH', radius: 'RADIUS' })[name] || name;
+        return ({ xray: 'Xray', l2tp: 'L2TP', ipsec: 'IPsec', softether: 'SoftEther VPN', pptp: 'PPTP', openvpn: 'OpenVPN', openconnect: 'OpenConnect (cisco)', sstp: 'SSTP', ikev2: 'IKEv2', wgc: 'WireGuard (C)', awg: 'AmneziaWG', gre: 'GRE', mtproto: 'MTProto Proxy', ssh: 'SSH', radius: 'RADIUS' })[name] || name;
       },
       backendName(value) {
         if (value === 'Built-in (vpn-ui)') return '{{ i18n "pages.core.builtinRuntime" }}'.replace(/VPN-UI/gi, () => PANEL_BRAND);
@@ -1229,7 +1257,24 @@
       },
       coreBackend(name) {
         // The actual software powering each core (shown in the Backend row).
-        return this.backendName(({ xray: 'Xray-core', l2tp: 'xl2tpd', ipsec: 'strongSwan (charon)', pptp: 'pptpd', openvpn: 'OpenVPN', openconnect: 'ocserv', sstp: 'accel-ppp', ikev2: 'strongSwan (charon)', wgc: 'WireGuard (kernel)', awg: 'AmneziaWG (kernel)', gre: 'GRE (kernel)', mtproto: 'telemt', ssh: 'Built-in (vpn-ui)', radius: 'Built-in (vpn-ui)' })[name] || '-');
+        return this.backendName(({ xray: 'Xray-core', l2tp: 'xl2tpd', ipsec: 'strongSwan (charon)', softether: 'SoftEther vpnserver', pptp: 'pptpd', openvpn: 'OpenVPN', openconnect: 'ocserv', sstp: 'accel-ppp', ikev2: 'strongSwan (charon)', wgc: 'WireGuard (kernel)', awg: 'AmneziaWG (kernel)', gre: 'GRE (kernel)', mtproto: 'telemt', ssh: 'Built-in (vpn-ui)', radius: 'Built-in (vpn-ui)' })[name] || '-');
+      },
+      async runCoreAction(coreName, mode) {
+        this.resetConsole('provision');
+        this.provisionRunning = true;
+        this.provisionVisible = true;
+        const msg = await HttpUtil.post('/panel/core/' + mode + '/' + coreName);
+        if (!msg || !msg.success) {
+          this.provisionRunning = false;
+          return;
+        }
+        this.applyProvisionState(msg.obj);
+        if (msg.obj && !msg.obj.done) {
+          this.pollProvision();
+        } else {
+          this.provisionRunning = false;
+          await this.loadStatus(false);
+        }
       },
       coreIcon(name) {
         // A single lock icon represents every core (Xray + all VPN daemons).

@@ -8,23 +8,40 @@ import (
 
 func TestNftQuotaCounterNamesAreStableAndGenerationScoped(t *testing.T) {
 	upA, downA, err := nftQuotaCounterNames("wg-c", "generation-a", "alice@example.test", 9)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	upAgain, downAgain, err := nftQuotaCounterNames("wgc", "generation-a", "alice@example.test", 9)
-	if err != nil { t.Fatal(err) }
-	if upA != upAgain || downA != downAgain { t.Fatalf("protocol aliases produced different counters: %s/%s vs %s/%s", upA, downA, upAgain, downAgain) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if upA != upAgain || downA != downAgain {
+		t.Fatalf("protocol aliases produced different counters: %s/%s vs %s/%s", upA, downA, upAgain, downAgain)
+	}
 	upOtherProtocol, downOtherProtocol, err := nftQuotaCounterNames("l2tp", "generation-a", "alice@example.test", 9)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if upA != upOtherProtocol || downA != downOtherProtocol {
 		t.Fatalf("same client/group must share counters across protocols: %s/%s vs %s/%s", upA, downA, upOtherProtocol, downOtherProtocol)
 	}
 	upB, downB, err := nftQuotaCounterNames("wg-c", "generation-b", "alice@example.test", 9)
-	if err != nil { t.Fatal(err) }
-	if upA == upB || downA == downB { t.Fatal("different generations reused counter names") }
-	if len(upA) > 32 || len(downA) > 32 { t.Fatalf("counter name too long: %q %q", upA, downA) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if upA == upB || downA == downB {
+		t.Fatal("different generations reused counter names")
+	}
+	if len(upA) > 32 || len(downA) > 32 {
+		t.Fatalf("counter name too long: %q %q", upA, downA)
+	}
 }
 
 func TestNftQuotaCounterNamesRejectInvalidIdentity(t *testing.T) {
-	for _, tc := range []struct{ protocol, generation, client string; group int }{
+	for _, tc := range []struct {
+		protocol, generation, client string
+		group                        int
+	}{
 		{"unknown", "g", "alice", 1},
 		{"l2tp", "", "alice", 1},
 		{"l2tp", "g", "", 1},
@@ -38,10 +55,14 @@ func TestNftQuotaCounterNamesRejectInvalidIdentity(t *testing.T) {
 
 func TestValidateNftQuotaMatchIP(t *testing.T) {
 	for _, valid := range []string{"10.2.3.4", "10.2.3.0/24", "10.2.3.4/32"} {
-		if err := validateNftQuotaMatchIP(valid); err != nil { t.Errorf("%s rejected: %v", valid, err) }
+		if err := validateNftQuotaMatchIP(valid); err != nil {
+			t.Errorf("%s rejected: %v", valid, err)
+		}
 	}
 	for _, invalid := range []string{"", "example.com", "2001:db8::1", "10.0.0.999", "10.0.0.1/99"} {
-		if err := validateNftQuotaMatchIP(invalid); err == nil { t.Errorf("%s unexpectedly accepted", invalid) }
+		if err := validateNftQuotaMatchIP(invalid); err == nil {
+			t.Errorf("%s unexpectedly accepted", invalid)
+		}
 	}
 }
 
@@ -54,7 +75,9 @@ func TestRemoveNftQuotaClientAccountingFailsClosedWhenChainCannotBeRead(t *testi
 	t.Setenv("PATH", dir)
 
 	up, down, err := nftQuotaCounterNames("l2tp", "generation-a", "alice", 1)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	binding := NftQuotaRuleBinding{
 		ClientIdentity: "alice", GroupID: 1, GenerationKey: "generation-a",
 		Protocol: "l2tp", MatchIP: "10.1.0.2", UpCounterName: up, DownCounterName: down,
@@ -64,7 +87,6 @@ func TestRemoveNftQuotaClientAccountingFailsClosedWhenChainCannotBeRead(t *testi
 		t.Fatal("removal must fail when nft cannot list the accounting chain; a missing listing is not proof that the rule is absent")
 	}
 }
-
 
 func TestEnsureNftQuotaRuleFailsClosedWhenChainCannotBeRead(t *testing.T) {
 	dir := t.TempDir()

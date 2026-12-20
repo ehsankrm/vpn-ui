@@ -1,7 +1,7 @@
 {{ define "component/trustedDevices" }}
 <script type="text/x-template" id="trusted-devices-template">
   <section id="trusted-devices" :style="{maxWidth: '720px', margin: '16px auto', color: 'var(--text)'}">
-    <a-card title='{{ i18n "trustedDevice.title" }}' :loading="loading">
+    <a-card title='{{ i18n "trustedDevice.title" }}' :loading="loading" :class="themeClass">
       <a-alert v-if="error" type="error" :message="error" show-icon></a-alert>
       <template v-if="policy">
         <a-form v-if="owner" layout="vertical" @submit.prevent="save('policy', policyDraft)">
@@ -44,14 +44,14 @@
         </a-space>
         <a-input-search v-if="owner && devices.length" v-model="search" placeholder='{{ i18n "trustedDevice.search" }}' :style="{marginTop:'16px'}"></a-input-search>
         <a-list v-if="devices.length" :data-source="visibleDevices" :pagination="{pageSize: 8}" :style="{marginTop:'12px'}">
-          <a-list-item slot="renderItem" slot-scope="device">
-            <div :style="{minWidth: 0, overflowWrap: 'anywhere', color: 'var(--text)'}">
+          <a-list-item slot="renderItem" slot-scope="device" :style="{borderColor: 'var(--border)'}">
+            <div :style="{minWidth: 0, width: '100%', overflowWrap: 'anywhere', color: 'var(--text)'}">
               <strong>[[ device.username ]]</strong>
               <a-tag v-if="owner">[[ role(device) ]]</a-tag>
               <a-tag :color="device.expiresAt <= now || device.revoked ? 'orange' : 'green'">[[ status(device) ]]</a-tag>
               <a-tag v-if="device.id === current">{{ i18n "trustedDevice.current" }}</a-tag>
-              <div dir="auto">[[ agent(device.browser) ]]</div>
-              <small :style="{color: 'var(--text-2)'}">{{ i18n "trustedDevice.firstSeen" }} [[ date(device.firstSeen) ]]<br>
+              <div dir="auto" :style="{color: 'var(--text)', marginTop: '4px'}">[[ agent(device.browser) ]]</div>
+              <small :style="{color: 'var(--text-2)', display: 'block', marginTop: '4px', lineHeight: '1.6'}">{{ i18n "trustedDevice.firstSeen" }} [[ date(device.firstSeen) ]]<br>
                 {{ i18n "trustedDevice.trustedAt" }} [[ date(device.trustedAt) ]]<br>
                 {{ i18n "trustedDevice.lastActive" }} [[ date(device.lastActive) ]]<br>
                 {{ i18n "trustedDevice.expiresAt" }} [[ date(device.expiresAt) ]]<br>

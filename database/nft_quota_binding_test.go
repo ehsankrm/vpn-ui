@@ -14,80 +14,119 @@ import (
 func nftBindingTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := quotaTestDB(t, filepath.Join(t.TempDir(), "nft-binding.db"))
-	if err := db.AutoMigrate(&model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}, &model.NftQuotaSessionAlias{}, &model.NftQuotaAuthSession{}); err != nil { t.Fatal(err) }
-	if err := migrateNftQuotaBindingIndexes(db); err != nil { t.Fatal(err) }
-	if err := migrateNftQuotaSessionAliasIndexes(db); err != nil { t.Fatal(err) }
-	if err := migrateNftQuotaAuthSessionIndexes(db); err != nil { t.Fatal(err) }
+	if err := db.AutoMigrate(&model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}, &model.NftQuotaSessionAlias{}, &model.NftQuotaAuthSession{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateNftQuotaBindingIndexes(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateNftQuotaSessionAliasIndexes(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateNftQuotaAuthSessionIndexes(db); err != nil {
+		t.Fatal(err)
+	}
 	return db
 }
-
 
 // Existing installations have the former one-row-per-IP unique index. Migration
 // must remove it without deleting old data, then enforce uniqueness only for
 // active owners so released ownership history can coexist.
 func TestMigrateNftQuotaBindingIndexesFromLegacyUniqueIndex(t *testing.T) {
 	db := quotaTestDB(t, filepath.Join(t.TempDir(), "nft-binding-legacy.db"))
-	if err := db.AutoMigrate(&model.NftQuotaBinding{}); err != nil { t.Fatal(err) }
-	if err := db.Exec("CREATE UNIQUE INDEX ux_nft_quota_binding_ip ON nft_quota_bindings(generation_key, protocol, match_ip)").Error; err != nil { t.Fatal(err) }
-	old := model.NftQuotaBinding{GenerationKey:"gen-legacy", Protocol:"wireguard", MatchIP:"10.55.0.2",
-		ClientIdentity:"account:old", GroupID:1, UpCounterName:"old_up", DownCounterName:"old_down", State:"inactive",
-		RuleDesiredRevision:2, RuleAppliedRevision:2}
-	if err := db.Create(&old).Error; err != nil { t.Fatal(err) }
-	if err := migrateNftQuotaBindingIndexes(db); err != nil { t.Fatal(err) }
+	if err := db.AutoMigrate(&model.NftQuotaBinding{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE UNIQUE INDEX ux_nft_quota_binding_ip ON nft_quota_bindings(generation_key, protocol, match_ip)").Error; err != nil {
+		t.Fatal(err)
+	}
+	old := model.NftQuotaBinding{GenerationKey: "gen-legacy", Protocol: "wireguard", MatchIP: "10.55.0.2",
+		ClientIdentity: "account:old", GroupID: 1, UpCounterName: "old_up", DownCounterName: "old_down", State: "inactive",
+		RuleDesiredRevision: 2, RuleAppliedRevision: 2}
+	if err := db.Create(&old).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateNftQuotaBindingIndexes(db); err != nil {
+		t.Fatal(err)
+	}
 	var preserved model.NftQuotaBinding
-	if err := db.First(&preserved, old.Id).Error; err != nil { t.Fatal(err) }
+	if err := db.First(&preserved, old.Id).Error; err != nil {
+		t.Fatal(err)
+	}
 	if preserved.ClientIdentity != old.ClientIdentity || preserved.UpCounterName != old.UpCounterName || preserved.State != "inactive" {
 		t.Fatalf("legacy history changed during migration: %+v", preserved)
 	}
-	newOwner := model.NftQuotaBinding{GenerationKey:old.GenerationKey, Protocol:old.Protocol, MatchIP:old.MatchIP,
-		ClientIdentity:"account:new", GroupID:2, UpCounterName:"new_up", DownCounterName:"new_down", State:"active",
-		RuleDesiredRevision:1, RuleAppliedRevision:0}
-	if err := db.Create(&newOwner).Error; err != nil { t.Fatalf("new active owner rejected after migration: %v", err) }
+	newOwner := model.NftQuotaBinding{GenerationKey: old.GenerationKey, Protocol: old.Protocol, MatchIP: old.MatchIP,
+		ClientIdentity: "account:new", GroupID: 2, UpCounterName: "new_up", DownCounterName: "new_down", State: "active",
+		RuleDesiredRevision: 1, RuleAppliedRevision: 0}
+	if err := db.Create(&newOwner).Error; err != nil {
+		t.Fatalf("new active owner rejected after migration: %v", err)
+	}
 	third := newOwner
 	third.Id = 0
 	third.ClientIdentity, third.UpCounterName, third.DownCounterName = "account:third", "third_up", "third_down"
-	if err := db.Create(&third).Error; err == nil { t.Fatal("migration allowed two active owners for one IP") }
+	if err := db.Create(&third).Error; err == nil {
+		t.Fatal("migration allowed two active owners for one IP")
+	}
 }
 
 func TestReplaceNftQuotaBindingSessionAtomicallyReassignsIP(t *testing.T) {
 	db := nftBindingTestDB(t)
 	now := time.Unix(2100, 0)
-	oldInput := NftQuotaBindingInput{GenerationKey:"gen-transition", Protocol:"wg-c", MatchIP:"10.66.0.0/24",
-		ClientIdentity:"email:old@example.test", GroupID:10, UpCounterName:"old_up", DownCounterName:"old_down", SessionKey:"old-binding-session"}
+	oldInput := NftQuotaBindingInput{GenerationKey: "gen-transition", Protocol: "wg-c", MatchIP: "10.66.0.0/24",
+		ClientIdentity: "email:old@example.test", GroupID: 10, UpCounterName: "old_up", DownCounterName: "old_down", SessionKey: "old-binding-session"}
 	oldBinding, attach, err := AttachNftQuotaBindingSession(db, oldInput, now)
-	if err != nil || !attach { t.Fatalf("old attach: attach=%v err=%v", attach, err) }
-	newInput := NftQuotaBindingInput{GenerationKey:oldInput.GenerationKey, Protocol:oldInput.Protocol, MatchIP:oldInput.MatchIP,
-		ClientIdentity:"email:new@example.test", GroupID:11, UpCounterName:"new_up", DownCounterName:"new_down", SessionKey:"new-binding-session"}
+	if err != nil || !attach {
+		t.Fatalf("old attach: attach=%v err=%v", attach, err)
+	}
+	newInput := NftQuotaBindingInput{GenerationKey: oldInput.GenerationKey, Protocol: oldInput.Protocol, MatchIP: oldInput.MatchIP,
+		ClientIdentity: "email:new@example.test", GroupID: 11, UpCounterName: "new_up", DownCounterName: "new_down", SessionKey: "new-binding-session"}
 	newBinding, err := ReplaceNftQuotaBindingSession(db, oldInput.SessionKey, newInput, now.Add(time.Second))
-	if err != nil { t.Fatalf("atomic replacement: %v", err) }
+	if err != nil {
+		t.Fatalf("atomic replacement: %v", err)
+	}
 	if newBinding.Id == oldBinding.Id || newBinding.ClientIdentity != newInput.ClientIdentity || newBinding.State != "active" {
 		t.Fatalf("new owner binding mismatch: old=%+v new=%+v", oldBinding, newBinding)
 	}
 	var oldSession model.NftQuotaBindingSession
-	if err := db.Where("session_key = ?", oldInput.SessionKey).First(&oldSession).Error; err != nil { t.Fatal(err) }
-	if oldSession.State != "released" { t.Fatalf("old session state=%q, want released", oldSession.State) }
+	if err := db.Where("session_key = ?", oldInput.SessionKey).First(&oldSession).Error; err != nil {
+		t.Fatal(err)
+	}
+	if oldSession.State != "released" {
+		t.Fatalf("old session state=%q, want released", oldSession.State)
+	}
 	var storedOld model.NftQuotaBinding
-	if err := db.First(&storedOld, oldBinding.Id).Error; err != nil { t.Fatal(err) }
+	if err := db.First(&storedOld, oldBinding.Id).Error; err != nil {
+		t.Fatal(err)
+	}
 	if storedOld.State != "inactive" || storedOld.ClientIdentity != oldInput.ClientIdentity {
 		t.Fatalf("old binding history changed: %+v", storedOld)
 	}
 	var active int64
 	if err := db.Model(&model.NftQuotaBinding{}).Where("generation_key = ? AND protocol = ? AND match_ip = ? AND state = ?",
-		newInput.GenerationKey, newInput.Protocol, "10.66.0.0/24", "active").Count(&active).Error; err != nil { t.Fatal(err) }
-	if active != 1 { t.Fatalf("active IP owners=%d, want exactly 1", active) }
+		newInput.GenerationKey, newInput.Protocol, "10.66.0.0/24", "active").Count(&active).Error; err != nil {
+		t.Fatal(err)
+	}
+	if active != 1 {
+		t.Fatalf("active IP owners=%d, want exactly 1", active)
+	}
 }
 
 func TestReplaceNftQuotaBindingSessionRollsBackPreviousReleaseOnAttachFailure(t *testing.T) {
 	db := nftBindingTestDB(t)
 	now := time.Unix(2200, 0)
-	oldInput := NftQuotaBindingInput{GenerationKey:"gen-transition-rollback", Protocol:"wg-c", MatchIP:"10.67.0.2",
-		ClientIdentity:"email:old@example.test", GroupID:10, UpCounterName:"old_up", DownCounterName:"old_down", SessionKey:"rollback-old-session"}
-	if _, _, err := AttachNftQuotaBindingSession(db, oldInput, now); err != nil { t.Fatal(err) }
+	oldInput := NftQuotaBindingInput{GenerationKey: "gen-transition-rollback", Protocol: "wg-c", MatchIP: "10.67.0.2",
+		ClientIdentity: "email:old@example.test", GroupID: 10, UpCounterName: "old_up", DownCounterName: "old_down", SessionKey: "rollback-old-session"}
+	if _, _, err := AttachNftQuotaBindingSession(db, oldInput, now); err != nil {
+		t.Fatal(err)
+	}
 	// Reserve this session key on a different binding so the successor attach
 	// fails after the previous session has been released inside the transaction.
-	conflict := NftQuotaBindingInput{GenerationKey:oldInput.GenerationKey, Protocol:oldInput.Protocol, MatchIP:"10.67.0.3",
-		ClientIdentity:"email:other@example.test", GroupID:12, UpCounterName:"other_up", DownCounterName:"other_down", SessionKey:"already-used-session"}
-	if _, _, err := AttachNftQuotaBindingSession(db, conflict, now); err != nil { t.Fatal(err) }
+	conflict := NftQuotaBindingInput{GenerationKey: oldInput.GenerationKey, Protocol: oldInput.Protocol, MatchIP: "10.67.0.3",
+		ClientIdentity: "email:other@example.test", GroupID: 12, UpCounterName: "other_up", DownCounterName: "other_down", SessionKey: "already-used-session"}
+	if _, _, err := AttachNftQuotaBindingSession(db, conflict, now); err != nil {
+		t.Fatal(err)
+	}
 	newInput := oldInput
 	newInput.ClientIdentity, newInput.GroupID = "email:new@example.test", 11
 	newInput.UpCounterName, newInput.DownCounterName = "new_up", "new_down"
@@ -96,65 +135,94 @@ func TestReplaceNftQuotaBindingSessionRollsBackPreviousReleaseOnAttachFailure(t 
 		t.Fatalf("expected successor session conflict, got %v", err)
 	}
 	var oldSession model.NftQuotaBindingSession
-	if err := db.Where("session_key = ?", oldInput.SessionKey).First(&oldSession).Error; err != nil { t.Fatal(err) }
-	if oldSession.State != "active" { t.Fatalf("failed transition released previous session: state=%q", oldSession.State) }
+	if err := db.Where("session_key = ?", oldInput.SessionKey).First(&oldSession).Error; err != nil {
+		t.Fatal(err)
+	}
+	if oldSession.State != "active" {
+		t.Fatalf("failed transition released previous session: state=%q", oldSession.State)
+	}
 }
 
 func TestNftQuotaBindingSessionLifecycle(t *testing.T) {
 	db := nftBindingTestDB(t)
 	now := time.Unix(100, 0)
-	input := NftQuotaBindingInput{GenerationKey:"gen-a", Protocol:"wireguard", MatchIP:"10.10.0.2",
-		ClientIdentity:"account:42", GroupID:7, UpCounterName:"q_up", DownCounterName:"q_down", SessionKey:"session-a"}
+	input := NftQuotaBindingInput{GenerationKey: "gen-a", Protocol: "wireguard", MatchIP: "10.10.0.2",
+		ClientIdentity: "account:42", GroupID: 7, UpCounterName: "q_up", DownCounterName: "q_down", SessionKey: "session-a"}
 	binding, attach, err := AttachNftQuotaBindingSession(db, input, now)
-	if err != nil || !attach || binding.Id == 0 { t.Fatalf("first attach: binding=%+v attach=%v err=%v", binding, attach, err) }
+	if err != nil || !attach || binding.Id == 0 {
+		t.Fatalf("first attach: binding=%+v attach=%v err=%v", binding, attach, err)
+	}
 
 	_, attach, err = AttachNftQuotaBindingSession(db, input, now.Add(time.Second))
-	if err != nil || attach { t.Fatalf("idempotent attach: attach=%v err=%v", attach, err) }
+	if err != nil || attach {
+		t.Fatalf("idempotent attach: attach=%v err=%v", attach, err)
+	}
 
 	second := input
 	second.SessionKey = "session-b"
 	_, attach, err = AttachNftQuotaBindingSession(db, second, now.Add(2*time.Second))
-	if err != nil || attach { t.Fatalf("second session should reuse rule: attach=%v err=%v", attach, err) }
+	if err != nil || attach {
+		t.Fatalf("second session should reuse rule: attach=%v err=%v", attach, err)
+	}
 
 	detach, err := ReleaseNftQuotaBindingSession(db, input.SessionKey, now.Add(3*time.Second))
-	if err != nil || detach { t.Fatalf("first release must retain rule: detach=%v err=%v", detach, err) }
+	if err != nil || detach {
+		t.Fatalf("first release must retain rule: detach=%v err=%v", detach, err)
+	}
 	detach, err = ReleaseNftQuotaBindingSession(db, second.SessionKey, now.Add(4*time.Second))
-	if err != nil || !detach { t.Fatalf("last release must detach rule: detach=%v err=%v", detach, err) }
+	if err != nil || !detach {
+		t.Fatalf("last release must detach rule: detach=%v err=%v", detach, err)
+	}
 	detach, err = ReleaseNftQuotaBindingSession(db, second.SessionKey, now.Add(5*time.Second))
-	if err != nil || detach { t.Fatalf("duplicate release must be idempotent: detach=%v err=%v", detach, err) }
+	if err != nil || detach {
+		t.Fatalf("duplicate release must be idempotent: detach=%v err=%v", detach, err)
+	}
 
 	reconnect := input
 	reconnect.SessionKey = "session-c"
 	_, attach, err = AttachNftQuotaBindingSession(db, reconnect, now.Add(6*time.Second))
-	if err != nil || !attach { t.Fatalf("reconnect must reactivate retained binding: attach=%v err=%v", attach, err) }
+	if err != nil || !attach {
+		t.Fatalf("reconnect must reactivate retained binding: attach=%v err=%v", attach, err)
+	}
 
 	other := reconnect
 	other.ClientIdentity, other.SessionKey = "account:99", "session-other"
 	_, _, err = AttachNftQuotaBindingSession(db, other, now.Add(7*time.Second))
-	if !errors.Is(err, ErrNftQuotaBindingConflict) { t.Fatalf("cross-client IP reuse must be rejected, got %v", err) }
+	if !errors.Is(err, ErrNftQuotaBindingConflict) {
+		t.Fatalf("cross-client IP reuse must be rejected, got %v", err)
+	}
 }
-
 
 // A released address may be reassigned, but the previous owner's row and
 // counter names must remain untouched for audit and final accounting.
 func TestNftQuotaBindingReassignsReleasedIPWithoutOverwritingHistory(t *testing.T) {
 	db := nftBindingTestDB(t)
 	now := time.Unix(500, 0)
-	oldInput := NftQuotaBindingInput{GenerationKey:"gen-reassign", Protocol:"wireguard", MatchIP:"10.44.0.10",
-		ClientIdentity:"account:old", GroupID:7, UpCounterName:"old_up", DownCounterName:"old_down", SessionKey:"old-session"}
+	oldInput := NftQuotaBindingInput{GenerationKey: "gen-reassign", Protocol: "wireguard", MatchIP: "10.44.0.10",
+		ClientIdentity: "account:old", GroupID: 7, UpCounterName: "old_up", DownCounterName: "old_down", SessionKey: "old-session"}
 	oldBinding, attach, err := AttachNftQuotaBindingSession(db, oldInput, now)
-	if err != nil || !attach { t.Fatalf("old owner attach: attach=%v err=%v", attach, err) }
-	if _, err := MarkNftQuotaRuleRevisionApplied(db, oldBinding.Id, oldBinding.RuleDesiredRevision, now.Add(time.Second)); err != nil { t.Fatal(err) }
+	if err != nil || !attach {
+		t.Fatalf("old owner attach: attach=%v err=%v", attach, err)
+	}
+	if _, err := MarkNftQuotaRuleRevisionApplied(db, oldBinding.Id, oldBinding.RuleDesiredRevision, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	if detach, err := ReleaseNftQuotaBindingSession(db, oldInput.SessionKey, now.Add(2*time.Second)); err != nil || !detach {
 		t.Fatalf("old owner release: detach=%v err=%v", detach, err)
 	}
-	newInput := NftQuotaBindingInput{GenerationKey:oldInput.GenerationKey, Protocol:oldInput.Protocol, MatchIP:oldInput.MatchIP,
-		ClientIdentity:"account:new", GroupID:9, UpCounterName:"new_up", DownCounterName:"new_down", SessionKey:"new-session"}
+	newInput := NftQuotaBindingInput{GenerationKey: oldInput.GenerationKey, Protocol: oldInput.Protocol, MatchIP: oldInput.MatchIP,
+		ClientIdentity: "account:new", GroupID: 9, UpCounterName: "new_up", DownCounterName: "new_down", SessionKey: "new-session"}
 	newBinding, attach, err := AttachNftQuotaBindingSession(db, newInput, now.Add(3*time.Second))
-	if err != nil || !attach { t.Fatalf("new owner attach: attach=%v err=%v", attach, err) }
-	if newBinding.Id == oldBinding.Id { t.Fatalf("IP reassignment reused historical row %d", oldBinding.Id) }
+	if err != nil || !attach {
+		t.Fatalf("new owner attach: attach=%v err=%v", attach, err)
+	}
+	if newBinding.Id == oldBinding.Id {
+		t.Fatalf("IP reassignment reused historical row %d", oldBinding.Id)
+	}
 	var storedOld model.NftQuotaBinding
-	if err := db.First(&storedOld, oldBinding.Id).Error; err != nil { t.Fatal(err) }
+	if err := db.First(&storedOld, oldBinding.Id).Error; err != nil {
+		t.Fatal(err)
+	}
 	if storedOld.State != "inactive" || storedOld.ClientIdentity != oldInput.ClientIdentity ||
 		storedOld.UpCounterName != oldInput.UpCounterName || storedOld.DownCounterName != oldInput.DownCounterName {
 		t.Fatalf("old owner history was overwritten: %+v", storedOld)
@@ -165,22 +233,29 @@ func TestNftQuotaBindingReassignsReleasedIPWithoutOverwritingHistory(t *testing.
 	}
 	var active int64
 	if err := db.Model(&model.NftQuotaBinding{}).Where("generation_key = ? AND protocol = ? AND match_ip = ? AND state = ?",
-		newInput.GenerationKey, newInput.Protocol, newInput.MatchIP, "active").Count(&active).Error; err != nil { t.Fatal(err) }
-	if active != 1 { t.Fatalf("active owners for reassigned IP = %d, want 1", active) }
+		newInput.GenerationKey, newInput.Protocol, newInput.MatchIP, "active").Count(&active).Error; err != nil {
+		t.Fatal(err)
+	}
+	if active != 1 {
+		t.Fatalf("active owners for reassigned IP = %d, want 1", active)
+	}
 	// The partial unique index is the final guard against concurrent double ownership.
 	duplicate := newBinding
 	duplicate.Id = 0
 	duplicate.ClientIdentity = "account:third"
 	duplicate.UpCounterName, duplicate.DownCounterName = "third_up", "third_down"
-	if err := db.Create(&duplicate).Error; err == nil { t.Fatal("duplicate active IP owner unexpectedly inserted") }
+	if err := db.Create(&duplicate).Error; err == nil {
+		t.Fatal("duplicate active IP owner unexpectedly inserted")
+	}
 }
 
 func TestNftQuotaBindingRejectsIncompleteIdentity(t *testing.T) {
 	db := nftBindingTestDB(t)
-	_, _, err := AttachNftQuotaBindingSession(db, NftQuotaBindingInput{SessionKey:"session"}, time.Now())
-	if !errors.Is(err, ErrNftQuotaBindingInput) { t.Fatalf("expected invalid input, got %v", err) }
+	_, _, err := AttachNftQuotaBindingSession(db, NftQuotaBindingInput{SessionKey: "session"}, time.Now())
+	if !errors.Is(err, ErrNftQuotaBindingInput) {
+		t.Fatalf("expected invalid input, got %v", err)
+	}
 }
-
 
 func TestNftQuotaBindingCanonicalizesIPv4PrefixAndProtocol(t *testing.T) {
 	db := nftBindingTestDB(t)
@@ -191,7 +266,9 @@ func TestNftQuotaBindingCanonicalizesIPv4PrefixAndProtocol(t *testing.T) {
 		DownCounterName: "q_down", SessionKey: "canonical-a",
 	}
 	binding, attach, err := AttachNftQuotaBindingSession(db, first, now)
-	if err != nil || !attach { t.Fatalf("first canonical attach: attach=%v err=%v", attach, err) }
+	if err != nil || !attach {
+		t.Fatalf("first canonical attach: attach=%v err=%v", attach, err)
+	}
 	if binding.MatchIP != "10.10.0.0/24" || binding.Protocol != "wireguard" {
 		t.Fatalf("binding was not canonicalized: protocol=%q ip=%q", binding.Protocol, binding.MatchIP)
 	}
@@ -200,8 +277,12 @@ func TestNftQuotaBindingCanonicalizesIPv4PrefixAndProtocol(t *testing.T) {
 	second.Protocol = "wireguard"
 	second.SessionKey = "canonical-b"
 	other, attach, err := AttachNftQuotaBindingSession(db, second, now.Add(time.Second))
-	if err != nil || attach { t.Fatalf("equivalent prefix should reuse binding: attach=%v err=%v", attach, err) }
-	if other.Id != binding.Id { t.Fatalf("equivalent prefix created another binding: %d != %d", other.Id, binding.Id) }
+	if err != nil || attach {
+		t.Fatalf("equivalent prefix should reuse binding: attach=%v err=%v", attach, err)
+	}
+	if other.Id != binding.Id {
+		t.Fatalf("equivalent prefix created another binding: %d != %d", other.Id, binding.Id)
+	}
 }
 
 func TestNftQuotaBindingRejectsUnsafeOrNonIPv4Input(t *testing.T) {
@@ -211,7 +292,10 @@ func TestNftQuotaBindingRejectsUnsafeOrNonIPv4Input(t *testing.T) {
 		ClientIdentity: "account:42", GroupID: 7, UpCounterName: "q_up",
 		DownCounterName: "q_down", SessionKey: "safe-input",
 	}
-	cases := []struct { name string; mutate func(*NftQuotaBindingInput) }{
+	cases := []struct {
+		name   string
+		mutate func(*NftQuotaBindingInput)
+	}{
 		{"ipv6", func(in *NftQuotaBindingInput) { in.MatchIP = "2001:db8::1" }},
 		{"malformed-prefix", func(in *NftQuotaBindingInput) { in.MatchIP = "10.10.0.1/not-a-prefix" }},
 		{"unsafe-counter", func(in *NftQuotaBindingInput) { in.UpCounterName = "q_up; flush ruleset" }},
@@ -229,7 +313,6 @@ func TestNftQuotaBindingRejectsUnsafeOrNonIPv4Input(t *testing.T) {
 	}
 }
 
-
 func TestNftQuotaRuleDesiredRevisionIsDurableAndCompareAndSwap(t *testing.T) {
 	db := nftBindingTestDB(t)
 	now := time.Unix(300, 0)
@@ -239,7 +322,9 @@ func TestNftQuotaRuleDesiredRevisionIsDurableAndCompareAndSwap(t *testing.T) {
 		DownCounterName: "q77_down", SessionKey: "reconcile-a",
 	}
 	binding, attach, err := AttachNftQuotaBindingSession(db, input, now)
-	if err != nil || !attach { t.Fatalf("initial attach: attach=%v err=%v", attach, err) }
+	if err != nil || !attach {
+		t.Fatalf("initial attach: attach=%v err=%v", attach, err)
+	}
 	if binding.RuleDesiredRevision != 1 || binding.RuleAppliedRevision != 0 {
 		t.Fatalf("initial desired/applied revisions = %d/%d, want 1/0", binding.RuleDesiredRevision, binding.RuleAppliedRevision)
 	}
@@ -299,31 +384,40 @@ func pendingNftRuleCount(db *gorm.DB) (int64, error) {
 	return count, err
 }
 
-
 func TestNftQuotaBindingRevisionColumnsMigrateExistingDatabase(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "nft-binding-legacy.db")), &gorm.Config{})
-	if err != nil { t.Fatalf("open legacy database: %v", err) }
+	if err != nil {
+		t.Fatalf("open legacy database: %v", err)
+	}
 	sqlDB, err := db.DB()
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	bindingStmt := &gorm.Statement{DB: db}
-	if err := bindingStmt.Parse(&model.NftQuotaBinding{}); err != nil { t.Fatal(err) }
+	if err := bindingStmt.Parse(&model.NftQuotaBinding{}); err != nil {
+		t.Fatal(err)
+	}
 	sessionStmt := &gorm.Statement{DB: db}
-	if err := sessionStmt.Parse(&model.NftQuotaBindingSession{}); err != nil { t.Fatal(err) }
+	if err := sessionStmt.Parse(&model.NftQuotaBindingSession{}); err != nil {
+		t.Fatal(err)
+	}
 	bindingTable, sessionTable := bindingStmt.Schema.Table, sessionStmt.Schema.Table
 	legacy := []string{
 		"CREATE TABLE " + bindingTable + " (id integer PRIMARY KEY AUTOINCREMENT, generation_key text NOT NULL, protocol text NOT NULL, match_ip text NOT NULL, client_identity text NOT NULL, group_id integer NOT NULL, up_counter_name text NOT NULL, down_counter_name text NOT NULL, state text NOT NULL DEFAULT 'active', created_at integer NOT NULL DEFAULT 0, updated_at integer NOT NULL DEFAULT 0)",
 		"CREATE TABLE " + sessionTable + " (id integer PRIMARY KEY AUTOINCREMENT, session_key text NOT NULL, binding_id integer NOT NULL, state text NOT NULL DEFAULT 'active', started_at integer NOT NULL DEFAULT 0, ended_at integer NOT NULL DEFAULT 0)",
 	}
 	for _, stmt := range legacy {
-		if err := db.Exec(stmt).Error; err != nil { t.Fatal(err) }
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := db.AutoMigrate(&model.NftQuotaBinding{}, &model.NftQuotaBindingSession{}); err != nil {
 		t.Fatalf("migrate legacy binding schema: %v", err)
 	}
 	if !db.Migrator().HasColumn(&model.NftQuotaBinding{}, "RuleDesiredRevision") ||
 		!db.Migrator().HasColumn(&model.NftQuotaBinding{}, "RuleAppliedRevision") {
-		var columns []struct { Name string }
+		var columns []struct{ Name string }
 		_ = db.Raw("PRAGMA table_info(" + bindingTable + ")").Scan(&columns).Error
 		t.Fatalf("legacy binding schema did not gain durable revision columns; columns=%v", columns)
 	}
@@ -332,14 +426,17 @@ func TestNftQuotaBindingRevisionColumnsMigrateExistingDatabase(t *testing.T) {
 		GenerationKey: "legacy-gen", Protocol: "wireguard", MatchIP: "10.30.0.2",
 		ClientIdentity: "legacy-client", GroupID: 2, UpCounterName: "legacy_up",
 		DownCounterName: "legacy_down", State: "inactive",
-	}).Error; err != nil { t.Fatalf("insert migrated legacy binding: %v", err) }
-	if err := db.Where("generation_key = ?", "legacy-gen").First(&row).Error; err != nil { t.Fatal(err) }
+	}).Error; err != nil {
+		t.Fatalf("insert migrated legacy binding: %v", err)
+	}
+	if err := db.Where("generation_key = ?", "legacy-gen").First(&row).Error; err != nil {
+		t.Fatal(err)
+	}
 	if row.RuleDesiredRevision != 0 || row.RuleAppliedRevision != 0 {
 		t.Fatalf("legacy rows must migrate without inventing rule changes: desired/applied=%d/%d",
 			row.RuleDesiredRevision, row.RuleAppliedRevision)
 	}
 }
-
 
 // OpenConnect's daemon ID arrives after auth. The alias must bind to the
 // already-persisted auth lifetime and remain stable across repeated Interim packets.
@@ -376,13 +473,19 @@ func TestNftQuotaSessionAliasRejectsRebindingAndUnknownLifetime(t *testing.T) {
 		ClientIdentity: "account:first", GroupID: 12, UpCounterName: "first_up",
 		DownCounterName: "first_down", SessionKey: "oc-first-lifetime",
 	}
-	if _, _, err := AttachNftQuotaBindingSession(db, base, now); err != nil { t.Fatal(err) }
-	if _, _, err := BindNftQuotaSessionAlias(db, "openconnect", 12, "ocserv-main", "daemon-88", base.SessionKey, now); err != nil { t.Fatal(err) }
+	if _, _, err := AttachNftQuotaBindingSession(db, base, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := BindNftQuotaSessionAlias(db, "openconnect", 12, "ocserv-main", "daemon-88", base.SessionKey, now); err != nil {
+		t.Fatal(err)
+	}
 
 	other := base
 	other.MatchIP, other.ClientIdentity = "10.77.0.6", "account:second"
 	other.UpCounterName, other.DownCounterName, other.SessionKey = "second_up", "second_down", "oc-second-lifetime"
-	if _, _, err := AttachNftQuotaBindingSession(db, other, now.Add(time.Second)); err != nil { t.Fatal(err) }
+	if _, _, err := AttachNftQuotaBindingSession(db, other, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := BindNftQuotaSessionAlias(db, "openconnect", 12, "ocserv-main", "daemon-88", other.SessionKey, now.Add(2*time.Second)); !errors.Is(err, ErrNftQuotaSessionAliasConflict) {
 		t.Fatalf("same daemon identity rebound to another lifetime: %v", err)
 	}
@@ -394,8 +497,6 @@ func TestNftQuotaSessionAliasRejectsRebindingAndUnknownLifetime(t *testing.T) {
 		t.Fatalf("different NAS namespace should be independent: %v", err)
 	}
 }
-
-
 
 func TestNftQuotaAuthSessionAliasRequiresMatchingDurableAuthAndBinding(t *testing.T) {
 	db := nftBindingTestDB(t)
@@ -495,7 +596,6 @@ func TestNftQuotaAuthSessionAliasRejectsMissingOrMismatchedBinding(t *testing.T)
 	}
 }
 
-
 // A daemon may recycle its Acct-Session-ID after the previous lifetime ends.
 // The alias table must retain history but enforce uniqueness only among live aliases.
 func TestNftQuotaSessionAliasAllowsDaemonIDReuseAfterRelease(t *testing.T) {
@@ -506,32 +606,45 @@ func TestNftQuotaSessionAliasAllowsDaemonIDReuseAfterRelease(t *testing.T) {
 		ClientIdentity: "account:old", GroupID: 13, UpCounterName: "old_up",
 		DownCounterName: "old_down", SessionKey: "oc-old-lifetime",
 	}
-	if _, _, err := AttachNftQuotaBindingSession(db, first, now); err != nil { t.Fatal(err) }
+	if _, _, err := AttachNftQuotaBindingSession(db, first, now); err != nil {
+		t.Fatal(err)
+	}
 	oldAlias, created, err := BindNftQuotaSessionAlias(db, "openconnect", 13, "ocserv-main", "recycled-id", first.SessionKey, now)
-	if err != nil || !created { t.Fatalf("first alias: created=%v err=%v", created, err) }
-	if _, err := ReleaseNftQuotaBindingSession(db, first.SessionKey, now.Add(time.Second)); err != nil { t.Fatal(err) }
+	if err != nil || !created {
+		t.Fatalf("first alias: created=%v err=%v", created, err)
+	}
+	if _, err := ReleaseNftQuotaBindingSession(db, first.SessionKey, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
 
 	second := NftQuotaBindingInput{
 		GenerationKey: first.GenerationKey, Protocol: first.Protocol, MatchIP: "10.78.0.3",
 		ClientIdentity: "account:new", GroupID: first.GroupID, UpCounterName: "new_up",
 		DownCounterName: "new_down", SessionKey: "oc-new-lifetime",
 	}
-	if _, _, err := AttachNftQuotaBindingSession(db, second, now.Add(2*time.Second)); err != nil { t.Fatal(err) }
+	if _, _, err := AttachNftQuotaBindingSession(db, second, now.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	newAlias, created, err := BindNftQuotaSessionAlias(db, "openconnect", 13, "ocserv-main", "recycled-id", second.SessionKey, now.Add(3*time.Second))
 	if err != nil || !created || newAlias.Id == oldAlias.Id {
 		t.Fatalf("recycled daemon ID did not create a new alias history row: old=%+v new=%+v created=%v err=%v", oldAlias, newAlias, created, err)
 	}
 	var oldStored model.NftQuotaSessionAlias
-	if err := db.First(&oldStored, oldAlias.Id).Error; err != nil { t.Fatal(err) }
+	if err := db.First(&oldStored, oldAlias.Id).Error; err != nil {
+		t.Fatal(err)
+	}
 	if oldStored.State != "released" || oldStored.SessionKey != first.SessionKey {
 		t.Fatalf("old alias history not retained/released: %+v", oldStored)
 	}
 	var active int64
 	if err := db.Model(&model.NftQuotaSessionAlias{}).Where("protocol = ? AND group_id = ? AND nas_identity = ? AND daemon_session_id = ? AND state = ?",
-		"openconnect", 13, "ocserv-main", "recycled-id", "active").Count(&active).Error; err != nil { t.Fatal(err) }
-	if active != 1 { t.Fatalf("active aliases for recycled daemon ID = %d, want 1", active) }
+		"openconnect", 13, "ocserv-main", "recycled-id", "active").Count(&active).Error; err != nil {
+		t.Fatal(err)
+	}
+	if active != 1 {
+		t.Fatalf("active aliases for recycled daemon ID = %d, want 1", active)
+	}
 }
-
 
 func TestNftQuotaSessionAliasReleasesBeforeSharedBindingDetaches(t *testing.T) {
 	db := nftBindingTestDB(t)
@@ -541,22 +654,33 @@ func TestNftQuotaSessionAliasReleasesBeforeSharedBindingDetaches(t *testing.T) {
 		ClientIdentity: "account:shared", GroupID: 14, UpCounterName: "shared_up",
 		DownCounterName: "shared_down", SessionKey: "oc-shared-first",
 	}
-	if _, _, err := AttachNftQuotaBindingSession(db, first, now); err != nil { t.Fatal(err) }
+	if _, _, err := AttachNftQuotaBindingSession(db, first, now); err != nil {
+		t.Fatal(err)
+	}
 	second := first
 	second.SessionKey = "oc-shared-second"
-	if _, _, err := AttachNftQuotaBindingSession(db, second, now.Add(time.Second)); err != nil { t.Fatal(err) }
-	if _, _, err := BindNftQuotaSessionAlias(db, "openconnect", 14, "ocserv-main", "daemon-first", first.SessionKey, now); err != nil { t.Fatal(err) }
+	if _, _, err := AttachNftQuotaBindingSession(db, second, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := BindNftQuotaSessionAlias(db, "openconnect", 14, "ocserv-main", "daemon-first", first.SessionKey, now); err != nil {
+		t.Fatal(err)
+	}
 
 	detach, err := ReleaseNftQuotaBindingSession(db, first.SessionKey, now.Add(2*time.Second))
-	if err != nil || detach { t.Fatalf("first of two sessions must not detach shared packet match: detach=%v err=%v", detach, err) }
+	if err != nil || detach {
+		t.Fatalf("first of two sessions must not detach shared packet match: detach=%v err=%v", detach, err)
+	}
 	if _, err := ResolveNftQuotaSessionAlias(db, "openconnect", 14, "ocserv-main", "daemon-first"); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("released session alias remained resolvable: %v", err)
 	}
 	var binding model.NftQuotaBinding
-	if err := db.First(&binding).Error; err != nil { t.Fatal(err) }
-	if binding.State != "active" { t.Fatalf("shared binding detached while second session is active: %+v", binding) }
+	if err := db.First(&binding).Error; err != nil {
+		t.Fatal(err)
+	}
+	if binding.State != "active" {
+		t.Fatalf("shared binding detached while second session is active: %+v", binding)
+	}
 }
-
 
 // OpenConnect's auth-created lifetime must exist durably before a daemon session ID
 // is available. Retries are idempotent, but a released lifetime key is never reused.
@@ -629,7 +753,6 @@ func TestNftQuotaAuthSessionRejectsInvalidIdentity(t *testing.T) {
 	}
 }
 
-
 // A released authentication lifetime key is immutable: retries from a delayed
 // auth request must not resurrect it or silently bind it to a new IP/owner.
 func TestNftQuotaAuthSessionRejectsReleasedKeyReuseAndMigrationIsIdempotent(t *testing.T) {
@@ -670,7 +793,6 @@ func TestNftQuotaAuthSessionRejectsReleasedKeyReuseAndMigrationIsIdempotent(t *t
 	}
 }
 
-
 func TestAttachNftQuotaAuthenticatedSessionIsAtomicAndIdempotent(t *testing.T) {
 	db := nftBindingTestDB(t)
 	now := time.Unix(1800, 0)
@@ -696,8 +818,12 @@ func TestAttachNftQuotaAuthenticatedSessionIsAtomicAndIdempotent(t *testing.T) {
 		t.Fatalf("retry was not idempotent: binding=%+v attachRule=%v err=%v", again, attachRule, err)
 	}
 	var authRows, bindingSessions int64
-	if err := db.Model(&model.NftQuotaAuthSession{}).Count(&authRows).Error; err != nil { t.Fatal(err) }
-	if err := db.Model(&model.NftQuotaBindingSession{}).Count(&bindingSessions).Error; err != nil { t.Fatal(err) }
+	if err := db.Model(&model.NftQuotaAuthSession{}).Count(&authRows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.NftQuotaBindingSession{}).Count(&bindingSessions).Error; err != nil {
+		t.Fatal(err)
+	}
 	if authRows != 1 || bindingSessions != 1 {
 		t.Fatalf("retry duplicated durable rows: auth=%d bindingSessions=%d", authRows, bindingSessions)
 	}
@@ -726,9 +852,15 @@ func TestAttachNftQuotaAuthenticatedSessionRejectsMismatchAndRollsBack(t *testin
 		t.Fatalf("invalid binding should fail after auth preparation: %v", err)
 	}
 	var authRows, bindingRows, sessionRows int64
-	if err := db.Model(&model.NftQuotaAuthSession{}).Count(&authRows).Error; err != nil { t.Fatal(err) }
-	if err := db.Model(&model.NftQuotaBinding{}).Count(&bindingRows).Error; err != nil { t.Fatal(err) }
-	if err := db.Model(&model.NftQuotaBindingSession{}).Count(&sessionRows).Error; err != nil { t.Fatal(err) }
+	if err := db.Model(&model.NftQuotaAuthSession{}).Count(&authRows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.NftQuotaBinding{}).Count(&bindingRows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.NftQuotaBindingSession{}).Count(&sessionRows).Error; err != nil {
+		t.Fatal(err)
+	}
 	if authRows != 0 || bindingRows != 0 || sessionRows != 0 {
 		t.Fatalf("failed atomic attach left partial durable state: auth=%d bindings=%d sessions=%d", authRows, bindingRows, sessionRows)
 	}

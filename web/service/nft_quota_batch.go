@@ -52,15 +52,19 @@ func buildNftQuotaSourceBatch(cursor database.CollectorCursor, previous, current
 
 	current = append([]nftQuotaClientSnapshot(nil), current...)
 	sort.Slice(current, func(i, j int) bool {
-		if current[i].GroupID != current[j].GroupID { return current[i].GroupID < current[j].GroupID }
+		if current[i].GroupID != current[j].GroupID {
+			return current[i].GroupID < current[j].GroupID
+		}
 		return current[i].ClientIdentity < current[j].ClientIdentity
 	})
 	now := observedAt.Unix()
 	snapshotJSON, err := json.Marshal(nftQuotaCheckpoint{Version: 1, Clients: current})
-	if err != nil { return database.CollectorSourceBatch{}, err }
+	if err != nil {
+		return database.CollectorSourceBatch{}, err
+	}
 	batch := database.CollectorSourceBatch{
 		Checkpoint: model.CollectorCheckpoint{SourceID: cursor.SourceID, GenerationID: cursor.GenerationID, StreamKey: cursor.StreamKey, SnapshotJSON: string(snapshotJSON), UpdatedAt: now},
-		AckToken: ackToken,
+		AckToken:   ackToken,
 	}
 	sequence := cursor.LastSequence
 	seenCounters := make(map[string]string, len(current)*2)
@@ -72,8 +76,12 @@ func buildNftQuotaSourceBatch(cursor database.CollectorCursor, previous, current
 		key := fmt.Sprintf("%d:%s", item.GroupID, item.ClientIdentity)
 		seenClients[key] = true
 		for _, counterName := range []string{item.Counters.Identity.UpCounterName, item.Counters.Identity.DownCounterName} {
-			if counterName == "" { return database.CollectorSourceBatch{}, fmt.Errorf("%w: empty counter name for %s", ErrNftQuotaCounterIdentity, key) }
-			if owner, exists := seenCounters[counterName]; exists { return database.CollectorSourceBatch{}, fmt.Errorf("%w: counter %s is bound to both %s and %s", ErrNftQuotaCounterDuplicate, counterName, owner, key) }
+			if counterName == "" {
+				return database.CollectorSourceBatch{}, fmt.Errorf("%w: empty counter name for %s", ErrNftQuotaCounterIdentity, key)
+			}
+			if owner, exists := seenCounters[counterName]; exists {
+				return database.CollectorSourceBatch{}, fmt.Errorf("%w: counter %s is bound to both %s and %s", ErrNftQuotaCounterDuplicate, counterName, owner, key)
+			}
 			seenCounters[counterName] = key
 		}
 		if i > 0 && current[i-1].GroupID == item.GroupID && current[i-1].ClientIdentity == item.ClientIdentity {
@@ -86,24 +94,35 @@ func buildNftQuotaSourceBatch(cursor database.CollectorCursor, previous, current
 			prior = item
 		}
 		up, down, deltaErr := nftQuotaCounterDelta(prior.Counters, item.Counters)
-		if deltaErr != nil { return database.CollectorSourceBatch{}, fmt.Errorf("client %s: %w", key, deltaErr) }
-		for _, direction := range []struct{name string; bytes uint64}{{"up", up}, {"down", down}} {
-			if direction.bytes == 0 { continue }
-			if direction.bytes > uint64(^uint64(0)>>1) { return database.CollectorSourceBatch{}, fmt.Errorf("client %s: counter delta exceeds int64", key) }
+		if deltaErr != nil {
+			return database.CollectorSourceBatch{}, fmt.Errorf("client %s: %w", key, deltaErr)
+		}
+		for _, direction := range []struct {
+			name  string
+			bytes uint64
+		}{{"up", up}, {"down", down}} {
+			if direction.bytes == 0 {
+				continue
+			}
+			if direction.bytes > uint64(^uint64(0)>>1) {
+				return database.CollectorSourceBatch{}, fmt.Errorf("client %s: counter delta exceeds int64", key)
+			}
 			sequence++
 			payload, marshalErr := json.Marshal(struct {
 				ClientIdentity string `json:"clientIdentity"`
-				GroupID int `json:"groupId"`
-				Direction string `json:"direction"`
-				Bytes uint64 `json:"bytes"`
-				ObservedAt int64 `json:"observedAt"`
-				GenerationKey string `json:"generationKey"`
+				GroupID        int    `json:"groupId"`
+				Direction      string `json:"direction"`
+				Bytes          uint64 `json:"bytes"`
+				ObservedAt     int64  `json:"observedAt"`
+				GenerationKey  string `json:"generationKey"`
 			}{item.ClientIdentity, item.GroupID, direction.name, direction.bytes, now, item.Counters.Identity.GenerationKey})
-			if marshalErr != nil { return database.CollectorSourceBatch{}, marshalErr }
+			if marshalErr != nil {
+				return database.CollectorSourceBatch{}, marshalErr
+			}
 			hash := sha256.Sum256(payload)
 			batch.Events = append(batch.Events, model.CollectorJournal{
 				SourceID: cursor.SourceID, GenerationID: cursor.GenerationID,
-				EventKey: fmt.Sprintf("nft:%s:%d", item.Counters.Identity.GenerationKey, sequence),
+				EventKey:  fmt.Sprintf("nft:%s:%d", item.Counters.Identity.GenerationKey, sequence),
 				StreamKey: cursor.StreamKey, Sequence: sequence,
 				ClientIdentity: item.ClientIdentity, GroupID: item.GroupID,
 				Direction: direction.name, Bytes: int64(direction.bytes),
@@ -113,9 +132,13 @@ func buildNftQuotaSourceBatch(cursor database.CollectorCursor, previous, current
 		}
 	}
 	for key := range previousByClient {
-		if !seenClients[key] { return database.CollectorSourceBatch{}, fmt.Errorf("%w: previously provisioned client %s disappeared from snapshot", ErrNftQuotaCounterMissing, key) }
+		if !seenClients[key] {
+			return database.CollectorSourceBatch{}, fmt.Errorf("%w: previously provisioned client %s disappeared from snapshot", ErrNftQuotaCounterMissing, key)
+		}
 	}
-	if len(batch.Events) == 0 { return database.CollectorSourceBatch{}, ErrNftQuotaNoTraffic }
+	if len(batch.Events) == 0 {
+		return database.CollectorSourceBatch{}, ErrNftQuotaNoTraffic
+	}
 	batch.Batch = model.CollectorBatch{
 		SourceID: cursor.SourceID, GenerationID: cursor.GenerationID, StreamKey: cursor.StreamKey,
 		FirstSequence: batch.Events[0].Sequence, LastSequence: batch.Events[len(batch.Events)-1].Sequence,

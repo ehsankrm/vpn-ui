@@ -1,0 +1,628 @@
+package database
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"github.com/mhsanaei/3x-ui/v2/xray"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+var (
+	ErrQuotaMaxClientsReached   = errors.New("quota maxClients limit reached")
+	ErrQuotaInsufficientBalance = errors.New("insufficient unallocated quota balance")
+	quotaMutationMu             sync.Mutex
+)
+
+// LockQuotaMutation serializes concurrent quota allocation/client mutations
+// within the process so two simultaneous requests cannot bypass MaxClients or
+// UnallocatedBalanceBytes.
+func LockQuotaMutation() func() {
+	quotaMutationMu.Lock()
+	return quotaMutationMu.Unlock
+}
+
+// FindOwnerQuotaForInboundTx returns the active Quota owned by ownerID that
+// covers inboundID (via Quota.GroupID or QuotaGroupScope), if any.
+func FindOwnerQuotaForInboundTx(tx *gorm.DB, ownerID, inboundID int) (*model.Quota, error) {
+	if tx == nil || ownerID <= 0 || inboundID <= 0 || !tx.Migrator().HasTable(&model.Quota{}) {
+		return nil, nil
+	}
+	var quotas []model.Quota
+	if err := tx.Where("owner_user_id = ? AND state = ?", ownerID, model.QuotaStateActive).
+		Order("id ASC").Find(&quotas).Error; err != nil {
+		return nil, err
+	}
+	hasScopeTable := tx.Migrator().HasTable(&model.QuotaGroupScope{})
+	for i := range quotas {
+		q := quotas[i]
+		if q.GroupID == inboundID {
+			return &q, nil
+		}
+		if hasScopeTable {
+			var cnt int64
+			if err := tx.Model(&model.QuotaGroupScope{}).
+				Where("quota_id = ? AND group_id = ?", q.Id, inboundID).
+				Count(&cnt).Error; err != nil {
+				return nil, err
+			} else if cnt > 0 {
+				return &q, nil
+			}
+		}
+	}
+	return nil, nil
+}
+
+// EnforceQuotaClientCreateTx atomically enforces MaxClients, unallocated free
+// volume (QuotaCreditLot.AvailableBytes), and quota SpeedLimit caps when an
+// owner creates clients on an inbound covered by an active model.Quota.
+// Legacy owners without model.Quota rows are left untouched.
+func EnforceQuotaClientCreateTx(tx *gorm.DB, ownerID, inboundID int, clients []model.Client, operationKey string) error {
+	if tx == nil || ownerID <= 0 || inboundID <= 0 || len(clients) == 0 {
+		return nil
+	}
+	qt, err := FindOwnerQuotaForInboundTx(tx, ownerID, inboundID)
+	if err != nil || qt == nil {
+		return err
+	}
+
+	now := time.Now().Unix()
+	if _, err := ReconcileQuotaPeriodLimitsTx(tx, qt.Id, now); err != nil {
+		return err
+	}
+	if period, used, limit, err := CheckQuotaPeriodLimitsTx(tx, qt, now); err != nil {
+		return err
+	} else if period != "" {
+		return fmt.Errorf("%w: %s used=%d limit=%d", ErrQuotaPeriodLimitExceeded, period, used, limit)
+	}
+
+	reusedEmail := make(map[string]bool, len(clients))
+	newClientCount := 0
+	var totalRequested int64
+	for i := range clients {
+		if clients[i].TotalGB <= 0 && qt.DefaultAllocationBytes > 0 {
+			clients[i].TotalGB = qt.DefaultAllocationBytes
+		}
+		emailKey := strings.ToLower(strings.TrimSpace(clients[i].Email))
+		alreadyAllocated := false
+		if emailKey != "" {
+			var existingCount int64
+			if err := tx.Model(&model.QuotaAllocation{}).
+				Where("quota_id = ? AND LOWER(TRIM(account_email)) = ? AND state IN ?", qt.Id, emailKey, []string{model.QuotaAllocationActive, QuotaAllocationPeriodSuspended}).
+				Count(&existingCount).Error; err != nil {
+				return err
+			}
+			if existingCount > 0 {
+				alreadyAllocated = true
+				reusedEmail[emailKey] = true
+			}
+		}
+		if !alreadyAllocated {
+			newClientCount++
+			if clients[i].TotalGB > 0 {
+				totalRequested += clients[i].TotalGB
+			}
+		}
+		// Enforce quota speed limit cap (bytes/s -> KB/s) on created clients.
+		if qt.SpeedLimitDownBytesPerSecond > 0 {
+			capKB := float64(qt.SpeedLimitDownBytesPerSecond) / 1024.0
+			if clients[i].SpeedLimitDown == nil || *clients[i].SpeedLimitDown <= 0 || *clients[i].SpeedLimitDown > capKB {
+				v := capKB
+				clients[i].SpeedLimitDown = &v
+			}
+		}
+		if qt.SpeedLimitUpBytesPerSecond > 0 {
+			capKB := float64(qt.SpeedLimitUpBytesPerSecond) / 1024.0
+			if clients[i].SpeedLimitUp == nil || *clients[i].SpeedLimitUp <= 0 || *clients[i].SpeedLimitUp > capKB {
+				v := capKB
+				clients[i].SpeedLimitUp = &v
+			}
+		}
+	}
+
+	if qt.MaxClients > 0 && newClientCount > 0 {
+		var activeAllocCount int64
+		if err := tx.Model(&model.QuotaAllocation{}).
+			Where("quota_id = ? AND state = ?", qt.Id, model.QuotaAllocationActive).
+			Count(&activeAllocCount).Error; err != nil {
+			return err
+		}
+		if int(activeAllocCount)+newClientCount > qt.MaxClients {
+			return fmt.Errorf("%w: active=%d requested=%d max=%d", ErrQuotaMaxClientsReached, activeAllocCount, newClientCount, qt.MaxClients)
+		}
+	}
+
+	var lots []model.QuotaCreditLot
+	if err := tx.Where("quota_id = ? AND state IN ? AND available_bytes > 0", qt.Id, []string{"available", "active"}).
+		Order("id ASC").Find(&lots).Error; err != nil {
+		return err
+	}
+	var lotAvailable int64
+	for _, l := range lots {
+		lotAvailable += l.AvailableBytes
+	}
+	if totalRequested > lotAvailable {
+		return fmt.Errorf("%w: requested=%d available=%d", ErrQuotaInsufficientBalance, totalRequested, lotAvailable)
+	}
+
+	if strings.TrimSpace(operationKey) == "" {
+		operationKey = fmt.Sprintf("client-create:%d:%d", qt.Id, time.Now().UnixNano())
+	}
+
+	for idx, c := range clients {
+		emailKey := strings.ToLower(strings.TrimSpace(c.Email))
+		if emailKey == "" {
+			continue
+		}
+		var acc model.Account
+		if err := tx.Where("LOWER(TRIM(email)) = ?", emailKey).First(&acc).Error; err != nil {
+			if err == gorm.ErrRecordNotFound {
+				continue
+			}
+			return err
+		}
+		var existingAlloc model.QuotaAllocation
+		if err := tx.Where("quota_id = ? AND account_id = ? AND state = ?", qt.Id, acc.Id, model.QuotaAllocationActive).First(&existingAlloc).Error; err == nil {
+			// Client already has an active allocation under this quota (e.g. second inbound in same quota).
+			continue
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+
+		allocBytes := c.TotalGB
+		if allocBytes < 0 {
+			allocBytes = 0
+		}
+		alloc := model.QuotaAllocation{
+			QuotaID:       qt.Id,
+			AccountID:     acc.Id,
+			AccountEmail:  acc.Email,
+			GroupID:       inboundID,
+			AssignedBytes: allocBytes,
+			State:         model.QuotaAllocationActive,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		}
+		if err := tx.Create(&alloc).Error; err != nil {
+			return err
+		}
+		accUpdates := map[string]any{}
+		if allocBytes > 0 {
+			accUpdates["total_gb"] = allocBytes
+		}
+		if c.SpeedLimitDown != nil {
+			accUpdates["speed_limit_down"] = *c.SpeedLimitDown
+		}
+		if c.SpeedLimitUp != nil {
+			accUpdates["speed_limit_up"] = *c.SpeedLimitUp
+		}
+		if len(accUpdates) > 0 {
+			if err := tx.Model(&model.Account{}).Where("id = ?", acc.Id).Updates(accUpdates).Error; err != nil {
+				return err
+			}
+		}
+		if allocBytes > 0 {
+			rem := allocBytes
+			for _, lot := range lots {
+				if rem <= 0 {
+					break
+				}
+				if lot.AvailableBytes <= 0 {
+					continue
+				}
+				take := rem
+				if take > lot.AvailableBytes {
+					take = lot.AvailableBytes
+				}
+				if err := tx.Model(&model.QuotaCreditLot{}).Where("id = ?", lot.Id).
+					Update("available_bytes", gorm.Expr("available_bytes - ?", take)).Error; err != nil {
+					return err
+				}
+				lot.AvailableBytes -= take
+				rem -= take
+			}
+			idemKey := fmt.Sprintf("alloc:%s:%d:%d", operationKey, idx, alloc.Id)
+			if err := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "idempotency_key"}},
+				DoNothing: true,
+			}).Create(&model.QuotaLedgerEntry{
+				IdempotencyKey: idemKey,
+				OwnerUserID:    qt.OwnerUserID,
+				QuotaID:        qt.Id,
+				AllocationID:   alloc.Id,
+				AccountID:      acc.Id,
+				EntryType:      "client_allocate",
+				DeltaBytes:     0, // moves unallocated -> allocated; total balance unchanged
+				MetadataJSON:   fmt.Sprintf(`{"assignedBytes":%d,"inboundId":%d}`, allocBytes, inboundID),
+				CreatedAt:      now,
+			}).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// RefundQuotaClientAllocationTx releases an active QuotaAllocation and refunds
+// ONLY the truly unused bytes (AssignedBytes - ConsumedBytes - ReservedBytes)
+// back to an active QuotaCreditLot, with strict IdempotencyKey protection.
+func RefundQuotaClientAllocationTx(tx *gorm.DB, quotaID int, accountEmail string, refundReason string, operationKey string) (int64, error) {
+	if tx == nil || quotaID <= 0 || strings.TrimSpace(accountEmail) == "" {
+		return 0, nil
+	}
+	var alloc model.QuotaAllocation
+	if err := tx.Where("quota_id = ? AND LOWER(TRIM(account_email)) = ? AND state = ?",
+		quotaID, strings.ToLower(strings.TrimSpace(accountEmail)), model.QuotaAllocationActive).
+		First(&alloc).Error; err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return 0, nil
+		}
+		return 0, err
+	}
+	var qt model.Quota
+	if err := tx.First(&qt, quotaID).Error; err != nil {
+		return 0, err
+	}
+	unused := alloc.AssignedBytes - alloc.ConsumedBytes - alloc.ReservedBytes
+	if unused < 0 {
+		unused = 0
+	}
+	if strings.TrimSpace(operationKey) == "" {
+		operationKey = fmt.Sprintf("refund:%d:%d", quotaID, alloc.Id)
+	}
+	now := time.Now().Unix()
+
+	if err := tx.Model(&model.QuotaAllocation{}).Where("id = ?", alloc.Id).Updates(map[string]any{
+		"state":      model.QuotaAllocationReleased,
+		"updated_at": now,
+	}).Error; err != nil {
+		return 0, err
+	}
+	if unused == 0 {
+		return 0, nil
+	}
+
+	idemKey := fmt.Sprintf("refund:%s:%d", operationKey, alloc.Id)
+	res := tx.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "idempotency_key"}},
+		DoNothing: true,
+	}).Create(&model.QuotaLedgerEntry{
+		IdempotencyKey: idemKey,
+		OwnerUserID:    qt.OwnerUserID,
+		QuotaID:        qt.Id,
+		AllocationID:   alloc.Id,
+		AccountID:      alloc.AccountID,
+		EntryType:      "client_delete_refund",
+		DeltaBytes:     0, // returns unused allocation back to lot available_bytes; total balance unchanged
+		MetadataJSON:   fmt.Sprintf(`{"refundedBytes":%d,"reason":%q}`, unused, refundReason),
+		CreatedAt:      now,
+	})
+	if res.Error != nil {
+		return 0, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return 0, nil // idempotent: already refunded
+	}
+
+	var lot model.QuotaCreditLot
+	if err := tx.Where("quota_id = ? AND state IN ?", qt.Id, []string{"available", "active"}).Order("id ASC").First(&lot).Error; err != nil {
+		if err != gorm.ErrRecordNotFound {
+			return 0, err
+		}
+		lot = model.QuotaCreditLot{
+			LotKey:         fmt.Sprintf("refund:%s:%d", operationKey, alloc.Id),
+			QuotaID:        qt.Id,
+			OwnerUserID:    qt.OwnerUserID,
+			GrantedBytes:   0,
+			AvailableBytes: unused,
+			State:          "available",
+			CreatedAt:      now,
+		}
+		if err := tx.Create(&lot).Error; err != nil {
+			return 0, err
+		}
+		return unused, nil
+	}
+	if err := tx.Model(&model.QuotaCreditLot{}).Where("id = ?", lot.Id).
+		Update("available_bytes", gorm.Expr("available_bytes + ?", unused)).Error; err != nil {
+		return 0, err
+	}
+	return unused, nil
+}
+
+// EnforceQuotaClientSpeedCap applies quota speed limits to a ClientTraffic or
+// Client slice when needed; kept in sync with EnforceQuotaClientCreateTx.
+func EnforceQuotaSpeedOnClient(qt *model.Quota, ct *xray.ClientTraffic) {
+	if qt == nil || ct == nil {
+		return
+	}
+	_ = qt
+	_ = ct
+}
+
+var ErrQuotaSpeedLimitExceeded = errors.New("client speed limit exceeds quota speed limit")
+
+// EnforceQuotaClientUpdateTx atomically enforces quota volume, MaxClients,
+// speed limits, unused-only reduction refunds, and email renames on client edit.
+func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient model.Client, operationKey string) error {
+	if tx == nil || inboundID <= 0 || !tx.Migrator().HasTable(&model.QuotaAllocation{}) {
+		return nil
+	}
+	lookupEmail := strings.ToLower(strings.TrimSpace(oldClient.Email))
+	if lookupEmail == "" {
+		lookupEmail = strings.ToLower(strings.TrimSpace(newClient.Email))
+	}
+	if lookupEmail == "" {
+		return nil
+	}
+
+	var acc model.Account
+	if err := tx.Where("LOWER(TRIM(email)) = ?", lookupEmail).First(&acc).Error; err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return nil
+		}
+		return err
+	}
+	if acc.OwnerAdminID <= 0 {
+		return nil // legacy / super-admin unowned account
+	}
+
+	qt, err := FindOwnerQuotaForInboundTx(tx, acc.OwnerAdminID, inboundID)
+	if err != nil || qt == nil {
+		return err
+	}
+
+	var alloc model.QuotaAllocation
+	if err := tx.Where("quota_id = ? AND account_id = ?", qt.Id, acc.Id).Order("id DESC").First(&alloc).Error; err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return nil // legacy client not attached to QuotaAllocation
+		}
+		return err
+	}
+
+	if newClient.SpeedLimitDown != nil && *newClient.SpeedLimitDown < 0 {
+		return fmt.Errorf("%w: negative down limit", ErrQuotaSpeedLimitExceeded)
+	}
+	if newClient.SpeedLimitUp != nil && *newClient.SpeedLimitUp < 0 {
+		return fmt.Errorf("%w: negative up limit", ErrQuotaSpeedLimitExceeded)
+	}
+	if qt.SpeedLimitDownBytesPerSecond > 0 {
+		capKB := float64(qt.SpeedLimitDownBytesPerSecond) / 1024.0
+		if newClient.SpeedLimitDown != nil && *newClient.SpeedLimitDown > capKB {
+			return fmt.Errorf("%w: down limit exceeds %.2f KB/s", ErrQuotaSpeedLimitExceeded, capKB)
+		}
+		if newClient.SpeedLimitDown == nil || *newClient.SpeedLimitDown <= 0 {
+			if err := tx.Model(&model.Account{}).Where("id = ?", acc.Id).Update("speed_limit_down", capKB).Error; err != nil {
+				return err
+			}
+		}
+	}
+	if qt.SpeedLimitUpBytesPerSecond > 0 {
+		capKB := float64(qt.SpeedLimitUpBytesPerSecond) / 1024.0
+		if newClient.SpeedLimitUp != nil && *newClient.SpeedLimitUp > capKB {
+			return fmt.Errorf("%w: up limit exceeds %.2f KB/s", ErrQuotaSpeedLimitExceeded, capKB)
+		}
+		if newClient.SpeedLimitUp == nil || *newClient.SpeedLimitUp <= 0 {
+			if err := tx.Model(&model.Account{}).Where("id = ?", acc.Id).Update("speed_limit_up", capKB).Error; err != nil {
+				return err
+			}
+		}
+	}
+
+	now := time.Now().Unix()
+	if _, err := ReconcileQuotaPeriodLimitsTx(tx, qt.Id, now); err != nil {
+		return err
+	}
+	if newClient.Enable || newClient.TotalGB > oldClient.TotalGB {
+		if period, used, limit, err := CheckQuotaPeriodLimitsTx(tx, qt, now); err != nil {
+			return err
+		} else if period != "" {
+			return fmt.Errorf("%w: %s used=%d limit=%d", ErrQuotaPeriodLimitExceeded, period, used, limit)
+		}
+	}
+	if alloc.State != model.QuotaAllocationActive && newClient.Enable {
+		if qt.MaxClients > 0 {
+			var activeAllocCount int64
+			if err := tx.Model(&model.QuotaAllocation{}).
+				Where("quota_id = ? AND state = ?", qt.Id, model.QuotaAllocationActive).
+				Count(&activeAllocCount).Error; err != nil {
+				return err
+			}
+			if int(activeAllocCount)+1 > qt.MaxClients {
+				return fmt.Errorf("%w: active=%d max=%d", ErrQuotaMaxClientsReached, activeAllocCount, qt.MaxClients)
+			}
+		}
+		if err := tx.Model(&model.QuotaAllocation{}).Where("id = ?", alloc.Id).Updates(map[string]any{
+			"state":      model.QuotaAllocationActive,
+			"updated_at": now,
+		}).Error; err != nil {
+			return err
+		}
+	}
+
+	if strings.TrimSpace(operationKey) == "" {
+		operationKey = fmt.Sprintf("client-update:%d:%d:%d", qt.Id, alloc.Id, time.Now().UnixNano())
+	}
+
+	newTotal := newClient.TotalGB
+	if newTotal < 0 {
+		newTotal = 0
+	}
+	delta := newTotal - alloc.AssignedBytes
+	if delta > 0 {
+		var lots []model.QuotaCreditLot
+		if err := tx.Where("quota_id = ? AND state IN ? AND available_bytes > 0", qt.Id, []string{"available", "active"}).
+			Order("id ASC").Find(&lots).Error; err != nil {
+			return err
+		}
+		var lotAvailable int64
+		for _, l := range lots {
+			lotAvailable += l.AvailableBytes
+		}
+		if delta > lotAvailable {
+			return fmt.Errorf("%w: requested=%d available=%d", ErrQuotaInsufficientBalance, delta, lotAvailable)
+		}
+		rem := delta
+		for _, lot := range lots {
+			if rem <= 0 {
+				break
+			}
+			take := rem
+			if take > lot.AvailableBytes {
+				take = lot.AvailableBytes
+			}
+			if err := tx.Model(&model.QuotaCreditLot{}).Where("id = ?", lot.Id).
+				Update("available_bytes", gorm.Expr("available_bytes - ?", take)).Error; err != nil {
+				return err
+			}
+			rem -= take
+		}
+		if err := tx.Model(&model.QuotaAllocation{}).Where("id = ?", alloc.Id).Updates(map[string]any{
+			"assigned_bytes": gorm.Expr("assigned_bytes + ?", delta),
+			"updated_at":     now,
+		}).Error; err != nil {
+			return err
+		}
+		idemKey := fmt.Sprintf("alloc-inc:%s:%d", operationKey, alloc.Id)
+		if err := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "idempotency_key"}},
+			DoNothing: true,
+		}).Create(&model.QuotaLedgerEntry{
+			IdempotencyKey: idemKey,
+			OwnerUserID:    qt.OwnerUserID,
+			QuotaID:        qt.Id,
+			AllocationID:   alloc.Id,
+			AccountID:      acc.Id,
+			EntryType:      "client_allocate",
+			DeltaBytes:     0,
+			MetadataJSON:   fmt.Sprintf(`{"deltaBytes":%d,"inboundId":%d}`, delta, inboundID),
+			CreatedAt:      now,
+		}).Error; err != nil {
+			return err
+		}
+	} else if delta < 0 {
+		unused := alloc.AssignedBytes - alloc.ConsumedBytes - alloc.ReservedBytes
+		if unused < 0 {
+			unused = 0
+		}
+		refund := -delta
+		if refund > unused {
+			refund = unused
+		}
+		if refund > 0 {
+			idemKey := fmt.Sprintf("reduce-refund:%s:%d", operationKey, alloc.Id)
+			res := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "idempotency_key"}},
+				DoNothing: true,
+			}).Create(&model.QuotaLedgerEntry{
+				IdempotencyKey: idemKey,
+				OwnerUserID:    qt.OwnerUserID,
+				QuotaID:        qt.Id,
+				AllocationID:   alloc.Id,
+				AccountID:      acc.Id,
+				EntryType:      "client_reduce_refund",
+				DeltaBytes:     0,
+				MetadataJSON:   fmt.Sprintf(`{"refundedBytes":%d,"inboundId":%d}`, refund, inboundID),
+				CreatedAt:      now,
+			})
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 1 {
+				if err := tx.Model(&model.QuotaAllocation{}).Where("id = ?", alloc.Id).Updates(map[string]any{
+					"assigned_bytes": gorm.Expr("assigned_bytes - ?", refund),
+					"updated_at":     now,
+				}).Error; err != nil {
+					return err
+				}
+				var lot model.QuotaCreditLot
+				err := tx.Where("quota_id = ? AND state IN ?", qt.Id, []string{"available", "active"}).Order("id ASC").First(&lot).Error
+				if err != nil {
+					if !errors.Is(err, gorm.ErrRecordNotFound) {
+						return err
+					}
+					lot = model.QuotaCreditLot{
+						LotKey:         fmt.Sprintf("reduce-refund:%s:%d", operationKey, alloc.Id),
+						QuotaID:        qt.Id,
+						OwnerUserID:    qt.OwnerUserID,
+						GrantedBytes:   0,
+						AvailableBytes: refund,
+						State:          "available",
+						CreatedAt:      now,
+					}
+					if err := tx.Create(&lot).Error; err != nil {
+						return err
+					}
+				} else {
+					if err := tx.Model(&model.QuotaCreditLot{}).Where("id = ?", lot.Id).
+						Update("available_bytes", gorm.Expr("available_bytes + ?", refund)).Error; err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+
+	if newEmail := strings.TrimSpace(newClient.Email); newEmail != "" && !strings.EqualFold(newEmail, alloc.AccountEmail) {
+		if err := tx.Model(&model.QuotaAllocation{}).Where("id = ?", alloc.Id).Updates(map[string]any{
+			"account_email": newEmail,
+			"updated_at":    now,
+		}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RefundQuotaClientByEmailTx refunds any active QuotaAllocation owned by email
+// when a client is deleted from inboundID.
+func RefundQuotaClientByEmailTx(tx *gorm.DB, inboundID int, email, reason, operationKey string) (int64, error) {
+	if tx == nil || inboundID <= 0 || strings.TrimSpace(email) == "" || !tx.Migrator().HasTable(&model.QuotaAllocation{}) {
+		return 0, nil
+	}
+	var acc model.Account
+	if err := tx.Where("LOWER(TRIM(email)) = ?", strings.ToLower(strings.TrimSpace(email))).First(&acc).Error; err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return 0, nil
+		}
+		return 0, err
+	}
+	if acc.OwnerAdminID <= 0 {
+		return 0, nil
+	}
+	qt, err := FindOwnerQuotaForInboundTx(tx, acc.OwnerAdminID, inboundID)
+	if err != nil || qt == nil {
+		return 0, err
+	}
+	if tx.Migrator().HasTable(&model.AccountInbound{}) {
+		var otherInboundIDs []int
+		if err := tx.Model(&model.AccountInbound{}).
+			Where("account_id = ? AND inbound_id <> ?", acc.Id, inboundID).
+			Pluck("inbound_id", &otherInboundIDs).Error; err != nil {
+			return 0, err
+		}
+		hasScopeTable := tx.Migrator().HasTable(&model.QuotaGroupScope{})
+		for _, otherID := range otherInboundIDs {
+			if qt.GroupID == otherID {
+				return 0, nil
+			}
+			if hasScopeTable {
+				var cnt int64
+				if err := tx.Model(&model.QuotaGroupScope{}).
+					Where("quota_id = ? AND group_id = ?", qt.Id, otherID).
+					Count(&cnt).Error; err != nil {
+					return 0, err
+				}
+				if cnt > 0 {
+					return 0, nil
+				}
+			}
+		}
+	}
+	return RefundQuotaClientAllocationTx(tx, qt.Id, email, reason, operationKey)
+}

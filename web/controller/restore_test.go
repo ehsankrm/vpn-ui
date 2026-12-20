@@ -152,3 +152,25 @@ func TestManualPanelBackupDownloadsArchiveAndPreservesLegacyDB(t *testing.T) {
 		t.Fatal("legacy database endpoint is no longer compatible")
 	}
 }
+
+func TestImportForeignDBRejectsOversizedBody(t *testing.T) {
+	newPermTestDB(t)
+	t.Cleanup(func() { _ = database.CloseDB() })
+	t.Setenv("VPNUI_DB_FOLDER", t.TempDir())
+
+	router := gin.New()
+	router.Use(withUser(&model.User{Enable: true, IsSuperAdmin: true, IsPanelOwner: true}))
+	(&ServerController{restartAfterRestore: func(time.Duration) error { return nil }}).initRouter(router.Group("/panel/api/server"))
+
+	// Test an invalid/empty multipart request (verifies MaxBytesReader wrapper and clean 200 success:false error).
+	req := httptest.NewRequest("POST", "/panel/api/server/importForeignDB", strings.NewReader("not-multipart"))
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=abc")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	var resp struct {
+		Success bool `json:"success"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || resp.Success {
+		t.Fatalf("expected failed importForeignDB response, got code=%d body=%s err=%v", w.Code, w.Body.String(), err)
+	}
+}

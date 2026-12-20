@@ -916,7 +916,7 @@ func TestFouOnlyOfferedToPinnedPeers(t *testing.T) {
 	settings := &greSettings{
 		FouEnable: true, FouPort: 15999, UserLimit: intPtr(2),
 		IpRanges: []string{"10.9.3.2-10.9.3.254"},
-		Clients: []greClient{{Email: "a@t", Enable: true, Slot: intPtr(0), Peers: []grePeer{
+		Clients: []greClient{{Email: "a@t", Enable: true, Slot: intPtr(0), GreConfigCount: intPtr(2), Peers: []grePeer{
 			{PeerIp: "203.0.113.9"}, // pinned  -> FOU is real for this peer
 			{},                      // dynamic -> served raw, must NOT advertise FOU
 		}}},

@@ -226,6 +226,18 @@
                 <div class="ai-kv" v-if="card.remoteId">
                   <span class="k">{{ i18n "pages.interface.remoteID" }}</span><span class="v mono">[[ card.remoteId ]]</span>
                 </div>
+                <div v-if="(m.record.protocol || '').toLowerCase() === 'ikev2'" :style="{ marginTop: '8px', padding: '8px', borderRadius: '6px', border: '1px solid var(--border, #d9d9d9)' }">
+                  <div :style="{ fontWeight: 600, marginBottom: '4px' }">Native (Android / iOS / iPadOS) &amp; StrongSwan</div>
+                  <div :style="{ fontSize: '12px', opacity: 0.85, marginBottom: '6px' }">
+                    • <b>Android Native:</b> Type: IKEv2/IPSec MSCHAPv2, Server: [[ card.server ]], IPSec identifier: [[ card.remoteId || card.server ]]<br>
+                    • <b>iOS / iPadOS Native:</b> Type: IKEv2, Server &amp; Remote ID: [[ card.remoteId || card.server ]]<br>
+                    • <b>StrongSwan App:</b> Import .sswan profile or enter Server/Remote ID &amp; credentials
+                  </div>
+                  <a-space :style="{ flexWrap: 'wrap' }">
+                    <a-button size="small" icon="apple" :href="basePath + 'panel/api/inbounds/' + m.record.id + '/ikev2-mobileconfig/' + encodeURIComponent(card.email || card.username || account.email)">iOS .mobileconfig</a-button>
+                    <a-button size="small" icon="android" :href="basePath + 'panel/api/inbounds/' + m.record.id + '/ikev2-sswan/' + encodeURIComponent(card.email || card.username || account.email)">StrongSwan .sswan</a-button>
+                  </a-space>
+                </div>
                 <div class="ai-btns" v-if="credText(card)">
                   <a-button size="small" type="primary" @click="copy(credText(card))">{{ i18n "copy" }}</a-button>
                 </div>

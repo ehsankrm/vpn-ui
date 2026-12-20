@@ -580,6 +580,10 @@ func (s *CoreService) reinitCores(names []string) {
 			s.sstpService.InitSstp()
 		case "ikev2":
 			s.ikev2Service.InitIkev2()
+		case "ipsec":
+			s.ipsecService.InitIpsec()
+		case "softether":
+			s.softetherService.InitSoftEther()
 		}
 	}
 }

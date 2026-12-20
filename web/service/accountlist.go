@@ -130,6 +130,9 @@ type AccountRow struct {
 	SpeedLimitDown    *float64                `json:"speedLimitDown"`
 	SpeedLimitUp      *float64                `json:"speedLimitUp"`
 	UserLimitOverride *int                    `json:"userLimitOverride"`
+	WgConfigCount     *int                    `json:"wgConfigCount"`
+	AwgConfigCount    *int                    `json:"awgConfigCount"`
+	GreConfigCount    *int                    `json:"greConfigCount"`
 	Up                int64                   `json:"up"`
 	Down              int64                   `json:"down"`
 	Memberships       []AccountMembershipView `json:"memberships"`
@@ -320,6 +323,9 @@ func (s *AccountService) listAccounts(user *model.User, page, size int, search, 
 			Reset: account.Reset, LimitIP: account.LimitIP, TgID: account.TgID,
 			FairUse: account.FairUse, SpeedLimitDown: account.SpeedLimitDown, SpeedLimitUp: account.SpeedLimitUp,
 			UserLimitOverride: account.UserLimitOverride,
+			WgConfigCount:     account.WgConfigCount,
+			AwgConfigCount:    account.AwgConfigCount,
+			GreConfigCount:    account.GreConfigCount,
 			Memberships:       mine, OwnedByReseller: owner[key],
 		}
 		row.GroupIDs = append([]int{}, groupIDs[account.Id]...)

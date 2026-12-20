@@ -153,6 +153,10 @@ func protocolBase(proto string) int {
 		return 8
 	case "gre":
 		return 9
+	case "ipsec":
+		return 10
+	case "softether":
+		return 11
 	default: // l2tp
 		return 0
 	}
@@ -311,7 +315,7 @@ func usedVpnSubnetsOnNode(excludeId, nodeID int) map[string]bool {
 		return used
 	}
 	var inbounds []*model.Inbound
-	db.Where("node_id = ?", nodeID).Where("protocol IN ?", []string{"l2tp", "pptp", "openvpn", "openconnect", "sstp", "ikev2", "wg-c", "awg", "gre"}).Find(&inbounds)
+	db.Where("node_id = ?", nodeID).Where("protocol IN ?", []string{"l2tp", "pptp", "openvpn", "openconnect", "sstp", "ikev2", "ipsec", "softether", "wg-c", "awg", "gre"}).Find(&inbounds)
 	for _, ib := range inbounds {
 		if ib.Id == excludeId {
 			continue
@@ -395,7 +399,7 @@ func AutoExpandVpnRanges(protocol string) bool {
 // re-allocated rather than rejected on conflict.
 func normalizeRanges(inbound *model.Inbound, excludeId int) error {
 	proto := string(inbound.Protocol)
-	if proto != "l2tp" && proto != "pptp" && proto != "openvpn" && proto != "openconnect" && proto != "sstp" && proto != "ikev2" && proto != "wg-c" && proto != "awg" && proto != "gre" {
+	if proto != "l2tp" && proto != "pptp" && proto != "openvpn" && proto != "openconnect" && proto != "sstp" && proto != "ikev2" && proto != "ipsec" && proto != "softether" && proto != "wg-c" && proto != "awg" && proto != "gre" {
 		return nil
 	}
 
@@ -436,6 +440,10 @@ func normalizeRanges(inbound *model.Inbound, excludeId int) error {
 		// the 10.6 /16. One shared charon assigns each account its block IP via the
 		// RADIUS Framed-IP-Address, exactly like ocserv.
 		normalized, err = normalizeBlockRanges(inbound.Id, clientCount, userLimit, protocolBase("ikev2"), -1, used, ranges)
+	case "ipsec":
+		normalized, err = normalizeBlockRanges(inbound.Id, clientCount, userLimit, protocolBase("ipsec"), -1, used, ranges)
+	case "softether":
+		normalized, err = normalizeBlockRanges(inbound.Id, clientCount, userLimit, protocolBase("softether"), -1, used, ranges)
 	case "wg-c":
 		// Gateway model: each account owns ONE aligned power-of-two block (nextPow2 of the
 		// User Limit, e.g. 6 -> a /29) in the 10.7 /16. User Limit 0 = the maximum 64-device
@@ -463,7 +471,7 @@ func normalizeRanges(inbound *model.Inbound, excludeId int) error {
 	delete(raw, "ipRange") // superseded by ipRanges
 
 	// L2TP/PPTP: keep localIp in sync with the first range's .1 (the PPP gateway).
-	if proto != "openvpn" && proto != "openconnect" && proto != "ikev2" && proto != "wg-c" && proto != "awg" && proto != "gre" && len(normalized) > 0 {
+	if proto != "openvpn" && proto != "openconnect" && proto != "ikev2" && proto != "ipsec" && proto != "softether" && proto != "wg-c" && proto != "awg" && proto != "gre" && len(normalized) > 0 {
 		if s, _, ok := parseRange(normalized[0]); ok {
 			lb, _ := json.Marshal(fmt.Sprintf("%d.%d.%d.1", s[0], s[1], s[2]))
 			raw["localIp"] = lb
@@ -846,7 +854,7 @@ func userLimitOverrideApplies(inbound *model.Inbound) bool {
 		return false
 	}
 	switch inbound.Protocol {
-	case model.L2TP, model.PPTP, model.OPENVPN, model.OPENCONNECT, model.SSTP, model.SSH, model.MTPROTO:
+	case model.L2TP, model.PPTP, model.OPENVPN, model.OPENCONNECT, model.SSTP, model.IPSEC, model.SOFTETHER, model.SSH, model.MTPROTO:
 		return true
 	case model.IKEV2:
 		switch ikev2AuthMode(inbound) {
@@ -903,7 +911,7 @@ func slotsForNewAccounts(existing []model.Client, n int) []int {
 }
 
 var slotPoolProtocols = []string{"l2tp", "pptp", "openvpn", "openconnect", "sstp",
-	"ikev2", "wg-c", "awg", "gre"}
+	"ikev2", "ipsec", "softether", "wg-c", "awg", "gre"}
 
 // slotPoolProtocol reports whether a protocol's accounts draw a tunnel address from a pool,
 // which is the only case a slot means anything. mtproto and ssh relay (identity is the
@@ -1015,6 +1023,32 @@ func wgcEffectiveK(p *int) int {
 	return k
 }
 
+// effectiveProtocolConfigCount resolves a client's per-protocol config count
+// (WireGuard, AmneziaWG, GRE). Empty/nil or <= 0 always defaults to 1 config
+// (never 10 and never unlimited); positive values clamp to [1, maxUserLimit].
+func effectiveProtocolConfigCount(p *int) int {
+	if p == nil || *p <= 0 {
+		return 1
+	}
+	if *p > maxUserLimit {
+		return maxUserLimit
+	}
+	return *p
+}
+
+// clientEffectiveDeviceLimit returns the client's active device limit (> 0),
+// or 0 when unlimited at the client level.
+func clientEffectiveDeviceLimit(limitIP int, userLimitOverride *int) int {
+	limit := 0
+	if userLimitOverride != nil && *userLimitOverride > 0 {
+		limit = *userLimitOverride
+	}
+	if limitIP > 0 && (limit == 0 || limitIP < limit) {
+		limit = limitIP
+	}
+	return limit
+}
+
 // wgcDecodeUserLimit is wgcEffectiveK for the raw-JSON path (normalizeRanges), where an
 // absent field is legacy (=> 1) and an explicit 0 means the maximum 64-device block.
 func wgcDecodeUserLimit(raw map[string]json.RawMessage) int {
@@ -1062,7 +1096,7 @@ func vpnAccountsCapacity(subnets []string, k int) int {
 func maxVpnAccounts(inbound *model.Inbound) (int, bool) {
 	proto := string(inbound.Protocol)
 	switch proto {
-	case "l2tp", "pptp", "openvpn", "openconnect", "sstp", "ikev2", "wg-c", "awg", "gre":
+	case "l2tp", "pptp", "openvpn", "openconnect", "sstp", "ikev2", "ipsec", "softether", "wg-c", "awg", "gre":
 	default:
 		return 0, false
 	}

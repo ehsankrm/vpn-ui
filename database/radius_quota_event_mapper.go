@@ -61,7 +61,7 @@ func (m *RadiusQuotaEventMapper) MapBatch(ctx context.Context, _ CollectorSource
 			}
 			item.Effects = append(item.Effects, model.QuotaLedgerEntry{
 				IdempotencyKey: fmt.Sprintf("radius:%d:%d:%s:%d", journal.SourceID, journal.GenerationID, journal.EventKey, index),
-				OwnerUserID: effect.OwnerUserID, QuotaID: effect.QuotaID, CreditLotID: effect.CreditLotID,
+				OwnerUserID:    effect.OwnerUserID, QuotaID: effect.QuotaID, CreditLotID: effect.CreditLotID,
 				AllocationID: effect.AllocationID, AccountID: effect.AccountID, EntryType: "usage",
 				DeltaBytes: -effect.Bytes, MetadataJSON: string(metadata), CreatedAt: journal.ObservedAt,
 			})

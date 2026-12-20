@@ -25,11 +25,11 @@ import (
 var sshMgr = newSshManager()
 
 type sshManager struct {
-	mu             sync.Mutex
-	servers        map[int]*sshServer                  // inboundId -> bound listener
-	sessions       map[string]map[*sshSession]struct{} // email -> live sessions
-	counters       map[sshAcctKey]*sshAcct             // (inboundId, email) -> byte counters
-	quotaTracking  atomic.Bool
+	mu            sync.Mutex
+	servers       map[int]*sshServer                  // inboundId -> bound listener
+	sessions      map[string]map[*sshSession]struct{} // email -> live sessions
+	counters      map[sshAcctKey]*sshAcct             // (inboundId, email) -> byte counters
+	quotaTracking atomic.Bool
 }
 
 // sshAcctKey is what one counter measures: this account's bytes through THIS
@@ -69,12 +69,12 @@ func (m *sshManager) setQuotaTrackingActive(active bool) {
 // the quota source snapshot each maintain an independent watermark; neither reader
 // resets the source counters, so one consumer cannot steal bytes from the other.
 type sshAcct struct {
-	up          atomic.Int64
-	down        atomic.Int64
-	reportedUp  int64 // protected by sshManager.mu
+	up           atomic.Int64
+	down         atomic.Int64
+	reportedUp   int64 // protected by sshManager.mu
 	reportedDown int64 // protected by sshManager.mu
-	quotaUp     int64 // protected by sshManager.mu; advanced only after durable source staging
-	quotaDown   int64 // protected by sshManager.mu; advanced only after durable source staging
+	quotaUp      int64 // protected by sshManager.mu; advanced only after durable source staging
+	quotaDown    int64 // protected by sshManager.mu; advanced only after durable source staging
 }
 
 // sshServer is one bound SSH listener for one inbound.
@@ -533,8 +533,12 @@ func (m *sshManager) markQuotaCaptured(snapshot map[sshAcctKey]sshQuotaCounter) 
 	defer m.mu.Unlock()
 	for key, value := range snapshot {
 		if acct := m.counters[key]; acct != nil && value.counter == acct {
-			if value.Up > acct.quotaUp { acct.quotaUp = value.Up }
-			if value.Down > acct.quotaDown { acct.quotaDown = value.Down }
+			if value.Up > acct.quotaUp {
+				acct.quotaUp = value.Up
+			}
+			if value.Down > acct.quotaDown {
+				acct.quotaDown = value.Down
+			}
 		}
 	}
 }

@@ -13,12 +13,12 @@ import (
 // NftQuotaRuleBinding is the stable, generation-scoped counter identity returned
 // to the quota registry. Counter names intentionally do not contain client IPs.
 type NftQuotaRuleBinding struct {
-	ClientIdentity string
-	GroupID int
-	GenerationKey string
-	Protocol string
-	MatchIP string
-	UpCounterName string
+	ClientIdentity  string
+	GroupID         int
+	GenerationKey   string
+	Protocol        string
+	MatchIP         string
+	UpCounterName   string
 	DownCounterName string
 }
 
@@ -89,9 +89,15 @@ func (s *NftService) AddQuotaClientAccounting(protocol, ipOrCIDR, generationKey,
 // for this client/generation still uses MatchIP.
 func (s *NftService) RemoveQuotaClientAccounting(binding NftQuotaRuleBinding) error {
 	up, down, err := nftQuotaCounterNames(binding.Protocol, binding.GenerationKey, binding.ClientIdentity, binding.GroupID)
-	if err != nil { return err }
-	if binding.UpCounterName != up || binding.DownCounterName != down { return ErrNftQuotaCounterIdentity }
-	if err := validateNftQuotaMatchIP(binding.MatchIP); err != nil { return err }
+	if err != nil {
+		return err
+	}
+	if binding.UpCounterName != up || binding.DownCounterName != down {
+		return ErrNftQuotaCounterIdentity
+	}
+	if err := validateNftQuotaMatchIP(binding.MatchIP); err != nil {
+		return err
+	}
 	for _, item := range []struct{ chain, counter, direction string }{
 		{nftAcctChain(binding.Protocol, "in"), binding.UpCounterName, "saddr"},
 		{nftAcctChain(binding.Protocol, "out"), binding.DownCounterName, "daddr"},
@@ -101,7 +107,9 @@ func (s *NftService) RemoveQuotaClientAccounting(binding NftQuotaRuleBinding) er
 			return fmt.Errorf("nft quota: inspect chain %s before removing %s rule: %w", item.chain, item.direction, err)
 		}
 		for _, handle := range handles {
-			if err := s.runCmd("nft", "delete", "rule", "ip", "vpn", item.chain, "handle", handle); err != nil { return err }
+			if err := s.runCmd("nft", "delete", "rule", "ip", "vpn", item.chain, "handle", handle); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -123,10 +131,16 @@ func (s *NftService) quotaRuleHandles(chain, counter, match, ipOrCIDR string) ([
 }
 
 func normalizeNftQuotaIP(value string) string {
-	if ip := net.ParseIP(value); ip != nil { return ip.To4().String() }
+	if ip := net.ParseIP(value); ip != nil {
+		return ip.To4().String()
+	}
 	ip, network, err := net.ParseCIDR(value)
-	if err != nil { return value }
-	if ones, bits := network.Mask.Size(); bits == 32 && ones == 32 { return ip.To4().String() }
+	if err != nil {
+		return value
+	}
+	if ones, bits := network.Mask.Size(); bits == 32 && ones == 32 {
+		return ip.To4().String()
+	}
 	return network.String()
 }
 
@@ -134,8 +148,12 @@ func quotaRuleHandlesFrom(listing, counter, match, normalizedIP string) []string
 	needle := `counter name "` + counter + `"`
 	var handles []string
 	for _, line := range strings.Split(listing, "\n") {
-		if !strings.Contains(line, needle) || !strings.Contains(line, "ip "+match+" "+normalizedIP+" ") { continue }
-		if idx := strings.Index(line, "# handle "); idx >= 0 { handles = append(handles, strings.TrimSpace(line[idx+len("# handle "):])) }
+		if !strings.Contains(line, needle) || !strings.Contains(line, "ip "+match+" "+normalizedIP+" ") {
+			continue
+		}
+		if idx := strings.Index(line, "# handle "); idx >= 0 {
+			handles = append(handles, strings.TrimSpace(line[idx+len("# handle "):]))
+		}
 	}
 	return handles
 }
@@ -154,4 +172,3 @@ func ensureNftQuotaRule(chain, counter, match, ipOrCIDR string, run func(string,
 	}
 	return run("nft", "add", "rule", "ip", "vpn", chain, "ip", match, ipOrCIDR, "counter", "name", counter)
 }
-

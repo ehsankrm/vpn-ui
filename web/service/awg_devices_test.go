@@ -19,7 +19,7 @@ func TestAwgUserLimitYieldsOneConfigPerDevice(t *testing.T) {
 	inb := &model.Inbound{
 		Id: 7, Protocol: model.AWG, Port: 51821, Enable: true,
 		Settings: `{"ipRanges":["10.8.7.2-10.8.7.254"],"userLimit":2,
-			"clients":[{"email":"two@t","enable":true}]}`,
+			"clients":[{"email":"two@t","enable":true,"awgConfigCount":2}]}`,
 	}
 
 	var s AwgService
@@ -170,7 +170,7 @@ func TestWgcUserLimitYieldsOneConfigPerDevice(t *testing.T) {
 	inb := &model.Inbound{
 		Id: 21, Protocol: model.WGC, Port: 51820, Enable: true,
 		Settings: `{"ipRanges":["10.7.21.2-10.7.21.254"],"userLimit":2,
-			"clients":[{"email":"wtwo@t","enable":true}]}`,
+			"clients":[{"email":"wtwo@t","enable":true,"wgConfigCount":2}]}`,
 	}
 	var s WgcService
 	if _, err := s.ReconcileKeys(inb); err != nil {

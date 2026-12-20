@@ -4,12 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"encoding/json"
+	"reflect"
 	"strings"
 	"time"
-	"reflect"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"gorm.io/gorm"
@@ -19,60 +19,61 @@ import (
 type QuotaBatchEvent struct {
 	Journal model.CollectorJournal
 	// Ledger preserves the legacy single-effect form; Effects supports split debits.
-	Ledger model.QuotaLedgerEntry
+	Ledger  model.QuotaLedgerEntry
 	Effects []model.QuotaLedgerEntry
 }
 
 func quotaBatchEventEffects(item QuotaBatchEvent) []model.QuotaLedgerEntry {
-	if len(item.Effects) > 0 { return item.Effects }
+	if len(item.Effects) > 0 {
+		return item.Effects
+	}
 	return []model.QuotaLedgerEntry{item.Ledger}
 }
 
-
 type RadiusRetirementBatchFold struct {
-	IntentID int
-	WorkerID string
-	ClaimToken string
-	SampleID string
-	ExpectedUpBytes int64
+	IntentID          int
+	WorkerID          string
+	ClaimToken        string
+	SampleID          string
+	ExpectedUpBytes   int64
 	ExpectedDownBytes int64
-	Now time.Time
+	Now               time.Time
 }
 
 type QuotaBatchCommit struct {
-	Batch      model.CollectorBatch
-	Checkpoint model.CollectorCheckpoint
-	Events     []QuotaBatchEvent
+	Batch          model.CollectorBatch
+	Checkpoint     model.CollectorCheckpoint
+	Events         []QuotaBatchEvent
 	RetirementFold *RadiusRetirementBatchFold
 }
 
 // CollectorSourceDescriptor is the stable identity an adapter presents to the engine.
 // SourceKey is provisioned by the control plane; adapters must not invent a new key on restart.
 type CollectorSourceDescriptor struct {
-	SourceKey string
-	SourceType string
-	NodeID int
-	InstanceKey string
-	GenerationKey string
+	SourceKey       string
+	SourceType      string
+	NodeID          int
+	InstanceKey     string
+	GenerationKey   string
 	ProcessIdentity string
-	StreamKey string
+	StreamKey       string
 }
 
 // CollectorCursor is the last position committed by the engine for one source stream.
 type CollectorCursor struct {
-	SourceID int
+	SourceID     int
 	GenerationID int
-	StreamKey string
+	StreamKey    string
 	LastSequence int64
 }
 
 // CollectorSourceBatch contains source facts only. Financial effects are deliberately
 // produced by a mapper owned by the accounting layer, never by a protocol adapter.
 type CollectorSourceBatch struct {
-	Batch model.CollectorBatch
+	Batch      model.CollectorBatch
 	Checkpoint model.CollectorCheckpoint
-	Events []model.CollectorJournal
-	AckToken string
+	Events     []model.CollectorJournal
+	AckToken   string
 }
 
 // CollectorAdapter implementations perform source I/O only. FetchBatch must not mutate
@@ -93,9 +94,9 @@ type CollectorEventMapper interface {
 // CollectorEngine owns the durable hand-off boundary between an adapter and quota journal.
 // It deliberately does not register, start, or configure any real source adapter.
 type CollectorEngine struct {
-	DB *gorm.DB
+	DB      *gorm.DB
 	Adapter CollectorAdapter
-	Mapper CollectorEventMapper
+	Mapper  CollectorEventMapper
 }
 
 // IngestOnce fetches source facts, maps them, commits atomically, and only then acknowledges.
@@ -113,8 +114,11 @@ func (e *CollectorEngine) IngestOnce(ctx context.Context) error {
 	err := e.DB.WithContext(ctx).Where("source_key = ?", descriptor.SourceKey).First(&source).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		source = model.CollectorSource{SourceKey: descriptor.SourceKey, SourceType: descriptor.SourceType, NodeID: descriptor.NodeID, InstanceKey: descriptor.InstanceKey, State: model.CollectorSourceActive}
-		if err = e.DB.WithContext(ctx).Create(&source).Error; err != nil { return err }
-	} else if err != nil { return err
+		if err = e.DB.WithContext(ctx).Create(&source).Error; err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
 	} else if source.SourceType != descriptor.SourceType || source.NodeID != descriptor.NodeID || source.InstanceKey != descriptor.InstanceKey {
 		return fmt.Errorf("%w: source key is bound to a different identity", ErrCollectorAdapterContract)
 	}
@@ -124,7 +128,8 @@ func (e *CollectorEngine) IngestOnce(ctx context.Context) error {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return fmt.Errorf("%w: collector generation must be explicitly prepared before ingestion (source=%s generation=%s)",
 			ErrCollectorAdapterContract, descriptor.SourceKey, descriptor.GenerationKey)
-	} else if err != nil { return err
+	} else if err != nil {
+		return err
 	} else if generation.State != model.CollectorGenerationOpen || generation.ProcessIdentity != descriptor.ProcessIdentity {
 		return fmt.Errorf("%w: generation is closed or process identity differs", ErrCollectorAdapterContract)
 	}
@@ -132,11 +137,16 @@ func (e *CollectorEngine) IngestOnce(ctx context.Context) error {
 	cursor := CollectorCursor{SourceID: source.Id, GenerationID: generation.Id, StreamKey: descriptor.StreamKey}
 	var checkpoint model.CollectorCheckpoint
 	err = e.DB.WithContext(ctx).Where("source_id = ? AND generation_id = ? AND stream_key = ?", source.Id, generation.Id, descriptor.StreamKey).First(&checkpoint).Error
-	if err == nil { cursor.LastSequence = checkpoint.LastSequence
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) { return err }
+	if err == nil {
+		cursor.LastSequence = checkpoint.LastSequence
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
 
 	sourceBatch, err := e.Adapter.FetchBatch(ctx, cursor)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	if sourceBatch.AckToken == "" || sourceBatch.Batch.BatchKey == "" || sourceBatch.Batch.SourceID != source.Id ||
 		sourceBatch.Batch.GenerationID != generation.Id || sourceBatch.Batch.StreamKey != descriptor.StreamKey ||
 		sourceBatch.Checkpoint.SourceID != source.Id || sourceBatch.Checkpoint.GenerationID != generation.Id ||
@@ -168,8 +178,12 @@ func (e *CollectorEngine) IngestOnce(ctx context.Context) error {
 			return errors.New("quota batch: committed replay identity or checkpoint differs")
 		}
 		var storedEvents []model.CollectorJournal
-		if err := e.DB.WithContext(ctx).Where("batch_id = ?", committed.Id).Order("sequence asc").Find(&storedEvents).Error; err != nil { return err }
-		if len(storedEvents) != len(sourceBatch.Events) { return errors.New("quota batch: committed replay event count differs") }
+		if err := e.DB.WithContext(ctx).Where("batch_id = ?", committed.Id).Order("sequence asc").Find(&storedEvents).Error; err != nil {
+			return err
+		}
+		if len(storedEvents) != len(sourceBatch.Events) {
+			return errors.New("quota batch: committed replay event count differs")
+		}
 		for i := range sourceBatch.Events {
 			want := sourceBatch.Events[i]
 			stored := storedEvents[i]
@@ -178,7 +192,9 @@ func (e *CollectorEngine) IngestOnce(ctx context.Context) error {
 			if stored.BatchID != committed.Id || stored.State != model.CollectorEventApplied {
 				return fmt.Errorf("quota batch: committed replay event %d is not durably applied", i)
 			}
-			if !sameSourceEvent(stored, want) { return fmt.Errorf("quota batch: committed replay event %d differs", i) }
+			if !sameSourceEvent(stored, want) {
+				return fmt.Errorf("quota batch: committed replay event %d differs", i)
+			}
 		}
 		if err := verifyCommittedCollectorEffects(e.DB.WithContext(ctx), committed.Id, storedEvents); err != nil {
 			if errors.Is(err, ErrCollectorLegacyEffectsHash) {
@@ -188,12 +204,18 @@ func (e *CollectorEngine) IngestOnce(ctx context.Context) error {
 			}
 			return err
 		}
-		if err := e.Adapter.Acknowledge(ctx, sourceBatch.AckToken); err != nil { return fmt.Errorf("%w: %v", ErrCollectorAckPending, err) }
+		if err := e.Adapter.Acknowledge(ctx, sourceBatch.AckToken); err != nil {
+			return fmt.Errorf("%w: %v", ErrCollectorAckPending, err)
+		}
 		return nil
-	} else if !errors.Is(lookupErr, gorm.ErrRecordNotFound) { return lookupErr }
+	} else if !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
+		return lookupErr
+	}
 
 	commit, err := e.Mapper.MapBatch(ctx, descriptor, sourceBatch)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	if !sameAdapterBatch(commit.Batch, sourceBatch.Batch) || commit.Checkpoint.SourceID != sourceBatch.Checkpoint.SourceID ||
 		commit.Checkpoint.GenerationID != sourceBatch.Checkpoint.GenerationID || commit.Checkpoint.StreamKey != sourceBatch.Checkpoint.StreamKey ||
 		commit.Checkpoint.LastSequence != sourceBatch.Checkpoint.LastSequence || commit.Checkpoint.SnapshotJSON != sourceBatch.Checkpoint.SnapshotJSON ||
@@ -205,11 +227,14 @@ func (e *CollectorEngine) IngestOnce(ctx context.Context) error {
 			return fmt.Errorf("%w: mapper changed source event %d", ErrCollectorAdapterContract, i)
 		}
 	}
-	if err := CommitQuotaBatch(e.DB.WithContext(ctx), commit); err != nil { return err }
-	if err := e.Adapter.Acknowledge(ctx, sourceBatch.AckToken); err != nil { return fmt.Errorf("%w: %v", ErrCollectorAckPending, err) }
+	if err := CommitQuotaBatch(e.DB.WithContext(ctx), commit); err != nil {
+		return err
+	}
+	if err := e.Adapter.Acknowledge(ctx, sourceBatch.AckToken); err != nil {
+		return fmt.Errorf("%w: %v", ErrCollectorAckPending, err)
+	}
 	return nil
 }
-
 
 // verifyCommittedCollectorEffects checks the durable financial graph before a
 // source ACK is retried. It intentionally does not rerun the mapper: allocations
@@ -217,19 +242,19 @@ func (e *CollectorEngine) IngestOnce(ctx context.Context) error {
 // same one enforced on first commit: every source event's effects sum to -Bytes.
 
 type collectorLedgerEffectDigest struct {
-	SourceEventID int
-	IdempotencyKey string
-	OperationID int
-	OwnerUserID int
-	QuotaID int
-	CreditLotID int
+	SourceEventID      int
+	IdempotencyKey     string
+	OperationID        int
+	OwnerUserID        int
+	QuotaID            int
+	CreditLotID        int
 	RelatedCreditLotID int
-	AllocationID int
-	AccountID int
-	EntryType string
-	DeltaBytes int64
-	MetadataJSON string
-	CreatedAt int64
+	AllocationID       int
+	AccountID          int
+	EntryType          string
+	DeltaBytes         int64
+	MetadataJSON       string
+	CreatedAt          int64
 }
 
 // collectorEffectsHash hashes the exact persisted ledger payload for one batch.
@@ -283,7 +308,9 @@ func collectorEffectsHash(db *gorm.DB, batchID int) (string, error) {
 		return canonical[i].IdempotencyKey < canonical[j].IdempotencyKey
 	})
 	encoded, err := json.Marshal(canonical)
-	if err != nil { return "", fmt.Errorf("quota batch: encode effects fingerprint: %w", err) }
+	if err != nil {
+		return "", fmt.Errorf("quota batch: encode effects fingerprint: %w", err)
+	}
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:]), nil
 }
@@ -329,12 +356,16 @@ func verifyCommittedCollectorEffects(db *gorm.DB, batchID int, events []model.Co
 		return errors.New("quota batch: committed replay contains unexpected ledger rows")
 	}
 	var batch model.CollectorBatch
-	if err := db.First(&batch, batchID).Error; err != nil { return fmt.Errorf("quota batch: committed replay batch lookup: %w", err) }
+	if err := db.First(&batch, batchID).Error; err != nil {
+		return fmt.Errorf("quota batch: committed replay batch lookup: %w", err)
+	}
 	if batch.EffectsHash == "" {
 		return ErrCollectorLegacyEffectsHash
 	}
 	actualHash, err := collectorEffectsHash(db, batchID)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	if actualHash != batch.EffectsHash {
 		return errors.New("quota batch: committed financial effects fingerprint mismatch")
 	}
@@ -352,9 +383,10 @@ func sameSourceEvent(mapped, source model.CollectorJournal) bool {
 	source.Id, source.BatchID, source.State = 0, 0, ""
 	return reflect.DeepEqual(mapped, source)
 }
+
 var (
-	ErrCollectorAdapterContract = errors.New("collector adapter contract violation")
-	ErrCollectorAckPending = errors.New("collector batch committed; source acknowledgement is pending")
+	ErrCollectorAdapterContract   = errors.New("collector adapter contract violation")
+	ErrCollectorAckPending        = errors.New("collector batch committed; source acknowledgement is pending")
 	ErrCollectorLegacyEffectsHash = errors.New("quota batch: legacy batch has no financial effects fingerprint; reconciliation is required before ACK")
 )
 
@@ -362,25 +394,25 @@ var (
 // reconciliation item per legacy batch. It never estimates or changes usage.
 func recordLegacyCollectorBatchReconciliation(db *gorm.DB, batch model.CollectorBatch) error {
 	details, err := json.Marshal(map[string]any{
-		"batchKey": batch.BatchKey,
-		"batchId": batch.Id,
-		"reason": "missing_effects_hash",
+		"batchKey":          batch.BatchKey,
+		"batchId":           batch.Id,
+		"reason":            "missing_effects_hash",
 		"financialMutation": false,
 	})
 	if err != nil {
 		return err
 	}
 	item := model.CollectorReconciliation{
-		ReconciliationKey: fmt.Sprintf("legacy-effects-hash:batch:%d", batch.Id),
-		SourceID: batch.SourceID,
-		GenerationID: batch.GenerationID,
-		StreamKey: batch.StreamKey,
-		Reason: "legacy_batch_missing_effects_hash",
+		ReconciliationKey:    fmt.Sprintf("legacy-effects-hash:batch:%d", batch.Id),
+		SourceID:             batch.SourceID,
+		GenerationID:         batch.GenerationID,
+		StreamKey:            batch.StreamKey,
+		Reason:               "legacy_batch_missing_effects_hash",
 		ExpectedFromSequence: batch.FirstSequence,
-		ExpectedToSequence: batch.LastSequence,
-		DetailsJSON: string(details),
-		State: "open",
-		CreatedAt: time.Now().Unix(),
+		ExpectedToSequence:   batch.LastSequence,
+		DetailsJSON:          string(details),
+		State:                "open",
+		CreatedAt:            time.Now().Unix(),
 	}
 	return db.Where("reconciliation_key = ?", item.ReconciliationKey).FirstOrCreate(&item).Error
 }
@@ -391,9 +423,13 @@ func CommitQuotaBatch(gdb *gorm.DB, input QuotaBatchCommit) error {
 
 // Kept as a small failure seam for rollback tests.
 func commitQuotaBatch(gdb *gorm.DB, input QuotaBatchCommit, beforeCommit func() error) error {
-	if beforeCommit == nil { return commitQuotaBatchWithHook(gdb, input, nil) }
+	if beforeCommit == nil {
+		return commitQuotaBatchWithHook(gdb, input, nil)
+	}
 	return commitQuotaBatchWithHook(gdb, input, func(stage string) error {
-		if stage == "before_commit" { return beforeCommit() }
+		if stage == "before_commit" {
+			return beforeCommit()
+		}
 		return nil
 	})
 }
@@ -401,7 +437,9 @@ func commitQuotaBatch(gdb *gorm.DB, input QuotaBatchCommit, beforeCommit func() 
 // commitQuotaBatchWithHook makes batch, source facts, financial effects, and checkpoint
 // one SQLite transaction. Hook points exist only to exercise process-crash recovery tests.
 func commitQuotaBatchWithHook(gdb *gorm.DB, input QuotaBatchCommit, hook func(string) error) error {
-	if gdb == nil { return errors.New("quota batch: nil database") }
+	if gdb == nil {
+		return errors.New("quota batch: nil database")
+	}
 	if input.Batch.BatchKey == "" || input.Batch.SourceID <= 0 || input.Batch.GenerationID <= 0 || input.Batch.StreamKey == "" {
 		return errors.New("quota batch: batch identity is incomplete")
 	}
@@ -416,47 +454,80 @@ func commitQuotaBatchWithHook(gdb *gorm.DB, input QuotaBatchCommit, hook func(st
 		return errors.New("quota batch: invalid sequence range")
 	}
 	input.Batch.CheckpointHash = checkpointSnapshotHash(input.Checkpoint.SnapshotJSON)
-	runHook := func(stage string) error { if hook != nil { return hook(stage) }; return nil }
+	runHook := func(stage string) error {
+		if hook != nil {
+			return hook(stage)
+		}
+		return nil
+	}
 
 	return gdb.Transaction(func(tx *gorm.DB) error {
 		var existing model.CollectorBatch
 		err := tx.Where("batch_key = ?", input.Batch.BatchKey).First(&existing).Error
 		if err == nil {
-			if err := verifyQuotaBatchRetry(tx, existing, input); err != nil { return err }
+			if err := verifyQuotaBatchRetry(tx, existing, input); err != nil {
+				return err
+			}
 			return verifyRadiusRetirementBatchFold(tx, input.RetirementFold, input.Checkpoint, input.Events)
 		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) { return err }
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
 
 		// A committed replay (for example after a lost source ACK) is verified before
 		// checking the current cursor, which may already include this batch.
 		previous := int64(0)
-		if err := tx.Model(&model.CollectorCheckpoint{}).Where("source_id = ? AND generation_id = ? AND stream_key = ?", input.Batch.SourceID, input.Batch.GenerationID, input.Batch.StreamKey).Select("last_sequence").Scan(&previous).Error; err != nil { return err }
+		if err := tx.Model(&model.CollectorCheckpoint{}).Where("source_id = ? AND generation_id = ? AND stream_key = ?", input.Batch.SourceID, input.Batch.GenerationID, input.Batch.StreamKey).Select("last_sequence").Scan(&previous).Error; err != nil {
+			return err
+		}
 		for i, item := range input.Events {
 			j := item.Journal
-			if j.SourceID != input.Batch.SourceID || j.GenerationID != input.Batch.GenerationID || j.StreamKey != input.Batch.StreamKey || j.EventKey == "" || j.PayloadHash == "" || j.Sequence <= previous || j.Bytes < 0 || j.Direction == "" { return fmt.Errorf("quota batch: invalid event at index %d", i) }
+			if j.SourceID != input.Batch.SourceID || j.GenerationID != input.Batch.GenerationID || j.StreamKey != input.Batch.StreamKey || j.EventKey == "" || j.PayloadHash == "" || j.Sequence <= previous || j.Bytes < 0 || j.Direction == "" {
+				return fmt.Errorf("quota batch: invalid event at index %d", i)
+			}
 			effects := quotaBatchEventEffects(item)
-			if len(effects) == 0 { return fmt.Errorf("quota batch: event %d has no financial effects", i) }
+			if len(effects) == 0 {
+				return fmt.Errorf("quota batch: event %d has no financial effects", i)
+			}
 			var totalDelta int64
+			hasOverageOrUnmapped := false
 			for effectIndex, effect := range effects {
 				if effect.IdempotencyKey == "" || effect.EntryType == "" || effect.SourceEventID != 0 ||
 					(effect.DeltaBytes > 0 && totalDelta > int64(^uint64(0)>>1)-effect.DeltaBytes) ||
 					(effect.DeltaBytes < 0 && totalDelta < -int64(^uint64(0)>>1)-effect.DeltaBytes) {
 					return fmt.Errorf("quota batch: invalid financial effect %d for event %d", effectIndex, i)
 				}
+				if effect.EntryType == "usage_overage" || effect.EntryType == "usage_unmapped" {
+					hasOverageOrUnmapped = true
+				}
 				totalDelta += effect.DeltaBytes
 			}
-			if totalDelta != -j.Bytes { return fmt.Errorf("quota batch: financial effects for event %d do not sum to source bytes", i) }
+			if hasOverageOrUnmapped {
+				if totalDelta > 0 || totalDelta < -j.Bytes {
+					return fmt.Errorf("quota batch: financial effects for event %d out of range", i)
+				}
+			} else if totalDelta != -j.Bytes {
+				return fmt.Errorf("quota batch: financial effects for event %d do not sum to source bytes", i)
+			}
 			previous = j.Sequence
 		}
-		if input.Events[0].Journal.Sequence != input.Batch.FirstSequence || previous != input.Batch.LastSequence { return errors.New("quota batch: sequence range does not match events") }
+		if input.Events[0].Journal.Sequence != input.Batch.FirstSequence || previous != input.Batch.LastSequence {
+			return errors.New("quota batch: sequence range does not match events")
+		}
 		var checkpoint model.CollectorCheckpoint
 		checkpointErr := tx.Where("source_id = ? AND generation_id = ? AND stream_key = ?",
 			input.Checkpoint.SourceID, input.Checkpoint.GenerationID, input.Checkpoint.StreamKey).First(&checkpoint).Error
-		if checkpointErr != nil && !errors.Is(checkpointErr, gorm.ErrRecordNotFound) { return checkpointErr }
+		if checkpointErr != nil && !errors.Is(checkpointErr, gorm.ErrRecordNotFound) {
+			return checkpointErr
+		}
 		previousCheckpoint := checkpoint
-		if input.RetirementFold != nil && checkpointErr != nil { return ErrRadiusAllocationState }
+		if input.RetirementFold != nil && checkpointErr != nil {
+			return ErrRadiusAllocationState
+		}
 		currentSequence := int64(0)
-		if checkpointErr == nil { currentSequence = checkpoint.LastSequence }
+		if checkpointErr == nil {
+			currentSequence = checkpoint.LastSequence
+		}
 		if input.Batch.FirstSequence <= currentSequence {
 			return errors.New("quota batch: sequence overlaps or precedes committed checkpoint")
 		}
@@ -472,47 +543,93 @@ func commitQuotaBatchWithHook(gdb *gorm.DB, input QuotaBatchCommit, hook func(st
 		batch := input.Batch
 		batch.Id = 0
 		batch.State = model.CollectorBatchPending
-		if err := tx.Create(&batch).Error; err != nil { return err }
-		if err := runHook("batch_created"); err != nil { return err }
+		if err := tx.Create(&batch).Error; err != nil {
+			return err
+		}
+		if err := runHook("batch_created"); err != nil {
+			return err
+		}
 
 		for i, item := range input.Events {
 			journal := item.Journal
 			journal.Id = 0
 			journal.BatchID = batch.Id
 			journal.State = model.CollectorEventPending
-			if err := tx.Create(&journal).Error; err != nil { return err }
-			if err := runHook("journal_created"); err != nil { return err }
+			if err := tx.Create(&journal).Error; err != nil {
+				return err
+			}
+			if err := runHook("journal_created"); err != nil {
+				return err
+			}
 
 			for effectIndex, effect := range quotaBatchEventEffects(item) {
 				effect.Id = 0
 				effect.SourceEventID = journal.Id
-				if err := tx.Create(&effect).Error; err != nil { return fmt.Errorf("quota batch: ledger event %d effect %d: %w", i, effectIndex, err) }
-				if err := runHook("ledger_created"); err != nil { return err }
+				if err := tx.Create(&effect).Error; err != nil {
+					return fmt.Errorf("quota batch: ledger event %d effect %d: %w", i, effectIndex, err)
+				}
+				if err := runHook("ledger_created"); err != nil {
+					return err
+				}
 			}
 			if err := tx.Model(&model.CollectorJournal{}).Where("id = ?", journal.Id).
-				Update("state", model.CollectorEventApplied).Error; err != nil { return err }
-			if err := runHook("journal_applied"); err != nil { return err }
+				Update("state", model.CollectorEventApplied).Error; err != nil {
+				return err
+			}
+			if err := runHook("journal_applied"); err != nil {
+				return err
+			}
 		}
 
 		if errors.Is(checkpointErr, gorm.ErrRecordNotFound) {
 			cp := input.Checkpoint
 			cp.Id = 0
-			if err := tx.Create(&cp).Error; err != nil { return err }
+			if err := tx.Create(&cp).Error; err != nil {
+				return err
+			}
 		} else if err := tx.Model(&model.CollectorCheckpoint{}).Where("id = ?", checkpoint.Id).
 			Updates(map[string]any{"last_sequence": input.Checkpoint.LastSequence,
 				"snapshot_json": input.Checkpoint.SnapshotJSON, "updated_at": input.Checkpoint.UpdatedAt}).Error; err != nil {
 			return err
 		}
 		effectsHash, err := collectorEffectsHash(tx, batch.Id)
-		if err != nil { return err }
-		if err := tx.Model(&model.CollectorBatch{}).Where("id = ?", batch.Id).Update("effects_hash", effectsHash).Error; err != nil { return err }
-		if err := runHook("checkpoint_updated"); err != nil { return err }
-		if err := applyRadiusQuotaUsageProjection(tx, radiusProjection); err != nil { return err }
-		if err := runHook("radius_quota_projection_applied"); err != nil { return err }
-		if err := completeRadiusRetirementBatchFold(tx, input.RetirementFold, input.Checkpoint, previousCheckpoint, input.Batch, input.Events); err != nil { return err }
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&model.CollectorBatch{}).Where("id = ?", batch.Id).Update("effects_hash", effectsHash).Error; err != nil {
+			return err
+		}
+		if err := runHook("checkpoint_updated"); err != nil {
+			return err
+		}
+		if err := applyRadiusQuotaUsageProjection(tx, radiusProjection); err != nil {
+			return err
+		}
+		seenPeriodQuotas := make(map[int]bool)
+		nowUnix := time.Now().Unix()
+		for _, ev := range input.Events {
+			for _, eff := range quotaBatchEventEffects(ev) {
+				if eff.QuotaID > 0 && eff.DeltaBytes < 0 && !seenPeriodQuotas[eff.QuotaID] {
+					seenPeriodQuotas[eff.QuotaID] = true
+					if _, rerr := ReconcileQuotaPeriodLimitsTx(tx, eff.QuotaID, nowUnix); rerr != nil {
+						return rerr
+					}
+				}
+			}
+		}
+		if err := runHook("radius_quota_projection_applied"); err != nil {
+			return err
+		}
+		if err := completeRadiusRetirementBatchFold(tx, input.RetirementFold, input.Checkpoint, previousCheckpoint, input.Batch, input.Events); err != nil {
+			return err
+		}
 		if err := tx.Model(&model.CollectorBatch{}).Where("id = ?", batch.Id).
-			Updates(map[string]any{"state": model.CollectorBatchApplied, "applied_at": batch.AppliedAt}).Error; err != nil { return err }
-		if err := runHook("batch_applied"); err != nil { return err }
+			Updates(map[string]any{"state": model.CollectorBatchApplied, "applied_at": batch.AppliedAt}).Error; err != nil {
+			return err
+		}
+		if err := runHook("batch_applied"); err != nil {
+			return err
+		}
 		return runHook("before_commit")
 	})
 }
@@ -525,8 +642,12 @@ func verifyQuotaBatchRetry(tx *gorm.DB, existing model.CollectorBatch, input Quo
 		return errors.New("quota batch: batch key reused with different or incomplete batch")
 	}
 	var storedEvents []model.CollectorJournal
-	if err := tx.Where("batch_id = ?", existing.Id).Order("sequence asc").Find(&storedEvents).Error; err != nil { return err }
-	if len(storedEvents) != len(input.Events) { return errors.New("quota batch: retry event set differs") }
+	if err := tx.Where("batch_id = ?", existing.Id).Order("sequence asc").Find(&storedEvents).Error; err != nil {
+		return err
+	}
+	if len(storedEvents) != len(input.Events) {
+		return errors.New("quota batch: retry event set differs")
+	}
 	for i, item := range input.Events {
 		stored := storedEvents[i]
 		want := item.Journal
@@ -535,29 +656,45 @@ func verifyQuotaBatchRetry(tx *gorm.DB, existing model.CollectorBatch, input Quo
 			return fmt.Errorf("quota batch: event %d payload or identity differs on retry", i)
 		}
 		var ledgers []model.QuotaLedgerEntry
-		if err := tx.Where("source_event_id = ?", stored.Id).Order("id asc").Find(&ledgers).Error; err != nil { return fmt.Errorf("quota batch: event %d ledgers: %w", i, err) }
+		if err := tx.Where("source_event_id = ?", stored.Id).Order("id asc").Find(&ledgers).Error; err != nil {
+			return fmt.Errorf("quota batch: event %d ledgers: %w", i, err)
+		}
 		wantEffects := quotaBatchEventEffects(item)
-		if len(ledgers) != len(wantEffects) { return fmt.Errorf("quota batch: event %d financial effect count differs on retry", i) }
+		if len(ledgers) != len(wantEffects) {
+			return fmt.Errorf("quota batch: event %d financial effect count differs on retry", i)
+		}
 		for effectIndex, wantLedger := range wantEffects {
 			storedLedger := ledgers[effectIndex]
 			wantLedger.Id, wantLedger.SourceEventID = storedLedger.Id, stored.Id
 			wantLedger.CreatedAt = storedLedger.CreatedAt
-			if !reflect.DeepEqual(storedLedger, wantLedger) { return fmt.Errorf("quota batch: event %d financial effect %d differs on retry", i, effectIndex) }
+			if !reflect.DeepEqual(storedLedger, wantLedger) {
+				return fmt.Errorf("quota batch: event %d financial effect %d differs on retry", i, effectIndex)
+			}
 		}
 	}
 	var extraLedger int64
 	if err := tx.Model(&model.QuotaLedgerEntry{}).Where("source_event_id IN (?)",
-		tx.Model(&model.CollectorJournal{}).Select("id").Where("batch_id = ?", existing.Id)).Count(&extraLedger).Error; err != nil { return err }
+		tx.Model(&model.CollectorJournal{}).Select("id").Where("batch_id = ?", existing.Id)).Count(&extraLedger).Error; err != nil {
+		return err
+	}
 	wantLedgerCount := 0
-	for _, item := range input.Events { wantLedgerCount += len(quotaBatchEventEffects(item)) }
-	if extraLedger != int64(wantLedgerCount) { return errors.New("quota batch: unexpected or missing ledger rows") }
+	for _, item := range input.Events {
+		wantLedgerCount += len(quotaBatchEventEffects(item))
+	}
+	if extraLedger != int64(wantLedgerCount) {
+		return errors.New("quota batch: unexpected or missing ledger rows")
+	}
 	var checkpoint model.CollectorCheckpoint
 	if err := tx.Where("source_id = ? AND generation_id = ? AND stream_key = ?",
-		existing.SourceID, existing.GenerationID, existing.StreamKey).First(&checkpoint).Error; err != nil { return err }
+		existing.SourceID, existing.GenerationID, existing.StreamKey).First(&checkpoint).Error; err != nil {
+		return err
+	}
 	if checkpoint.LastSequence < existing.LastSequence {
 		return errors.New("quota batch: committed checkpoint is behind the batch")
 	}
-	if err := verifyCommittedCollectorEffects(tx, existing.Id, storedEvents); err != nil { return err }
+	if err := verifyCommittedCollectorEffects(tx, existing.Id, storedEvents); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -572,13 +709,16 @@ func sameBatchIdentity(a, b model.CollectorBatch) bool {
 		a.CheckpointHash == b.CheckpointHash && a.EventCount == b.EventCount
 }
 
-
 // completeRadiusRetirementBatchFold binds positive final traffic to the exact
 // immutable RADIUS sample and completes traffic_fold inside the same transaction
 // as its ledger effects and collector checkpoint.
 func completeRadiusRetirementBatchFold(tx *gorm.DB, fold *RadiusRetirementBatchFold, checkpoint, previousCheckpoint model.CollectorCheckpoint, batch model.CollectorBatch, events []QuotaBatchEvent) error {
-	if fold == nil { return nil }
-	if fold.Now.IsZero() { fold.Now = time.Now() }
+	if fold == nil {
+		return nil
+	}
+	if fold.Now.IsZero() {
+		fold.Now = time.Now()
+	}
 	if fold.IntentID <= 0 || !safeNftQuotaToken(strings.TrimSpace(fold.WorkerID)) ||
 		!safeNftQuotaToken(strings.TrimSpace(fold.ClaimToken)) || !safeNftQuotaToken(strings.TrimSpace(fold.SampleID)) ||
 		fold.ExpectedUpBytes < 0 || fold.ExpectedDownBytes < 0 ||
@@ -586,9 +726,13 @@ func completeRadiusRetirementBatchFold(tx *gorm.DB, fold *RadiusRetirementBatchF
 		return ErrRadiusAllocationInput
 	}
 	var intent model.RadiusRetirementIntent
-	if err := tx.Where("id = ?", fold.IntentID).First(&intent).Error; err != nil { return err }
+	if err := tx.Where("id = ?", fold.IntentID).First(&intent).Error; err != nil {
+		return err
+	}
 	var sample model.RadiusAllocationFoldSample
-	if err := tx.Where("intent_id = ? AND sample_id = ?", intent.Id, fold.SampleID).First(&sample).Error; err != nil { return err }
+	if err := tx.Where("intent_id = ? AND sample_id = ?", intent.Id, fold.SampleID).First(&sample).Error; err != nil {
+		return err
+	}
 	if intent.CounterSampleID != fold.SampleID || intent.CounterGeneration == "" ||
 		intent.TunnelTerminationState != "completed" || intent.TunnelTerminatedAt <= 0 ||
 		sample.IntentID != intent.Id || sample.SampledAt < intent.TunnelTerminatedAt || sample.SampledAt > fold.Now.Unix() ||
@@ -600,18 +744,26 @@ func completeRadiusRetirementBatchFold(tx *gorm.DB, fold *RadiusRetirementBatchF
 		return ErrRadiusAllocationConflict
 	}
 	payload := radiusAllocationFoldSamplePayload{
-		IntentID:sample.IntentID, SampleID:sample.SampleID, VictimSessionKey:sample.VictimSessionKey,
-		VictimOwnerVersion:sample.VictimOwnerVersion, CounterGeneration:sample.CounterGeneration,
-		KernelBootID:sample.KernelBootID, RulesetIdentity:sample.RulesetIdentity,
-		UpCounterName:sample.UpCounterName, DownCounterName:sample.DownCounterName,
-		UpBytes:sample.UpBytes, DownBytes:sample.DownBytes, SampledAt:sample.SampledAt,
+		IntentID: sample.IntentID, SampleID: sample.SampleID, VictimSessionKey: sample.VictimSessionKey,
+		VictimOwnerVersion: sample.VictimOwnerVersion, CounterGeneration: sample.CounterGeneration,
+		KernelBootID: sample.KernelBootID, RulesetIdentity: sample.RulesetIdentity,
+		UpCounterName: sample.UpCounterName, DownCounterName: sample.DownCounterName,
+		UpBytes: sample.UpBytes, DownBytes: sample.DownBytes, SampledAt: sample.SampledAt,
 	}
-	encoded, err := json.Marshal(payload); if err != nil { return err }
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
 	sum := sha256.Sum256(encoded)
-	if sample.PayloadHash != hex.EncodeToString(sum[:]) { return ErrRadiusAllocationConflict }
+	if sample.PayloadHash != hex.EncodeToString(sum[:]) {
+		return ErrRadiusAllocationConflict
+	}
 	var checkpointPayload struct {
 		Version int `json:"version"`
-		Clients []struct { ClientIdentity string `json:"clientIdentity"`; GroupID int `json:"groupId"` } `json:"clients"`
+		Clients []struct {
+			ClientIdentity string `json:"clientIdentity"`
+			GroupID        int    `json:"groupId"`
+		} `json:"clients"`
 	}
 	if err := json.Unmarshal([]byte(checkpoint.SnapshotJSON), &checkpointPayload); err != nil || checkpointPayload.Version != 1 {
 		return ErrRadiusAllocationConflict
@@ -624,16 +776,25 @@ func completeRadiusRetirementBatchFold(tx *gorm.DB, fold *RadiusRetirementBatchF
 	var up, down int64
 	for _, event := range events {
 		j := event.Journal
-		if j.ClientIdentity != intent.ClientIdentity || j.GroupID != intent.GroupID { continue }
-		if j.Bytes < 0 { return ErrRadiusAllocationConflict }
+		if j.ClientIdentity != intent.ClientIdentity || j.GroupID != intent.GroupID {
+			continue
+		}
+		if j.Bytes < 0 {
+			return ErrRadiusAllocationConflict
+		}
 		switch strings.ToLower(j.Direction) {
 		case "up":
-			if up > int64(^uint64(0)>>1)-j.Bytes { return ErrRadiusAllocationConflict }
+			if up > int64(^uint64(0)>>1)-j.Bytes {
+				return ErrRadiusAllocationConflict
+			}
 			up += j.Bytes
 		case "down":
-			if down > int64(^uint64(0)>>1)-j.Bytes { return ErrRadiusAllocationConflict }
+			if down > int64(^uint64(0)>>1)-j.Bytes {
+				return ErrRadiusAllocationConflict
+			}
 			down += j.Bytes
-		default: return ErrRadiusAllocationConflict
+		default:
+			return ErrRadiusAllocationConflict
 		}
 	}
 	if up != fold.ExpectedUpBytes || down != fold.ExpectedDownBytes {
@@ -656,17 +817,21 @@ func completeRadiusRetirementBatchFold(tx *gorm.DB, fold *RadiusRetirementBatchF
 		Version int `json:"version"`
 		Clients []struct {
 			ClientIdentity string `json:"clientIdentity"`
-			GroupID int `json:"groupId"`
-			Counters struct {
+			GroupID        int    `json:"groupId"`
+			Counters       struct {
 				Identity struct {
-					KernelBootID string `json:"KernelBootID"`
+					KernelBootID    string `json:"KernelBootID"`
 					RulesetIdentity string `json:"RulesetIdentity"`
-					GenerationKey string `json:"GenerationKey"`
-					UpCounterName string `json:"UpCounterName"`
+					GenerationKey   string `json:"GenerationKey"`
+					UpCounterName   string `json:"UpCounterName"`
 					DownCounterName string `json:"DownCounterName"`
 				} `json:"Identity"`
-				Up struct { Bytes uint64 `json:"Bytes"` } `json:"Up"`
-				Down struct { Bytes uint64 `json:"Bytes"` } `json:"Down"`
+				Up struct {
+					Bytes uint64 `json:"Bytes"`
+				} `json:"Up"`
+				Down struct {
+					Bytes uint64 `json:"Bytes"`
+				} `json:"Down"`
 			} `json:"counters"`
 		} `json:"clients"`
 	}
@@ -675,7 +840,9 @@ func completeRadiusRetirementBatchFold(tx *gorm.DB, fold *RadiusRetirementBatchF
 	}
 	matchedPrevious := 0
 	for _, client := range previousSnapshot.Clients {
-		if client.ClientIdentity != intent.ClientIdentity || client.GroupID != intent.GroupID { continue }
+		if client.ClientIdentity != intent.ClientIdentity || client.GroupID != intent.GroupID {
+			continue
+		}
 		matchedPrevious++
 		id := client.Counters.Identity
 		if id.GenerationKey != sample.CounterGeneration || id.KernelBootID != sample.KernelBootID ||
@@ -687,14 +854,20 @@ func completeRadiusRetirementBatchFold(tx *gorm.DB, fold *RadiusRetirementBatchF
 			return ErrRadiusAllocationConflict
 		}
 	}
-	if matchedPrevious != 1 { return ErrRadiusAllocationConflict }
+	if matchedPrevious != 1 {
+		return ErrRadiusAllocationConflict
+	}
 	var activeSiblingSessions int64
 	if err := tx.Table("nft_quota_binding_sessions AS s").
 		Joins("JOIN nft_quota_bindings AS b ON b.id = s.binding_id").
 		Where("s.state = ? AND s.session_key <> ? AND b.state = ? AND b.generation_key = ? AND b.client_identity = ? AND b.group_id = ? AND b.up_counter_name = ? AND b.down_counter_name = ?",
 			"active", intent.VictimSessionKey, "active", intent.CounterGeneration, intent.ClientIdentity, intent.GroupID, sample.UpCounterName, sample.DownCounterName).
-		Count(&activeSiblingSessions).Error; err != nil { return err }
-	if activeSiblingSessions != 0 { return ErrRadiusAllocationSharedCounterActive }
+		Count(&activeSiblingSessions).Error; err != nil {
+		return err
+	}
+	if activeSiblingSessions != 0 {
+		return ErrRadiusAllocationSharedCounterActive
+	}
 	if intent.State != radiusRetirementProcessing || intent.TrafficFoldState != "pending" ||
 		intent.ClaimedBy != fold.WorkerID || intent.ClaimToken != fold.ClaimToken ||
 		intent.LeaseExpiresAt <= fold.Now.Unix() {
@@ -703,16 +876,26 @@ func completeRadiusRetirementBatchFold(tx *gorm.DB, fold *RadiusRetirementBatchF
 	updated := tx.Model(&model.RadiusRetirementIntent{}).
 		Where("id = ? AND state = ? AND claimed_by = ? AND claim_token = ? AND lease_expires_at > ? AND traffic_fold_state = ? AND counter_sample_id = ?",
 			intent.Id, radiusRetirementProcessing, fold.WorkerID, fold.ClaimToken, fold.Now.Unix(), "pending", fold.SampleID).
-		Updates(map[string]any{"traffic_fold_state":"completed","updated_at":fold.Now.Unix()})
-	if updated.Error != nil { return updated.Error }
-	if updated.RowsAffected != 1 { return ErrRadiusAllocationState }
+		Updates(map[string]any{"traffic_fold_state": "completed", "updated_at": fold.Now.Unix()})
+	if updated.Error != nil {
+		return updated.Error
+	}
+	if updated.RowsAffected != 1 {
+		return ErrRadiusAllocationState
+	}
 	return nil
 }
 
 func verifyRadiusRetirementBatchFold(tx *gorm.DB, fold *RadiusRetirementBatchFold, checkpoint model.CollectorCheckpoint, events []QuotaBatchEvent) error {
-	if fold == nil { return nil }
+	if fold == nil {
+		return nil
+	}
 	var intent model.RadiusRetirementIntent
-	if err := tx.Where("id = ?", fold.IntentID).First(&intent).Error; err != nil { return err }
-	if intent.TrafficFoldState != "completed" { return ErrRadiusAllocationState }
+	if err := tx.Where("id = ?", fold.IntentID).First(&intent).Error; err != nil {
+		return err
+	}
+	if intent.TrafficFoldState != "completed" {
+		return ErrRadiusAllocationState
+	}
 	return completeRadiusRetirementBatchFold(tx, fold, checkpoint, model.CollectorCheckpoint{}, model.CollectorBatch{}, events)
 }

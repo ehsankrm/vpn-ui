@@ -18,11 +18,13 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/xray"
 
 	"go.uber.org/atomic"
+	"gorm.io/gorm"
 )
 
 var (
 	p                      *xray.Process
 	lock                   sync.Mutex
+	xrayTrafficCollectMu   sync.Mutex
 	xrayAdmissionRequested atomic.Int64
 	xrayAdmissionApplied   atomic.Int64
 	isNeedXrayRestart      atomic.Bool // Indicates that restart was requested for Xray
@@ -46,20 +48,22 @@ const (
 // XrayService provides business logic for Xray process management.
 // It handles starting, stopping, restarting Xray, and managing its configuration.
 type XrayService struct {
-	inboundService InboundService
-	settingService SettingService
-	l2tpService    L2tpService
-	pptpService    PptpService
-	openvpnService OpenVpnService
-	ocservService  OcservService
-	sstpService    SstpService
-	ikev2Service   Ikev2Service
-	wgcService     WgcService
-	awgService     AwgService
-	greService     GreService
-	mtprotoService MtprotoService
-	sshService     SshService
-	xrayAPI        xray.XrayAPI
+	inboundService   InboundService
+	settingService   SettingService
+	l2tpService      L2tpService
+	pptpService      PptpService
+	openvpnService   OpenVpnService
+	ocservService    OcservService
+	sstpService      SstpService
+	ikev2Service     Ikev2Service
+	ipsecService     IpsecService
+	softetherService SoftEtherService
+	wgcService       WgcService
+	awgService       AwgService
+	greService       GreService
+	mtprotoService   MtprotoService
+	sshService       SshService
+	xrayAPI          xray.XrayAPI
 }
 
 // IsXrayRunning checks if the Xray process is currently running.
@@ -252,7 +256,7 @@ func (s *XrayService) GetXrayConfigWithTemplate(templateConfig string) (*xray.Co
 		// Omitting a protocol here is not a no-op: its raw settings would be handed to
 		// Xray as a native inbound, Xray would reject the unknown protocol, and the
 		// WHOLE core would fail to start, taking every other inbound down with it.
-		if inbound.Protocol == "l2tp" || inbound.Protocol == "pptp" || inbound.Protocol == "openvpn" || inbound.Protocol == "openconnect" || inbound.Protocol == "sstp" || inbound.Protocol == "ikev2" || inbound.Protocol == "wg-c" || inbound.Protocol == "awg" || inbound.Protocol == "gre" || inbound.Protocol == "mtproto" || inbound.Protocol == "ssh" {
+		if inbound.Protocol == "l2tp" || inbound.Protocol == "pptp" || inbound.Protocol == "openvpn" || inbound.Protocol == "openconnect" || inbound.Protocol == "sstp" || inbound.Protocol == "ikev2" || inbound.Protocol == "ipsec" || inbound.Protocol == "softether" || inbound.Protocol == "wg-c" || inbound.Protocol == "awg" || inbound.Protocol == "gre" || inbound.Protocol == "mtproto" || inbound.Protocol == "ssh" {
 			continue
 		}
 		// get settings clients
@@ -437,6 +441,24 @@ func (s *XrayService) GetXrayConfigWithTemplate(templateConfig string) (*xray.Co
 			continue
 		}
 		dokodemoConfig := s.ikev2Service.GetDokodemoConfig(ikev2Inbound)
+		xrayConfig.InboundConfigs = append(xrayConfig.InboundConfigs, *dokodemoConfig)
+	}
+
+	ipsecInbounds, _ := s.ipsecService.GetIpsecInbounds()
+	for _, ipsecInbound := range ipsecInbounds {
+		if !ipsecInbound.Enable {
+			continue
+		}
+		dokodemoConfig := s.ipsecService.GetDokodemoConfig(ipsecInbound)
+		xrayConfig.InboundConfigs = append(xrayConfig.InboundConfigs, *dokodemoConfig)
+	}
+
+	softetherInbounds, _ := s.softetherService.GetSoftEtherInbounds()
+	for _, seInbound := range softetherInbounds {
+		if !seInbound.Enable {
+			continue
+		}
+		dokodemoConfig := s.softetherService.GetDokodemoConfig(seInbound)
 		xrayConfig.InboundConfigs = append(xrayConfig.InboundConfigs, *dokodemoConfig)
 	}
 
@@ -751,8 +773,13 @@ func (s *XrayService) translateVpnRoutingRules(config *xray.Config) {
 	}
 }
 
-// GetXrayTraffic fetches the current traffic statistics from the running Xray process.
+// GetXrayTraffic fetches cumulative traffic statistics from the running Xray process
+// without resetting Xray's in-memory counters, computing non-destructive deltas
+// against durable CollectorCheckpoint rows.
 func (s *XrayService) GetXrayTraffic() ([]*xray.Traffic, []*xray.ClientTraffic, error) {
+	xrayTrafficCollectMu.Lock()
+	defer xrayTrafficCollectMu.Unlock()
+
 	if !s.IsXrayRunning() {
 		err := errors.New("xray is not running")
 		logger.Debug("Attempted to fetch Xray traffic, but Xray is not running:", err)
@@ -765,12 +792,50 @@ func (s *XrayService) GetXrayTraffic() ([]*xray.Traffic, []*xray.ClientTraffic, 
 	}
 	defer s.xrayAPI.Close()
 
-	traffic, clientTraffic, err := s.xrayAPI.GetTraffic(true)
+	traffic, clientTraffic, err := s.xrayAPI.GetTraffic(false)
 	if err != nil {
 		logger.Debug("Failed to fetch Xray traffic:", err)
 		return nil, nil, err
 	}
+	attachXrayCheckpoints(database.GetDB(), traffic, clientTraffic)
 	return traffic, clientTraffic, nil
+}
+
+func attachXrayCheckpoints(db *gorm.DB, traffics []*xray.Traffic, clientTraffics []*xray.ClientTraffic) {
+	if db == nil {
+		return
+	}
+	for _, t := range traffics {
+		if t == nil || strings.TrimSpace(t.Tag) == "" {
+			continue
+		}
+		prefix := "inbound"
+		if t.IsOutbound && !t.IsInbound {
+			prefix = "outbound"
+		}
+		streamKey := "xray:" + prefix + ":" + t.Tag
+		t.CheckpointStreamKey = streamKey
+		t.CheckpointUp = t.Up
+		t.CheckpointDown = t.Down
+		if du, dd, ok := database.PeekXrayCounterDelta(db, streamKey, t.Up, t.Down); ok {
+			t.Up = du
+			t.Down = dd
+		}
+	}
+	for _, c := range clientTraffics {
+		if c == nil || c.Online || (!c.CoreCounted && c.OnlineSnapshot) || strings.TrimSpace(c.Email) == "" {
+			continue
+		}
+		streamKey := "xray:client:" + strings.ToLower(strings.TrimSpace(c.Email))
+		c.CheckpointSource = "xray"
+		c.CheckpointStreamKey = streamKey
+		c.CheckpointUp = c.Up
+		c.CheckpointDown = c.Down
+		if du, dd, ok := database.PeekXrayCounterDelta(db, streamKey, c.Up, c.Down); ok {
+			c.Up = du
+			c.Down = dd
+		}
+	}
 }
 
 // RestartXray restarts the Xray process, optionally forcing a restart even if config unchanged.

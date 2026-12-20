@@ -6,7 +6,7 @@
 <a-modal id="client-membership-modal" v-model="clientMembershipModal.visible"
   :title="clientMembershipModal.title" @ok="() => clientMembershipModal.ok()"
   @cancel="() => clientMembershipModal.close()"
-  :ok-button-props="{ props: { disabled: !clientMembershipModal.fairUseValid } }" :confirm-loading="clientMembershipModal.confirmLoading" :closable="true" :mask-closable="false"
+  :ok-button-props="{ props: { disabled: !clientMembershipModal.fairUseValid || !clientMembershipModal.configCountsValid } }" :confirm-loading="clientMembershipModal.confirmLoading" :closable="true" :mask-closable="false"
   :ok-text="clientMembershipModal.okText" cancel-text='{{ i18n "close" }}'
   :width="820" :class="themeSwitcher.currentTheme" wrap-class-name="bo-client-modal">
 
@@ -394,7 +394,7 @@
           message='{{ i18n "pages.clients.limitsHint" }}'></a-alert>
 
         <a-row :gutter="12">
-          <a-col :span="12">
+          <a-col :xs="24" :sm="12">
             <div class="bo-cf-field">
               <label>{{ i18n "pages.clients.limitDown" }}</label>
               <a-input v-model.trim="clientMembershipModal.limitDown"
@@ -407,7 +407,7 @@
                 </a-select></a-input>
             </div>
           </a-col>
-          <a-col :span="12">
+          <a-col :xs="24" :sm="12">
             <div class="bo-cf-field">
               <label>{{ i18n "pages.clients.limitUp" }}</label>
               <a-input v-model.trim="clientMembershipModal.limitUp"
@@ -431,14 +431,16 @@
             <a-switch v-model="clientMembershipModal.fairUse.enabled"></a-switch>
           </div>
           <template v-if="clientMembershipModal.fairUse.enabled">
-            <a-row :gutter="12" class="bo-fair-use-rates">
-              <a-col :xs="24" :sm="12">
+            <a-row :gutter="12" class="bo-fair-use-threshold">
+              <a-col :span="24">
                 <div class="bo-cf-field">
                   <label>{{ i18n "fairUse.threshold" }} (GB)</label>
                   <a-input-number v-model="clientMembershipModal.fairUse.threshold"
                     :min="0" :style="{width: '100%'}"></a-input-number>
                 </div>
               </a-col>
+            </a-row>
+            <a-row :gutter="12" class="bo-fair-use-rates">
               <a-col :xs="24" :sm="12">
                 <div class="bo-cf-field">
                   <label>{{ i18n "fairUse.download" }}</label>
@@ -500,6 +502,29 @@
             </div>
           </a-col>
         </a-row>
+
+        <a-row :gutter="12" :style="{ marginTop: '12px' }">
+          <a-col :xs="24" :sm="8">
+            <div class="bo-cf-field">
+              <label>{{ i18n "pages.clients.wgConfigCount" }}</label>
+              <a-input v-model.trim="clientMembershipModal.wgConfigCount" placeholder="1"></a-input>
+            </div>
+          </a-col>
+          <a-col :xs="24" :sm="8">
+            <div class="bo-cf-field">
+              <label>{{ i18n "pages.clients.awgConfigCount" }}</label>
+              <a-input v-model.trim="clientMembershipModal.awgConfigCount" placeholder="1"></a-input>
+            </div>
+          </a-col>
+          <a-col :xs="24" :sm="8">
+            <div class="bo-cf-field">
+              <label>{{ i18n "pages.clients.greConfigCount" }}</label>
+              <a-input v-model.trim="clientMembershipModal.greConfigCount" placeholder="1"></a-input>
+            </div>
+          </a-col>
+        </a-row>
+        <div class="bo-cf-hint" v-if="clientMembershipModal.configCountError" :style="{ color: 'var(--error)' }">[[ clientMembershipModal.configCountError ]]</div>
+        <div class="bo-cf-hint" v-else>{{ i18n "pages.clients.configCountHint" }}</div>
 
         <!-- Said here rather than left for the operator to discover, because the
              field accepts a number bigger than the inbound's and then quietly does
@@ -713,6 +738,9 @@
     limitUpUnit: 'KB/s',
     limitUp: '',
     limitDevices: '',
+    wgConfigCount: '',
+    awgConfigCount: '',
+    greConfigCount: '',
     // A negative expiryTime means "N days from first use" and the clock has not
     // started, which is what this switch writes.
     delayedStart: false,
@@ -881,6 +909,9 @@
         this.limitDown = this.storedLimit(row.speedLimitDown);
         this.limitUp = this.storedLimit(row.speedLimitUp);
         this.limitDevices = this.storedLimit(row.userLimitOverride);
+        this.wgConfigCount = this.storedLimit(row.wgConfigCount);
+        this.awgConfigCount = this.storedLimit(row.awgConfigCount);
+        this.greConfigCount = this.storedLimit(row.greConfigCount);
       } else {
         this.client = Object.assign(this.blankClient(), {
           email: this.mint('email'), enable: true,
@@ -897,6 +928,9 @@
         this.limitDown = '';
         this.limitUp = '';
         this.limitDevices = '';
+        this.wgConfigCount = '';
+        this.awgConfigCount = '';
+        this.greConfigCount = '';
       }
       clearTimeout(this.telegram.timer);
       this.telegram = { status: null, link: '', timer: null, busy: false, revision: 0 };
@@ -910,7 +944,7 @@
       return (v === null || v === undefined) ? '' : String(v);
     },
     speedFactor(unit) {
-      return unit === 'Mbps' ? 1000000 / 8 / 1024 : unit === 'MB/s' ? 1024 : 1;
+      return unit === 'Mbps' ? 1000000 / 8 / 1024 : unit === 'MB/s' ? 1000000 / 1024 : 1;
     },
     // Fair-use rates are stored canonically as binary KB/s. Display units are
     // metadata only; MB/s deliberately follows the requested decimal 8:1 ratio
@@ -980,6 +1014,30 @@
         && Number.isFinite(fair.down) && Number.isFinite(fair.up) && fair.down > 0 && fair.up > 0
         && validUnit(fair.downUnit) && validUnit(fair.upUnit));
     },
+    get configCountError() {
+      const devOverride = this.postedLimit(this.limitDevices);
+      const ipLimit = Number(this.client.limitIp) || 0;
+      let devLimit = 0;
+      if (devOverride !== null && devOverride > 0) devLimit = devOverride;
+      if (ipLimit > 0 && (devLimit === 0 || ipLimit < devLimit)) devLimit = ipLimit;
+      const checks = [
+        { label: 'WireGuard', raw: this.wgConfigCount },
+        { label: 'AmneziaWG', raw: this.awgConfigCount },
+        { label: 'GRE', raw: this.greConfigCount },
+      ];
+      for (const item of checks) {
+        const s = String(item.raw === null || item.raw === undefined ? '' : item.raw).trim();
+        if (s === '') continue;
+        const n = Number(s);
+        if (!Number.isInteger(n) || n < 1) return `${item.label}: {{ i18n "pages.clients.configCountMinErr" }}`;
+        if (n > 64) return `${item.label}: {{ i18n "pages.clients.configCountMaxErr" }}`;
+        if (devLimit > 0 && n > devLimit) {
+          return `${item.label}: {{ i18n "pages.clients.configCountDeviceErr" }} (${n} > ${devLimit})`;
+        }
+      }
+      return '';
+    },
+    get configCountsValid() { return this.configCountError === ''; },
     get usedBytes() { return this.row ? ((this.row.up || 0) + (this.row.down || 0)) : 0; },
     get usedPercent() {
       if (!this.quotaBytes) return 0;
@@ -1338,7 +1396,7 @@
     },
 
     async ok() {
-      if (this.resettingTraffic || this.confirmLoading || !this.fairUseValid) return;
+      if (this.resettingTraffic || this.confirmLoading || !this.fairUseValid || !this.configCountsValid) return;
       const email = (this.client.email || '').trim();
       if (!email) return;
       // NOT a check on the inbound count. An account is allowed to be on none: it
@@ -1455,6 +1513,9 @@
         speedLimitDown: this.postedSpeed('limitDown'),
         speedLimitUp: this.postedSpeed('limitUp'),
         userLimitOverride: this.postedLimit(this.limitDevices),
+        wgConfigCount: this.postedLimit(this.wgConfigCount),
+        awgConfigCount: this.postedLimit(this.awgConfigCount),
+        greConfigCount: this.postedLimit(this.greConfigCount),
         comment: c.comment || '',
         subId: c.subId || '',
         reset: Number(c.reset) || 0,

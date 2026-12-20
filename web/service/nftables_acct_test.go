@@ -132,22 +132,36 @@ func TestCounterKeyRoundTrip(t *testing.T) {
 func TestLegacyNftCounterNamesExcludeCumulativeQuotaCounters(t *testing.T) {
 	raw := []byte(`{"nftables":[{"counter":{"family":"ip","table":"vpn","name":"l2tp_up_10_0_2_10"}},{"counter":{"family":"ip","table":"vpn","name":"q_0123456789abcdef01234567_up"}},{"counter":{"family":"ip","table":"vpn","name":"qa_0123456789abcdef0123456789abcdef_up"}},{"counter":{"family":"ip","table":"vpn","name":"openvpn_down_10_2_0_4"}},{"metainfo":{"version":1}}]}`)
 	got, err := legacyNftCounterNames(raw)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := []string{"l2tp_up_10_0_2_10", "openvpn_down_10_2_0_4"}
-	if len(got) != len(want) { t.Fatalf("legacy counters = %v, want %v", got, want) }
-	for i := range want { if got[i] != want[i] { t.Fatalf("legacy counters = %v, want %v", got, want) } }
+	if len(got) != len(want) {
+		t.Fatalf("legacy counters = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("legacy counters = %v, want %v", got, want)
+		}
+	}
 }
 
 func TestLegacyNftCounterNamesRejectMalformedListing(t *testing.T) {
-	if _, err := legacyNftCounterNames([]byte(`{"nftables":[{"counter":`)); err == nil { t.Fatal("malformed listing must fail closed before any reset") }
+	if _, err := legacyNftCounterNames([]byte(`{"nftables":[{"counter":`)); err == nil {
+		t.Fatal("malformed listing must fail closed before any reset")
+	}
 }
 
 func TestNftCounterNamesFromListingIncludesQuotaCounters(t *testing.T) {
 	raw := []byte(`{"nftables":[{"counter":{"family":"ip","table":"vpn","name":"legacy_up"}},{"counter":{"family":"ip","table":"vpn","name":"q_generation_up"}},{"counter":{"family":"ip","table":"vpn","name":"qa_allocation_down"}},{"counter":{"family":"ip6","table":"vpn","name":"other_family"}},{"counter":{"family":"ip","table":"other","name":"other_table"}},{"metainfo":{"version":1}}]}`)
 	got, err := nftCounterNamesFromListing(raw)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{"legacy_up", "q_generation_up", "qa_allocation_down"} {
-		if !got[name] { t.Errorf("counter %q missing from listing: %v", name, got) }
+		if !got[name] {
+			t.Errorf("counter %q missing from listing: %v", name, got)
+		}
 	}
 	if got["other_family"] || got["other_table"] {
 		t.Fatalf("counter listing included unrelated counters: %v", got)

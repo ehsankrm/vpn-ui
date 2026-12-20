@@ -427,6 +427,7 @@ func TestEveryVpnProtocolMapsToItsCore(t *testing.T) {
 		"awg":         "awg",
 		"gre":         "gre",
 		"mtproto":     "mtproto",
+		"softether":   "softether",
 	} {
 		if got := protocolCoreName(protocol); got != core {
 			t.Errorf("protocolCoreName(%q) = %q, want %q: a protocol with no core is never gated", protocol, got, core)
@@ -447,7 +448,7 @@ func TestEveryVpnProtocolMapsToItsCore(t *testing.T) {
 	// Every installable core must serve a protocol or a declared shared dependency.
 	served := map[string]bool{}
 	for _, p := range []string{"l2tp", "pptp", "openvpn", "openconnect", "sstp",
-		"ikev2", "wg-c", "awg", "gre", "mtproto"} {
+		"ikev2", "wg-c", "awg", "gre", "mtproto", "softether"} {
 		served[protocolCoreName(p)] = true
 	}
 	for _, core := range installableCores() {

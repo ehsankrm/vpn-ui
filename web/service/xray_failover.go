@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/xray"
 )
@@ -26,12 +27,15 @@ func compileFailoverBalancers(config *xray.Config) error {
 		}
 	}
 	type balancerConfig struct {
-		Tag        string
-		Selector   []string
-		PrimaryTag string
-		Strategy   struct{ Type string }
+		Tag           string
+		Selector      []string
+		PrimaryTag    string
+		ProbeInterval string
+		Strategy      struct{ Type string }
 	}
 	failovers := make(map[int]balancerConfig)
+	var customProbeInterval string
+	var customProbeDur time.Duration
 	for i, raw := range balancers {
 		var balancer balancerConfig
 		if err := json.Unmarshal(raw, &balancer); err != nil {
@@ -39,6 +43,16 @@ func compileFailoverBalancers(config *xray.Config) error {
 		}
 		if strings.EqualFold(balancer.Strategy.Type, "failover") {
 			failovers[i] = balancer
+			if p := strings.TrimSpace(balancer.ProbeInterval); p != "" {
+				d, err := time.ParseDuration(p)
+				if err != nil || d <= 0 {
+					return fmt.Errorf("failover balancer %q has invalid probeInterval %q", balancer.Tag, p)
+				}
+				if customProbeInterval == "" || d < customProbeDur {
+					customProbeInterval = p
+					customProbeDur = d
+				}
+			}
 		}
 	}
 	if len(failovers) == 0 {
@@ -111,8 +125,11 @@ func compileFailoverBalancers(config *xray.Config) error {
 	}
 	routing["balancers"] = marshal(balancers)
 	observatory["subjectSelector"] = marshal(probeTags)
+	if customProbeInterval != "" {
+		observatory["probeInterval"] = marshal(customProbeInterval)
+	}
 	for key, value := range map[string]any{
-		"probeInterval": "10s", "probeURL": "https://www.google.com/generate_204", "enableConcurrency": true,
+		"probeInterval": "5s", "probeURL": "https://www.google.com/generate_204", "enableConcurrency": true,
 	} {
 		if len(observatory[key]) == 0 {
 			observatory[key] = marshal(value)

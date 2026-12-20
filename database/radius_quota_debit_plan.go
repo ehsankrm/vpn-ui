@@ -10,35 +10,35 @@ var ErrRadiusQuotaDebitPlan = errors.New("radius quota debit plan rejected")
 
 // RadiusQuotaDebitLot is the spendable part of one provenance-preserving credit lot.
 type RadiusQuotaDebitLot struct {
-	ID int
-	QuotaID int
+	ID             int
+	QuotaID        int
 	AvailableBytes int64
-	CreatedAt int64
+	CreatedAt      int64
 }
 
 // RadiusQuotaDebitCandidate describes one active account allocation for the
 // authenticated group. Candidates are ordered by quota age, never by caller map order.
 type RadiusQuotaDebitCandidate struct {
-	AllocationID int
-	AccountID int
-	QuotaID int
-	OwnerUserID int
-	GroupID int
+	AllocationID   int
+	AccountID      int
+	QuotaID        int
+	OwnerUserID    int
+	GroupID        int
 	QuotaCreatedAt int64
 	AvailableBytes int64
-	Lots []RadiusQuotaDebitLot
+	Lots           []RadiusQuotaDebitLot
 }
 
 // RadiusQuotaDebitEffect is one exact allocation/lot debit. A source usage event
 // may produce several effects when it crosses an allocation or credit-lot boundary.
 type RadiusQuotaDebitEffect struct {
 	AllocationID int
-	AccountID int
-	QuotaID int
-	OwnerUserID int
-	GroupID int
-	CreditLotID int
-	Bytes int64
+	AccountID    int
+	QuotaID      int
+	OwnerUserID  int
+	GroupID      int
+	CreditLotID  int
+	Bytes        int64
 }
 
 // PlanRadiusQuotaUsageDebits splits one measured usage amount across eligible
@@ -90,9 +90,15 @@ func PlanRadiusQuotaUsageDebits(groupID int, bytes int64, candidates []RadiusQuo
 				break
 			}
 			take := remaining
-			if take > allocationRemaining { take = allocationRemaining }
-			if take > lot.AvailableBytes { take = lot.AvailableBytes }
-			if take == 0 { continue }
+			if take > allocationRemaining {
+				take = allocationRemaining
+			}
+			if take > lot.AvailableBytes {
+				take = lot.AvailableBytes
+			}
+			if take == 0 {
+				continue
+			}
 			effects = append(effects, RadiusQuotaDebitEffect{
 				AllocationID: candidate.AllocationID, AccountID: candidate.AccountID,
 				QuotaID: candidate.QuotaID, OwnerUserID: candidate.OwnerUserID,

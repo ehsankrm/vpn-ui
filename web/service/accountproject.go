@@ -282,6 +282,9 @@ func renderClientEntry(account *model.Account, membership *model.AccountInbound,
 		}
 	}
 	setOverride("userLimitOverride", account.UserLimitOverride)
+	setOverride("wgConfigCount", account.WgConfigCount)
+	setOverride("awgConfigCount", account.AwgConfigCount)
+	setOverride("greConfigCount", account.GreConfigCount)
 
 	applyAccountCredential(entry, account, inbound)
 
@@ -717,6 +720,15 @@ func (s *AccountService) upsertAccountFromEntry(tx *gorm.DB, entry map[string]an
 	}
 	if _, mentioned := entry["userLimitOverride"]; !mentioned {
 		updated.UserLimitOverride = account.UserLimitOverride
+	}
+	if _, mentioned := entry["wgConfigCount"]; !mentioned {
+		updated.WgConfigCount = account.WgConfigCount
+	}
+	if _, mentioned := entry["awgConfigCount"]; !mentioned {
+		updated.AwgConfigCount = account.AwgConfigCount
+	}
+	if _, mentioned := entry["greConfigCount"]; !mentioned {
+		updated.GreConfigCount = account.GreConfigCount
 	}
 	// Then let THIS entry set the fields its own protocol owns. An edit that
 	// rotates a credential has to reach the account, or the projection would write
@@ -1824,6 +1836,13 @@ func (s *AccountService) RenameAccount(oldEmail, newEmail string, operation ...d
 		}
 		if err := tx.Model(&model.ResellerClient{}).Where("LOWER(TRIM(email)) = ?", oldKey).Update("email", newEmail).Error; err != nil {
 			return err
+		}
+		if tx.Migrator().HasTable(&model.QuotaAllocation{}) {
+			if err := tx.Model(&model.QuotaAllocation{}).
+				Where("account_id = ? OR LOWER(TRIM(account_email)) = ?", account.Id, oldKey).
+				Update("account_email", newEmail).Error; err != nil {
+				return err
+			}
 		}
 		return tx.Model(&model.Account{}).Where("id = ?", account.Id).
 			Update("email", newEmail).Error

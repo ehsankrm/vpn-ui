@@ -27,6 +27,8 @@ const (
 	OPENCONNECT Protocol = "openconnect"
 	SSTP        Protocol = "sstp"
 	IKEV2       Protocol = "ikev2"
+	IPSEC       Protocol = "ipsec"
+	SOFTETHER   Protocol = "softether"
 	WGC         Protocol = "wg-c"
 	AWG         Protocol = "awg"
 	GRE         Protocol = "gre"
@@ -475,6 +477,9 @@ type Client struct {
 	SpeedLimitDown    *float64       `json:"speedLimitDown,omitempty"`
 	SpeedLimitUp      *float64       `json:"speedLimitUp,omitempty"`
 	UserLimitOverride *int           `json:"userLimitOverride,omitempty"`
+	WgConfigCount     *int           `json:"wgConfigCount,omitempty"`
+	AwgConfigCount    *int           `json:"awgConfigCount,omitempty"`
+	GreConfigCount    *int           `json:"greConfigCount,omitempty"`
 
 	// VpnUsername is the account's VPN login name CARRIED on an entry addressed to
 	// some other protocol. It is not what any inbound authenticates on: the login
@@ -776,6 +781,9 @@ type Account struct {
 	// own policy, so reusing it would both be reverted within seconds and corrupt
 	// the inbound's cap on the way.
 	UserLimitOverride *int `json:"userLimitOverride" gorm:"column:user_limit_override"`
+	WgConfigCount     *int `json:"wgConfigCount" gorm:"column:wg_config_count"`
+	AwgConfigCount    *int `json:"awgConfigCount" gorm:"column:awg_config_count"`
+	GreConfigCount    *int `json:"greConfigCount" gorm:"column:gre_config_count"`
 
 	CreatedAt int64 `json:"createdAt" gorm:"autoCreateTime:milli"`
 	UpdatedAt int64 `json:"updatedAt" gorm:"autoUpdateTime:milli"`

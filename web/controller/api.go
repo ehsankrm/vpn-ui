@@ -46,6 +46,7 @@ func (a *APIController) initRouter(g *gin.RouterGroup, customGeo *service.Custom
 	registerActivityRoutes(api)
 	registerQuotaReconciliationRoutes(api)
 	registerQuotaRetirementRoutes(api)
+	registerQuotaDashboardRoutes(api)
 
 	// Inbounds API
 	inbounds := api.Group("/inbounds")

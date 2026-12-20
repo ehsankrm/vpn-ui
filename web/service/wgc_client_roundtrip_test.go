@@ -40,6 +40,7 @@ func TestWireguardClientModelsRoundTripEveryStoredField(t *testing.T) {
 	}{
 		{"wg-c", wgcClient{}, "Inbound.WgcSettings.WgUser = class extends XrayCommonClass {"},
 		{"awg", awgClient{}, "Inbound.AwgSettings.AwgUser = class extends XrayCommonClass {"},
+		{"gre", greClient{}, "Inbound.GreSettings.GreUser = class extends XrayCommonClass {"},
 	}
 
 	for _, tc := range cases {
@@ -67,6 +68,7 @@ func TestWireguardClientModelsReadBackWhatTheyWrite(t *testing.T) {
 	for _, tc := range []struct{ name, jsClass string }{
 		{"wg-c", "Inbound.WgcSettings.WgUser = class extends XrayCommonClass {"},
 		{"awg", "Inbound.AwgSettings.AwgUser = class extends XrayCommonClass {"},
+		{"gre", "Inbound.GreSettings.GreUser = class extends XrayCommonClass {"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := jsBlockAfter(t, js, tc.jsClass)

@@ -54,13 +54,13 @@ func TestHandleAuthOpenconnectPAP(t *testing.T) {
 
 	const secret = "testsecret"
 	s := &RadiusService{
-		sessions:    map[string]*radiusSession{},
-		pending:     map[string]time.Time{},
-		stationIP:   map[string]string{},
-		stationSeen: map[string]time.Time{},
-		ocActiveFn:  func(string) bool { return true },
+		sessions:            map[string]*radiusSession{},
+		pending:             map[string]time.Time{},
+		stationIP:           map[string]string{},
+		stationSeen:         map[string]time.Time{},
+		ocActiveFn:          func(string) bool { return true },
 		addClientAccounting: func(string, string) error { return nil },
-		secret:      []byte(secret),
+		secret:              []byte(secret),
 	}
 
 	// Craft the PAP Access-Request ocserv sends.

@@ -76,11 +76,18 @@ func (s *RadiusService) resolveIkev2AuthInboundAndIdentity(db *gorm.DB, inboundI
 	if !inbound.Enable {
 		return inbound, "", fmt.Errorf("inbound %d disabled", inbound.Id)
 	}
-	if string(inbound.Protocol) != "ikev2" {
+	proto := string(inbound.Protocol)
+	if proto != "ikev2" && proto != "ipsec" {
 		return inbound, "", fmt.Errorf("inbound %d protocol mismatch: %s", inbound.Id, inbound.Protocol)
 	}
-	if mode := ikev2AuthMode(&inbound); mode != "eap-mschapv2" {
-		return inbound, "", fmt.Errorf("%w: ikev2 inbound %d authMode %s cannot use RADIUS/Stage D", ErrRadiusRetirementUnsupportedProtocol, inbound.Id, mode)
+	if proto == "ikev2" {
+		if mode := ikev2AuthMode(&inbound); mode != "eap-mschapv2" {
+			return inbound, "", fmt.Errorf("%w: ikev2 inbound %d authMode %s cannot use RADIUS/Stage D", ErrRadiusRetirementUnsupportedProtocol, inbound.Id, mode)
+		}
+	} else {
+		if st, err := (&IpsecService{}).parseSettings(&inbound); err == nil && st.authMode() == "psk" {
+			return inbound, "", fmt.Errorf("%w: ipsec inbound %d authMode %s cannot use RADIUS/Stage D", ErrRadiusRetirementUnsupportedProtocol, inbound.Id, st.authMode())
+		}
 	}
 
 	var parsed struct {
@@ -146,11 +153,12 @@ func (s *RadiusService) attachAndCommitIkev2StageD(inboundId int, username, ip s
 	}
 
 	now := time.Now()
-	nasIdentity := fmt.Sprintf("ikev2-%d", inbound.Id)
+	proto := string(inbound.Protocol)
+	nasIdentity := fmt.Sprintf("%s-%d", proto, inbound.Id)
 	txRow, _, err := database.PrepareRadiusAllocation(db, database.RadiusAllocationPrepareInput{
 		ReservationToken:  token,
 		NewSessionKey:     newSessionKey,
-		Protocol:          "ikev2",
+		Protocol:          proto,
 		GroupID:           inbound.Id,
 		NASIdentity:       nasIdentity,
 		ClientIdentity:    clientIdentity,
@@ -187,7 +195,7 @@ func (s *RadiusService) attachAndCommitIkev2StageD(inboundId int, username, ip s
 		termErr := ops.TerminateTunnel(termCtx, intent, token+"-term")
 		termCancel()
 		if termErr != nil {
-			return compensate(fmt.Errorf("ikev2 stage D prior terminate: %w", termErr))
+			return compensate(fmt.Errorf("%s stage D prior terminate: %w", proto, termErr))
 		}
 		priorProgressed = true
 		if err := database.MarkRadiusAllocationStep(db, token, "tunnel_termination", time.Now()); err != nil {
@@ -197,14 +205,14 @@ func (s *RadiusService) attachAndCommitIkev2StageD(inboundId int, username, ip s
 		intent.TunnelTerminatedAt = time.Now().Unix()
 
 		if err := ops.FoldTraffic(ctx, intent, token+"-fold"); err != nil {
-			return compensate(fmt.Errorf("ikev2 stage D prior fold: %w", err))
+			return compensate(fmt.Errorf("%s stage D prior fold: %w", proto, err))
 		}
 		if err := database.MarkRadiusAllocationStep(db, token, "traffic_fold", time.Now()); err != nil {
 			return compensate(err)
 		}
 	}
 
-	_, err = coord.Attach(ctx, "ikev2", ip, clientIdentity, inbound.Id, newSessionKey)
+	_, err = coord.Attach(ctx, proto, ip, clientIdentity, inbound.Id, newSessionKey)
 	if err != nil {
 		// Attach may have persisted the binding session before Reconcile failed; Release is idempotent.
 		attached = true
@@ -281,23 +289,23 @@ func (s *RadiusService) handleIkev2StageDAcct(
 			return false
 		}
 		var owner model.RadiusAllocationOwner
-		if err := db.Where("ip = ? AND protocol = ?", ip, "ikev2").First(&owner).Error; err != nil {
+		if err := db.Where("ip = ? AND protocol IN ?", ip, []string{"ikev2", "ipsec"}).First(&owner).Error; err != nil {
 			return false
 		}
-		email := s.lookupEmailInInbound("ikev2", owner.GroupID, username)
+		email := s.lookupEmailInInbound(owner.Protocol, owner.GroupID, username)
 		if email == "" {
 			email = username
 		}
 		if !strings.EqualFold(email, owner.ClientIdentity) {
-			logger.Warningf("RADIUS(IKEv2 Stage D): acct %v identity mismatch user=%q resolved=%q owner=%q ip=%s (ignored)",
+			logger.Warningf("RADIUS(IKEv2/IPsec Stage D): acct %v identity mismatch user=%q resolved=%q owner=%q ip=%s (ignored)",
 				statusType, username, email, owner.ClientIdentity, ip)
 			return true
 		}
 		if sessionID != "" {
 			if _, _, err := database.BindNftQuotaAuthSessionAlias(
-				db, "ikev2", owner.GroupID, owner.NASIdentity, sessionID, owner.SessionKey, time.Now(),
+				db, owner.Protocol, owner.GroupID, owner.NASIdentity, sessionID, owner.SessionKey, time.Now(),
 			); err != nil {
-				logger.Warningf("RADIUS(IKEv2 Stage D): bind alias session=%s key=%s failed: %v", sessionID, owner.SessionKey, err)
+				logger.Warningf("RADIUS(IKEv2/IPsec Stage D): bind alias session=%s key=%s failed: %v", sessionID, owner.SessionKey, err)
 			}
 		}
 		if statusType == rfc2866.AcctStatusType_Value_Start {
@@ -309,7 +317,7 @@ func (s *RadiusService) handleIkev2StageDAcct(
 				s.sessions[sessionID] = &radiusSession{
 					email:     owner.ClientIdentity,
 					ip:        ip,
-					protocol:  "ikev2",
+					protocol:  owner.Protocol,
 					inboundId: owner.GroupID,
 					started:   time.Now(),
 					sourceIP:  sourceIP,
@@ -326,7 +334,7 @@ func (s *RadiusService) handleIkev2StageDAcct(
 		var alias model.NftQuotaSessionAlias
 		aliasFound := false
 		if sessionID != "" && db.Migrator().HasTable(&model.NftQuotaSessionAlias{}) {
-			err := db.Where("protocol = ? AND daemon_session_id = ?", "ikev2", sessionID).
+			err := db.Where("protocol IN ? AND daemon_session_id = ?", []string{"ikev2", "ipsec"}, sessionID).
 				Order("id DESC").First(&alias).Error
 			if err == nil {
 				aliasFound = true
@@ -347,11 +355,11 @@ func (s *RadiusService) handleIkev2StageDAcct(
 		var owner model.RadiusAllocationOwner
 		ownerFound := false
 		if ip != "" {
-			if err := db.Where("ip = ? AND protocol = ?", ip, "ikev2").First(&owner).Error; err == nil {
+			if err := db.Where("ip = ? AND protocol IN ?", ip, []string{"ikev2", "ipsec"}).First(&owner).Error; err == nil {
 				ownerFound = true
 			}
 		} else if aliasFound {
-			if err := db.Where("session_key = ? AND protocol = ?", alias.SessionKey, "ikev2").First(&owner).Error; err == nil {
+			if err := db.Where("session_key = ? AND protocol IN ?", alias.SessionKey, []string{"ikev2", "ipsec"}).First(&owner).Error; err == nil {
 				ownerFound = true
 				ip = owner.IP
 			}
@@ -362,11 +370,11 @@ func (s *RadiusService) handleIkev2StageDAcct(
 		}
 		if aliasFound && (!ownerFound || owner.SessionKey != alias.SessionKey) {
 			// Stale Acct-Stop for an already-retired or replaced session: never touch the new owner.
-			logger.Infof("RADIUS(IKEv2 Stage D): stale acct-stop ignored session=%s aliasKey=%s", sessionID, alias.SessionKey)
+			logger.Infof("RADIUS(IKEv2/IPsec Stage D): stale acct-stop ignored session=%s aliasKey=%s", sessionID, alias.SessionKey)
 			return true
 		}
 		if !aliasFound && ownerFound {
-			email := s.lookupEmailInInbound("ikev2", owner.GroupID, username)
+			email := s.lookupEmailInInbound(owner.Protocol, owner.GroupID, username)
 			if email == "" {
 				email = username
 			}

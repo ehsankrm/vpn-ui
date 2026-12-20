@@ -21,8 +21,8 @@ type NftQuotaAllocationCounterNames struct {
 }
 
 type NftQuotaAllocationCounterManager struct {
-	run      func(context.Context, ...string) ([]byte, error)
-	lockPath string
+	run        func(context.Context, ...string) ([]byte, error)
+	lockPath   string
 	bootIDPath string
 }
 
@@ -38,9 +38,9 @@ func NewNftQuotaAllocationCounterManager(lockPath string) *NftQuotaAllocationCou
 type nftQuotaAllocationCounterState string
 
 const (
-	nftQuotaAllocationCounterPresent  nftQuotaAllocationCounterState = "present"
-	nftQuotaAllocationCounterAbsent   nftQuotaAllocationCounterState = "absent"
-	nftQuotaAllocationCounterUnknown  nftQuotaAllocationCounterState = "unknown"
+	nftQuotaAllocationCounterPresent nftQuotaAllocationCounterState = "present"
+	nftQuotaAllocationCounterAbsent  nftQuotaAllocationCounterState = "absent"
+	nftQuotaAllocationCounterUnknown nftQuotaAllocationCounterState = "unknown"
 )
 
 type nftQuotaAllocationCounterDump struct {
@@ -59,14 +59,20 @@ type nftQuotaAllocationCounterObject struct {
 // immutable allocation identity. It never embeds raw tokens or session keys.
 func NftQuotaAllocationCounterNamesFor(identity NftQuotaAllocationIdentity) (NftQuotaAllocationCounterNames, error) {
 	comment, err := NftQuotaAllocationComment(identity)
-	if err != nil { return NftQuotaAllocationCounterNames{}, err }
+	if err != nil {
+		return NftQuotaAllocationCounterNames{}, err
+	}
 	// The comment suffix is a full SHA-256 digest; the shortened counter stem
 	// remains collision-resistant while keeping names comfortably below nft limits.
 	digest := strings.TrimPrefix(comment, nftQuotaAllocationCommentPrefix)
-	if len(digest) != 64 { return NftQuotaAllocationCounterNames{}, ErrNftQuotaCounterIdentity }
-	if _, err := hex.DecodeString(digest); err != nil { return NftQuotaAllocationCounterNames{}, ErrNftQuotaCounterIdentity }
+	if len(digest) != 64 {
+		return NftQuotaAllocationCounterNames{}, ErrNftQuotaCounterIdentity
+	}
+	if _, err := hex.DecodeString(digest); err != nil {
+		return NftQuotaAllocationCounterNames{}, ErrNftQuotaCounterIdentity
+	}
 	stem := "qa_" + digest[:32]
-	return NftQuotaAllocationCounterNames{Up: stem+"_up", Down: stem+"_down"}, nil
+	return NftQuotaAllocationCounterNames{Up: stem + "_up", Down: stem + "_down"}, nil
 }
 
 func inspectNftQuotaAllocationCounter(raw []byte, name string) (nftQuotaAllocationCounterState, error) {
@@ -80,7 +86,9 @@ func inspectNftQuotaAllocationCounter(raw []byte, name string) (nftQuotaAllocati
 		if err := json.Unmarshal(item, &object); err != nil {
 			return nftQuotaAllocationCounterUnknown, fmt.Errorf("%w: malformed nft counter object", ErrNftQuotaCounterIdentity)
 		}
-		if object.Counter == nil || object.Counter.Name != name { continue }
+		if object.Counter == nil || object.Counter.Name != name {
+			continue
+		}
 		if object.Counter.Family != "ip" || object.Counter.Table != "vpn" {
 			return nftQuotaAllocationCounterUnknown, fmt.Errorf("%w: counter %q is outside ip/vpn", ErrNftQuotaCounterIdentity, name)
 		}
@@ -89,7 +97,9 @@ func inspectNftQuotaAllocationCounter(raw []byte, name string) (nftQuotaAllocati
 	if found > 1 {
 		return nftQuotaAllocationCounterUnknown, fmt.Errorf("%w: duplicate allocation counter %q", ErrNftQuotaCounterDuplicate, name)
 	}
-	if found == 1 { return nftQuotaAllocationCounterPresent, nil }
+	if found == 1 {
+		return nftQuotaAllocationCounterPresent, nil
+	}
 	return nftQuotaAllocationCounterAbsent, nil
 }
 
@@ -97,40 +107,59 @@ func inspectNftQuotaAllocationCounter(raw []byte, name string) (nftQuotaAllocati
 // never resets or deletes a counter. Every create is followed by a fresh read,
 // and a retry safely converges after partial creation or an uncertain command.
 func (m *NftQuotaAllocationCounterManager) Ensure(ctx context.Context, identity NftQuotaAllocationIdentity) (NftQuotaAllocationCounterNames, error) {
-	if m == nil || m.run == nil { return NftQuotaAllocationCounterNames{}, errors.New("nft quota allocation counters: not initialized") }
-	if ctx == nil { return NftQuotaAllocationCounterNames{}, errors.New("nft quota allocation counters: context is required") }
+	if m == nil || m.run == nil {
+		return NftQuotaAllocationCounterNames{}, errors.New("nft quota allocation counters: not initialized")
+	}
+	if ctx == nil {
+		return NftQuotaAllocationCounterNames{}, errors.New("nft quota allocation counters: context is required")
+	}
 	names, err := NftQuotaAllocationCounterNamesFor(identity)
-	if err != nil { return NftQuotaAllocationCounterNames{}, err }
+	if err != nil {
+		return NftQuotaAllocationCounterNames{}, err
+	}
 	err = withNftQuotaReconcileLock(ctx, m.lockPath, func() error {
 		for _, name := range []string{names.Up, names.Down} {
-			if err := ctx.Err(); err != nil { return err }
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			listing, err := m.run(ctx, "-j", "list", "counters", "table", "ip", "vpn")
-			if err != nil { return fmt.Errorf("nft quota allocation counters: inspect %s: %w (%s)", name, err, strings.TrimSpace(string(listing))) }
+			if err != nil {
+				return fmt.Errorf("nft quota allocation counters: inspect %s: %w (%s)", name, err, strings.TrimSpace(string(listing)))
+			}
 			state, err := inspectNftQuotaAllocationCounter(listing, name)
-			if err != nil { return err }
+			if err != nil {
+				return err
+			}
 			if state == nftQuotaAllocationCounterAbsent {
 				output, addErr := m.run(ctx, "add", "counter", "ip", "vpn", name)
 				// Even when nft reports an error, inspect again: the command may
 				// have reached the kernel before its response was lost.
 				verify, readErr := m.run(ctx, "-j", "list", "counters", "table", "ip", "vpn")
 				if readErr != nil {
-					if addErr != nil { return fmt.Errorf("nft quota allocation counters: create %s: %w (%s); verification failed: %v", name, addErr, strings.TrimSpace(string(output)), readErr) }
+					if addErr != nil {
+						return fmt.Errorf("nft quota allocation counters: create %s: %w (%s); verification failed: %v", name, addErr, strings.TrimSpace(string(output)), readErr)
+					}
 					return fmt.Errorf("nft quota allocation counters: verify %s: %w", name, readErr)
 				}
 				verified, verifyErr := inspectNftQuotaAllocationCounter(verify, name)
-				if verifyErr != nil { return verifyErr }
+				if verifyErr != nil {
+					return verifyErr
+				}
 				if verified != nftQuotaAllocationCounterPresent {
-					if addErr != nil { return fmt.Errorf("nft quota allocation counters: create %s: %w (%s)", name, addErr, strings.TrimSpace(string(output))) }
+					if addErr != nil {
+						return fmt.Errorf("nft quota allocation counters: create %s: %w (%s)", name, addErr, strings.TrimSpace(string(output)))
+					}
 					return fmt.Errorf("%w: counter %s absent after successful create", ErrNftQuotaCounterMissing, name)
 				}
 			}
 		}
 		return nil
 	})
-	if err != nil { return NftQuotaAllocationCounterNames{}, err }
+	if err != nil {
+		return NftQuotaAllocationCounterNames{}, err
+	}
 	return names, nil
 }
-
 
 // ReadSnapshot reads the two cumulative counters for one immutable allocation.
 // It reuses the established kernel-boot, ruleset and counter snapshot validators;
@@ -175,10 +204,10 @@ func (m *NftQuotaAllocationCounterManager) ReadSnapshot(ctx context.Context, ide
 		return nftQuotaCounterSnapshot{}, fmt.Errorf("read nft allocation counters: %w (%s)", err, strings.TrimSpace(string(counterJSON)))
 	}
 	counterIdentity := nftQuotaCounterIdentity{
-		KernelBootID: bootID,
+		KernelBootID:    bootID,
 		RulesetIdentity: rulesetID,
-		GenerationKey: comment,
-		UpCounterName: names.Up,
+		GenerationKey:   comment,
+		UpCounterName:   names.Up,
 		DownCounterName: names.Down,
 	}
 	return parseNftQuotaCounterSnapshot(counterJSON, counterIdentity)

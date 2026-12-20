@@ -42,6 +42,20 @@ func (s *OutboundService) AddTraffic(traffics []*xray.Traffic, clientTraffics []
 		}
 	}()
 
+	for _, t := range traffics {
+		if t != nil && t.IsOutbound && t.CheckpointStreamKey != "" {
+			du, dd, _, ok, cpErr := database.RecordXrayCounterCheckpointTx(tx, t.CheckpointStreamKey, t.CheckpointUp, t.CheckpointDown)
+			if cpErr != nil {
+				err = cpErr
+				return err, false
+			}
+			if ok {
+				t.Up = du
+				t.Down = dd
+			}
+		}
+	}
+
 	err = s.addOutboundTraffic(tx, traffics)
 	if err != nil {
 		return err, false

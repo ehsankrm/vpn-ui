@@ -140,10 +140,11 @@ type grePeer struct {
 // greClient is one GRE account. Identity is Email; there is no credential, because GRE
 // carries none. Peers holds one entry per peer slot, sized to the inbound's User Limit.
 type greClient struct {
-	Email  string    `json:"email"`
-	Enable bool      `json:"enable"`
-	Peers  []grePeer `json:"peers"`
-	Slot   *int      `json:"slot"` // address-pool slot; nil = fall back to list index
+	Email          string    `json:"email"`
+	Enable         bool      `json:"enable"`
+	Peers          []grePeer `json:"peers"`
+	Slot           *int      `json:"slot"` // address-pool slot; nil = fall back to list index
+	GreConfigCount *int      `json:"greConfigCount,omitempty"`
 }
 
 // peerList returns the account's peer slots. A brand-new account has none, which is valid:
@@ -1298,7 +1299,11 @@ func (s *GreService) RenderPeerConfigs(inbound *model.Inbound, email, endpointHo
 		}
 		slot := slotOr(client.Slot, i)
 		ips := s.grePeerIPs(inbound, settings, slot)
-		for d, peer := range client.peerList() {
+		peers := client.peerList()
+		if limit := effectiveProtocolConfigCount(client.GreConfigCount); limit < len(peers) {
+			peers = peers[:limit]
+		}
+		for d, peer := range peers {
 			if d >= len(ips) {
 				break
 			}
@@ -1328,7 +1333,7 @@ func (s *GreService) RenderPeerConfigs(inbound *model.Inbound, email, endpointHo
 			if settings.FouEnable && !cfg.Dynamic {
 				cfg.FouPort = settings.fouPort()
 			}
-			multi := len(client.peerList()) > 1
+			multi := len(peers) > 1
 			cfg.Config = renderGreRecipe(cfg, multi, d)
 			cfg.ConfigMikrotik = renderGreMikrotik(cfg, multi, d)
 			cfg.ConfigLinux = renderGreLinux(cfg, multi, d)
