@@ -2058,10 +2058,15 @@ func (s *RadiusService) KillSessionsByEmail(emails map[string]bool) {
 		inboundID int
 		ip        string
 	}
+	type nativeKill struct {
+		protocol  string
+		inboundID int
+		ip        string
+	}
 	s.mu.Lock()
 	var toKill []string
 	var sstpKill []string
-	var ikev2Kill []string
+	var nativeIKEKill []nativeKill
 	var ocservKill []ocKill
 	for _, sess := range s.sessions {
 		if !emails[strings.ToLower(strings.TrimSpace(sess.email))] {
@@ -2072,8 +2077,8 @@ func (s *RadiusService) KillSessionsByEmail(emails map[string]bool) {
 			ocservKill = append(ocservKill, ocKill{inboundID: sess.inboundId, ip: sess.ip})
 		case "sstp":
 			sstpKill = append(sstpKill, sess.ip)
-		case "ikev2":
-			ikev2Kill = append(ikev2Kill, sess.ip)
+		case "ikev2", "ipsec":
+			nativeIKEKill = append(nativeIKEKill, nativeKill{protocol: sess.protocol, inboundID: sess.inboundId, ip: sess.ip})
 		default:
 			toKill = append(toKill, sess.ip)
 		}
@@ -2104,11 +2109,11 @@ func (s *RadiusService) KillSessionsByEmail(emails map[string]bool) {
 			_ = (&SstpService{}).KillClientIP(inbound, ip)
 		}
 	}
-	// IKEv2: a single shared charon serves every inbound, so eviction needs no inbound
-	// routing — terminate the IKE SA holding this virtual IP via swanctl.
-	for _, ip := range ikev2Kill {
-		if err := (&Ikev2Service{}).KillClientIP(nil, ip); err != nil {
-			logger.Warningf("RADIUS: IKEv2 session eviction failed ip=%s: %v", ip, err)
+	// IKEv2 and IPsec use the shared strongSwan control path. Preserve the protocol
+	// identity so the same fail-visible eviction dispatcher handles both.
+	for _, session := range nativeIKEKill {
+		if err := s.killEvictedClient(session.protocol, session.inboundID, session.ip); err != nil {
+			logger.Warningf("RADIUS: %s session eviction failed inbound=%d ip=%s: %v", session.protocol, session.inboundID, session.ip, err)
 		}
 	}
 }
