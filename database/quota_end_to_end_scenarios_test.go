@@ -388,11 +388,12 @@ func TestGetQuotaDetailsPropagatesAllocationQueryErrors(t *testing.T) {
 	}
 
 	queryCount := 0
+	injectedErr := errors.New("injected allocation query failure")
 	if err := db.Callback().Query().Before("gorm:query").Register("test:fail_second_quota_allocation_query", func(tx *gorm.DB) {
 		if tx.Statement != nil && tx.Statement.Table == "quota_allocations" {
 			queryCount++
 			if queryCount == 2 {
-				tx.AddError(errors.New("injected allocation query failure"))
+				tx.AddError(injectedErr)
 			}
 		}
 	}); err != nil {
@@ -400,7 +401,7 @@ func TestGetQuotaDetailsPropagatesAllocationQueryErrors(t *testing.T) {
 	}
 
 	_, err := GetQuotaDetails(db, &owner, quota.Id)
-	if err == nil || !strings.Contains(err.Error(), "injected allocation query failure") {
+	if !errors.Is(err, injectedErr) {
 		t.Fatalf("expected allocation query failure to propagate, got %v", err)
 	}
 }
