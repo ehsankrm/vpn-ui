@@ -908,3 +908,22 @@ func TestRecordCoreQuotaLedgerNoOverdrawOnLastAllocation(t *testing.T) {
 			dash.Quotas[0].ConsumedBytes, dash.Quotas[0].OverageBytes)
 	}
 }
+
+
+func TestStageGMigrationApplyRequiresOperationKeyAtServiceBoundary(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	_, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{
+		ActorUserID: 1,
+		DryRun:      false,
+	})
+	if err == nil {
+		t.Fatal("expected Apply without OperationKey to be rejected")
+	}
+	var operations int64
+	if err := db.Model(&model.QuotaOperation{}).Count(&operations).Error; err != nil {
+		t.Fatal(err)
+	}
+	if operations != 0 {
+		t.Fatalf("rejected Apply must not create quota operations, got %d", operations)
+	}
+}
