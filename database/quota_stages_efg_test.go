@@ -219,7 +219,7 @@ func TestStageGMigrationIdempotentSkipsAmbiguousAndRollback(t *testing.T) {
 	if err := db.Create(&acc).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.ResellerClient{UserId: 2, Email: acc.Email}).Error; err != nil {
+	if err := db.Create(&model.ResellerClient{UserId: 2, Email: "RES2-CLIENT@EXAMPLE.TEST"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&xray.ClientTraffic{Email: acc.Email, InboundId: 1, Up: twoGiB / 2, Down: twoGiB / 2, Enable: true}).Error; err != nil {
