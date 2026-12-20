@@ -32,7 +32,7 @@ func TestQuotaMaintenanceReactivatesPeriodSuspendedAllocationWithoutFrontend(t *
 		t.Fatal(err)
 	}
 	allocation := model.QuotaAllocation{
-		QuotaID: quota.Id, OwnerUserID: owner.Id, AccountID: 9903,
+		QuotaID: quota.Id, AccountID: 9903,
 		AccountEmail: "rollover@example.test", AssignedBytes: 1000,
 		ConsumedBytes: 100, State: database.QuotaAllocationPeriodSuspended,
 	}
