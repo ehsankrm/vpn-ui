@@ -1004,8 +1004,8 @@ func ikev2IPActive(ip string) bool {
 // That was the strategy-accept eviction bug: the evicted device never actually died.
 var ikeSAHeaderRe = regexp.MustCompile(`^[^\s:]+:\s+#(\d+),`)
 
-// ikev2SAIDForIP returns the unique id of the OLDEST (lowest unique-id) IKE SA whose
-// client virtual IP is `ip`, or "" if no live SA holds it. Parses `swanctl --list-sas`;
+// ikev2SAIDForIPWithErr returns the unique id of the OLDEST (lowest unique-id) IKE SA whose
+// client virtual IP is `ip`, or "" if no live SA holds it. It returns command errors. Parses `swanctl --list-sas`;
 // matches the header on the raw line so indented child/vip sub-lines can't overwrite the
 // id (see ikeSAHeaderRe). "Oldest" matters for User-Limit accept-eviction: charon's
 // unique-ids increase monotonically, so when the freed IP is briefly held by BOTH the
@@ -1052,8 +1052,8 @@ func ikev2SAIDForIP(swanctl, ip string) string {
 	return id
 }
 
-// killIkev2ByIP terminates the oldest IKE SA holding virtual IP `ip`. Best-effort,
-// idempotent. It MUST always run OFF the RADIUS auth path (a goroutine for accept-
+// killIkev2ByIP terminates the oldest IKE SA holding virtual IP `ip`. It is
+// idempotent and reports both SA-list and termination command failures. It MUST always run OFF the RADIUS auth path (a goroutine for accept-
 // eviction, the disable/expiry sweep otherwise): killIkev2ByIP calls `swanctl
 // --list-sas`, which BLOCKS on any IKE_SA that is mid-authentication (charon holds that
 // SA's manager lock while its worker thread waits on the RADIUS server) — so calling it
