@@ -58,7 +58,10 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 	}
 	opKey := strings.TrimSpace(opts.OperationKey)
 	if opKey == "" {
-		opKey = "stage-g-legacy-migration-v1"
+		if !opts.DryRun {
+			return nil, errors.New("operation key is required when applying Stage G migration")
+		}
+		opKey = "stage-g-dryrun"
 	}
 	now := opts.NowUnix
 	if now <= 0 {
