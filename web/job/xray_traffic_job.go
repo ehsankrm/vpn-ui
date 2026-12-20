@@ -19,8 +19,9 @@ import (
 
 // XrayTrafficJob collects and processes traffic statistics from Xray, updating the database and optionally informing external APIs.
 type XrayTrafficJob struct {
-	lastSample          atomic.Int64
-	lastQuotaNotifyUnix atomic.Int64
+	lastSample             atomic.Int64
+	lastQuotaNotifyUnix    atomic.Int64
+	lastQuotaReconcileUnix atomic.Int64
 	adminService        service.AdminService
 	settingService      service.SettingService
 	xrayService         service.XrayService
@@ -444,8 +445,13 @@ func (j *XrayTrafficJob) reconcileQuotaMaintenance(nowUnix int64) {
 		nowUnix = time.Now().Unix()
 	}
 	if db := database.GetDB(); db != nil {
-		if err := database.ReconcileAllQuotaPeriodLimitsTx(db, nowUnix); err != nil {
-			logger.Warning("reconcile quota period limits:", err)
+		// Full quota-period reconciliation is a bounded background sweep. Actual
+		// usage paths reconcile the affected quota in their own transaction.
+		prevReconcile := j.lastQuotaReconcileUnix.Load()
+		if nowUnix-prevReconcile >= 60 && j.lastQuotaReconcileUnix.CompareAndSwap(prevReconcile, nowUnix) {
+			if err := database.ReconcileAllQuotaPeriodLimitsTx(db, nowUnix); err != nil {
+				logger.Warning("reconcile quota period limits:", err)
+			}
 		}
 		if suspendedEmails, err := database.ListPeriodSuspendedAccountEmails(db); err != nil {
 			logger.Warning("list period-suspended quota accounts:", err)
