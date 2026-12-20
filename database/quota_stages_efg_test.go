@@ -260,6 +260,22 @@ func TestStageGMigrationIdempotentSkipsAmbiguousAndRollback(t *testing.T) {
 	if err := RollbackStageGMigration(db, "mig-v113"); err != nil {
 		t.Fatalf("RollbackStageGMigration failed: %v", err)
 	}
+	var reversalCountBefore int64
+	if err := db.Model(&model.QuotaLedgerEntry{}).
+		Where("idempotency_key LIKE ?", "mig-v113:rollback:%").Count(&reversalCountBefore).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := RollbackStageGMigration(db, "mig-v113"); err != nil {
+		t.Fatalf("repeated RollbackStageGMigration must be idempotent: %v", err)
+	}
+	var reversalCountAfter int64
+	if err := db.Model(&model.QuotaLedgerEntry{}).
+		Where("idempotency_key LIKE ?", "mig-v113:rollback:%").Count(&reversalCountAfter).Error; err != nil {
+		t.Fatal(err)
+	}
+	if reversalCountAfter != reversalCountBefore {
+		t.Fatalf("repeated rollback created extra reversals: before=%d after=%d", reversalCountBefore, reversalCountAfter)
+	}
 	var qt model.Quota
 	if err := db.First(&qt, res.CreatedQuotaIDs[0]).Error; err != nil || qt.State != model.QuotaStateClosed {
 		t.Fatalf("expected closed quota after rollback, got %+v err=%v", qt, err)
