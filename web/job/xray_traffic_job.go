@@ -310,6 +310,9 @@ func (j *XrayTrafficJob) Run() {
 
 	// Skip DB update if no traffic to process
 	if len(traffics) == 0 && len(clientTraffics) == 0 {
+		// Quota period rollover and queued Telegram notifications are background
+		// maintenance, not frontend work. Run them even on idle ticks with no browser.
+		j.reconcileQuotaMaintenance(time.Now().Unix())
 		j.inboundService.ClearOnlineStatus()
 		service.ObserveOnlineAccounts(j.inboundService.GetOnlineClients())
 		return
@@ -349,6 +352,9 @@ func (j *XrayTrafficJob) Run() {
 	if len(ovpnDisabledEmails) > 0 {
 		j.openvpnService.DisableClients(ovpnDisabledEmails)
 	}
+	// Process period rollovers, suspended-session eviction, and Telegram quota
+	// notifications before any WebSocket/no-browser early return.
+	j.reconcileQuotaMaintenance(time.Now().Unix())
 	err, needRestart1 := j.outboundService.AddTraffic(traffics, clientTraffics)
 	if err != nil {
 		logger.Warning("add outbound traffic failed:", err)
@@ -427,6 +433,38 @@ func (j *XrayTrafficJob) informTrafficToExternalAPI(inboundTraffics []*xray.Traf
 	defer fasthttp.ReleaseResponse(response)
 	if err := fasthttp.Do(request, response); err != nil {
 		logger.Warning("POST ExternalTrafficInformURI failed:", err)
+	}
+}
+
+// reconcileQuotaMaintenance performs quota maintenance independently of frontend
+// WebSocket connections. Period rollovers, suspended-session eviction, and queued
+// Telegram notices must continue when no admin has the panel open.
+func (j *XrayTrafficJob) reconcileQuotaMaintenance(nowUnix int64) {
+	if nowUnix <= 0 {
+		nowUnix = time.Now().Unix()
+	}
+	if db := database.GetDB(); db != nil {
+		if err := database.ReconcileAllQuotaPeriodLimitsTx(db, nowUnix); err != nil {
+			logger.Warning("reconcile quota period limits:", err)
+		}
+		if suspendedEmails, err := database.ListPeriodSuspendedAccountEmails(db); err != nil {
+			logger.Warning("list period-suspended quota accounts:", err)
+		} else if len(suspendedEmails) > 0 && j.radiusService != nil {
+			evict := make(map[string]bool, len(suspendedEmails))
+			for _, email := range suspendedEmails {
+				evict[email] = true
+			}
+			j.radiusService.KillSessionsByEmail(evict)
+		}
+	}
+	prev := j.lastQuotaNotifyUnix.Load()
+	if nowUnix-prev >= 60 && j.lastQuotaNotifyUnix.CompareAndSwap(prev, nowUnix) {
+		var bot service.Tgbot
+		if bot.IsRunning() {
+			if _, _, err := bot.SendQuotaNotifications(); err != nil {
+				logger.Warning("periodic quota notification dispatch:", err)
+			}
+		}
 	}
 }
 
@@ -527,28 +565,7 @@ func (j *XrayTrafficJob) broadcastTrafficScoped(
 			"clientRates":       myRates,
 		})
 	}
-	nowUnix := time.Now().Unix()
-	if db := database.GetDB(); db != nil {
-		if rerr := database.ReconcileAllQuotaPeriodLimitsTx(db, nowUnix); rerr != nil {
-			logger.Warning("reconcile quota period limits:", rerr)
-		}
-		if suspEmails, serr := database.ListPeriodSuspendedAccountEmails(db); serr == nil && len(suspEmails) > 0 {
-			evict := make(map[string]bool, len(suspEmails))
-			for _, e := range suspEmails {
-				evict[e] = true
-			}
-			j.radiusService.KillSessionsByEmail(evict)
-		}
-	}
-	prev := j.lastQuotaNotifyUnix.Load()
-	if nowUnix-prev >= 60 && j.lastQuotaNotifyUnix.CompareAndSwap(prev, nowUnix) {
-		var bot service.Tgbot
-		if bot.IsRunning() {
-			if _, _, nerr := bot.SendQuotaNotifications(); nerr != nil {
-				logger.Warning("periodic quota notification dispatch:", nerr)
-			}
-		}
-	}
+
 }
 
 // wireguardSessionOnline uses the survivors of the enforcing sweep, not raw peers:
