@@ -944,7 +944,7 @@
       return (v === null || v === undefined) ? '' : String(v);
     },
     speedFactor(unit) {
-      return unit === 'Mbps' ? 1000000 / 8 / 1024 : unit === 'MB/s' ? 1000000 / 1024 : 1;
+      return unit === 'Mbps' ? 1000000 / 8 / 1024 : unit === 'MB/s' ? 1024 : 1;
     },
     // Fair-use rates are stored canonically as binary KB/s. Display units are
     // metadata only; MB/s deliberately follows the requested decimal 8:1 ratio

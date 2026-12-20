@@ -681,7 +681,7 @@
         },
         methods: {
             inboundSpeedFactor(unit) {
-                return unit === 'Mbps' ? 1000000 / 8 / 1024 : unit === 'MB/s' ? 1000000 / 1024 : 1;
+                return unit === 'Mbps' ? 1000000 / 8 / 1024 : unit === 'MB/s' ? 1024 : 1;
             },
             inboundStoredSpeed(value, unit) {
                 const rate = Number(value) * this.inboundSpeedFactor(unit);

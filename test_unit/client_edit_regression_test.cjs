@@ -37,6 +37,13 @@ for (const unit of ['Mbps','MB/s','KB/s']) {
 }
 speed.limitDown='10'; speed.limitDownUnit='Mbps';
 assert.equal(speed.postedSpeed('limitDown'),1220.703125);
+speed.limitDown='20'; speed.limitDownUnit='MB/s';
+assert.equal(speed.postedSpeed('limitDown'),20480,
+  '20 MB/s must map to 20 * 1024 canonical KB/s');
+speed.setSpeedUnit('limitDown','KB/s');
+assert.equal(speed.limitDown,'20480','changing from MB/s to KB/s preserves the canonical rate');
+speed.setSpeedUnit('limitDown','MB/s');
+assert.equal(speed.limitDown,'20','changing back to MB/s restores the displayed value');
 speed.limitDown='0'; assert.equal(speed.postedSpeed('limitDown'),0);
 speed.limitDown=''; assert.equal(speed.postedSpeed('limitDown'),null);
 speed.limitDown='0.0001'; assert.equal(speed.postedSpeed('limitDown'),0.01220703125);
