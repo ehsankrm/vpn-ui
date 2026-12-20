@@ -178,7 +178,7 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				}
 				activeChargedSum += rc.ChargedBytes
 				if strings.TrimSpace(rc.Email) != "" {
-					rcEmails = append(rcEmails, rc.Email)
+					rcEmails = append(rcEmails, strings.ToLower(strings.TrimSpace(rc.Email)))
 				}
 			}
 			if activeChargedSum < 0 {
@@ -190,7 +190,7 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 			if len(rcEmails) > 0 {
 				var negCount int64
 				if err := tx.Model(&xray.ClientTraffic{}).
-					Where("email IN ? AND (up < 0 OR down < 0)", rcEmails).
+					Where("LOWER(TRIM(email)) IN ? AND (up < 0 OR down < 0)", rcEmails).
 					Count(&negCount).Error; err != nil {
 					return err
 				}
@@ -204,7 +204,7 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				var trafficRows []xray.ClientTraffic
 				if err := tx.Model(&xray.ClientTraffic{}).
 					Select("email, up, down").
-					Where("email IN ?", rcEmails).
+					Where("LOWER(TRIM(email)) IN ?", rcEmails).
 					Find(&trafficRows).Error; err != nil {
 					return err
 				}
