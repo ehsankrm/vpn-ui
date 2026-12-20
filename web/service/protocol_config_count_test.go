@@ -124,7 +124,7 @@ func TestProtocolConfigCountDeviceLimitValidationAndPersistence(t *testing.T) {
 		t.Fatalf("expected device limit error for wg=6/dev=5, got %v", err)
 	}
 	if err := validateClientLimits([]model.Client{{
-		Email: "a@t", LimitIP: 5, AwgConfigCount: intp(6),
+		Email: "a@t", UserLimitOverride: intp(5), AwgConfigCount: intp(6),
 	}}); err == nil || !strings.Contains(err.Error(), "cannot exceed the device limit") {
 		t.Fatalf("expected device limit error for awg=6/limitIp=5, got %v", err)
 	}
