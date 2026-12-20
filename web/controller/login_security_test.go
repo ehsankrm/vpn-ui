@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"fmt"
 	"encoding/json"
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-contrib/sessions/cookie"
@@ -49,6 +50,34 @@ func TestSecurityLoginLimiterCannotBeBypassedWithForwardedIP(t *testing.T) {
 		t.Fatal("limiter does not recover")
 	}
 }
+func TestLoginLimiterBoundsPerIPStateAndEvictsStaleBuckets(t *testing.T) {
+	limiter := newLoginLimiter()
+	now := time.Now()
+	for i := 0; i < 4096; i++ {
+		limiter.allow(fmt.Sprintf("test-ip-%d", i), now)
+	}
+	if got := len(limiter.ips); got != 4096 {
+		t.Fatalf("per-IP state grew to %d entries, want hard cap 4096", got)
+	}
+	if limiter.allow("overflow-ip", now) {
+		t.Fatal("new IP admitted while the bounded limiter map is full")
+	}
+	if got := len(limiter.ips); got != 4096 {
+		t.Fatalf("rejected IP changed bounded state size to %d", got)
+	}
+
+	for key, bucket := range limiter.ips {
+		bucket.last = now.Add(-11 * time.Minute)
+		limiter.ips[key] = bucket
+	}
+	if !limiter.allow("fresh-ip", now.Add(11*time.Minute)) {
+		t.Fatal("fresh IP rejected after stale buckets became eligible for eviction")
+	}
+	if got := len(limiter.ips); got != 1 {
+		t.Fatalf("stale bucket cleanup left %d entries, want only fresh IP", got)
+	}
+}
+
 func TestSecurityWebsocketRejectsForeignPortAndMalformedOrigins(t *testing.T) {
 	for _, origin := range []string{"http://panel.test:9090", "http://", "http://[::2]:8080", "null"} {
 		req := httptest.NewRequest("GET", "http://panel.test:8080/ws", nil)
