@@ -477,6 +477,14 @@ func RollbackStageGMigration(db *gorm.DB, operationKey string) error {
 	if err := db.Where("operation_key = ? AND operation_type = ?", operationKey, stageGMigrationOperationType).First(&op).Error; err != nil {
 		return err
 	}
+	// A completed rollback is idempotent. Reversing the reversal on a retry would
+	// reintroduce the migrated balance into the immutable ledger.
+	if op.State == model.QuotaOperationFailed {
+		return nil
+	}
+	if op.State != model.QuotaOperationCompleted {
+		return fmt.Errorf("cannot rollback Stage G migration %q in state %q", operationKey, op.State)
+	}
 	var res StageGMigrationResult
 	if op.ResultJSON != "" {
 		_ = json.Unmarshal([]byte(op.ResultJSON), &res)
