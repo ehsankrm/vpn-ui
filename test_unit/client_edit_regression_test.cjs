@@ -46,6 +46,7 @@ speed.setSpeedUnit('limitDown','MB/s');
 assert.equal(speed.limitDown,'20','changing back to MB/s restores the displayed value');
 speed.limitDown='0'; assert.equal(speed.postedSpeed('limitDown'),0);
 speed.limitDown=''; assert.equal(speed.postedSpeed('limitDown'),null);
+speed.limitDownUnit='Mbps';
 speed.limitDown='0.0001'; assert.equal(speed.postedSpeed('limitDown'),0.01220703125);
 speed.limitDown='-0.0001'; assert.equal(speed.postedSpeed('limitDown'),-0.01220703125);
 speed.limitDown='invalid'; assert.equal(speed.postedSpeed('limitDown'),'invalid');
