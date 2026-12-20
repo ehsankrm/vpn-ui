@@ -29,6 +29,14 @@ on:
       - "web/service/rbridge/*.go"
       - "web/service/radius_test.go"
       - "web/service/radius_openconnect_test.go"
+      - "web/service/radius_eap*.go"
+      - "web/service/radius_*_stage_d*.go"
+      - "web/service/radius_legacy_fold_test.go"
+      - "web/service/radius_stage4b_integration_test.go"
+      - "web/service/ikev2.go"
+      - "web/service/openconnect.go"
+      - "web/service/trafficmultiplier.go"
+      - "web/service/membershipusage.go"
       - "web/service/radius_allocation_reservation*.go"
       - "web/service/radius_retirement_worker*.go"
       - "web/service/radius_retirement_operations_linux*.go"
@@ -100,3 +108,17 @@ jobs:
         run: go test -race ./database -run 'Test(CommitQuotaBatchConcurrent|CommitQuotaBatchProcessCrashRecovery|CollectorEngine|NftQuotaBinding|NftQuotaSessionAlias|NftQuotaAuthSession|RadiusAllocation|RadiusAllocationFoldSample|InspectRadiusQuotaDebitTarget)' -count=1 -timeout 20m
       - name: Run full Go test suite
         run: go test -p 2 ./... -count=1 -timeout 20m
+
+  stage4b-protocol-race:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run Stage 4B protocol, legacy fold, and concurrency race tests
+        run: go test -race ./web/service -run 'Test(Stage4B|LegacyFold|CleanStaleSessions|AllocateBlockIP|IKEv2StageD|OpenvpnStageD|WgAndAwg|L2TP|PPP|ReadCounterWithRunner)' -count=1 -timeout 15m

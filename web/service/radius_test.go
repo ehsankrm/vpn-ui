@@ -487,8 +487,13 @@ func TestAllocateBlockIPOpenconnectDoesNotHoldMutexDuringIO(t *testing.T) {
 }
 
 func TestCleanStaleSessionsConcurrentWithOpenConnectAllocation(t *testing.T) {
+	db, _ := openLegacyFoldTestDB(t, 5000)
+	if sqlDB, err := db.DB(); err == nil {
+		t.Cleanup(func() { _ = sqlDB.Close() })
+	}
 	blockIPs := []string{"10.10.2.2", "10.10.2.3", "10.10.2.4", "10.10.2.5", "10.10.2.6", "10.10.2.7"}
 	s := &RadiusService{
+		foldDB: db,
 		sessions: map[string]*radiusSession{
 			ocSessionKey("10.10.2.2"): {
 				ip:        "10.10.2.2",
@@ -505,6 +510,7 @@ func TestCleanStaleSessionsConcurrentWithOpenConnectAllocation(t *testing.T) {
 				started:   time.Now().Add(-10 * time.Minute),
 			},
 		},
+		readAndResetCounters:   func(string, string) (int64, int64, error) { return 0, 0, nil },
 		removeClientAccounting: func(string, string) error { return nil },
 		killClientFn:           func(string, int, string) error { return nil },
 	}
