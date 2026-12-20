@@ -29,6 +29,37 @@ func (c *capRW) Write(p *radius.Packet) error { c.resp = p; return nil }
 // Framed-IP-Address — the reply ocserv needs (predictable-ips=false, RADIUS-
 // authoritative). Reproduces the E2E "401 Authentication failed" on the panel side,
 // with no VM/ocserv/client, so the reject reason is visible in seconds.
+
+ // TestKillSessionsByEmailEvictsOpenConnectThroughOcserv verifies the shared
+ // disable path dispatches OpenConnect to its native ocserv eviction helper rather
+ // than silently skipping it or attempting to delete a PPP interface.
+func TestKillSessionsByEmailEvictsOpenConnectThroughOcserv(t *testing.T) {
+	called := false
+	s := &RadiusService{
+		sessions: map[string]*radiusSession{
+			ocSessionKey("10.4.1.20"): {
+				email:     " Alice@Example.Test ",
+				ip:        "10.4.1.20",
+				protocol:  "openconnect",
+				inboundId: 7,
+				started:   time.Now().Add(-time.Minute),
+			},
+		},
+		killClientFn: func(protocol string, inboundID int, ip string) error {
+			if protocol != "openconnect" || inboundID != 7 || ip != "10.4.1.20" {
+				t.Fatalf("unexpected eviction target protocol=%q inbound=%d ip=%q", protocol, inboundID, ip)
+			}
+			called = true
+			return nil
+		},
+	}
+
+	s.KillSessionsByEmail(map[string]bool{"alice@example.test": true})
+	if !called {
+		t.Fatal("OpenConnect session was not sent to the native ocserv eviction helper")
+	}
+}
+
 func TestHandleAuthOpenconnectPAP(t *testing.T) {
 	logger.InitLogger(logging.DEBUG)
 	if err := database.InitDB(filepath.Join(t.TempDir(), "test.db")); err != nil {

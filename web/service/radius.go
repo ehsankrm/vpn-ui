@@ -2050,39 +2050,43 @@ func (s *RadiusService) lookupEmailInInbound(protocol string, inboundID int, use
 	return clientEmailInInboundSettings(inbound.Settings, username)
 }
 
-// KillSessionsByEmail tears down every active session whose email is in the set. It
-// is the teardown the L2TP/PPTP disable paths call, but the session map is SHARED
-// across protocols, so it must dispatch by protocol family — SSTP and OpenConnect
-// are HYBRID and must NOT be torn down with killPPPByIP:
-//   - L2TP/PPTP: kill the owning pppd by pid file (clean Acct-Stop) then delete the
-//     ppp interface — the same reliable link teardown the User Limit eviction uses.
-//   - SSTP: accel-ppp is ONE daemon per inbound (no per-connection pppd, and deleting
-//     its ppp iface would desync the daemon), so evict natively through accel-cmd —
-//     the analogue of ocserv's occtl path — routing each IP to the inbound whose
-//     daemon holds it (sstpInboundForIP).
-//   - OpenConnect: skipped here entirely; ocserv sessions have no ppp interface and
-//     their disable/eviction goes through occtl (OcservService.KillClient /
-//     killOcservByIP).
+// KillSessionsByEmail tears down every active session whose email is in the set.
+// The session map is shared across protocols, so each daemon family needs its own
+// native eviction path; in particular, OpenConnect must never be treated as PPP.
 func (s *RadiusService) KillSessionsByEmail(emails map[string]bool) {
+	type ocKill struct {
+		inboundID int
+		ip        string
+	}
 	s.mu.Lock()
 	var toKill []string
 	var sstpKill []string
 	var ikev2Kill []string
+	var ocservKill []ocKill
 	for _, sess := range s.sessions {
-		if sess.protocol == "openconnect" {
+		if !emails[strings.ToLower(strings.TrimSpace(sess.email))] {
 			continue
 		}
-		if emails[strings.ToLower(strings.TrimSpace(sess.email))] {
-			if sess.protocol == "sstp" {
-				sstpKill = append(sstpKill, sess.ip)
-			} else if sess.protocol == "ikev2" {
-				ikev2Kill = append(ikev2Kill, sess.ip)
-			} else {
-				toKill = append(toKill, sess.ip)
-			}
+		switch sess.protocol {
+		case "openconnect":
+			ocservKill = append(ocservKill, ocKill{inboundID: sess.inboundId, ip: sess.ip})
+		case "sstp":
+			sstpKill = append(sstpKill, sess.ip)
+		case "ikev2":
+			ikev2Kill = append(ikev2Kill, sess.ip)
+		default:
+			toKill = append(toKill, sess.ip)
 		}
 	}
 	s.mu.Unlock()
+
+	// ocserv owns its sessions independently of PPP interfaces. Route the
+	// retirement through the same bounded occtl helper used by User-Limit eviction.
+	for _, session := range ocservKill {
+		if err := s.killEvictedClient("openconnect", session.inboundID, session.ip); err != nil {
+			logger.Warningf("RADIUS: OpenConnect session eviction failed inbound=%d ip=%s: %v", session.inboundID, session.ip, err)
+		}
+	}
 
 	for _, ip := range toKill {
 		// Graceful first: kill the owning pppd by its pid file (clean shutdown + Acct-Stop).
