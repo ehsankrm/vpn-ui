@@ -48,6 +48,8 @@ func TestQuotaMaintenanceReactivatesPeriodSuspendedAllocationWithoutFrontend(t *
 	}
 
 	job := &XrayTrafficJob{radiusService: &service.RadiusService{}}
+	// Keep this unit test offline; Telegram dispatch is covered by its own service tests.
+	job.lastQuotaNotifyUnix.Store(now)
 	job.reconcileQuotaMaintenance(now)
 
 	var refreshed model.QuotaAllocation
