@@ -2107,7 +2107,9 @@ func (s *RadiusService) KillSessionsByEmail(emails map[string]bool) {
 	// IKEv2: a single shared charon serves every inbound, so eviction needs no inbound
 	// routing — terminate the IKE SA holding this virtual IP via swanctl.
 	for _, ip := range ikev2Kill {
-		_ = (&Ikev2Service{}).KillClientIP(nil, ip)
+		if err := (&Ikev2Service{}).KillClientIP(nil, ip); err != nil {
+			logger.Warningf("RADIUS: IKEv2 session eviction failed ip=%s: %v", ip, err)
+		}
 	}
 }
 

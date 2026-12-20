@@ -986,8 +986,7 @@ func (s *Ikev2Service) GenerateSelfSignedCert(serverAddr string) (string, string
 // disconnect-by-IP, so list the SAs, find the one whose remote traffic selector /
 // virtual IP is `ip`, and terminate it by IKE-SA unique id. Best-effort.
 func (s *Ikev2Service) KillClientIP(inbound *model.Inbound, ip string) error {
-	killIkev2ByIP(s.swanctlBin(), ip)
-	return nil
+	return killIkev2ByIP(s.swanctlBin(), ip)
 }
 
 // ikev2IPActive reports whether any live IKE SA still holds the virtual IP `ip`, via
@@ -1012,13 +1011,13 @@ var ikeSAHeaderRe = regexp.MustCompile(`^[^\s:]+:\s+#(\d+),`)
 // unique-ids increase monotonically, so when the freed IP is briefly held by BOTH the
 // evicted device and its just-admitted replacement (which reuses the same vip), the
 // lowest id is always the device to evict — never the newcomer.
-func ikev2SAIDForIP(swanctl, ip string) string {
-	if ip == "" {
-		return ""
+func ikev2SAIDForIPWithErr(swanctl, ip string) (string, error) {
+	if strings.TrimSpace(ip) == "" {
+		return "", nil
 	}
 	out, err := exec.Command(swanctl, "--list-sas").CombinedOutput()
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("swanctl --list-sas: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	curID := ""
 	best := -1
@@ -1041,9 +1040,16 @@ func ikev2SAIDForIP(swanctl, ip string) string {
 		}
 	}
 	if best < 0 {
-		return ""
+		return "", nil
 	}
-	return strconv.Itoa(best)
+	return strconv.Itoa(best), nil
+}
+
+// ikev2SAIDForIP preserves the best-effort lookup used by liveness probes. Eviction
+// uses ikev2SAIDForIPWithErr so a failed swanctl query cannot masquerade as success.
+func ikev2SAIDForIP(swanctl, ip string) string {
+	id, _ := ikev2SAIDForIPWithErr(swanctl, ip)
+	return id
 }
 
 // killIkev2ByIP terminates the oldest IKE SA holding virtual IP `ip`. Best-effort,
@@ -1053,12 +1059,19 @@ func ikev2SAIDForIP(swanctl, ip string) string {
 // SA's manager lock while its worker thread waits on the RADIUS server) — so calling it
 // synchronously inside the auth handler that the mid-auth SA is waiting on deadlocks
 // until charon's ~14s RADIUS timeout, failing the new device. Async, list-sas is instant.
-func killIkev2ByIP(swanctl, ip string) {
-	id := ikev2SAIDForIP(swanctl, ip)
-	if id == "" {
-		return
+func killIkev2ByIP(swanctl, ip string) error {
+	id, err := ikev2SAIDForIPWithErr(swanctl, ip)
+	if err != nil {
+		return err
 	}
-	_ = exec.Command(swanctl, "--terminate", "--ike-id", id).Run()
+	if id == "" {
+		return nil
+	}
+	out, err := exec.Command(swanctl, "--terminate", "--ike-id", id).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("swanctl --terminate --ike-id %s: %w: %s", id, err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // ikev2SA is one IKE_SA parsed from `swanctl --list-sas`: its charon unique-id

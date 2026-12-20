@@ -450,8 +450,7 @@ func (s *IpsecService) StopServices() error {
 }
 
 func (s *IpsecService) KillClientIP(inbound *model.Inbound, ip string) error {
-	killIkev2ByIP(swanctlBin(), ip)
-	return nil
+	return killIkev2ByIP(swanctlBin(), ip)
 }
 
 func ipsecIPActive(ip string) bool {
