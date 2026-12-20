@@ -602,16 +602,39 @@ func (s *OcservService) occtlSocket(inboundId int) string {
 // it lists sessions (`show users -j`), finds the one whose assigned IPv4 matches,
 // and disconnects it by session id. Best-effort; any error is ignored.
 func killOcservByIP(inboundId int, ip string) {
+	_ = killOcservByIPErr(inboundId, ip)
+}
+
+func killOcservByIPErr(inboundId int, ip string) error {
+	return killOcservByIPWithDeps(
+		inboundId,
+		ip,
+		func(sock string) error {
+			_, err := os.Stat(sock)
+			return err
+		},
+		func(bin string, args ...string) ([]byte, error) {
+			return probeCmd(bin, args...)
+		},
+	)
+}
+
+func killOcservByIPWithDeps(
+	inboundId int,
+	ip string,
+	statFn func(sock string) error,
+	cmdFn func(bin string, args ...string) ([]byte, error),
+) error {
 	sock := fmt.Sprintf("/var/run/ocserv/occtl-%d.sock", inboundId)
-	if _, err := os.Stat(sock); err != nil {
+	if err := statFn(sock); err != nil {
 		logger.Warning("OpenConnect: cannot evict", ip, "- no occtl socket", sock)
-		return
+		return fmt.Errorf("occtl socket %s unavailable: %w", sock, err)
 	}
 	bin := daemonBin("occtl")
-	out, err := probeCmd(bin, "-s", sock, "-j", "show", "users")
+	out, err := cmdFn(bin, "-s", sock, "-j", "show", "users")
 	if err != nil {
 		logger.Warning("OpenConnect: cannot evict", ip, "- occtl show users failed:", err)
-		return
+		return fmt.Errorf("occtl show users failed: %w", err)
 	}
 	var users []struct {
 		ID   json.Number `json:"ID"`
@@ -619,23 +642,27 @@ func killOcservByIP(inboundId int, ip string) {
 	}
 	if err := json.Unmarshal(out, &users); err != nil {
 		logger.Warning("OpenConnect: cannot evict", ip, "- unreadable occtl output:", err)
-		return
+		return fmt.Errorf("occtl show users parse failed: %w", err)
 	}
+	var matchedIDs []string
 	for _, u := range users {
 		if u.IPv4 == ip {
-			if _, err := probeCmd(bin, "-s", sock, "disconnect", "id", u.ID.String()); err != nil {
-				logger.Warning("OpenConnect: occtl disconnect id", u.ID.String(), "failed:", err)
-			}
-			return
+			matchedIDs = append(matchedIDs, u.ID.String())
 		}
 	}
-	// Usually benign: the victim's tunnel was already gone, which is why the panel's view
-	// of it was stale enough to evict. Logged because the other reading is not benign at
-	// all: the caller has already handed this address to the incoming device, and if a
-	// victim IS still connected it now shares it. ocserv will not notice (it registers no
-	// lease for an explicitly assigned address), and one of the two tunnels then stops
-	// receiving while staying connected.
+	if len(matchedIDs) > 1 {
+		logger.Warningf("OpenConnect: ambiguous eviction for %s — %d live ocserv sessions share IP; failing closed", ip, len(matchedIDs))
+		return fmt.Errorf("occtl ambiguous sessions for ip %s: found %d sessions", ip, len(matchedIDs))
+	}
+	if len(matchedIDs) == 1 {
+		if _, err := cmdFn(bin, "-s", sock, "disconnect", "id", matchedIDs[0]); err != nil {
+			logger.Warning("OpenConnect: occtl disconnect id", matchedIDs[0], "failed:", err)
+			return fmt.Errorf("occtl disconnect id %s failed: %w", matchedIDs[0], err)
+		}
+		return nil
+	}
 	logger.Infof("OpenConnect: no live ocserv session holds %s, nothing to evict", ip)
+	return nil
 }
 
 // KillClient disconnects a user's active session(s) on an inbound's ocserv via

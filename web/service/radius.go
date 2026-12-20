@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -13,10 +14,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mattn/go-sqlite3"
 	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"github.com/mhsanaei/3x-ui/v2/logger"
 	"github.com/mhsanaei/3x-ui/v2/web/service/rbridge"
+	"gorm.io/gorm"
 
 	"layeh.com/radius"
 	"layeh.com/radius/rfc2759"
@@ -31,24 +34,83 @@ import (
 // Auth: pppd sends Access-Request with MS-CHAPv2 → we query SQLite → Accept/Reject.
 // Acct: pppd sends Acct-Start/Stop → we manage nft counters and track sessions in memory.
 type RadiusService struct {
-	nftService  NftService
+	nftService NftService
 	// addClientAccounting overrides NFT provisioning in focused RADIUS tests.
 	// Production leaves it nil and uses nftService directly.
-	addClientAccounting func(protocol, ip string) error
-	authServer  *radius.PacketServer
-	acctServer  *radius.PacketServer
-	mu                 sync.Mutex
-	localReconcileMu   sync.Mutex // serializes rbridge session retirement and activation
-	sessions           map[string]*radiusSession // key: Acct-Session-Id
-	pending     map[string]time.Time      // key: freshly allocated IP awaiting Acct-Start (User Limit blocks)
-	stationIP   map[string]string         // key: "proto:idx:Calling-Station-Id" -> its stable block IP
-	stationSeen map[string]time.Time      // last time each station authenticated (for pruning)
+	addClientAccounting    func(protocol, ip string) error
+	authServer             *radius.PacketServer
+	acctServer             *radius.PacketServer
+	mu                     sync.Mutex
+	localReconcileMu       sync.Mutex                       // serializes rbridge session retirement and activation
+	sessions               map[string]*radiusSession        // key: Acct-Session-Id
+	pending                map[string]time.Time             // key: freshly allocated IP awaiting Acct-Start (User Limit blocks)
+	stationIP              map[string]string                // key: "proto:idx:Calling-Station-Id" -> its stable block IP
+	stationSeen            map[string]time.Time             // last time each station authenticated (for pruning)
 	allocationReservations map[string]allocationReservation // provisional token fence, keyed by IP
-	secret      []byte
-	eapSessions map[string]*eapState // key: hex(State attr): in-flight EAP-MSCHAPv2 exchanges (IKEv2/strongSwan)
+	ipEpoch                map[string]uint64                // monotonic per-IP ownership/retirement generation under s.mu
+	ipRetiring             map[string]uint64                // non-zero epoch while stale cleanup/eviction is in flight or pending retry
+	ipPendingRetire        map[string]*pendingIPRetirement  // in-process failed retirements kept fenced until retry succeeds
+	secret                 []byte
+	eapSessions            map[string]*eapState // key: hex(State attr): in-flight EAP-MSCHAPv2 exchanges (IKEv2/strongSwan)
 	// ocActiveFn overrides the OpenConnect liveness probe (isIPActive) — set in unit
 	// tests where no real ocserv route table exists. nil in production.
-	ocActiveFn func(ip string) bool
+	ocActiveFn             func(ip string) bool
+	removeClientAccounting func(protocol, ip string) error
+	readAndResetCounters   func(protocol, ip string) (int64, int64, error)
+	resetCounterDir        func(protocol, ip, dir string) (int64, error)
+	readCounterDir         func(protocol, ip, dir string) (int64, error)
+	crashHook              func(point string) error
+	foldTrafficFn          func(email, protocol string, inboundId int, up, down int64) error
+	foldDB                 *gorm.DB
+	killClientFn           func(protocol string, inboundId int, ip string) error
+	stageDCoordinatorFn    func(ctx context.Context, db *gorm.DB) (*NftQuotaSessionCoordinator, string, error)
+	stageDRetirementOpsFn  func(db *gorm.DB, generationKey string) *LocalRadiusRetirementOperations
+	stageDCollectorFn      func(ctx context.Context, db *gorm.DB, generationKey string) error
+}
+
+type pendingIPRetirement struct {
+	ip           string
+	protocol     string
+	inboundId    int
+	epoch        uint64
+	foldKey      string
+	sess         *radiusSession
+	upReadDone   bool
+	downReadDone bool
+	pendingUp    int64
+	pendingDown  int64
+	upReadErr    string
+	downReadErr  string
+	folded       bool
+	foldAttempts int
+	permanentErr bool
+	nftRemoved   bool
+	killed       bool
+	retrying     bool
+	lastErr      string
+	failedAt     time.Time
+}
+
+func buildLegacyRetirementFoldKey(protocol, ip string, epoch uint64, sess *radiusSession) string {
+	var startedUnix int64
+	email := ""
+	if sess != nil {
+		startedUnix = sess.started.UnixNano()
+		email = sess.email
+	}
+	return fmt.Sprintf("legacy-retire:%s:%s:%d:%s:%d", protocol, ip, epoch, email, startedUnix)
+}
+
+func isRetryableSQLiteErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	var sqliteErr sqlite3.Error
+	if errors.As(err, &sqliteErr) {
+		return sqliteErr.Code == sqlite3.ErrBusy || sqliteErr.Code == sqlite3.ErrLocked
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "database is locked") || strings.Contains(msg, "database table is locked")
 }
 
 func (s *RadiusService) addNftClientAccounting(protocol, ip string) error {
@@ -56,6 +118,836 @@ func (s *RadiusService) addNftClientAccounting(protocol, ip string) error {
 		return s.addClientAccounting(protocol, ip)
 	}
 	return s.nftService.AddClientAccounting(protocol, ip)
+}
+
+func (s *RadiusService) removeNftClientAccounting(protocol, ip string) error {
+	if s.removeClientAccounting != nil {
+		return s.removeClientAccounting(protocol, ip)
+	}
+	return s.nftService.RemoveClientAccounting(protocol, ip)
+}
+
+func (s *RadiusService) usesCumulativeCounterMode() bool {
+	return s.readCounterDir != nil || (s.resetCounterDir == nil && s.readAndResetCounters == nil)
+}
+
+func (s *RadiusService) readCumulativeCounterDir(protocol, ip, dir string) (int64, error) {
+	if s.readCounterDir != nil {
+		return s.readCounterDir(protocol, ip, dir)
+	}
+	if dir == "up" {
+		return s.nftService.ReadClientUpCounterErr(protocol, ip)
+	}
+	return s.nftService.ReadClientDownCounterErr(protocol, ip)
+}
+
+func (s *RadiusService) triggerCrashHook(point string) error {
+	if s.crashHook != nil {
+		return s.crashHook(point)
+	}
+	return nil
+}
+
+func (s *RadiusService) readAndCheckpointNftCountersStep(
+	row model.RadiusLegacyIPRetirement,
+) (up, down int64, newUpDone, newDownDone bool, upErr, downErr error) {
+	up, down = row.PendingUp, row.PendingDown
+	newUpDone, newDownDone = row.UpReadDone, row.DownReadDone
+
+	if (!newUpDone || !newDownDone) && s.crashHook != nil {
+		if err := s.triggerCrashHook("before_read"); err != nil {
+			return up, down, newUpDone, newDownDone, err, nil
+		}
+	}
+
+	db := s.effectiveDB()
+	if !s.usesCumulativeCounterMode() || db == nil {
+		return s.readAndResetNftCountersStep(row.Protocol, row.IP, row.UpReadDone, row.DownReadDone, row.PendingUp, row.PendingDown)
+	}
+
+	var observedUp, observedDown int64
+	upCompleted := false
+	downCompleted := false
+
+	if !newUpDone {
+		observedUp, upErr = s.readCumulativeCounterDir(row.Protocol, row.IP, "up")
+		if upErr == nil {
+			upCompleted = true
+		}
+	}
+	if !newDownDone {
+		observedDown, downErr = s.readCumulativeCounterDir(row.Protocol, row.IP, "down")
+		if downErr == nil {
+			downCompleted = true
+		}
+	}
+
+	if upCompleted || downCompleted {
+		if err := s.triggerCrashHook("after_read_before_checkpoint"); err != nil {
+			return up, down, newUpDone, newDownDone, err, nil
+		}
+		persistRow := row
+		if upErr != nil {
+			persistRow.UpReadErr = upErr.Error()
+		}
+		if downErr != nil {
+			persistRow.DownReadErr = downErr.Error()
+		}
+		if persistRow.State == "" {
+			persistRow.State = "retiring"
+		}
+		persistRow.UpdatedAt = time.Now().Unix()
+		deltaUp, deltaDown, cpErr := database.RecordLegacyCounterCheckpointAndRetire(
+			db, persistRow, observedUp, observedDown, upCompleted, downCompleted,
+		)
+		if cpErr != nil {
+			return up, down, newUpDone, newDownDone, cpErr, nil
+		}
+		if upCompleted {
+			newUpDone = true
+			up += deltaUp
+		}
+		if downCompleted {
+			newDownDone = true
+			down += deltaDown
+		}
+	}
+
+	if newUpDone && newDownDone {
+		if err := s.triggerCrashHook("after_checkpoint_before_fold"); err != nil {
+			return up, down, newUpDone, newDownDone, err, nil
+		}
+	}
+	return up, down, newUpDone, newDownDone, upErr, downErr
+}
+
+func (s *RadiusService) readAndResetNftCountersStep(
+	protocol, ip string,
+	upDone, downDone bool,
+	curUp, curDown int64,
+) (up, down int64, newUpDone, newDownDone bool, upErr, downErr error) {
+	up, down = curUp, curDown
+	newUpDone, newDownDone = upDone, downDone
+
+	if s.resetCounterDir == nil && s.readAndResetCounters != nil {
+		if !upDone || !downDone {
+			u, d, err := s.readAndResetCounters(protocol, ip)
+			if err != nil {
+				return curUp, curDown, upDone, downDone, err, nil
+			}
+			return u, d, true, true, nil, nil
+		}
+		return curUp, curDown, true, true, nil, nil
+	}
+
+	if !newUpDone {
+		if s.resetCounterDir != nil {
+			up, upErr = s.resetCounterDir(protocol, ip, "up")
+		} else {
+			up, upErr = s.nftService.ResetClientUpCounterErr(protocol, ip)
+		}
+		if upErr == nil {
+			newUpDone = true
+		}
+	}
+	if !newDownDone {
+		if s.resetCounterDir != nil {
+			down, downErr = s.resetCounterDir(protocol, ip, "down")
+		} else {
+			down, downErr = s.nftService.ResetClientDownCounterErr(protocol, ip)
+		}
+		if downErr == nil {
+			newDownDone = true
+		}
+	}
+	return up, down, newUpDone, newDownDone, upErr, downErr
+}
+
+func formatReadErr(upErr, downErr error) error {
+	if upErr != nil && downErr != nil {
+		return fmt.Errorf("up: %v; down: %w", upErr, downErr)
+	}
+	if upErr != nil {
+		return upErr
+	}
+	return downErr
+}
+
+func (s *RadiusService) foldClientTrafficWithErr(foldKey, email, protocol string, inboundId int, up, down int64) error {
+	if s.foldTrafficFn != nil {
+		return s.foldTrafficFn(email, protocol, inboundId, up, down)
+	}
+	return foldClientTrafficWithKeyErr(s.foldDB, foldKey, email, protocol, inboundId, up, down)
+}
+
+func (s *RadiusService) killEvictedClient(protocol string, inboundId int, ip string) error {
+	if s.killClientFn != nil {
+		return s.killClientFn(protocol, inboundId, ip)
+	}
+	if protocol == "openconnect" {
+		return killOcservByIPErr(inboundId, ip)
+	} else if protocol == "sstp" {
+		return (&SstpService{}).KillClientIP(&model.Inbound{Id: inboundId}, ip)
+	} else if protocol == "ikev2" {
+		return (&Ikev2Service{}).KillClientIP(nil, ip)
+	}
+	return killPPPByIPErr(ip)
+}
+
+func (s *RadiusService) nextIPEpochLocked(ip string) uint64 {
+	if s.ipEpoch == nil {
+		s.ipEpoch = make(map[string]uint64)
+	}
+	s.ipEpoch[ip]++
+	return s.ipEpoch[ip]
+}
+
+func (s *RadiusService) tryBeginIPRetireLocked(ip string) (uint64, bool) {
+	if s.ipRetiring[ip] != 0 {
+		return 0, false
+	}
+	if s.ipRetiring == nil {
+		s.ipRetiring = make(map[string]uint64)
+	}
+	epoch := s.nextIPEpochLocked(ip)
+	s.ipRetiring[ip] = epoch
+	return epoch, true
+}
+
+func (s *RadiusService) completeIPRetireLocked(ip string, expectedEpoch uint64) bool {
+	if expectedEpoch == 0 || s.ipEpoch[ip] != expectedEpoch || s.ipRetiring[ip] != expectedEpoch {
+		return false
+	}
+	delete(s.ipRetiring, ip)
+	delete(s.ipPendingRetire, ip)
+	return true
+}
+
+func (s *RadiusService) recordPendingIPRetireLocked(p *pendingIPRetirement) {
+	if p == nil || p.epoch == 0 || s.ipEpoch[p.ip] != p.epoch || s.ipRetiring[p.ip] != p.epoch {
+		return
+	}
+	if s.ipPendingRetire == nil {
+		s.ipPendingRetire = make(map[string]*pendingIPRetirement)
+	}
+	s.ipPendingRetire[p.ip] = p
+}
+
+// RetryPendingIPRetirements retries any in-process IP retirements that previously
+// failed during counter reset, Fold, RemoveClientAccounting, or Kill. Up and Down
+// counter resets are tracked independently so a partial reset never loses bytes or
+// double-counts on retry, and ipRetiring is released only when all steps succeed
+// for the matching ipEpoch.
+func (s *RadiusService) RetryPendingIPRetirements() int {
+	s.mu.Lock()
+	var batch []*pendingIPRetirement
+	for _, p := range s.ipPendingRetire {
+		if p == nil || p.retrying || p.permanentErr || s.ipRetiring[p.ip] != p.epoch || s.ipEpoch[p.ip] != p.epoch {
+			continue
+		}
+		p.retrying = true
+		cp := *p
+		batch = append(batch, &cp)
+	}
+	s.mu.Unlock()
+
+	if len(batch) == 0 {
+		return 0
+	}
+
+	resolved := 0
+	for _, item := range batch {
+		var stepErr error
+		foldPermanent := false
+		if !item.folded {
+			if !item.upReadDone || !item.downReadDone {
+				email := ""
+				var startedNano int64
+				if item.sess != nil {
+					email = item.sess.email
+					startedNano = item.sess.started.UnixNano()
+				}
+				up, down, upDone, downDone, upErr, downErr := s.readAndCheckpointNftCountersStep(model.RadiusLegacyIPRetirement{
+					IP:              item.ip,
+					Protocol:        item.protocol,
+					InboundID:       item.inboundId,
+					Epoch:           item.epoch,
+					FoldKey:         item.foldKey,
+					Email:           email,
+					StartedUnixNano: startedNano,
+					UpReadDone:      item.upReadDone,
+					DownReadDone:    item.downReadDone,
+					PendingUp:       item.pendingUp,
+					PendingDown:     item.pendingDown,
+					UpReadErr:       item.upReadErr,
+					DownReadErr:     item.downReadErr,
+					Folded:          item.folded,
+					FoldAttempts:    item.foldAttempts,
+					PermanentErr:    item.permanentErr,
+					NftRemoved:      item.nftRemoved,
+					Killed:          item.killed,
+				})
+				item.upReadDone = upDone
+				item.downReadDone = downDone
+				item.pendingUp = up
+				item.pendingDown = down
+				if upErr != nil {
+					item.upReadErr = upErr.Error()
+				} else {
+					item.upReadErr = ""
+				}
+				if downErr != nil {
+					item.downReadErr = downErr.Error()
+				} else {
+					item.downReadErr = ""
+				}
+				if upErr != nil || downErr != nil {
+					stepErr = formatReadErr(upErr, downErr)
+				} else if item.sess != nil {
+					item.sess.activity.reportObservedEnd(item.pendingUp, item.pendingDown)
+				}
+			}
+			if stepErr == nil && item.upReadDone && item.downReadDone {
+				if item.sess != nil && item.sess.email != "" {
+					item.foldAttempts++
+					stepErr = s.foldClientTrafficWithErr(item.foldKey, item.sess.email, item.sess.protocol, item.sess.inboundId, item.pendingUp, item.pendingDown)
+					if stepErr != nil && s.foldTrafficFn == nil && !isRetryableSQLiteErr(stepErr) {
+						foldPermanent = true
+					}
+				}
+				if stepErr == nil {
+					item.folded = true
+					if hookErr := s.triggerCrashHook("after_fold_before_complete"); hookErr != nil {
+						stepErr = hookErr
+					}
+				}
+			}
+		}
+		if stepErr == nil && !item.nftRemoved {
+			stepErr = s.removeNftClientAccounting(item.protocol, item.ip)
+			if stepErr == nil {
+				item.nftRemoved = true
+			}
+		}
+		if stepErr == nil && !item.killed {
+			stepErr = s.killEvictedClient(item.protocol, item.inboundId, item.ip)
+			if stepErr == nil {
+				item.killed = true
+			}
+		}
+
+		s.mu.Lock()
+		cur := s.ipPendingRetire[item.ip]
+		if cur == nil || cur.epoch != item.epoch || s.ipEpoch[item.ip] != item.epoch || s.ipRetiring[item.ip] != item.epoch {
+			s.mu.Unlock()
+			continue
+		}
+		cur.retrying = false
+		cur.upReadDone = item.upReadDone
+		cur.downReadDone = item.downReadDone
+		cur.pendingUp = item.pendingUp
+		cur.pendingDown = item.pendingDown
+		cur.upReadErr = item.upReadErr
+		cur.downReadErr = item.downReadErr
+		cur.folded = item.folded
+		cur.foldAttempts = item.foldAttempts
+		cur.nftRemoved = item.nftRemoved
+		cur.killed = item.killed
+		if foldPermanent {
+			cur.permanentErr = true
+		}
+		var foldErr error
+		if stepErr == nil && cur.folded && cur.nftRemoved && cur.killed {
+			_ = foldErr
+			s.mu.Unlock()
+			completeErr := s.completeDurableIPRetirement(item.foldKey, item.protocol, item.ip)
+			s.mu.Lock()
+			cur = s.ipPendingRetire[item.ip]
+			if cur != nil && cur.epoch == item.epoch && s.ipEpoch[item.ip] == item.epoch && s.ipRetiring[item.ip] == item.epoch {
+				if completeErr != nil {
+					cur.lastErr = completeErr.Error()
+					cur.failedAt = time.Now()
+				} else if s.completeIPRetireLocked(item.ip, item.epoch) {
+					resolved++
+				}
+			}
+			s.mu.Unlock()
+			continue
+		}
+		if stepErr != nil {
+			cur.lastErr = stepErr.Error()
+			cur.failedAt = time.Now()
+		}
+		snapshot := *cur
+		s.mu.Unlock()
+		if err := s.persistPendingIPRetirement(&snapshot); err != nil {
+			logger.Warningf("RADIUS: failed to persist pending IP retirement %s: %v", snapshot.ip, err)
+		}
+	}
+	return resolved
+}
+
+func (s *RadiusService) effectiveDB() *gorm.DB {
+	if s.foldDB != nil {
+		return s.foldDB
+	}
+	return database.GetDB()
+}
+
+func (s *RadiusService) persistPendingIPRetirement(p *pendingIPRetirement) error {
+	db := s.effectiveDB()
+	if db == nil || p == nil || p.foldKey == "" {
+		return nil
+	}
+	email := ""
+	var startedNano int64
+	if p.sess != nil {
+		email = p.sess.email
+		startedNano = p.sess.started.UnixNano()
+	}
+	return database.UpsertRadiusLegacyIPRetirement(db, model.RadiusLegacyIPRetirement{
+		IP:              p.ip,
+		Protocol:        p.protocol,
+		InboundID:       p.inboundId,
+		Epoch:           p.epoch,
+		FoldKey:         p.foldKey,
+		Email:           email,
+		StartedUnixNano: startedNano,
+		UpReadDone:      p.upReadDone,
+		DownReadDone:    p.downReadDone,
+		PendingUp:       p.pendingUp,
+		PendingDown:     p.pendingDown,
+		UpReadErr:       p.upReadErr,
+		DownReadErr:     p.downReadErr,
+		Folded:          p.folded,
+		FoldAttempts:    p.foldAttempts,
+		PermanentErr:    p.permanentErr,
+		NftRemoved:      p.nftRemoved,
+		Killed:          p.killed,
+		State:           "retiring",
+		LastErr:         p.lastErr,
+		UpdatedAt:       time.Now().Unix(),
+	})
+}
+
+func (s *RadiusService) completeDurableIPRetirement(foldKey, protocol, ip string) error {
+	db := s.effectiveDB()
+	if db == nil || foldKey == "" {
+		return nil
+	}
+	if s.usesCumulativeCounterMode() {
+		return database.CompleteLegacyRetirementWithCheckpointReset(db, foldKey, protocol, ip, time.Now().Unix())
+	}
+	return database.CompleteRadiusLegacyIPRetirement(db, foldKey, time.Now().Unix())
+}
+
+type legacyRetireCandidate struct {
+	sid  string
+	sess *radiusSession
+}
+
+// prepareAndPersistLegacyRetirementsLocked reserves per-IP retirement epochs under
+// s.mu, durably commits RadiusLegacyIPRetirement rows to SQLite BEFORE removing
+// any session from s.sessions, and only deletes sessions whose durable intent
+// succeeded. Must be called with s.mu held; returns with s.mu held.
+func (s *RadiusService) prepareAndPersistLegacyRetirementsLocked(candidates []legacyRetireCandidate, preKilled bool) ([]*pendingIPRetirement, map[string]error) {
+	type staged struct {
+		candidate legacyRetireCandidate
+		pending   *pendingIPRetirement
+	}
+	failedIPs := make(map[string]error)
+	var toPersist []staged
+
+	for _, c := range candidates {
+		if c.sess == nil {
+			continue
+		}
+		cur, ok := s.sessions[c.sid]
+		if !ok || cur != c.sess {
+			continue
+		}
+		epoch, ok := s.tryBeginIPRetireLocked(cur.ip)
+		if !ok {
+			failedIPs[cur.ip] = fmt.Errorf("legacy retirement (%s): ip=%s already retiring (fenced)", cur.protocol, cur.ip)
+			continue
+		}
+		foldKey := buildLegacyRetirementFoldKey(cur.protocol, cur.ip, epoch, cur)
+		p := &pendingIPRetirement{
+			ip:        cur.ip,
+			protocol:  cur.protocol,
+			inboundId: cur.inboundId,
+			epoch:     epoch,
+			foldKey:   foldKey,
+			sess:      cur,
+			killed:    preKilled,
+			retrying:  true,
+			failedAt:  time.Now(),
+		}
+		s.recordPendingIPRetireLocked(p)
+		toPersist = append(toPersist, staged{candidate: c, pending: p})
+	}
+
+	if len(toPersist) == 0 {
+		return nil, failedIPs
+	}
+
+	s.mu.Unlock()
+	persistErrs := make([]error, len(toPersist))
+	for i, item := range toPersist {
+		cp := *item.pending
+		persistErrs[i] = s.persistPendingIPRetirement(&cp)
+	}
+	s.mu.Lock()
+
+	var ready []*pendingIPRetirement
+	for i, item := range toPersist {
+		p := item.pending
+		if persistErrs[i] != nil {
+			s.completeIPRetireLocked(p.ip, p.epoch)
+			failedIPs[p.ip] = persistErrs[i]
+			continue
+		}
+		if cur, ok := s.sessions[item.candidate.sid]; ok && cur == item.candidate.sess {
+			delete(s.sessions, item.candidate.sid)
+			delete(s.pending, p.ip)
+			cur.activity.invalidateTunnel()
+		}
+		ready = append(ready, p)
+	}
+	return ready, failedIPs
+}
+
+// executeDurableLegacyRetirement runs the shared durable retirement pipeline
+// (Counter Read + Checkpoint -> Idempotent Ledger Fold -> nft Rule Removal ->
+// Client Kill if needed -> Complete Retirement), persisting each completed step
+// before proceeding and keeping the IP fenced on any error.
+func (s *RadiusService) executeDurableLegacyRetirement(p *pendingIPRetirement, reportFn func(up, down int64)) error {
+	if p == nil {
+		return nil
+	}
+	var stepErr error
+	if hookErr := s.triggerCrashHook("after_intent_before_read"); hookErr != nil {
+		stepErr = hookErr
+	}
+
+	var foldPermanent bool
+	if stepErr == nil && (!p.upReadDone || !p.downReadDone) {
+		var startedUnixNano int64
+		var email string
+		if p.sess != nil {
+			startedUnixNano = p.sess.started.UnixNano()
+			email = p.sess.email
+		}
+		up, down, upDone, downDone, upErr, downErr := s.readAndCheckpointNftCountersStep(model.RadiusLegacyIPRetirement{
+			IP:              p.ip,
+			Protocol:        p.protocol,
+			InboundID:       p.inboundId,
+			Epoch:           p.epoch,
+			FoldKey:         p.foldKey,
+			Email:           email,
+			StartedUnixNano: startedUnixNano,
+		})
+		p.upReadDone = upDone
+		p.downReadDone = downDone
+		p.pendingUp = up
+		p.pendingDown = down
+		if upErr != nil {
+			p.upReadErr = upErr.Error()
+		}
+		if downErr != nil {
+			p.downReadErr = downErr.Error()
+		}
+		if upErr != nil || downErr != nil {
+			stepErr = formatReadErr(upErr, downErr)
+		} else if reportFn != nil {
+			reportFn(up, down)
+		}
+	}
+
+	if stepErr == nil && !p.folded {
+		if p.sess != nil && p.sess.email != "" {
+			p.foldAttempts++
+			foldErr := s.foldClientTrafficWithErr(p.foldKey, p.sess.email, p.sess.protocol, p.sess.inboundId, p.pendingUp, p.pendingDown)
+			if foldErr != nil {
+				stepErr = foldErr
+				if s.foldTrafficFn == nil && !isRetryableSQLiteErr(foldErr) {
+					foldPermanent = true
+				}
+			}
+		}
+		if stepErr == nil {
+			p.folded = true
+			if pErr := s.persistPendingIPRetirement(p); pErr != nil {
+				stepErr = pErr
+			}
+		}
+		if stepErr == nil {
+			if hookErr := s.triggerCrashHook("after_fold_before_remove"); hookErr != nil {
+				stepErr = hookErr
+			}
+		}
+		if stepErr == nil {
+			if hookErr := s.triggerCrashHook("after_fold_before_complete"); hookErr != nil {
+				stepErr = hookErr
+			}
+		}
+	}
+
+	if stepErr == nil && !p.nftRemoved {
+		if removeErr := s.removeNftClientAccounting(p.protocol, p.ip); removeErr != nil {
+			stepErr = removeErr
+		} else {
+			if hookErr := s.triggerCrashHook("after_remove_before_persist"); hookErr != nil {
+				stepErr = hookErr
+			}
+			if stepErr == nil {
+				p.nftRemoved = true
+				if pErr := s.persistPendingIPRetirement(p); pErr != nil {
+					stepErr = pErr
+				}
+			}
+			if stepErr == nil {
+				if hookErr := s.triggerCrashHook("after_remove_before_complete"); hookErr != nil {
+					stepErr = hookErr
+				}
+			}
+		}
+	}
+
+	if stepErr == nil && !p.killed {
+		if killErr := s.killEvictedClient(p.protocol, p.inboundId, p.ip); killErr != nil {
+			stepErr = killErr
+		} else {
+			p.killed = true
+			if pErr := s.persistPendingIPRetirement(p); pErr != nil {
+				stepErr = pErr
+			}
+		}
+	}
+
+	if stepErr == nil && p.folded && p.nftRemoved && p.killed {
+		if completeErr := s.completeDurableIPRetirement(p.foldKey, p.protocol, p.ip); completeErr != nil {
+			stepErr = completeErr
+		} else {
+			s.mu.Lock()
+			s.completeIPRetireLocked(p.ip, p.epoch)
+			s.mu.Unlock()
+			return nil
+		}
+	}
+
+	s.mu.Lock()
+	p.retrying = false
+	if foldPermanent {
+		p.permanentErr = true
+	}
+	if stepErr != nil {
+		p.lastErr = stepErr.Error()
+	}
+	p.failedAt = time.Now()
+	s.recordPendingIPRetireLocked(p)
+	cp := *p
+	s.mu.Unlock()
+	if pErr := s.persistPendingIPRetirement(&cp); pErr != nil {
+		logger.Warningf("RADIUS(%s durable retire): persist pending retirement ip=%s: %v", p.protocol, p.ip, pErr)
+	}
+	return stepErr
+}
+
+// drainLegacySessionsDurably retires matching legacy sessions using the Stage 4B-1B
+// durable pipeline (Durable Intent commit -> cumulative counter read + checkpoint ->
+// idempotent ledger fold -> nft rule removal -> fence release). On any error, the IP
+// remains fenced in both memory and SQLite so RetryPendingIPRetirements can safely
+// resume without loss or double counting.
+func (s *RadiusService) drainLegacySessionsDurably(protocol, ipFilter, sidPrefix string) map[string]error {
+	s.mu.Lock()
+	var candidates []legacyRetireCandidate
+	for sid, sess := range s.sessions {
+		if sess == nil || sess.protocol != protocol {
+			continue
+		}
+		if ipFilter != "" && sess.ip != ipFilter {
+			continue
+		}
+		if sidPrefix != "" && !strings.HasPrefix(sid, sidPrefix) {
+			continue
+		}
+		candidates = append(candidates, legacyRetireCandidate{sid: sid, sess: sess})
+	}
+	ready, failedIPs := s.prepareAndPersistLegacyRetirementsLocked(candidates, true)
+	s.mu.Unlock()
+
+	for _, p := range ready {
+		sess := p.sess
+		if err := s.executeDurableLegacyRetirement(p, func(up, down int64) {
+			sess.activity.reportObservedEnd(up, down)
+		}); err != nil {
+			failedIPs[p.ip] = err
+		}
+	}
+	return failedIPs
+}
+
+func (s *RadiusService) isStageDOwnedIP(ip string) bool {
+	db := s.effectiveDB()
+	if db == nil || ip == "" || !db.Migrator().HasTable(&model.RadiusAllocationOwner{}) {
+		return false
+	}
+	var count int64
+	if err := db.Model(&model.RadiusAllocationOwner{}).Where("ip = ? AND session_key <> ''", ip).Count(&count).Error; err != nil {
+		// Fail-closed: if we cannot prove it is NOT Stage D owned, do not run legacy cleanup on it.
+		return true
+	}
+	return count > 0
+}
+
+// RecoverOnStartup restores durable in-flight/failed IP retirements and prepared
+// Stage D allocation transactions from SQLite before the RADIUS listener starts,
+// ensuring fenced IPs stay blocked and incomplete retirements are retried idempotently.
+func (s *RadiusService) RecoverOnStartup(ctx context.Context) error {
+	db := s.effectiveDB()
+	if db == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	var firstErr error
+	if db.Migrator().HasTable(&model.RadiusLegacyIPRetirement{}) {
+		rows, err := database.ListActiveRadiusLegacyIPRetirements(db, 500)
+		if err != nil {
+			firstErr = err
+		} else if len(rows) > 0 {
+			s.mu.Lock()
+			if s.ipEpoch == nil {
+				s.ipEpoch = make(map[string]uint64)
+			}
+			if s.ipRetiring == nil {
+				s.ipRetiring = make(map[string]uint64)
+			}
+			if s.ipPendingRetire == nil {
+				s.ipPendingRetire = make(map[string]*pendingIPRetirement)
+			}
+			for _, r := range rows {
+				if _, exists := s.ipPendingRetire[r.IP]; exists {
+					continue
+				}
+				if s.ipEpoch[r.IP] < r.Epoch {
+					s.ipEpoch[r.IP] = r.Epoch
+				}
+				s.ipRetiring[r.IP] = r.Epoch
+				var sess *radiusSession
+				if r.Email != "" || r.StartedUnixNano != 0 {
+					sess = &radiusSession{
+						email:     r.Email,
+						ip:        r.IP,
+						protocol:  r.Protocol,
+						inboundId: r.InboundID,
+						started:   time.Unix(0, r.StartedUnixNano),
+					}
+				}
+				s.ipPendingRetire[r.IP] = &pendingIPRetirement{
+					ip:           r.IP,
+					protocol:     r.Protocol,
+					inboundId:    r.InboundID,
+					epoch:        r.Epoch,
+					foldKey:      r.FoldKey,
+					sess:         sess,
+					upReadDone:   r.UpReadDone,
+					downReadDone: r.DownReadDone,
+					pendingUp:    r.PendingUp,
+					pendingDown:  r.PendingDown,
+					upReadErr:    r.UpReadErr,
+					downReadErr:  r.DownReadErr,
+					folded:       r.Folded,
+					foldAttempts: r.FoldAttempts,
+					permanentErr: r.PermanentErr,
+					nftRemoved:   r.NftRemoved,
+					killed:       r.Killed,
+					lastErr:      r.LastErr,
+					failedAt:     time.Unix(r.UpdatedAt, 0),
+				}
+			}
+			s.mu.Unlock()
+		}
+		s.RetryPendingIPRetirements()
+	}
+
+	if db.Migrator().HasTable(&model.RadiusAllocationTransaction{}) {
+		prepared, err := database.ListPreparedRadiusAllocations(db, 100)
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+		for _, txRow := range prepared {
+			now := time.Now()
+			readyToCommit := txRow.KernelRulesState == "completed" &&
+				(txRow.PriorSessionKey == "" || (txRow.PriorTunnelTerminationState == "completed" && txRow.PriorTrafficFoldState == "completed"))
+			safeToAbort := txRow.KernelRulesState != "completed" &&
+				txRow.PriorTunnelTerminationState != "completed" &&
+				txRow.PriorTrafficFoldState != "completed"
+			if readyToCommit {
+				if _, err := database.CommitRadiusAllocation(db, txRow.ReservationToken, now); err != nil && firstErr == nil {
+					firstErr = err
+				}
+			} else if safeToAbort {
+				var bindingCount int64
+				if db.Migrator().HasTable(&model.NftQuotaBindingSession{}) {
+					if bErr := db.WithContext(ctx).Model(&model.NftQuotaBindingSession{}).
+						Where("session_key = ?", txRow.NewSessionKey).
+						Count(&bindingCount).Error; bErr != nil {
+						if firstErr == nil {
+							firstErr = bErr
+						}
+						continue
+					}
+				}
+				if bindingCount > 0 || s.stageDCoordinatorFn != nil {
+					coord, _, coordErr := s.stageDCoordinator(ctx, db)
+					if coordErr != nil {
+						if firstErr == nil {
+							firstErr = coordErr
+						}
+						// Fail-closed: keep txRow in 'prepared' so IsIPDurablyFenced
+						// continues blocking this IP until kernel state is reconciled.
+						continue
+					}
+					if relErr := coord.ReleaseAuthenticated(ctx, txRow.NewSessionKey); relErr != nil {
+						if firstErr == nil {
+							firstErr = relErr
+						}
+						// Fail-closed: keep txRow in 'prepared' until Reconcile removes
+						// any orphaned nftables rule.
+						continue
+					}
+				}
+				if err := database.AbortRadiusAllocation(db, txRow.ReservationToken, now); err != nil && firstErr == nil {
+					firstErr = err
+				}
+			}
+			// Ambiguous partial prepared state is intentionally left in 'prepared'
+			// (fail-closed) so IsIPDurablyFenced blocks the IP from new allocation.
+		}
+	}
+
+	if db.Migrator().HasTable(&model.RadiusRetirementIntent{}) {
+		if worker, err := NewLocalRadiusRetirementWorker(db); err == nil {
+			for i := 0; i < 8; i++ {
+				if ctx.Err() != nil {
+					break
+				}
+				worked, runErr := worker.RunOne(ctx)
+				if runErr != nil && firstErr == nil {
+					firstErr = runErr
+				}
+				if !worked || runErr != nil {
+					break
+				}
+			}
+		}
+	}
+
+	return firstErr
 }
 
 // reserveRadiusAllocation installs an in-memory provisional fence for one IP.
@@ -99,7 +991,6 @@ func (s *RadiusService) releaseRadiusAllocation(token, ip string) bool {
 	delete(s.allocationReservations, ip)
 	return true
 }
-
 
 // validateFreeSlotAllocationPlanLocked rechecks the mutable allocator state for
 // a free-slot plan. The caller must hold s.mu. It is intentionally limited to
@@ -457,6 +1348,13 @@ func (s *RadiusService) handleAuth(w radius.ResponseWriter, r *radius.Request) {
 		w.Write(r.Response(radius.CodeAccessReject))
 		return
 	}
+	if clientIP != nil && isPPPStageDProtocol(protocol) {
+		if err := s.attachAndCommitPPPStageD(protocol, inboundId, username, clientIP.String()); err != nil {
+			logger.Warningf("RADIUS(%s): Stage D attach/commit failed (fail-closed) user=%s ip=%s: %v", protocol, username, clientIP.String(), err)
+			w.Write(r.Response(radius.CodeAccessReject))
+			return
+		}
+	}
 	if clientIP != nil {
 		rfc2865.FramedIPAddress_Set(accept, clientIP)
 	}
@@ -502,6 +1400,15 @@ func (s *RadiusService) handleAcct(w radius.ResponseWriter, r *radius.Request) {
 	// Accounting-Response above still ACKs every packet so ocserv does not retry.
 	if protocol == "openconnect" {
 		s.handleOcservAcct(statusType, sessionID, username, framedIP, nasInboundId, sourceIP)
+		return
+	}
+	if protocol == "ikev2" && s.handleIkev2StageDAcct(statusType, sessionID, username, framedIP, sourceIP) {
+		return
+	}
+	if protocol == "openvpn" && s.handleOpenvpnStageDAcct(statusType, sessionID, username, framedIP, nasInboundId, sourceIP) {
+		return
+	}
+	if isPPPStageDProtocol(protocol) && s.handlePPPStageDAcct(protocol, statusType, sessionID, username, framedIP, nasInboundId, sourceIP) {
 		return
 	}
 
@@ -781,12 +1688,17 @@ func (s *RadiusService) handleOcservAcct(statusType rfc2866.AcctStatusType, sess
 // GetSessions returns an IP→email map for the given protocol, used by traffic collection.
 func (s *RadiusService) GetSessions(protocol string) map[string]string {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	result := make(map[string]string)
 	for _, sess := range s.sessions {
 		if sess.protocol == protocol {
 			result[sess.ip] = sess.email
+		}
+	}
+	s.mu.Unlock()
+
+	for ip := range result {
+		if s.isStageDOwnedIP(ip) {
+			delete(result, ip)
 		}
 	}
 	return result
@@ -838,6 +1750,9 @@ func localSessionOwnershipChanged(existing *radiusSession, next rbridge.Reconcil
 // "cp:<proto>:"-keyed sessions, so it never disturbs RADIUS-tracked sessions (e.g. ikev2
 // eap-mschapv2, keyed by Acct-Session-Id).
 func (s *RadiusService) ReconcileLocalSessions(protocol string, desired map[string]rbridge.Reconciled) {
+	if s.reconcileWgStageDSessions(protocol, desired) {
+		return
+	}
 	// A protocol sweep must be one ordered accounting transition. In particular,
 	// an IP changing owner/group must have its previous counter finalized and
 	// removed before the replacement lifetime is published or its counter added.
@@ -851,7 +1766,10 @@ func (s *RadiusService) ReconcileLocalSessions(protocol string, desired map[stri
 		activity  *nativeClientActivity
 	}
 	var gone []retiredSession
-	type pendingLocalSession struct { ip string; session rbridge.Reconciled }
+	type pendingLocalSession struct {
+		ip      string
+		session rbridge.Reconciled
+	}
 	var additions []pendingLocalSession
 	prefix := "cp:" + protocol + ":"
 
@@ -972,6 +1890,11 @@ func (s *RadiusService) lookupClient(protocol string, inboundId int, username st
 
 	if string(inbound.Protocol) != protocol {
 		return "", fmt.Errorf("inbound %d protocol mismatch: expected %s got %s", inboundId, protocol, inbound.Protocol)
+	}
+	if protocol == "ikev2" {
+		if mode := ikev2AuthMode(&inbound); mode != "eap-mschapv2" {
+			return "", fmt.Errorf("ikev2 inbound %d authMode %s cannot use RADIUS", inbound.Id, mode)
+		}
 	}
 
 	// Parse settings to find the client
@@ -1191,9 +2114,15 @@ func (s *RadiusService) killPppdByIP(ip string) {
 // wg-c/awg session read as dead on every pass: the sweep re-added it seconds later, and the
 // resulting remove/add churn was what let duplicate accounting rules accumulate.
 func (s *RadiusService) CleanStaleSessions() {
+	s.RetryPendingIPRetirements()
+
+	type staleCandidate struct {
+		sid  string
+		sess *radiusSession
+	}
 	s.mu.Lock()
 	now := time.Now()
-	var stale []string
+	var candidates []staleCandidate
 	for sid, sess := range s.sessions {
 		if strings.HasPrefix(sid, "cp:") {
 			continue
@@ -1201,26 +2130,62 @@ func (s *RadiusService) CleanStaleSessions() {
 		if sess.protocol == "openconnect" && !ocProbeReady(sess, now) {
 			continue
 		}
-		if !s.sessionActive(sess) {
-			stale = append(stale, sid)
-		}
-	}
-	for _, sid := range stale {
-		sess := s.sessions[sid]
-		delete(s.sessions, sid)
-		sess.activity.invalidateTunnel()
-		s.mu.Unlock()
-		// Fold what the counters hold before deleting them, mirroring Acct-Stop:
-		// otherwise every session that ends without one (which is every OpenConnect
-		// session that did not report a stop) silently drops its last window of traffic.
-		up, down := s.nftService.ReadAndResetClientCounters(sess.protocol, sess.ip)
-		sess.activity.reportObservedEnd(up, down)
-		foldClientTraffic(sess.email, sess.protocol, sess.inboundId, up, down)
-		s.nftService.RemoveClientAccounting(sess.protocol, sess.ip)
-		logger.Infof("RADIUS: cleaned stale session=%s email=%s ip=%s", sid, sess.email, sess.ip)
-		s.mu.Lock()
+		candidates = append(candidates, staleCandidate{sid: sid, sess: sess})
 	}
 	s.mu.Unlock()
+
+	var inactive []staleCandidate
+	for _, c := range candidates {
+		if s.isStageDOwnedIP(c.sess.ip) {
+			if (c.sess.protocol == "ikev2" || c.sess.protocol == "openvpn" || isPPPStageDProtocol(c.sess.protocol)) && !s.sessionActive(c.sess) {
+				var retireErr error
+				switch c.sess.protocol {
+				case "ikev2":
+					retireErr = s.retireStaleIkev2StageDIP(c.sess.ip)
+				case "openvpn":
+					retireErr = s.retireStaleOpenvpnStageDIP(c.sess.ip)
+				default:
+					retireErr = s.retireStalePPPStageDIP(c.sess.protocol, c.sess.ip)
+				}
+				if retireErr != nil {
+					logger.Warningf("RADIUS(%s Stage D): stale retire ip=%s failed: %v", c.sess.protocol, c.sess.ip, retireErr)
+				} else {
+					s.mu.Lock()
+					if cur, ok := s.sessions[c.sid]; ok && cur == c.sess {
+						delete(s.sessions, c.sid)
+						cur.activity.invalidateTunnel()
+					}
+					s.mu.Unlock()
+				}
+			}
+			continue
+		}
+		if !s.sessionActive(c.sess) {
+			inactive = append(inactive, c)
+		}
+	}
+	if len(inactive) == 0 {
+		return
+	}
+
+	candidatesToRetire := make([]legacyRetireCandidate, 0, len(inactive))
+	for _, c := range inactive {
+		candidatesToRetire = append(candidatesToRetire, legacyRetireCandidate{sid: c.sid, sess: c.sess})
+	}
+	s.mu.Lock()
+	ready, _ := s.prepareAndPersistLegacyRetirementsLocked(candidatesToRetire, true)
+	s.mu.Unlock()
+
+	for _, p := range ready {
+		sess := p.sess
+		if err := s.executeDurableLegacyRetirement(p, func(up, down int64) {
+			if sess != nil {
+				sess.activity.reportObservedEnd(up, down)
+			}
+		}); err == nil {
+			logger.Infof("RADIUS: cleaned stale session=%s email=%s ip=%s", p.protocol+":"+p.ip, sess.email, p.ip)
+		}
+	}
 }
 
 // ocProbeReady reports whether an OpenConnect session may be judged by the route probe
@@ -1602,8 +2567,30 @@ func (s *RadiusService) getClientIP(protocol string, inboundId int, username, st
 // denies, "accept" evicts the account's OLDEST live device. Returns (ip,false) on
 // success, (nil,true) on deny.
 func (s *RadiusService) allocateBlockIP(inboundId, accountSlot int, blockIPs []string, protocol, strategy, station string, nasPort uint32, email string) (net.IP, bool) {
+	type staleOC struct {
+		sid  string
+		ip   string
+		sess *radiusSession
+	}
+
+	// Check durable Stage D / Legacy SQLite fences strictly outside s.mu (fail-closed).
+	durablyFenced := make(map[string]bool)
+	if db := s.effectiveDB(); db != nil {
+		for _, ip := range blockIPs {
+			if ip == "" {
+				continue
+			}
+			fenced, _, err := database.IsIPDurablyFenced(db, ip)
+			if err != nil || fenced {
+				durablyFenced[ip] = true
+			}
+		}
+	}
+
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	if s.sessions == nil {
+		s.sessions = make(map[string]*radiusSession)
+	}
 	if s.pending == nil {
 		s.pending = make(map[string]time.Time)
 	}
@@ -1628,16 +2615,7 @@ func (s *RadiusService) allocateBlockIP(inboundId, accountSlot int, blockIPs []s
 	}
 
 	// recordOC records/refreshes an OpenConnect device's session at AUTH (see
-	// ocSessionKey). ocserv's Acct-Start can't identify the device (it carries no
-	// Framed-IP, and ocserv sends no NAS-Port at all), so this (not handleAcct) is
-	// where an OpenConnect session enters s.sessions; handleOcservAcct then keeps it
-	// alive and ends it. This is what User-Limit accept-eviction (oldestBlockSession) and
-	// traffic attribution (GetSessions) rely on. The transient `pending` lease is the
-	// gap between an Access-Accept and its confirming Acct-Start; OpenConnect has no
-	// such gap (auth IS the confirmation), so it is cleared here — leaving it would let
-	// the ghost-reclaim step below hand a live device's IP to a new one, bypassing the
-	// strategy. No-op for l2tp/pptp (their sessions come from Acct-Start with a real
-	// Framed-IP) and never reached by OpenVPN. Called under s.mu.
+	// ocSessionKey). Called under s.mu.
 	recordOC := func(ip string) {
 		if protocol != "openconnect" {
 			return
@@ -1652,10 +2630,9 @@ func (s *RadiusService) allocateBlockIP(inboundId, accountSlot int, blockIPs []s
 		s.sessions[ocSessionKey(ip)] = &radiusSession{email: email, ip: ip, protocol: protocol, inboundId: inboundId, started: now, sourceIP: activitySourceIP(station), observed: true}
 	}
 
-	// assign claims ip for this station: it wins the slot, so drop any OTHER station's
-	// stale claim on the same ip, record ours, and reserve it (pending) until Acct-Start
-	// (OpenConnect confirms immediately via recordOC, which clears the pending lease).
+	// assign claims ip for this station under s.mu.
 	assign := func(ip string) (net.IP, bool) {
+		s.nextIPEpochLocked(ip)
 		if skey != "" {
 			for key, oip := range s.stationIP {
 				if oip == ip && key != skey {
@@ -1675,38 +2652,14 @@ func (s *RadiusService) allocateBlockIP(inboundId, accountSlot int, blockIPs []s
 		logger.Debugf("RADIUS: oc alloc idx=%d station=%q nasPort=%d skey=%q block=%v", accountSlot, station, nasPort, skey, blockIPs)
 	}
 
-	// IDEMPOTENT REDIAL: a client (by Calling-Station-Id) keeps the block IP it already
-	// holds — no eviction, no counter churn. Without this, a device whose CHAP/tunnel
-	// flaps re-authenticates every ~1s, is treated as a new device each time, evicts its
-	// own prior session (resetting that IP's traffic counter -> "counted delta 0") and
-	// can be handed the account's other device's IP (duplicate).
-	//
-	// OpenConnect is EXCLUDED: it is a PPP-only protection. ocserv sends no NAS-Port
-	// (nasPort=0 always), so the skey is just protocol:inbound:idx:Calling-Station-Id —
-	// and two devices on one account behind the SAME public IP (two phones on home wifi:
-	// the common case) collapse to ONE skey. Idempotent-redial would then hand the 2nd
-	// device the 1st's IP instead of a free one / an eviction, so it never gets a routable
-	// address (no internet) and the 1st is never evicted — exactly the reported bug.
-	// OpenConnect auths once per tunnel (no CHAP flapping), so a fresh free-IP-or-evict
-	// allocation per auth is correct and safe.
-	//
-	// SSTP (accel-ppp) is EXCLUDED for the SAME reason: accel-ppp sends nasPort=0 for
-	// every session (verified live — two devices on one account behind ONE NAT collapsed
-	// to a single tunnel IP 10.5.2.2), and SSTP auths once per TLS tunnel (no CHAP flap),
-	// so it takes the free-IP-or-evict path like OpenConnect, not idempotent-redial.
 	if skey != "" && protocol != "openconnect" && protocol != "sstp" && protocol != "ikev2" {
-		if ip, ok := s.stationIP[skey]; ok && isBlockIP[ip] {
+		if ip, ok := s.stationIP[skey]; ok && isBlockIP[ip] && s.ipRetiring[ip] == 0 && !durablyFenced[ip] {
 			s.stationSeen[skey] = now
-			s.pending[ip] = now
-			recordOC(ip) // openconnect: refresh session, clear the transient pending lease
-			return net.ParseIP(ip).To4(), false
+			ipOut, denyOut := assign(ip)
+			s.mu.Unlock()
+			return ipOut, denyOut
 		}
 	}
-	// Prune long-abandoned station claims (client gone for good) so the map can't grow
-	// without bound; active clients refresh their timestamp above. Deliberately outside
-	// the redial branch: the protocols excluded from it still WRITE these maps in assign,
-	// so leaving the prune inside meant an openconnect/sstp/ikev2-only server accumulated
-	// an entry per (device, account) forever.
 	for key, ts := range s.stationSeen {
 		if now.Sub(ts) > pendingLeaseTTL {
 			delete(s.stationSeen, key)
@@ -1714,73 +2667,102 @@ func (s *RadiusService) allocateBlockIP(inboundId, accountSlot int, blockIPs []s
 		}
 	}
 
-	// OpenConnect reconcile against ocserv's ground truth. The panel never sees an
-	// OpenConnect disconnect (Acct is ignored — the session is auth-managed), so a
-	// dead device's oc: session lingers until the periodic CleanStaleSessions sweep.
-	// Left in place it wrongly OCCUPIES a block slot: a genuine RE-DIAL of the same
-	// device (same skey, now with idempotent-redial disabled) would be rejected as
-	// "block full", and occupancy is inflated. So before deciding, drop this account's
-	// block sessions whose IP no longer routes through an ocserv device — i.e. the
-	// tunnel is gone. A truly-live device (a real 2nd device on the account) still
-	// routes via ocserv, stays counted, and keeps the K cap honest. Only IPs that
-	// actually hold a session are probed, so this is at most K-devices `ip route get`s.
-	if protocol == "openconnect" {
-		for _, ip := range blockIPs {
-			sid := ocSessionKey(ip)
-			sess, ok := s.sessions[sid]
-			if !ok {
+	buildUsed := func(curNow time.Time) map[string]bool {
+		u := make(map[string]bool, len(s.sessions)+len(s.pending)+len(s.ipRetiring)+len(durablyFenced))
+		for _, sess := range s.sessions {
+			u[sess.ip] = true
+		}
+		for ip, ts := range s.pending {
+			if curNow.Sub(ts) > pendingLeaseTTL {
+				delete(s.pending, ip)
 				continue
 			}
-			// Don't reclaim a session still establishing (its ocserv route may not be in
-			// the kernel yet) or one ocserv has just reported alive: in both cases the
-			// probe reads a false negative and we would free a live device's IP, which
-			// hands the account's next device an address already in use. See
-			// ocProbeReady. Only past those does "no ocserv route" mean the tunnel is
-			// genuinely gone.
-			if !ocProbeReady(sess, now) {
-				continue
-			}
-			if !s.ocIsActive(ip) {
-				delete(s.sessions, sid)
-				sess.activity.reportObservedEnd(0, 0)
-				s.nftService.RemoveClientAccounting("openconnect", ip)
-				logger.Debugf("RADIUS: oc reclaimed stale block IP %s (ocserv tunnel gone)", ip)
+			u[ip] = true
+		}
+		for ip, epoch := range s.ipRetiring {
+			if epoch != 0 {
+				u[ip] = true
 			}
 		}
-	}
-
-	// Real occupancy = live session IPs + still-valid pending allocations (a lingering
-	// station claim with no session/pending does NOT block a new device). Expired
-	// pending leases (auth without a following Acct-Start) are reclaimed here.
-	used := make(map[string]bool, len(s.sessions)+len(s.pending))
-	for _, sess := range s.sessions {
-		used[sess.ip] = true
-	}
-	for ip, ts := range s.pending {
-		if now.Sub(ts) > pendingLeaseTTL {
-			delete(s.pending, ip)
-			continue
+		for ip := range durablyFenced {
+			u[ip] = true
 		}
-		used[ip] = true
+		return u
 	}
 
-	// (1) A free slot for this new device. Selection is a read-only operation:
-	// keep the complete block set for the later eviction decision, and only publish
-	// the chosen station/pending/session state through assign after selection returns.
+	used := buildUsed(now)
 	blockSet := make(map[string]bool, len(blockIPs))
 	for _, ip := range blockIPs {
 		blockSet[ip] = true
 	}
+
+	// (1) Fast path: a free slot for this new device (no I/O needed).
 	if freeIP := firstFreeBlockIP(blockIPs, used); freeIP != "" {
-		return assign(freeIP)
+		ipOut, denyOut := assign(freeIP)
+		s.mu.Unlock()
+		return ipOut, denyOut
 	}
 
-	// (2) Reclaim the OLDEST abandoned gap-lease (pending older than the grace) before
-	// evicting/denying. A fresh in-flight dial (younger than the grace) and a live
-	// session (never in s.pending — cleared at Acct-Start) are both left untouched.
+	// OpenConnect reconcile against ocserv's ground truth, with all OS probing and
+	// nft cleanup performed strictly outside s.mu while ipRetiring fences the IP.
+	if protocol == "openconnect" {
+		var probeCandidates []staleOC
+		for _, ip := range blockIPs {
+			if s.ipRetiring[ip] != 0 {
+				continue
+			}
+			sid := ocSessionKey(ip)
+			sess, ok := s.sessions[sid]
+			if !ok || !ocProbeReady(sess, now) {
+				continue
+			}
+			probeCandidates = append(probeCandidates, staleOC{sid: sid, ip: ip, sess: sess})
+		}
+		if len(probeCandidates) > 0 {
+			s.mu.Unlock()
+			var inactive []staleOC
+			for _, c := range probeCandidates {
+				if !s.ocIsActive(c.ip) {
+					inactive = append(inactive, c)
+				}
+			}
+			s.mu.Lock()
+			var staleCandidates []legacyRetireCandidate
+			for _, c := range inactive {
+				staleCandidates = append(staleCandidates, legacyRetireCandidate{sid: c.sid, sess: c.sess})
+			}
+			ready, _ := s.prepareAndPersistLegacyRetirementsLocked(staleCandidates, true)
+			if len(ready) > 0 {
+				s.mu.Unlock()
+				for _, p := range ready {
+					sess := p.sess
+					if err := s.executeDurableLegacyRetirement(p, func(up, down int64) {
+						if sess != nil {
+							sess.activity.reportObservedEnd(up, down)
+						}
+					}); err == nil {
+						logger.Debugf("RADIUS: oc reclaimed stale block IP %s (ocserv tunnel gone)", p.ip)
+					}
+				}
+				s.mu.Lock()
+			}
+			now = time.Now()
+			used = buildUsed(now)
+			if freeIP := firstFreeBlockIP(blockIPs, used); freeIP != "" {
+				ipOut, denyOut := assign(freeIP)
+				s.mu.Unlock()
+				return ipOut, denyOut
+			}
+		}
+	}
+
+	// (2) Reclaim the OLDEST abandoned gap-lease (pending older than the grace).
 	var ghostIP string
 	var ghostTS time.Time
 	for _, ip := range blockIPs {
+		if s.ipRetiring[ip] != 0 || durablyFenced[ip] {
+			continue
+		}
 		if ts, ok := s.pending[ip]; ok && now.Sub(ts) > pendingReclaimGrace {
 			if ghostIP == "" || ts.Before(ghostTS) {
 				ghostIP, ghostTS = ip, ts
@@ -1788,61 +2770,52 @@ func (s *RadiusService) allocateBlockIP(inboundId, accountSlot int, blockIPs []s
 		}
 	}
 	if ghostIP != "" {
-		return assign(ghostIP)
+		ipOut, denyOut := assign(ghostIP)
+		s.mu.Unlock()
+		return ipOut, denyOut
 	}
 
-	// (3) Block full. "accept": evict the account's oldest live device and reuse its IP.
+	// (3) Block full. "accept": fence victimIP under s.mu (ipRetiring), run counter
+	// fold, nft removal, and daemon disconnect outside s.mu, and assign victimIP
+	// only after all cleanup steps succeed. On any failure (Fold, Remove, or Kill),
+	// keep ipRetiring fenced via ipPendingRetire (true fail-closed) until retried.
 	if strategy == "accept" {
-		if victimSID, victimIP := oldestBlockSession(s.sessions, blockSet); victimIP != "" {
-			victim := s.sessions[victimSID]
-			delete(s.sessions, victimSID)
-			if victim != nil {
-				victim.activity.invalidateTunnel()
+		eligibleBlock := make(map[string]bool, len(blockSet))
+		for ip := range blockSet {
+			if s.ipRetiring[ip] == 0 && !durablyFenced[ip] {
+				eligibleBlock[ip] = true
 			}
-			// Fold the evicted device's final counter bytes into its quota BEFORE deleting
-			// the nft counters — same as the Acct-Stop path (see handleAcct) — otherwise
-			// eviction silently drops the traffic accumulated since the last 10s collection.
-			// Under a redial storm (pptp CHAP churn re-keys the same device to a new NAS-Port,
-			// tripping this evict-and-readmit repeatedly) that lost traffic zeroes out real
-			// usage — the pptp multi-user "counted 0" bug. Folding first can't over-count:
-			// ReadAndResetClientCounters zeroes the counter, so the readmit starts from 0.
-			if victim != nil && victim.email != "" {
-				up, down := s.nftService.ReadAndResetClientCounters(protocol, victimIP)
-				victim.activity.report(up, down, true)
-				foldClientTraffic(victim.email, victim.protocol, victim.inboundId, up, down)
-			}
-			s.nftService.RemoveClientAccounting(protocol, victimIP)
-			// Force the old device's link down. L2TP/PPTP delete the ppp interface;
-			// ocserv has no ppp iface, so disconnect via occtl; SSTP is a single
-			// accel-ppp daemon (no per-connection pppd), so disconnect via accel-cmd.
-			// inboundId is this account's inbound — the one whose daemon holds victimIP.
-			if protocol == "openconnect" {
-				killOcservByIP(inboundId, victimIP)
-			} else if protocol == "sstp" {
-				_ = (&SstpService{}).KillClientIP(&model.Inbound{Id: inboundId}, victimIP)
-			} else if protocol == "ikev2" {
-				// A single shared charon serves every inbound — terminate by virtual IP,
-				// ASYNCHRONOUSLY. The kill MUST NOT run inside this RADIUS auth handler:
-				// killIkev2ByIP calls `swanctl --list-sas`, and while THIS device's own
-				// IKE_SA is mid-authentication (its charon worker thread is blocked in
-				// eap-radius waiting for the very Access-Accept we're about to return),
-				// list-sas blocks on that checked-out SA until charon's RADIUS retransmit
-				// gives up (~14s) — a circular wait through charon's SA-manager lock that
-				// fails the new device. Returning first lets charon finish this handshake
-				// and release the SA; the goroutine's list-sas is then instant. It targets
-				// the OLDEST SA on the IP (killIkev2ByIP → lowest unique-id), so the just-
-				// admitted new device (higher id, briefly sharing the reused vip) is safe.
-				go (&Ikev2Service{}).KillClientIP(nil, victimIP)
-			} else {
-				killPPPByIP(victimIP)
-			}
-			logger.Infof("RADIUS: user-limit accept — evicted oldest device ip=%s proto=%s to admit new device", victimIP, protocol)
-			return assign(victimIP)
 		}
-		// No live device to evict (all slots pending/mid-handshake) — deny for now.
+		if victimSID, victimIP := oldestBlockSession(s.sessions, eligibleBlock); victimIP != "" {
+			victim := s.sessions[victimSID]
+			ready, failed := s.prepareAndPersistLegacyRetirementsLocked([]legacyRetireCandidate{{sid: victimSID, sess: victim}}, false)
+			if len(ready) == 0 {
+				if err := failed[victimIP]; err != nil {
+					logger.Warningf("RADIUS: user-limit accept eviction aborted before mutate (fail-closed) ip=%s proto=%s: %v", victimIP, protocol, err)
+				}
+				s.mu.Unlock()
+				return nil, true
+			}
+			s.mu.Unlock()
+			p := ready[0]
+			if cleanupErr := s.executeDurableLegacyRetirement(p, func(up, down int64) {
+				if victim != nil {
+					victim.activity.report(up, down, true)
+				}
+			}); cleanupErr != nil {
+				logger.Warningf("RADIUS: user-limit accept eviction aborted (fail-closed, IP fenced) ip=%s proto=%s: %v", victimIP, protocol, cleanupErr)
+				return nil, true
+			}
+			s.mu.Lock()
+			now = time.Now()
+			ipOut, denyOut := assign(victimIP)
+			s.mu.Unlock()
+			logger.Infof("RADIUS: user-limit accept — evicted oldest device ip=%s proto=%s to admit new device", victimIP, protocol)
+			return ipOut, denyOut
+		}
 	}
 
-	// "reject" (default) or nothing evictable: deny the dial.
+	s.mu.Unlock()
 	return nil, true
 }
 
@@ -1879,9 +2852,13 @@ func oldestBlockSession(sessions map[string]*radiusSession, blockIPs map[string]
 // whose peer address is ip (freeing the tunnel IP). The supervising daemon reaps
 // the orphaned pppd. Best-effort: any lookup/exec error is ignored.
 func killPPPByIP(ip string) {
+	_ = killPPPByIPErr(ip)
+}
+
+func killPPPByIPErr(ip string) error {
 	out, err := exec.Command("ip", "-o", "addr", "show").Output()
 	if err != nil {
-		return
+		return fmt.Errorf("ip addr show failed: %w", err)
 	}
 	needle := "peer " + ip + "/"
 	for _, line := range strings.Split(string(out), "\n") {
@@ -1896,9 +2873,12 @@ func killPPPByIP(ip string) {
 		if !strings.HasPrefix(iface, "ppp") {
 			continue
 		}
-		_ = exec.Command("ip", "link", "delete", iface).Run()
-		return
+		if err := exec.Command("ip", "link", "delete", iface).Run(); err != nil {
+			return fmt.Errorf("ip link delete %s failed: %w", iface, err)
+		}
+		return nil
 	}
+	return nil
 }
 
 // computeVpnClientIP computes the deterministic IP for the L2TP/PPTP client at

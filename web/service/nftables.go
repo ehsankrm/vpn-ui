@@ -1307,30 +1307,90 @@ func (s *NftService) RemoveClientAccounting(protocol, ip string) error {
 // client's quota). Zeroing here also stops the periodic job from double-counting
 // the same bytes.
 func (s *NftService) ReadAndResetClientCounters(protocol, ip string) (up, down int64) {
-	counterIP := counterKey(ip)
-	up = s.resetCounter(fmt.Sprintf("%s_up_%s", protocol, counterIP))
-	down = s.resetCounter(fmt.Sprintf("%s_down_%s", protocol, counterIP))
+	up, down, _ = s.ReadAndResetClientCountersErr(protocol, ip)
 	return up, down
 }
 
-// resetCounter atomically reads+zeros one named counter, returning its bytes (0 if
-// missing/unparseable).
-func (s *NftService) resetCounter(name string) int64 {
-	out, err := exec.Command("nft", "-j", "reset", "counter", "ip", "vpn", name).Output()
+// ReadAndResetClientCountersErr atomically reads and resets this client's up/down
+// counters, returning an error if nft execution, JSON decoding, or counter lookup fails.
+func (s *NftService) ReadAndResetClientCountersErr(protocol, ip string) (up, down int64, err error) {
+	up, err = s.ResetClientUpCounterErr(protocol, ip)
 	if err != nil {
-		return 0
+		return 0, 0, err
+	}
+	down, err = s.ResetClientDownCounterErr(protocol, ip)
+	if err != nil {
+		return up, 0, err
+	}
+	return up, down, nil
+}
+
+// ResetClientUpCounterErr atomically reads and resets only the upload counter for (protocol, ip).
+func (s *NftService) ResetClientUpCounterErr(protocol, ip string) (int64, error) {
+	return s.resetCounterErr(fmt.Sprintf("%s_up_%s", protocol, counterKey(ip)))
+}
+
+// ResetClientDownCounterErr atomically reads and resets only the download counter for (protocol, ip).
+func (s *NftService) ResetClientDownCounterErr(protocol, ip string) (int64, error) {
+	return s.resetCounterErr(fmt.Sprintf("%s_down_%s", protocol, counterKey(ip)))
+}
+
+// ReadClientUpCounterErr non-destructively reads the cumulative upload counter for (protocol, ip).
+func (s *NftService) ReadClientUpCounterErr(protocol, ip string) (int64, error) {
+	return s.readCounterErr(fmt.Sprintf("%s_up_%s", protocol, counterKey(ip)))
+}
+
+// ReadClientDownCounterErr non-destructively reads the cumulative download counter for (protocol, ip).
+func (s *NftService) ReadClientDownCounterErr(protocol, ip string) (int64, error) {
+	return s.readCounterErr(fmt.Sprintf("%s_down_%s", protocol, counterKey(ip)))
+}
+
+func (s *NftService) resetCounterErr(name string) (int64, error) {
+	return resetCounterWithRunner(name, func(args ...string) ([]byte, error) {
+		return exec.Command("nft", args...).Output()
+	})
+}
+
+func (s *NftService) readCounterErr(name string) (int64, error) {
+	return readCounterWithRunner(name, func(args ...string) ([]byte, error) {
+		return exec.Command("nft", args...).Output()
+	})
+}
+
+func resetCounterWithRunner(name string, run func(args ...string) ([]byte, error)) (int64, error) {
+	out, err := run("-j", "reset", "counter", "ip", "vpn", name)
+	if err != nil {
+		return 0, fmt.Errorf("nft reset counter %s: %w", name, err)
 	}
 	var res nftCounterOutput
-	if json.Unmarshal(out, &res) != nil {
-		return 0
+	if err := json.Unmarshal(out, &res); err != nil {
+		return 0, fmt.Errorf("decode nft reset counter %s: %w", name, err)
 	}
 	for _, raw := range res.Nftables {
 		var e nftCounterEntry
-		if json.Unmarshal(raw, &e) == nil && e.Counter != nil && e.Counter.Name == name {
-			return e.Counter.Bytes
+		if err := json.Unmarshal(raw, &e); err == nil && e.Counter != nil && e.Counter.Name == name {
+			return e.Counter.Bytes, nil
 		}
 	}
-	return 0
+	return 0, fmt.Errorf("nft counter %s missing from reset output", name)
+}
+
+func readCounterWithRunner(name string, run func(args ...string) ([]byte, error)) (int64, error) {
+	out, err := run("-j", "list", "counter", "ip", "vpn", name)
+	if err != nil {
+		return 0, fmt.Errorf("nft list counter %s: %w", name, err)
+	}
+	var res nftCounterOutput
+	if err := json.Unmarshal(out, &res); err != nil {
+		return 0, fmt.Errorf("decode nft list counter %s: %w", name, err)
+	}
+	for _, raw := range res.Nftables {
+		var e nftCounterEntry
+		if err := json.Unmarshal(raw, &e); err == nil && e.Counter != nil && e.Counter.Name == name {
+			return e.Counter.Bytes, nil
+		}
+	}
+	return 0, fmt.Errorf("nft counter %s missing from list output", name)
 }
 
 // CollectAndResetTraffic atomically reads and resets all VPN traffic counters.

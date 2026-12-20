@@ -1,6 +1,7 @@
 package database
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -1091,6 +1092,11 @@ func migrateRadiusAllocationIndexes(gdb *gorm.DB) error {
 			return fmt.Errorf("migrate radius allocation indexes: %w", err)
 		}
 	}
+	if gdb.Migrator().HasTable(&model.RadiusLegacyIPRetirement{}) {
+		if err := gdb.Exec("CREATE UNIQUE INDEX IF NOT EXISTS ux_radius_legacy_ip_retire_active_ip ON radius_legacy_ip_retirements(ip) WHERE state = 'retiring'").Error; err != nil {
+			return fmt.Errorf("migrate radius legacy ip retirement index: %w", err)
+		}
+	}
 	if gdb.Migrator().HasTable(&model.RadiusRetirementAuditLog{}) {
 		for _, sql := range []string{
 			"CREATE INDEX IF NOT EXISTS idx_radius_retirement_audit_intent ON radius_retirement_audit_logs(intent_id, created_at, id)",
@@ -1103,4 +1109,378 @@ func migrateRadiusAllocationIndexes(gdb *gorm.DB) error {
 		}
 	}
 	return nil
+}
+
+// IsIPDurablyFenced reports whether ip is blocked from new allocation by any durable
+// Stage D or Legacy retirement/allocation state in SQLite. Fails closed on DB errors.
+func IsIPDurablyFenced(gdb *gorm.DB, ip string) (bool, string, error) {
+	ip = strings.TrimSpace(ip)
+	if gdb == nil || ip == "" {
+		return false, "", nil
+	}
+	if gdb.Migrator().HasTable(&model.RadiusAllocationTransaction{}) {
+		var txCount int64
+		if err := gdb.Model(&model.RadiusAllocationTransaction{}).
+			Where("ip = ? AND state = ?", ip, radiusAllocationPrepared).
+			Count(&txCount).Error; err != nil {
+			return true, "prepared_tx_check_error", err
+		}
+		if txCount > 0 {
+			return true, "prepared_allocation_tx", nil
+		}
+	}
+	if gdb.Migrator().HasTable(&model.RadiusRetirementIntent{}) {
+		var intentCount int64
+		if err := gdb.Model(&model.RadiusRetirementIntent{}).
+			Where("victim_ip = ? AND state IN ?", ip, []string{radiusRetirementPending, radiusRetirementProcessing, radiusRetirementQuarantined}).
+			Count(&intentCount).Error; err != nil {
+			return true, "retirement_intent_check_error", err
+		}
+		if intentCount > 0 {
+			return true, "active_retirement_intent", nil
+		}
+	}
+	if gdb.Migrator().HasTable(&model.RadiusLegacyIPRetirement{}) {
+		var legacyCount int64
+		if err := gdb.Model(&model.RadiusLegacyIPRetirement{}).
+			Where("ip = ? AND state = ?", ip, "retiring").
+			Count(&legacyCount).Error; err != nil {
+			return true, "legacy_retirement_check_error", err
+		}
+		if legacyCount > 0 {
+			return true, "active_legacy_ip_retirement", nil
+		}
+	}
+	return false, "", nil
+}
+
+func UpsertRadiusLegacyIPRetirement(gdb *gorm.DB, row model.RadiusLegacyIPRetirement) error {
+	if gdb == nil || strings.TrimSpace(row.IP) == "" || strings.TrimSpace(row.FoldKey) == "" {
+		return ErrRadiusAllocationInput
+	}
+	if row.State == "" {
+		row.State = "retiring"
+	}
+	if row.UpdatedAt == 0 {
+		row.UpdatedAt = time.Now().Unix()
+	}
+	return gdb.Transaction(func(tx *gorm.DB) error {
+		var existing model.RadiusLegacyIPRetirement
+		err := tx.Where("fold_key = ?", row.FoldKey).First(&existing).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return tx.Create(&row).Error
+		}
+		if err != nil {
+			return err
+		}
+		if existing.State == "completed" {
+			return nil
+		}
+		updates := map[string]any{
+			"up_read_done":   row.UpReadDone,
+			"down_read_done": row.DownReadDone,
+			"pending_up":     row.PendingUp,
+			"pending_down":   row.PendingDown,
+			"up_read_err":    row.UpReadErr,
+			"down_read_err":  row.DownReadErr,
+			"folded":         row.Folded,
+			"fold_attempts":  row.FoldAttempts,
+			"permanent_err":  row.PermanentErr,
+			"nft_removed":    row.NftRemoved,
+			"killed":         row.Killed,
+			"state":          row.State,
+			"last_err":       row.LastErr,
+			"updated_at":     row.UpdatedAt,
+		}
+		return tx.Model(&model.RadiusLegacyIPRetirement{}).Where("id = ?", existing.Id).Updates(updates).Error
+	})
+}
+
+func CompleteRadiusLegacyIPRetirement(gdb *gorm.DB, foldKey string, updatedAt int64) error {
+	foldKey = strings.TrimSpace(foldKey)
+	if gdb == nil || foldKey == "" {
+		return ErrRadiusAllocationInput
+	}
+	if updatedAt == 0 {
+		updatedAt = time.Now().Unix()
+	}
+	return gdb.Model(&model.RadiusLegacyIPRetirement{}).
+		Where("fold_key = ?", foldKey).
+		Updates(map[string]any{
+			"state":         "completed",
+			"folded":        true,
+			"nft_removed":   true,
+			"killed":        true,
+			"permanent_err": false,
+			"last_err":      "",
+			"updated_at":    updatedAt,
+		}).Error
+}
+
+func ListActiveRadiusLegacyIPRetirements(gdb *gorm.DB, limit int) ([]model.RadiusLegacyIPRetirement, error) {
+	if gdb == nil {
+		return nil, ErrRadiusAllocationInput
+	}
+	if limit <= 0 {
+		limit = 500
+	}
+	var rows []model.RadiusLegacyIPRetirement
+	err := gdb.Where("state = ?", "retiring").Order("id ASC").Limit(limit).Find(&rows).Error
+	return rows, err
+}
+
+const (
+	legacyCollectorSourceKey     = "radius:legacy"
+	legacyCollectorGenerationKey = "legacy:default"
+)
+
+type legacyCounterCheckpointSnapshot struct {
+	Up   int64 `json:"up"`
+	Down int64 `json:"down"`
+}
+
+func legacyCounterStreamKey(protocol, ip string) string {
+	return strings.TrimSpace(protocol) + ":" + strings.TrimSpace(ip)
+}
+
+func ensureLegacyCollectorCheckpointTx(tx *gorm.DB, protocol, ip string, nowUnix int64) (*model.CollectorCheckpoint, legacyCounterCheckpointSnapshot, error) {
+	var snap legacyCounterCheckpointSnapshot
+	streamKey := legacyCounterStreamKey(protocol, ip)
+	if streamKey == ":" || strings.TrimSpace(protocol) == "" || strings.TrimSpace(ip) == "" {
+		return nil, snap, ErrRadiusAllocationInput
+	}
+
+	var src model.CollectorSource
+	err := tx.Where("source_key = ?", legacyCollectorSourceKey).First(&src).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		src = model.CollectorSource{
+			SourceKey:   legacyCollectorSourceKey,
+			SourceType:  "radius_legacy",
+			InstanceKey: "local",
+			State:       "active",
+			CreatedAt:   nowUnix,
+			UpdatedAt:   nowUnix,
+		}
+		if err := tx.Create(&src).Error; err != nil {
+			return nil, snap, err
+		}
+	} else if err != nil {
+		return nil, snap, err
+	}
+
+	var gen model.CollectorGeneration
+	err = tx.Where("source_id = ? AND generation_key = ?", src.Id, legacyCollectorGenerationKey).First(&gen).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		gen = model.CollectorGeneration{
+			SourceID:      src.Id,
+			GenerationKey: legacyCollectorGenerationKey,
+			State:         "open",
+			StartedAt:     nowUnix,
+		}
+		if err := tx.Create(&gen).Error; err != nil {
+			return nil, snap, err
+		}
+	} else if err != nil {
+		return nil, snap, err
+	}
+
+	var cp model.CollectorCheckpoint
+	err = tx.Where("source_id = ? AND generation_id = ? AND stream_key = ?", src.Id, gen.Id, streamKey).First(&cp).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		raw, _ := json.Marshal(snap)
+		cp = model.CollectorCheckpoint{
+			SourceID:     src.Id,
+			GenerationID: gen.Id,
+			StreamKey:    streamKey,
+			LastSequence: 0,
+			SnapshotJSON: string(raw),
+			UpdatedAt:    nowUnix,
+		}
+		if err := tx.Create(&cp).Error; err != nil {
+			return nil, snap, err
+		}
+		return &cp, snap, nil
+	}
+	if err != nil {
+		return nil, snap, err
+	}
+	if strings.TrimSpace(cp.SnapshotJSON) != "" {
+		if err := json.Unmarshal([]byte(cp.SnapshotJSON), &snap); err != nil {
+			return nil, snap, fmt.Errorf("decode legacy collector checkpoint %s: %w", streamKey, err)
+		}
+	}
+	return &cp, snap, nil
+}
+
+// RecordLegacyCounterCheckpointAndRetire atomically computes the delta from the
+// last durable CollectorCheckpoint for (protocol, ip), advances the checkpoint
+// for each newly read direction, and upserts RadiusLegacyIPRetirement in a
+// single SQLite transaction. Because reads use non-destructive `nft list counter`,
+// a crash before this commit loses neither kernel bytes nor checkpoint state.
+func RecordLegacyCounterCheckpointAndRetire(
+	gdb *gorm.DB,
+	row model.RadiusLegacyIPRetirement,
+	observedUp int64,
+	observedDown int64,
+	upCompleted bool,
+	downCompleted bool,
+) (deltaUp int64, deltaDown int64, err error) {
+	row.FoldKey = strings.TrimSpace(row.FoldKey)
+	row.IP = strings.TrimSpace(row.IP)
+	row.Protocol = strings.TrimSpace(row.Protocol)
+	if gdb == nil || row.FoldKey == "" || row.IP == "" || row.Protocol == "" {
+		return 0, 0, ErrRadiusAllocationInput
+	}
+	nowUnix := row.UpdatedAt
+	if nowUnix == 0 {
+		nowUnix = time.Now().Unix()
+		row.UpdatedAt = nowUnix
+	}
+	if row.State == "" {
+		row.State = "retiring"
+	}
+
+	radiusAllocationTransitionMu.Lock()
+	defer radiusAllocationTransitionMu.Unlock()
+
+	err = gdb.Transaction(func(tx *gorm.DB) error {
+		hasCollectorTables := tx.Migrator().HasTable(&model.CollectorSource{}) &&
+			tx.Migrator().HasTable(&model.CollectorGeneration{}) &&
+			tx.Migrator().HasTable(&model.CollectorCheckpoint{})
+		if (upCompleted || downCompleted) && hasCollectorTables {
+			cp, snap, cpErr := ensureLegacyCollectorCheckpointTx(tx, row.Protocol, row.IP, nowUnix)
+			if cpErr != nil {
+				return cpErr
+			}
+			if upCompleted {
+				if observedUp >= snap.Up {
+					deltaUp = observedUp - snap.Up
+				} else {
+					deltaUp = observedUp
+				}
+				snap.Up = observedUp
+				row.PendingUp += deltaUp
+				row.UpReadDone = true
+				row.UpReadErr = ""
+			}
+			if downCompleted {
+				if observedDown >= snap.Down {
+					deltaDown = observedDown - snap.Down
+				} else {
+					deltaDown = observedDown
+				}
+				snap.Down = observedDown
+				row.PendingDown += deltaDown
+				row.DownReadDone = true
+				row.DownReadErr = ""
+			}
+			raw, mErr := json.Marshal(snap)
+			if mErr != nil {
+				return mErr
+			}
+			if uErr := tx.Model(&model.CollectorCheckpoint{}).
+				Where("id = ?", cp.Id).
+				Updates(map[string]any{
+					"last_sequence": cp.LastSequence + 1,
+					"snapshot_json": string(raw),
+					"updated_at":    nowUnix,
+				}).Error; uErr != nil {
+				return uErr
+			}
+		} else if upCompleted || downCompleted {
+			if upCompleted {
+				deltaUp = observedUp
+				row.PendingUp += deltaUp
+				row.UpReadDone = true
+				row.UpReadErr = ""
+			}
+			if downCompleted {
+				deltaDown = observedDown
+				row.PendingDown += deltaDown
+				row.DownReadDone = true
+				row.DownReadErr = ""
+			}
+		}
+
+		var existing model.RadiusLegacyIPRetirement
+		fErr := tx.Where("fold_key = ?", row.FoldKey).First(&existing).Error
+		if errors.Is(fErr, gorm.ErrRecordNotFound) {
+			return tx.Create(&row).Error
+		}
+		if fErr != nil {
+			return fErr
+		}
+		if existing.State == "completed" {
+			return nil
+		}
+		updates := map[string]any{
+			"up_read_done":   row.UpReadDone,
+			"down_read_done": row.DownReadDone,
+			"pending_up":     row.PendingUp,
+			"pending_down":   row.PendingDown,
+			"up_read_err":    row.UpReadErr,
+			"down_read_err":  row.DownReadErr,
+			"folded":         row.Folded,
+			"fold_attempts":  row.FoldAttempts,
+			"permanent_err":  row.PermanentErr,
+			"nft_removed":    row.NftRemoved,
+			"killed":         row.Killed,
+			"state":          row.State,
+			"last_err":       row.LastErr,
+			"updated_at":     row.UpdatedAt,
+		}
+		return tx.Model(&model.RadiusLegacyIPRetirement{}).Where("id = ?", existing.Id).Updates(updates).Error
+	})
+	return deltaUp, deltaDown, err
+}
+
+// CompleteLegacyRetirementWithCheckpointReset atomically resets the legacy
+// CollectorCheckpoint baseline to zero (after nft rules/counters were removed)
+// and marks the RadiusLegacyIPRetirement record as completed.
+func CompleteLegacyRetirementWithCheckpointReset(gdb *gorm.DB, foldKey, protocol, ip string, updatedAt int64) error {
+	foldKey = strings.TrimSpace(foldKey)
+	protocol = strings.TrimSpace(protocol)
+	ip = strings.TrimSpace(ip)
+	if gdb == nil || foldKey == "" {
+		return ErrRadiusAllocationInput
+	}
+	if updatedAt == 0 {
+		updatedAt = time.Now().Unix()
+	}
+
+	radiusAllocationTransitionMu.Lock()
+	defer radiusAllocationTransitionMu.Unlock()
+
+	return gdb.Transaction(func(tx *gorm.DB) error {
+		hasCollectorTables := tx.Migrator().HasTable(&model.CollectorSource{}) &&
+			tx.Migrator().HasTable(&model.CollectorGeneration{}) &&
+			tx.Migrator().HasTable(&model.CollectorCheckpoint{})
+		if protocol != "" && ip != "" && hasCollectorTables {
+			cp, _, cpErr := ensureLegacyCollectorCheckpointTx(tx, protocol, ip, updatedAt)
+			if cpErr != nil {
+				return cpErr
+			}
+			zeroJSON, _ := json.Marshal(legacyCounterCheckpointSnapshot{})
+			if err := tx.Model(&model.CollectorCheckpoint{}).
+				Where("id = ?", cp.Id).
+				Updates(map[string]any{
+					"last_sequence": cp.LastSequence + 1,
+					"snapshot_json": string(zeroJSON),
+					"updated_at":    updatedAt,
+				}).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Model(&model.RadiusLegacyIPRetirement{}).
+			Where("fold_key = ?", foldKey).
+			Updates(map[string]any{
+				"state":         "completed",
+				"folded":        true,
+				"nft_removed":   true,
+				"killed":        true,
+				"permanent_err": false,
+				"last_err":      "",
+				"updated_at":    updatedAt,
+			}).Error
+	})
 }

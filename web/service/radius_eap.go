@@ -329,6 +329,14 @@ func (s *RadiusService) eapAccept(w radius.ResponseWriter, r *radius.Request, st
 		return
 	}
 
+	if st.protocol == "ikev2" && clientIP != nil {
+		if err := s.attachAndCommitIkev2StageD(st.inboundId, st.username, clientIP.String()); err != nil {
+			logger.Warningf("RADIUS(EAP): Stage D attach/commit failed (fail-closed) user=%s ip=%s: %v", st.username, clientIP.String(), err)
+			s.sendEAPReject(w, r, eapID)
+			return
+		}
+	}
+
 	accept := r.Response(radius.CodeAccessAccept)
 	// EAP-Success — its id echoes the client's final EAP-Response.
 	_ = rfc2869.EAPMessage_Set(accept, buildEAPPacket(eapCodeSuccess, eapID, 0, nil))

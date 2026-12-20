@@ -106,6 +106,8 @@ func initModels() error {
 		&model.RadiusRetirementAuditLog{},
 		// Durable source samples are inert until a retirement worker applies the fold.
 		&model.RadiusAllocationFoldSample{},
+		&model.RadiusLegacyFoldLedger{},
+		&model.RadiusLegacyIPRetirement{},
 	}
 	for _, model := range models {
 		if err := db.AutoMigrate(model); err != nil {

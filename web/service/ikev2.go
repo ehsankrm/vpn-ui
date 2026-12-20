@@ -1154,6 +1154,9 @@ func (s *Ikev2Service) Poll() ([]rbridge.Live, error) {
 		conn := s.certBaseName(inbound.Id)
 		for _, sa := range sas {
 			if sa.conn == conn && sa.vip != "" {
+				if fenced, _, fErr := database.IsIPDurablyFenced(database.GetDB(), sa.vip); fErr != nil || fenced {
+					continue
+				}
 				live = append(live, rbridge.Live{
 					Protocol:  "ikev2",
 					InboundID: inbound.Id,

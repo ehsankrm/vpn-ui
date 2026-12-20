@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"sort"
 	"time"
 
@@ -77,8 +78,14 @@ func addTo(deltas map[membershipUsageKey]*membershipUsageDelta, inboundId int, e
 // ApplyMemberships and SyncInboundAccounts; a row conjured here would be a
 // membership the projection never made, and the next sync would delete it anyway.
 func addMembershipTraffic(tx *gorm.DB, deltas map[membershipUsageKey]*membershipUsageDelta) {
+	if err := addMembershipTrafficErr(tx, deltas); err != nil {
+		logger.Warning("per-inbound usage: ", err)
+	}
+}
+
+func addMembershipTrafficErr(tx *gorm.DB, deltas map[membershipUsageKey]*membershipUsageDelta) error {
 	if len(deltas) == 0 || tx == nil {
-		return
+		return nil
 	}
 	for key, d := range deltas {
 		if d.up == 0 && d.down == 0 && d.allTime == 0 {
@@ -95,9 +102,10 @@ func addMembershipTraffic(tx *gorm.DB, deltas map[membershipUsageKey]*membership
 			  AND account_id IN (SELECT id FROM accounts WHERE LOWER(TRIM(email)) = ?)`,
 			d.up, d.down, d.allTime, key.inboundId, key.emailKey).Error
 		if err != nil {
-			logger.Warning("per-inbound usage: cannot attribute traffic to inbound ", key.inboundId, " for ", key.emailKey, ": ", err)
+			return fmt.Errorf("cannot attribute traffic to inbound %d for %s: %w", key.inboundId, key.emailKey, err)
 		}
 	}
+	return nil
 }
 
 // resetMembershipUsage zeroes the breakdown for the given accounts, and is the

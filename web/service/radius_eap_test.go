@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/md5"
 	"encoding/binary"
@@ -15,6 +16,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/logger"
 
 	"github.com/op/go-logging"
+	"gorm.io/gorm"
 	"layeh.com/radius"
 	"layeh.com/radius/rfc2759"
 	"layeh.com/radius/rfc2865"
@@ -71,12 +73,29 @@ func TestHandleAuthIKEv2EAPMSCHAPv2(t *testing.T) {
 
 	const secret = "testsecret"
 	const user, pass = "ikuser", "ikpass"
+	genKey := "gen-eap-test-1"
+	initIkev2StageDTestGeneration(t, db, genKey)
+	lockPath := filepath.Join(t.TempDir(), "eap_lifecycle.lock")
+	ruleMgr := &ikev2StageDFakeRuleManager{}
+	reader := &ikev2StageDFakeSnapshotReader{
+		db: db, genKey: genKey, bootID: "boot-test-ikev2", rulesetID: "ruleset-test-ikev2",
+		trafficByID: map[string][2]uint64{},
+	}
 	s := &RadiusService{
+		foldDB:      db,
 		sessions:    map[string]*radiusSession{},
 		pending:     map[string]time.Time{},
 		stationIP:   map[string]string{},
 		stationSeen: map[string]time.Time{},
 		secret:      []byte(secret),
+		stageDCoordinatorFn: func(_ context.Context, curDB *gorm.DB) (*NftQuotaSessionCoordinator, string, error) {
+			c, err := NewNftQuotaSessionCoordinator(curDB, genKey, lockPath, ruleMgr)
+			if err != nil {
+				return nil, "", err
+			}
+			c.snapshotReader = reader
+			return c, genKey, nil
+		},
 	}
 	nasID := fmt.Sprintf("ikev2-%d", ib.Id)
 

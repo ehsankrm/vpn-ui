@@ -1,8 +1,13 @@
 package service
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"math"
+	"strings"
+	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
@@ -10,6 +15,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/xray"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Traffic Multiplier: a per-inbound policy that weights a client's usage once it
@@ -286,4 +292,99 @@ func foldClientTraffic(email, protocol string, inboundId int, up, down int64) {
 	if err != nil {
 		logger.Warning("fold client traffic for ", email, ": ", err)
 	}
+}
+
+func legacyFoldPayloadHash(foldKey, email, protocol string, inboundId int, up, down int64) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%s|%d|%d|%d", foldKey, email, protocol, inboundId, up, down)))
+	return hex.EncodeToString(sum[:])
+}
+
+// foldClientTrafficWithKeyErr atomically records foldKey in radius_legacy_fold_ledgers
+// and applies the billed traffic delta to client_traffics and account_inbounds inside
+// one SQLite transaction. Retrying the same foldKey with identical payload is a
+// verified idempotent no-op; any database or transaction error is returned to the caller.
+func foldClientTrafficWithKeyErr(db *gorm.DB, foldKey, email, protocol string, inboundId int, up, down int64) error {
+	if email == "" || (up <= 0 && down <= 0) {
+		return nil
+	}
+	foldKey = strings.TrimSpace(foldKey)
+	if foldKey == "" {
+		return errors.New("legacy traffic fold: fold key is required")
+	}
+	if db == nil {
+		db = database.GetDB()
+	}
+	if db == nil {
+		return errors.New("legacy traffic fold: database is not initialized")
+	}
+
+	sourceInboundId := inboundId
+	if sourceInboundId == 0 && protocol != "" {
+		inboundService := InboundService{}
+		sourceInboundId = inboundService.SingleInboundIdByEmail(protocol)[accountKey(email)]
+	}
+	payloadHash := legacyFoldPayloadHash(foldKey, email, protocol, inboundId, up, down)
+
+	return db.Transaction(func(tx *gorm.DB) error {
+		ledger := model.RadiusLegacyFoldLedger{
+			FoldKey:     foldKey,
+			Email:       email,
+			Protocol:    protocol,
+			InboundID:   inboundId,
+			UpBytes:     up,
+			DownBytes:   down,
+			PayloadHash: payloadHash,
+			CreatedAt:   time.Now().Unix(),
+		}
+		res := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "fold_key"}},
+			DoNothing: true,
+		}).Create(&ledger)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			var existing model.RadiusLegacyFoldLedger
+			if err := tx.Where("fold_key = ?", foldKey).First(&existing).Error; err != nil {
+				return err
+			}
+			if existing.PayloadHash != payloadHash {
+				return fmt.Errorf("legacy traffic fold key %q payload conflict", foldKey)
+			}
+			return nil
+		}
+
+		var ct xray.ClientTraffic
+		err := tx.Model(xray.ClientTraffic{}).Where("email = ?", email).First(&ct).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		billedUp, billedDown := up, down
+		billingId := sourceInboundId
+		if billingId == 0 {
+			billingId = ct.InboundId
+		}
+		if billingId != 0 {
+			var inb model.Inbound
+			err := tx.Model(model.Inbound{}).Select(multiplierColumns).
+				Where("id = ?", billingId).First(&inb).Error
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+			if err == nil {
+				billedUp, billedDown = multiplyDelta(&inb, ct.Up+ct.Down, up, down)
+			}
+		}
+		if err := tx.Exec(
+			"UPDATE client_traffics SET up = up + ?, down = down + ?, all_time = COALESCE(all_time, 0) + ? WHERE email = ?",
+			billedUp, billedDown, up+down, email).Error; err != nil {
+			return err
+		}
+		deltas := map[membershipUsageKey]*membershipUsageDelta{}
+		addTo(deltas, sourceInboundId, email, billedUp, billedDown, up+down)
+		return addMembershipTrafficErr(tx, deltas)
+	})
 }

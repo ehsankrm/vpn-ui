@@ -506,6 +506,56 @@ func (RadiusAllocationFoldSample) BeforeDelete(_ *gorm.DB) error {
 	return errors.New("radius allocation fold samples are immutable")
 }
 
+// RadiusLegacyFoldLedger records each legacy RADIUS teardown traffic fold atomically
+// inside the same SQLite transaction that updates client_traffics and account_inbounds,
+// preventing double counting on retries even if in-memory state is lost before marking folded.
+type RadiusLegacyFoldLedger struct {
+	Id          int    `json:"id" gorm:"primaryKey;autoIncrement"`
+	FoldKey     string `json:"foldKey" gorm:"not null;uniqueIndex:ux_radius_legacy_fold_key"`
+	Email       string `json:"email" gorm:"not null;index"`
+	Protocol    string `json:"protocol" gorm:"not null"`
+	InboundID   int    `json:"inboundId" gorm:"not null;default:0"`
+	UpBytes     int64  `json:"upBytes" gorm:"not null"`
+	DownBytes   int64  `json:"downBytes" gorm:"not null"`
+	PayloadHash string `json:"payloadHash" gorm:"not null"`
+	CreatedAt   int64  `json:"createdAt" gorm:"not null;default:0"`
+}
+
+func (RadiusLegacyFoldLedger) BeforeUpdate(_ *gorm.DB) error {
+	return errors.New("radius legacy fold ledger entries are immutable")
+}
+func (RadiusLegacyFoldLedger) BeforeDelete(_ *gorm.DB) error {
+	return errors.New("radius legacy fold ledger entries are immutable")
+}
+
+// RadiusLegacyIPRetirement durably persists in-flight or failed legacy IP retirement
+// state (IP fence, epoch, independent Up/Down reset progress, fold, nft detach, kill)
+// across process restarts so Startup Recovery can resume without releasing the IP early.
+type RadiusLegacyIPRetirement struct {
+	Id              int    `json:"id" gorm:"primaryKey;autoIncrement"`
+	IP              string `json:"ip" gorm:"not null;index"`
+	Protocol        string `json:"protocol" gorm:"not null"`
+	InboundID       int    `json:"inboundId" gorm:"not null;default:0"`
+	Epoch           uint64 `json:"epoch" gorm:"not null"`
+	FoldKey         string `json:"foldKey" gorm:"not null;uniqueIndex:ux_radius_legacy_ip_retire_fold_key"`
+	Email           string `json:"email" gorm:"not null;default:''"`
+	StartedUnixNano int64  `json:"startedUnixNano" gorm:"not null;default:0"`
+	UpReadDone      bool   `json:"upReadDone" gorm:"not null;default:false"`
+	DownReadDone    bool   `json:"downReadDone" gorm:"not null;default:false"`
+	PendingUp       int64  `json:"pendingUp" gorm:"not null;default:0"`
+	PendingDown     int64  `json:"pendingDown" gorm:"not null;default:0"`
+	UpReadErr       string `json:"upReadErr" gorm:"type:text"`
+	DownReadErr     string `json:"downReadErr" gorm:"type:text"`
+	Folded          bool   `json:"folded" gorm:"not null;default:false"`
+	FoldAttempts    int    `json:"foldAttempts" gorm:"not null;default:0"`
+	PermanentErr    bool   `json:"permanentErr" gorm:"not null;default:false"`
+	NftRemoved      bool   `json:"nftRemoved" gorm:"not null;default:false"`
+	Killed          bool   `json:"killed" gorm:"not null;default:false"`
+	State           string `json:"state" gorm:"not null;default:'retiring';index"`
+	LastErr         string `json:"lastErr" gorm:"type:text"`
+	UpdatedAt       int64  `json:"updatedAt" gorm:"not null;default:0"`
+}
+
 // QuotaRenewalNotice is a durable outbox record created in the same transaction
 // as a reseller quota-credit renewal. Delivery workers must never resend an
 // ambiguous attempt automatically: Telegram may have accepted the message

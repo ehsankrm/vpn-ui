@@ -152,6 +152,14 @@ func (o *LocalRadiusRetirementOperations) TerminateTunnel(
 	if strings.TrimSpace(intent.CounterGeneration) == "" {
 		return ErrRadiusRetirementGenerationUnavailable
 	}
+	if strings.EqualFold(strings.TrimSpace(intent.Protocol), "ikev2") && intent.GroupID > 0 && o.DB.Migrator().HasTable(&model.Inbound{}) {
+		var inbound model.Inbound
+		if err := o.DB.WithContext(ctx).First(&inbound, intent.GroupID).Error; err == nil && string(inbound.Protocol) == "ikev2" {
+			if mode := ikev2AuthMode(&inbound); mode != "eap-mschapv2" {
+				return fmt.Errorf("%w: ikev2 inbound %d authMode %s", ErrRadiusRetirementUnsupportedProtocol, intent.GroupID, mode)
+			}
+		}
+	}
 
 	coordinator, _, err := o.coordinatorForGeneration(intent.CounterGeneration)
 	if err != nil {
@@ -735,6 +743,7 @@ type ikev2RetiredCandidate struct {
 	conn               string
 	vip                string
 	remoteIdentity     string
+	eapIdentity        string
 	establishedSeconds int
 	hasEstablished     bool
 }
@@ -742,6 +751,7 @@ type ikev2RetiredCandidate struct {
 var (
 	ikev2EstablishedRe    = regexp.MustCompile(`established:\s*(\d+)s\s+ago`)
 	ikev2RemoteIdentityRe = regexp.MustCompile(`^remote\s+'([^']+)'\s*@`)
+	ikev2RemoteEAPIDRe    = regexp.MustCompile(`^(?:remote-)?eap-id:\s*'([^']+)'`)
 )
 
 func parseIkev2SAsForTermination(output string) []ikev2RetiredCandidate {
@@ -780,6 +790,11 @@ func parseIkev2SAsForTermination(output string) []ikev2RetiredCandidate {
 				out[cur].remoteIdentity = strings.TrimSpace(m[1])
 			}
 		}
+		if out[cur].eapIdentity == "" {
+			if m := ikev2RemoteEAPIDRe.FindStringSubmatch(trimmed); m != nil {
+				out[cur].eapIdentity = strings.TrimSpace(m[1])
+			}
+		}
 	}
 	return out
 }
@@ -813,10 +828,14 @@ func selectIkev2VictimSAID(sas []ikev2RetiredCandidate, intent model.RadiusRetir
 		if sa.conn != expectedConn {
 			continue
 		}
-		if sa.remoteIdentity == "" {
+		saIdentity := sa.eapIdentity
+		if saIdentity == "" {
+			saIdentity = sa.remoteIdentity
+		}
+		if saIdentity == "" {
 			return 0, false, fmt.Errorf("%w: ikev2 SA #%d on %s lacks remote identity", ErrRadiusRetirementAmbiguousSession, sa.id, ip)
 		}
-		if !strings.EqualFold(sa.remoteIdentity, strings.TrimSpace(intent.ClientIdentity)) {
+		if !strings.EqualFold(saIdentity, strings.TrimSpace(intent.ClientIdentity)) {
 			// Belongs to a different user (new owner); never terminate it.
 			continue
 		}

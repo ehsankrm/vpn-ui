@@ -375,6 +375,12 @@ func (s *Server) startRuntimeTasks() {
 	// service/ownership.go.
 	service.OwnSynthesize()
 
+	// Run durable Stage 4B-1B startup recovery BEFORE opening RADIUS listeners so
+	// incomplete retirements and prepared allocations remain fenced before new auths.
+	if err := s.radiusService.RecoverOnStartup(s.ctx); err != nil {
+		logger.Warning("RADIUS: startup recovery finished with errors:", err)
+	}
+
 	// Generate or load RADIUS shared secret and start embedded RADIUS server
 	radiusSecret := s.getOrCreateRadiusSecret()
 	if radiusSecret != "" {

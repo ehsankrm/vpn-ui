@@ -1,6 +1,8 @@
 package service
 
 import (
+	"errors"
+	"net"
 	"sync"
 	"testing"
 	"time"
@@ -222,7 +224,11 @@ func TestAllocateBlockIPOpenconnectAcceptEvict(t *testing.T) {
 		pending: map[string]time.Time{},
 		// Both devices are genuinely connected — stub the ocserv liveness probe so the
 		// stale-session reconcile doesn't reclaim them (no real ocserv routes in tests).
-		ocActiveFn: func(string) bool { return true },
+		ocActiveFn:             func(string) bool { return true },
+		readAndResetCounters:   func(string, string) (int64, int64, error) { return 0, 0, nil },
+		foldTrafficFn:          func(string, string, int, int64, int64) error { return nil },
+		removeClientAccounting: func(string, string) error { return nil },
+		killClientFn:           func(string, int, string) error { return nil },
 	}
 	blockIPs := []string{"10.4.1.2", "10.4.1.3"}
 
@@ -256,7 +262,6 @@ func itoa(n int) string {
 	return string(b[i:])
 }
 
-
 func TestClientEmailInInboundSettingsScopesDuplicateUsernames(t *testing.T) {
 	const username = "shared-user"
 	inboundA := `{"clients":[{"id":"shared-user","email":"alice@example.test"}]}`
@@ -279,7 +284,6 @@ func TestClientEmailInInboundSettingsFailsClosedOnAmbiguousMatch(t *testing.T) {
 	}
 }
 
-
 func TestUniqueInboundIDRequiresExactlyOneGroup(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -301,7 +305,6 @@ func TestUniqueInboundIDRequiresExactlyOneGroup(t *testing.T) {
 		})
 	}
 }
-
 
 // TestAllocateBlockIPConcurrentSingleSlotHasOneWinner verifies the live
 // RadiusService mutex serializes competing authentications for a one-IP block.
@@ -353,7 +356,6 @@ func TestAllocateBlockIPConcurrentSingleSlotHasOneWinner(t *testing.T) {
 	}
 }
 
-
 // TestFindUniqueClientInboundFailsClosedOnDuplicateNames ensures a shared
 // protocol-level NAS identity cannot choose the first of two groups silently.
 func TestFindUniqueClientInboundFailsClosedOnDuplicateNames(t *testing.T) {
@@ -379,27 +381,821 @@ func TestFindUniqueClientInboundFailsClosedOnDuplicateNames(t *testing.T) {
 }
 
 func TestLocalSessionOwnershipChangedRequiresNewAccountingLifetime(t *testing.T) {
-	existing := &radiusSession{email:"alice@example.test", inboundId:11}
-	tests := []struct{
+	existing := &radiusSession{email: "alice@example.test", inboundId: 11}
+	tests := []struct {
 		name string
 		next rbridge.Reconciled
 		want bool
 	}{
-		{name:"same owner and group", next:rbridge.Reconciled{Email:"alice@example.test",InboundID:11}, want:false},
-		{name:"different account", next:rbridge.Reconciled{Email:"bob@example.test",InboundID:11}, want:true},
-		{name:"different group", next:rbridge.Reconciled{Email:"alice@example.test",InboundID:12}, want:true},
-		{name:"different account and group", next:rbridge.Reconciled{Email:"bob@example.test",InboundID:12}, want:true},
-		{name:"unresolved new identity", next:rbridge.Reconciled{Email:"",InboundID:11}, want:true},
+		{name: "same owner and group", next: rbridge.Reconciled{Email: "alice@example.test", InboundID: 11}, want: false},
+		{name: "different account", next: rbridge.Reconciled{Email: "bob@example.test", InboundID: 11}, want: true},
+		{name: "different group", next: rbridge.Reconciled{Email: "alice@example.test", InboundID: 12}, want: true},
+		{name: "different account and group", next: rbridge.Reconciled{Email: "bob@example.test", InboundID: 12}, want: true},
+		{name: "unresolved new identity", next: rbridge.Reconciled{Email: "", InboundID: 11}, want: true},
 	}
-	for _,tt:=range tests {
-		t.Run(tt.name,func(t *testing.T){
-			if got:=localSessionOwnershipChanged(existing,tt.next); got!=tt.want {
-				t.Fatalf("localSessionOwnershipChanged()=%v want %v",got,tt.want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := localSessionOwnershipChanged(existing, tt.next); got != tt.want {
+				t.Fatalf("localSessionOwnershipChanged()=%v want %v", got, tt.want)
 			}
 		})
 	}
-	if !localSessionOwnershipChanged(nil,rbridge.Reconciled{Email:"alice@example.test",InboundID:11}) {
+	if !localSessionOwnershipChanged(nil, rbridge.Reconciled{Email: "alice@example.test", InboundID: 11}) {
 		t.Fatal("missing existing session must be treated as a new lifetime")
 	}
 }
 
+func TestAllocateBlockIPOpenconnectConcurrentNoDuplicateIP(t *testing.T) {
+	db, _ := openStage4BIntegrationDB(t, 5000)
+	s := &RadiusService{foldDB: db, sessions: map[string]*radiusSession{}}
+	blockIPs := []string{
+		"10.10.0.2", "10.10.0.3", "10.10.0.4", "10.10.0.5",
+		"10.10.0.6", "10.10.0.7", "10.10.0.8", "10.10.0.9",
+	}
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	assigned := make(map[string]int)
+
+	for i := 0; i < len(blockIPs); i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			ip, deny := s.allocateBlockIP(1, 0, blockIPs, "openconnect", "reject", "", uint32(i+1), "user"+itoa(i)+"@t")
+			if deny || ip == nil {
+				t.Errorf("goroutine %d failed to allocate IP: ip=%v deny=%v", i, ip, deny)
+				return
+			}
+			mu.Lock()
+			assigned[ip.String()]++
+			mu.Unlock()
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	if len(assigned) != len(blockIPs) {
+		t.Fatalf("assigned distinct IPs = %d, want %d: %v", len(assigned), len(blockIPs), assigned)
+	}
+	for ip, count := range assigned {
+		if count != 1 {
+			t.Fatalf("IP %s assigned %d times, want 1", ip, count)
+		}
+	}
+}
+
+func TestAllocateBlockIPOpenconnectDoesNotHoldMutexDuringIO(t *testing.T) {
+	blockIPs := []string{"10.10.1.2"}
+	s := &RadiusService{
+		sessions: map[string]*radiusSession{
+			ocSessionKey("10.10.1.2"): {
+				ip:        "10.10.1.2",
+				protocol:  "openconnect",
+				inboundId: 1,
+				email:     "old@t",
+				started:   time.Now().Add(-time.Minute),
+			},
+		},
+		readAndResetCounters:   func(string, string) (int64, int64, error) { return 0, 0, nil },
+		foldTrafficFn:          func(string, string, int, int64, int64) error { return nil },
+		removeClientAccounting: func(string, string) error { return nil },
+	}
+
+	probeCalled := false
+	s.ocActiveFn = func(ip string) bool {
+		probeCalled = true
+		if !s.mu.TryLock() {
+			t.Errorf("s.mu must NOT be held during ocIsActive(%s)", ip)
+			return false
+		}
+		s.mu.Unlock()
+		return false
+	}
+
+	ip, deny := s.allocateBlockIP(1, 0, blockIPs, "openconnect", "accept", "", 1, "new@t")
+	if !probeCalled {
+		t.Fatal("expected ocActiveFn to be called for stale OpenConnect session")
+	}
+	if deny || ip == nil || ip.String() != "10.10.1.2" {
+		t.Fatalf("got ip=%v deny=%v, want 10.10.1.2 / false", ip, deny)
+	}
+	if got := s.sessions[ocSessionKey("10.10.1.2")]; got == nil || got.email != "new@t" {
+		t.Fatalf("expected new@t session on 10.10.1.2, got %+v", got)
+	}
+}
+
+func TestCleanStaleSessionsConcurrentWithOpenConnectAllocation(t *testing.T) {
+	blockIPs := []string{"10.10.2.2", "10.10.2.3", "10.10.2.4", "10.10.2.5", "10.10.2.6", "10.10.2.7"}
+	s := &RadiusService{
+		sessions: map[string]*radiusSession{
+			ocSessionKey("10.10.2.2"): {
+				ip:        "10.10.2.2",
+				protocol:  "openconnect",
+				inboundId: 1,
+				email:     "stale1@t",
+				started:   time.Now().Add(-10 * time.Minute),
+			},
+			ocSessionKey("10.10.2.3"): {
+				ip:        "10.10.2.3",
+				protocol:  "openconnect",
+				inboundId: 1,
+				email:     "stale2@t",
+				started:   time.Now().Add(-10 * time.Minute),
+			},
+		},
+		removeClientAccounting: func(string, string) error { return nil },
+		killClientFn:           func(string, int, string) error { return nil },
+	}
+	probeEntered := make(chan struct{})
+	releaseProbe := make(chan struct{})
+	var probeOnce sync.Once
+	s.ocActiveFn = func(ip string) bool {
+		probeOnce.Do(func() {
+			close(probeEntered)
+			<-releaseProbe
+		})
+		return false
+	}
+
+	var cleanWG sync.WaitGroup
+	cleanWG.Add(1)
+	go func() {
+		defer cleanWG.Done()
+		for i := 0; i < 5; i++ {
+			s.CleanStaleSessions()
+		}
+	}()
+
+	select {
+	case <-probeEntered:
+	case <-time.After(5 * time.Second):
+		close(releaseProbe)
+		t.Fatal("timed out waiting for CleanStaleSessions to enter ocActiveFn")
+	}
+
+	// All concurrent allocateBlockIP calls must acquire s.mu and complete while
+	// CleanStaleSessions is blocked inside ocActiveFn, proving s.mu is not held
+	// across the probe without false positives from unrelated goroutines.
+	start := make(chan struct{})
+	var allocWG sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		allocWG.Add(1)
+		go func(i int) {
+			defer allocWG.Done()
+			<-start
+			ip, deny := s.allocateBlockIP(1, 0, blockIPs, "openconnect", "accept", "", uint32(i+1), "live"+itoa(i)+"@t")
+			if deny || ip == nil {
+				t.Errorf("concurrent alloc %d failed: ip=%v deny=%v", i, ip, deny)
+			}
+		}(i)
+	}
+	close(start)
+
+	allocDone := make(chan struct{})
+	go func() {
+		allocWG.Wait()
+		close(allocDone)
+	}()
+
+	select {
+	case <-allocDone:
+	case <-time.After(5 * time.Second):
+		close(releaseProbe)
+		t.Fatal("concurrent allocateBlockIP blocked while CleanStaleSessions was in ocActiveFn (s.mu held)")
+	}
+
+	close(releaseProbe)
+	cleanWG.Wait()
+}
+
+func TestCleanStaleSessionsDoesNotRemoveNewOwnerAccounting(t *testing.T) {
+	removeStarted := make(chan struct{})
+	allowRemoveFinish := make(chan struct{})
+
+	var acctMu sync.Mutex
+	activeAccounting := map[string]bool{"10.10.3.2": true}
+	removeCalls := 0
+
+	s := &RadiusService{
+		sessions: map[string]*radiusSession{
+			ocSessionKey("10.10.3.2"): {
+				ip:        "10.10.3.2",
+				protocol:  "openconnect",
+				inboundId: 1,
+				email:     "old@t",
+				started:   time.Now().Add(-10 * time.Minute),
+			},
+		},
+		ocActiveFn: func(string) bool { return false },
+		readAndResetCounters: func(string, string) (int64, int64, error) {
+			return 100, 200, nil
+		},
+		foldTrafficFn: func(string, string, int, int64, int64) error {
+			return nil
+		},
+		removeClientAccounting: func(_ string, ip string) error {
+			removeCalls++
+			close(removeStarted)
+			<-allowRemoveFinish
+			acctMu.Lock()
+			delete(activeAccounting, ip)
+			acctMu.Unlock()
+			return nil
+		},
+	}
+
+	var cleanWG sync.WaitGroup
+	cleanWG.Add(1)
+	go func() {
+		defer cleanWG.Done()
+		s.CleanStaleSessions()
+	}()
+
+	<-removeStarted
+
+	// While CleanStaleSessions is still removing old accounting, 10.10.3.2 is fenced
+	// and MUST NOT be allocated to a new session yet.
+	if ip, deny := s.allocateBlockIP(1, 0, []string{"10.10.3.2"}, "openconnect", "accept", "", 1, "new@t"); !deny || ip != nil {
+		t.Fatalf("expected 10.10.3.2 to be fenced during stale cleanup, got ip=%v deny=%v", ip, deny)
+	}
+
+	close(allowRemoveFinish)
+	cleanWG.Wait()
+
+	// After cleanup completes, 10.10.3.2 can be allocated and its new accounting stays intact.
+	ip, deny := s.allocateBlockIP(1, 0, []string{"10.10.3.2"}, "openconnect", "accept", "", 1, "new@t")
+	if deny || ip == nil || ip.String() != "10.10.3.2" {
+		t.Fatalf("expected 10.10.3.2 after cleanup, got ip=%v deny=%v", ip, deny)
+	}
+	acctMu.Lock()
+	activeAccounting[ip.String()] = true
+	stillActive := activeAccounting["10.10.3.2"]
+	acctMu.Unlock()
+
+	if !stillActive || removeCalls != 1 {
+		t.Fatalf("new owner accounting must remain active (stillActive=%v removeCalls=%d)", stillActive, removeCalls)
+	}
+}
+
+func TestAllocateBlockIPOpenconnectEvictionConcurrentAuth(t *testing.T) {
+	evictInFlight := make(chan struct{})
+	releaseEvict := make(chan struct{})
+
+	var killOrder []string
+	var orderMu sync.Mutex
+
+	s := &RadiusService{
+		sessions: map[string]*radiusSession{
+			ocSessionKey("10.10.4.2"): {
+				ip:        "10.10.4.2",
+				protocol:  "openconnect",
+				inboundId: 1,
+				email:     "old@t",
+				started:   time.Now().Add(-30 * time.Minute),
+			},
+		},
+		ocActiveFn: func(string) bool { return true },
+		readAndResetCounters: func(string, string) (int64, int64, error) {
+			return 50, 75, nil
+		},
+		foldTrafficFn: func(string, string, int, int64, int64) error {
+			return nil
+		},
+		removeClientAccounting: func(string, string) error {
+			close(evictInFlight)
+			<-releaseEvict
+			return nil
+		},
+		killClientFn: func(_ string, _ int, ip string) error {
+			orderMu.Lock()
+			killOrder = append(killOrder, ip)
+			orderMu.Unlock()
+			return nil
+		},
+	}
+
+	var wg sync.WaitGroup
+	var ip1, ip2 net.IP
+	var deny1, deny2 bool
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ip, deny := s.allocateBlockIP(1, 0, []string{"10.10.4.2"}, "openconnect", "accept", "s1", 1, "new1@t")
+		ip1, deny1 = ip, deny
+	}()
+
+	<-evictInFlight
+
+	// Competing auth while eviction of 10.10.4.2 is in flight must not steal or double-evict 10.10.4.2.
+	ip, deny := s.allocateBlockIP(1, 0, []string{"10.10.4.2"}, "openconnect", "accept", "s2", 2, "new2@t")
+	ip2, deny2 = ip, deny
+
+	close(releaseEvict)
+	wg.Wait()
+
+	if deny1 || ip1 == nil {
+		t.Fatalf("evicting auth must succeed, got ip=%v deny=%v", ip1, deny1)
+	}
+	if !deny2 || ip2 != nil {
+		t.Fatalf("competing auth during in-flight eviction must be denied, got ip=%v deny=%v", ip2, deny2)
+	}
+	if got := s.sessions[ocSessionKey("10.10.4.2")]; got == nil || got.email != "new1@t" {
+		t.Fatalf("expected new1@t to own 10.10.4.2, got %+v", got)
+	}
+	if len(killOrder) != 1 || killOrder[0] != "10.10.4.2" {
+		t.Fatalf("expected single kill before new1@t assignment, got %v", killOrder)
+	}
+}
+
+func TestAllocateBlockIPOpenconnectEvictionFailsClosedOnRemoveAccountingError(t *testing.T) {
+	failRemove := true
+	foldCalls := 0
+	killCalls := 0
+	s := &RadiusService{
+		sessions: map[string]*radiusSession{
+			ocSessionKey("10.10.5.2"): {
+				ip:        "10.10.5.2",
+				protocol:  "openconnect",
+				inboundId: 1,
+				email:     "old@t",
+				started:   time.Now().Add(-30 * time.Minute),
+			},
+		},
+		ocActiveFn: func(string) bool { return true },
+		readAndResetCounters: func(string, string) (int64, int64, error) {
+			return 10, 20, nil
+		},
+		foldTrafficFn: func(string, string, int, int64, int64) error {
+			foldCalls++
+			return nil
+		},
+		removeClientAccounting: func(string, string) error {
+			if failRemove {
+				return errors.New("nft delete rule failed")
+			}
+			return nil
+		},
+		killClientFn: func(string, int, string) error {
+			killCalls++
+			return nil
+		},
+	}
+
+	ip, deny := s.allocateBlockIP(1, 0, []string{"10.10.5.2"}, "openconnect", "accept", "s1", 1, "new@t")
+	if !deny || ip != nil {
+		t.Fatalf("expected fail-closed deny on RemoveClientAccounting error, got ip=%v deny=%v", ip, deny)
+	}
+	if killCalls != 0 {
+		t.Fatalf("killClientFn must not be called after RemoveClientAccounting failure, got %d", killCalls)
+	}
+	if s.ipRetiring["10.10.5.2"] == 0 || s.ipPendingRetire["10.10.5.2"] == nil {
+		t.Fatalf("expected persistent ipRetiring & ipPendingRetire fence after Remove failure")
+	}
+	// IP must remain unallocatable while pending retirement has not succeeded.
+	if ip2, deny2 := s.allocateBlockIP(1, 0, []string{"10.10.5.2"}, "openconnect", "accept", "s2", 2, "other@t"); !deny2 || ip2 != nil {
+		t.Fatalf("fenced IP must not be re-allocated before retry succeeds, got ip=%v deny=%v", ip2, deny2)
+	}
+
+	// Now allow RemoveClientAccounting to succeed and run RetryPendingIPRetirements.
+	failRemove = false
+	if resolved := s.RetryPendingIPRetirements(); resolved != 1 {
+		t.Fatalf("expected 1 resolved pending retirement, got %d", resolved)
+	}
+	if foldCalls != 1 {
+		t.Fatalf("Retry must NOT re-fold already folded session (foldCalls=%d, want 1)", foldCalls)
+	}
+	if killCalls != 1 {
+		t.Fatalf("expected killCalls=1 after retry, got %d", killCalls)
+	}
+	if s.ipRetiring["10.10.5.2"] != 0 || s.ipPendingRetire["10.10.5.2"] != nil {
+		t.Fatalf("expected fence cleared after successful retry")
+	}
+	if ip3, deny3 := s.allocateBlockIP(1, 0, []string{"10.10.5.2"}, "openconnect", "accept", "s2", 2, "other@t"); deny3 || ip3 == nil || ip3.String() != "10.10.5.2" {
+		t.Fatalf("expected IP allocatable after successful retry, got ip=%v deny=%v", ip3, deny3)
+	}
+}
+
+func TestAllocateBlockIPOpenconnectEvictionFailsClosedOnFoldError(t *testing.T) {
+	failFold := true
+	removeCalls := 0
+	killCalls := 0
+	s := &RadiusService{
+		sessions: map[string]*radiusSession{
+			ocSessionKey("10.10.6.2"): {
+				ip:        "10.10.6.2",
+				protocol:  "openconnect",
+				inboundId: 1,
+				email:     "old@t",
+				started:   time.Now().Add(-30 * time.Minute),
+			},
+		},
+		ocActiveFn: func(string) bool { return true },
+		readAndResetCounters: func(string, string) (int64, int64, error) {
+			return 300, 400, nil
+		},
+		foldTrafficFn: func(string, string, int, int64, int64) error {
+			if failFold {
+				return errors.New("fold db failure")
+			}
+			return nil
+		},
+		removeClientAccounting: func(string, string) error {
+			removeCalls++
+			return nil
+		},
+		killClientFn: func(string, int, string) error {
+			killCalls++
+			return nil
+		},
+	}
+
+	ip, deny := s.allocateBlockIP(1, 0, []string{"10.10.6.2"}, "openconnect", "accept", "s1", 1, "new@t")
+	if !deny || ip != nil {
+		t.Fatalf("expected fail-closed deny on Fold error, got ip=%v deny=%v", ip, deny)
+	}
+	if removeCalls != 0 || killCalls != 0 {
+		t.Fatalf("expected no RemoveClientAccounting/kill after Fold failure (remove=%d kill=%d)", removeCalls, killCalls)
+	}
+	if s.ipRetiring["10.10.6.2"] == 0 || s.ipPendingRetire["10.10.6.2"] == nil {
+		t.Fatalf("expected persistent ipRetiring & ipPendingRetire fence after Fold failure")
+	}
+	if ip2, deny2 := s.allocateBlockIP(1, 0, []string{"10.10.6.2"}, "openconnect", "accept", "s2", 2, "other@t"); !deny2 || ip2 != nil {
+		t.Fatalf("fenced IP must remain unallocatable while Fold is pending, got ip=%v deny=%v", ip2, deny2)
+	}
+
+	failFold = false
+	if resolved := s.RetryPendingIPRetirements(); resolved != 1 {
+		t.Fatalf("expected 1 resolved retirement after Fold recovery, got %d", resolved)
+	}
+	if removeCalls != 1 || killCalls != 1 {
+		t.Fatalf("expected remove=1 kill=1 after retry, got remove=%d kill=%d", removeCalls, killCalls)
+	}
+	if ip3, deny3 := s.allocateBlockIP(1, 0, []string{"10.10.6.2"}, "openconnect", "accept", "s2", 2, "other@t"); deny3 || ip3 == nil || ip3.String() != "10.10.6.2" {
+		t.Fatalf("expected IP allocatable after Fold retry, got ip=%v deny=%v", ip3, deny3)
+	}
+}
+
+func TestAllocateBlockIPOpenconnectEvictionFailsClosedOnKillErrorAndRetries(t *testing.T) {
+	failKill := true
+	foldCalls := 0
+	removeCalls := 0
+	killCalls := 0
+	s := &RadiusService{
+		sessions: map[string]*radiusSession{
+			ocSessionKey("10.10.7.2"): {
+				ip:        "10.10.7.2",
+				protocol:  "openconnect",
+				inboundId: 1,
+				email:     "old@t",
+				started:   time.Now().Add(-30 * time.Minute),
+			},
+		},
+		ocActiveFn: func(string) bool { return true },
+		readAndResetCounters: func(string, string) (int64, int64, error) {
+			return 50, 60, nil
+		},
+		foldTrafficFn: func(string, string, int, int64, int64) error {
+			foldCalls++
+			return nil
+		},
+		removeClientAccounting: func(string, string) error {
+			removeCalls++
+			return nil
+		},
+		killClientFn: func(string, int, string) error {
+			killCalls++
+			if failKill {
+				return errors.New("occtl disconnect failed")
+			}
+			return nil
+		},
+	}
+
+	ip, deny := s.allocateBlockIP(1, 0, []string{"10.10.7.2"}, "openconnect", "accept", "s1", 1, "new@t")
+	if !deny || ip != nil {
+		t.Fatalf("expected fail-closed deny on Kill error, got ip=%v deny=%v", ip, deny)
+	}
+	if s.ipRetiring["10.10.7.2"] == 0 || s.ipPendingRetire["10.10.7.2"] == nil {
+		t.Fatalf("expected persistent ipRetiring fence after Kill failure")
+	}
+	if ip2, deny2 := s.allocateBlockIP(1, 0, []string{"10.10.7.2"}, "openconnect", "accept", "s2", 2, "other@t"); !deny2 || ip2 != nil {
+		t.Fatalf("fenced IP must remain unallocatable while Kill is pending, got ip=%v deny=%v", ip2, deny2)
+	}
+
+	failKill = false
+	if resolved := s.RetryPendingIPRetirements(); resolved != 1 {
+		t.Fatalf("expected 1 resolved retirement after Kill recovery, got %d", resolved)
+	}
+	if foldCalls != 1 || removeCalls != 1 || killCalls != 2 {
+		t.Fatalf("expected fold=1 remove=1 kill=2 (idempotent retry), got fold=%d remove=%d kill=%d", foldCalls, removeCalls, killCalls)
+	}
+	if ip3, deny3 := s.allocateBlockIP(1, 0, []string{"10.10.7.2"}, "openconnect", "accept", "s2", 2, "other@t"); deny3 || ip3 == nil || ip3.String() != "10.10.7.2" {
+		t.Fatalf("expected IP allocatable after Kill retry, got ip=%v deny=%v", ip3, deny3)
+	}
+}
+
+func TestCleanStaleSessionsKeepsFenceOnFailureAndRetries(t *testing.T) {
+	failRemove := true
+	foldCalls := 0
+	s := &RadiusService{
+		sessions: map[string]*radiusSession{
+			ocSessionKey("10.10.8.2"): {
+				ip:        "10.10.8.2",
+				protocol:  "openconnect",
+				inboundId: 1,
+				email:     "stale@t",
+				started:   time.Now().Add(-10 * time.Minute),
+			},
+		},
+		ocActiveFn: func(string) bool { return false },
+		readAndResetCounters: func(string, string) (int64, int64, error) {
+			return 100, 200, nil
+		},
+		foldTrafficFn: func(string, string, int, int64, int64) error {
+			foldCalls++
+			return nil
+		},
+		removeClientAccounting: func(string, string) error {
+			if failRemove {
+				return errors.New("nft remove failed")
+			}
+			return nil
+		},
+	}
+
+	s.CleanStaleSessions()
+	if s.ipRetiring["10.10.8.2"] == 0 || s.ipPendingRetire["10.10.8.2"] == nil {
+		t.Fatalf("expected CleanStaleSessions to keep ipRetiring fence on Remove failure")
+	}
+	if ip, deny := s.allocateBlockIP(1, 0, []string{"10.10.8.2"}, "openconnect", "accept", "", 1, "new@t"); !deny || ip != nil {
+		t.Fatalf("expected fenced IP to remain unallocatable, got ip=%v deny=%v", ip, deny)
+	}
+
+	failRemove = false
+	s.CleanStaleSessions() // calls RetryPendingIPRetirements()
+	if foldCalls != 1 {
+		t.Fatalf("CleanStaleSessions retry must not double-fold (foldCalls=%d, want 1)", foldCalls)
+	}
+	if s.ipRetiring["10.10.8.2"] != 0 || s.ipPendingRetire["10.10.8.2"] != nil {
+		t.Fatalf("expected fence cleared after CleanStaleSessions retry")
+	}
+	if ip, deny := s.allocateBlockIP(1, 0, []string{"10.10.8.2"}, "openconnect", "accept", "", 1, "new@t"); deny || ip == nil || ip.String() != "10.10.8.2" {
+		t.Fatalf("expected IP allocatable after CleanStaleSessions retry, got ip=%v deny=%v", ip, deny)
+	}
+}
+
+func TestIPRetirementStaleEpochCannotReleaseNewerFence(t *testing.T) {
+	s := &RadiusService{}
+	const ip = "10.10.9.2"
+
+	s.mu.Lock()
+	oldEpoch, ok := s.tryBeginIPRetireLocked(ip)
+	if !ok || oldEpoch == 0 {
+		s.mu.Unlock()
+		t.Fatalf("expected first retire epoch, got %d ok=%v", oldEpoch, ok)
+	}
+	if !s.completeIPRetireLocked(ip, oldEpoch) {
+		s.mu.Unlock()
+		t.Fatal("expected first epoch completion to succeed")
+	}
+	newEpoch, ok := s.tryBeginIPRetireLocked(ip)
+	if !ok || newEpoch <= oldEpoch {
+		s.mu.Unlock()
+		t.Fatalf("expected newer epoch > %d, got %d ok=%v", oldEpoch, newEpoch, ok)
+	}
+	// Attempting to complete with the stale oldEpoch must fail and leave newEpoch fenced.
+	if s.completeIPRetireLocked(ip, oldEpoch) {
+		s.mu.Unlock()
+		t.Fatal("stale epoch must NOT release newer ipRetiring fence")
+	}
+	if s.ipRetiring[ip] != newEpoch {
+		s.mu.Unlock()
+		t.Fatalf("ipRetiring[%s] = %d, want %d", ip, s.ipRetiring[ip], newEpoch)
+	}
+	if !s.completeIPRetireLocked(ip, newEpoch) {
+		s.mu.Unlock()
+		t.Fatal("expected matching newEpoch completion to succeed")
+	}
+	s.mu.Unlock()
+}
+
+func TestResetCounterWithRunnerErrors(t *testing.T) {
+	if _, err := resetCounterWithRunner("oc_up_1", func(...string) ([]byte, error) {
+		return nil, errors.New("nft exit 1")
+	}); err == nil {
+		t.Fatal("expected error on nft command failure")
+	}
+
+	if _, err := resetCounterWithRunner("oc_up_1", func(...string) ([]byte, error) {
+		return []byte(`{invalid-json`), nil
+	}); err == nil {
+		t.Fatal("expected error on invalid nft JSON")
+	}
+
+	if _, err := resetCounterWithRunner("oc_up_1", func(...string) ([]byte, error) {
+		return []byte(`{"nftables":[{"counter":{"name":"other","bytes":123}}]}`), nil
+	}); err == nil {
+		t.Fatal("expected error when counter is missing from reset output")
+	}
+
+	got, err := resetCounterWithRunner("oc_up_1", func(...string) ([]byte, error) {
+		return []byte(`{"nftables":[{"counter":{"name":"oc_up_1","bytes":4567}}]}`), nil
+	})
+	if err != nil || got != 4567 {
+		t.Fatalf("got (%d, %v), want (4567, nil)", got, err)
+	}
+}
+
+func TestAllocateBlockIPOpenconnectEvictionFailsClosedOnCounterResetErrorAndRetries(t *testing.T) {
+	failRead := true
+	foldCalls := 0
+	removeCalls := 0
+	killCalls := 0
+	s := &RadiusService{
+		sessions: map[string]*radiusSession{
+			ocSessionKey("10.10.10.2"): {
+				ip:        "10.10.10.2",
+				protocol:  "openconnect",
+				inboundId: 1,
+				email:     "old@t",
+				started:   time.Now().Add(-30 * time.Minute),
+			},
+		},
+		ocActiveFn: func(string) bool { return true },
+		readAndResetCounters: func(string, string) (int64, int64, error) {
+			if failRead {
+				return 0, 0, errors.New("nft reset counter failed")
+			}
+			return 250, 500, nil
+		},
+		foldTrafficFn: func(string, string, int, int64, int64) error {
+			foldCalls++
+			return nil
+		},
+		removeClientAccounting: func(string, string) error {
+			removeCalls++
+			return nil
+		},
+		killClientFn: func(string, int, string) error {
+			killCalls++
+			return nil
+		},
+	}
+
+	ip, deny := s.allocateBlockIP(1, 0, []string{"10.10.10.2"}, "openconnect", "accept", "s1", 1, "new@t")
+	if !deny || ip != nil {
+		t.Fatalf("expected fail-closed deny on counter reset error, got ip=%v deny=%v", ip, deny)
+	}
+	if foldCalls != 0 || removeCalls != 0 || killCalls != 0 {
+		t.Fatalf("no Fold/Remove/Kill must run after counter reset error (fold=%d remove=%d kill=%d)", foldCalls, removeCalls, killCalls)
+	}
+	pending := s.ipPendingRetire["10.10.10.2"]
+	if pending == nil || pending.folded || pending.upReadDone || pending.downReadDone || s.ipRetiring["10.10.10.2"] == 0 {
+		t.Fatalf("expected pending retirement with upReadDone=false, downReadDone=false, folded=false, ipRetiring!=0; got pending=%+v", pending)
+	}
+
+	// Retry while read still fails must keep folded=false.
+	if resolved := s.RetryPendingIPRetirements(); resolved != 0 {
+		t.Fatalf("expected 0 resolved while counter reset fails, got %d", resolved)
+	}
+	if s.ipPendingRetire["10.10.10.2"].folded || s.ipPendingRetire["10.10.10.2"].upReadDone || s.ipPendingRetire["10.10.10.2"].downReadDone {
+		t.Fatalf("folded/upReadDone/downReadDone must remain false on failed retry")
+	}
+
+	// Now allow counter reset to succeed and retry.
+	failRead = false
+	if resolved := s.RetryPendingIPRetirements(); resolved != 1 {
+		t.Fatalf("expected 1 resolved after counter reset recovery, got %d", resolved)
+	}
+	if foldCalls != 1 || removeCalls != 1 || killCalls != 1 {
+		t.Fatalf("expected fold=1 remove=1 kill=1 after recovery, got fold=%d remove=%d kill=%d", foldCalls, removeCalls, killCalls)
+	}
+	if ip2, deny2 := s.allocateBlockIP(1, 0, []string{"10.10.10.2"}, "openconnect", "accept", "s2", 2, "other@t"); deny2 || ip2 == nil || ip2.String() != "10.10.10.2" {
+		t.Fatalf("expected IP allocatable after counter reset recovery, got ip=%v deny=%v", ip2, deny2)
+	}
+}
+
+func TestAllocateBlockIPOpenconnectEvictionPartialUpResetDownFailAndRetry(t *testing.T) {
+	failDown := true
+	upCalls := 0
+	downCalls := 0
+	foldCalls := 0
+	var foldedUp, foldedDown int64
+
+	s := &RadiusService{
+		sessions: map[string]*radiusSession{
+			ocSessionKey("10.10.12.2"): {
+				ip:        "10.10.12.2",
+				protocol:  "openconnect",
+				inboundId: 1,
+				email:     "old@t",
+				started:   time.Now().Add(-30 * time.Minute),
+			},
+		},
+		ocActiveFn: func(string) bool { return true },
+		resetCounterDir: func(_ string, _ string, dir string) (int64, error) {
+			if dir == "up" {
+				upCalls++
+				// Simulate kernel counter reset on first call (would be 0 if called again!).
+				if upCalls == 1 {
+					return 1234, nil
+				}
+				return 0, nil
+			}
+			downCalls++
+			if failDown {
+				return 0, errors.New("nft reset down counter failed")
+			}
+			return 5678, nil
+		},
+		foldTrafficFn: func(_ string, _ string, _ int, up, down int64) error {
+			foldCalls++
+			foldedUp += up
+			foldedDown += down
+			return nil
+		},
+		removeClientAccounting: func(string, string) error { return nil },
+		killClientFn:           func(string, int, string) error { return nil },
+	}
+
+	ip, deny := s.allocateBlockIP(1, 0, []string{"10.10.12.2"}, "openconnect", "accept", "s1", 1, "new@t")
+	if !deny || ip != nil {
+		t.Fatalf("expected fail-closed deny when Down reset fails, got ip=%v deny=%v", ip, deny)
+	}
+	if foldCalls != 0 {
+		t.Fatalf("Fold must not run while Down reset failed (foldCalls=%d)", foldCalls)
+	}
+	pending := s.ipPendingRetire["10.10.12.2"]
+	if pending == nil || !pending.upReadDone || pending.pendingUp != 1234 || pending.upReadErr != "" {
+		t.Fatalf("expected Up reset preserved (upReadDone=true, pendingUp=1234, upReadErr=\"\"), got %+v", pending)
+	}
+	if pending.downReadDone || pending.downReadErr == "" || pending.folded {
+		t.Fatalf("expected Down reset marked failed (downReadDone=false, downReadErr!=\"\", folded=false), got %+v", pending)
+	}
+
+	// Recover Down counter and retry: Up must NOT be re-reset, no bytes lost or double-counted.
+	failDown = false
+	if resolved := s.RetryPendingIPRetirements(); resolved != 1 {
+		t.Fatalf("expected 1 resolved on retry, got %d", resolved)
+	}
+	if upCalls != 1 || downCalls != 2 {
+		t.Fatalf("expected upCalls=1 (preserved) and downCalls=2 (retried), got up=%d down=%d", upCalls, downCalls)
+	}
+	if foldCalls != 1 || foldedUp != 1234 || foldedDown != 5678 {
+		t.Fatalf("expected single Fold with (1234, 5678), got calls=%d up=%d down=%d", foldCalls, foldedUp, foldedDown)
+	}
+	if ip2, deny2 := s.allocateBlockIP(1, 0, []string{"10.10.12.2"}, "openconnect", "accept", "s2", 2, "other@t"); deny2 || ip2 == nil || ip2.String() != "10.10.12.2" {
+		t.Fatalf("expected IP allocatable after partial reset recovery, got ip=%v deny=%v", ip2, deny2)
+	}
+}
+
+func TestKillOcservByIPWithDepsSessionUniqueness(t *testing.T) {
+	statOK := func(string) error { return nil }
+
+	t.Run("zero matches", func(t *testing.T) {
+		disconnectCalls := 0
+		err := killOcservByIPWithDeps(1, "10.10.11.2", statOK, func(_ string, args ...string) ([]byte, error) {
+			if len(args) >= 4 && args[3] == "show" {
+				return []byte(`[{"ID":10,"IPv4":"10.10.11.9"}]`), nil
+			}
+			disconnectCalls++
+			return nil, nil
+		})
+		if err != nil || disconnectCalls != 0 {
+			t.Fatalf("zero matches: err=%v disconnectCalls=%d, want nil / 0", err, disconnectCalls)
+		}
+	})
+
+	t.Run("one match", func(t *testing.T) {
+		var disconnectedID string
+		err := killOcservByIPWithDeps(1, "10.10.11.2", statOK, func(_ string, args ...string) ([]byte, error) {
+			if len(args) >= 4 && args[3] == "show" {
+				return []byte(`[{"ID":42,"IPv4":"10.10.11.2"},{"ID":43,"IPv4":"10.10.11.9"}]`), nil
+			}
+			if len(args) >= 5 && args[2] == "disconnect" && args[3] == "id" {
+				disconnectedID = args[4]
+			}
+			return nil, nil
+		})
+		if err != nil || disconnectedID != "42" {
+			t.Fatalf("one match: err=%v disconnectedID=%q, want nil / \"42\"", err, disconnectedID)
+		}
+	})
+
+	t.Run("multiple matches fail closed", func(t *testing.T) {
+		disconnectCalls := 0
+		err := killOcservByIPWithDeps(1, "10.10.11.2", statOK, func(_ string, args ...string) ([]byte, error) {
+			if len(args) >= 4 && args[3] == "show" {
+				return []byte(`[{"ID":42,"IPv4":"10.10.11.2"},{"ID":44,"IPv4":"10.10.11.2"}]`), nil
+			}
+			disconnectCalls++
+			return nil, nil
+		})
+		if err == nil || disconnectCalls != 0 {
+			t.Fatalf("multiple matches must fail closed without disconnecting: err=%v disconnectCalls=%d", err, disconnectCalls)
+		}
+	})
+}

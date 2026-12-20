@@ -48,7 +48,9 @@ func (r *NftQuotaRuleReconciler) requireOpenNftQuotaGenerationBaseline(ctx conte
 		Joins("JOIN collector_sources ON collector_sources.id = collector_generations.source_id").
 		Where("collector_sources.source_key = ? AND collector_generations.generation_key = ?", nftQuotaSourceKey, generationKey).
 		First(&generation).Error
-	if err != nil { return fmt.Errorf("nft quota reconciler: load generation baseline fence: %w", err) }
+	if err != nil {
+		return fmt.Errorf("nft quota reconciler: load generation baseline fence: %w", err)
+	}
 	if generation.State != model.CollectorGenerationOpen || generation.BaselineCapturedAt <= 0 {
 		return fmt.Errorf("%w: generation %s has no committed baseline", ErrNftQuotaBaselineRequired, generationKey)
 	}
@@ -58,7 +60,7 @@ func (r *NftQuotaRuleReconciler) requireOpenNftQuotaGenerationBaseline(ctx conte
 		First(&checkpoint).Error; err != nil {
 		return fmt.Errorf("%w: generation %s checkpoint is missing: %v", ErrNftQuotaBaselineRequired, generationKey, err)
 	}
-	if checkpoint.LastSequence != 0 || checkpoint.SnapshotJSON == "" {
+	if checkpoint.LastSequence < 0 || checkpoint.SnapshotJSON == "" {
 		return fmt.Errorf("%w: generation %s checkpoint is not a zero-charge baseline", ErrNftQuotaBaselineRequired, generationKey)
 	}
 	return nil
@@ -134,12 +136,12 @@ func (r *NftQuotaRuleReconciler) Reconcile(ctx context.Context) error {
 
 func nftQuotaRuleBindingFromModel(row model.NftQuotaBinding) NftQuotaRuleBinding {
 	return NftQuotaRuleBinding{
-		ClientIdentity: row.ClientIdentity,
-		GroupID: row.GroupID,
-		GenerationKey: row.GenerationKey,
-		Protocol: row.Protocol,
-		MatchIP: row.MatchIP,
-		UpCounterName: row.UpCounterName,
+		ClientIdentity:  row.ClientIdentity,
+		GroupID:         row.GroupID,
+		GenerationKey:   row.GenerationKey,
+		Protocol:        row.Protocol,
+		MatchIP:         row.MatchIP,
+		UpCounterName:   row.UpCounterName,
 		DownCounterName: row.DownCounterName,
 	}
 }
