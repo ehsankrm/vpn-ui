@@ -184,9 +184,13 @@ func TestStageEXrayRealCoreNonDestructiveAndCrashRecovery(t *testing.T) {
 		if err := os.WriteFile(path, data, 0600); err != nil {
 			t.Fatal(err)
 		}
+		logFile, err := os.Create(filepath.Join(dir, name+".core.log"))
+		if err != nil { t.Fatalf("create %s log: %v", name, err) }
 		ctx, cancel := context.WithCancel(context.Background())
 		cmd := exec.CommandContext(ctx, binary, "run", "-config", path)
+		cmd.Stdout, cmd.Stderr = logFile, logFile
 		if err := cmd.Start(); err != nil {
+			_ = logFile.Close()
 			cancel()
 			t.Fatalf("start %s: %v", name, err)
 		}
@@ -195,6 +199,8 @@ func TestStageEXrayRealCoreNonDestructiveAndCrashRecovery(t *testing.T) {
 			c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", waitPort), 100*time.Millisecond)
 			if err == nil {
 				_ = c.Close()
+				go func() { <-ctx.Done(); _ = logFile.Close() }()
+				t.Cleanup(func() { if t.Failed() { data, _ := os.ReadFile(logFile.Name()); t.Logf("%s core log:\\n%s", name, data) } })
 				return cmd, cancel
 			}
 			time.Sleep(50 * time.Millisecond)
@@ -233,7 +239,7 @@ func TestStageEXrayRealCoreNonDestructiveAndCrashRecovery(t *testing.T) {
 		},
 	}
 	clientConf := map[string]any{
-		"log": map[string]any{"loglevel": "warning"},
+		"log": map[string]any{"loglevel": "debug", "access": "none", "error": "none"},
 		"inbounds": []any{
 			map[string]any{
 				"tag": "entry", "protocol": "dokodemo-door", "port": clientEntryPort, "listen": "127.0.0.1",
