@@ -215,7 +215,7 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 					activeChargedSum = -1
 					break
 				}
-				if rc.ChargedBytes > 0 && strings.TrimSpace(rc.Email) == "" {
+				if strings.TrimSpace(rc.Email) == "" {
 					out.Skipped = append(out.Skipped, StageGMigrationSkipped{
 						Entity: "reseller_client", ID: rc.Id,
 						Reason: "active reseller client has blank email",
@@ -236,24 +236,24 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 			if activeChargedSum < 0 {
 				continue
 			}
-			if len(activeEmails) > 0 {
+			if len(rcEmails) > 0 {
 				if !tx.Migrator().HasTable(&model.Account{}) {
 					out.Skipped = append(out.Skipped, StageGMigrationSkipped{
 						Entity: "reseller_profile", ID: u.Id,
-						Reason: "missing accounts table for active reseller allocations",
+						Reason: "missing accounts table for legacy reseller client allocations",
 					})
 					continue
 				}
 				var accountCount int64
 				if err := tx.Model(&model.Account{}).
-					Where("LOWER(TRIM(email)) IN ?", activeEmails).
+					Where("LOWER(TRIM(email)) IN ?", rcEmails).
 					Count(&accountCount).Error; err != nil {
 					return err
 				}
-				if accountCount != int64(len(activeEmails)) {
+				if accountCount != int64(len(rcEmails)) {
 					out.Skipped = append(out.Skipped, StageGMigrationSkipped{
 						Entity: "reseller_profile", ID: u.Id,
-						Reason: "one or more active reseller clients have no matching account row",
+						Reason: "one or more legacy reseller clients have no matching account row",
 					})
 					continue
 				}
@@ -478,11 +478,7 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 			if opts.DryRun {
 				out.MigratedQuotas++
 				out.MigratedLots++
-				for _, rc := range rcRows {
-					if rc.ChargedBytes > 0 {
-						out.MigratedAllocations++
-					}
-				}
+				out.MigratedAllocations += len(rcRows)
 				continue
 			}
 
@@ -499,6 +495,7 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				OwnerUserID: u.Id,
 				Name:        qtName,
 				GroupID:     provableGroups[0],
+				MaxClients:  len(rcRows),
 				State:       model.QuotaStateActive,
 				CreatedBy:   prof.CreatedBy,
 				CreatedAt:   now,
@@ -569,9 +566,6 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 			}
 			hasAccountsTable := tx.Migrator().HasTable(&model.Account{})
 			for rcIdx, rc := range rcRows {
-				if rc.ChargedBytes <= 0 {
-					continue
-				}
 				emailKey := strings.ToLower(strings.TrimSpace(rc.Email))
 				used := trafficByEmail[emailKey]
 				if used > rc.ChargedBytes {
@@ -580,9 +574,10 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				var accID int
 				if hasAccountsTable && emailKey != "" {
 					var acc model.Account
-					if err := tx.Where("LOWER(TRIM(email)) = ?", emailKey).First(&acc).Error; err == nil {
-						accID = acc.Id
+					if err := tx.Where("LOWER(TRIM(email)) = ?", emailKey).First(&acc).Error; err != nil {
+						return fmt.Errorf("load migrated reseller account %q: %w", emailKey, err)
 					}
+					accID = acc.Id
 				}
 				alloc := model.QuotaAllocation{
 					QuotaID:       qt.Id,
@@ -600,12 +595,14 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				if err := tx.Create(&alloc).Error; err != nil {
 					return err
 				}
-				if err := tx.Create(&model.QuotaAllocationSource{
-					AllocationID: alloc.Id, CreditLotID: lot.Id,
-					AssignedBytes: rc.ChargedBytes, ConsumedBytes: used,
-					CreatedAt: now, UpdatedAt: now,
-				}).Error; err != nil {
-					return err
+				if rc.ChargedBytes > 0 {
+					if err := tx.Create(&model.QuotaAllocationSource{
+						AllocationID: alloc.Id, CreditLotID: lot.Id,
+						AssignedBytes: rc.ChargedBytes, ConsumedBytes: used,
+						CreatedAt: now, UpdatedAt: now,
+					}).Error; err != nil {
+						return err
+					}
 				}
 				if err := tx.Create(&model.QuotaLedgerEntry{
 					IdempotencyKey: fmt.Sprintf("%s:alloc:%d:%d:%d", opKey, u.Id, rcIdx, alloc.Id),
