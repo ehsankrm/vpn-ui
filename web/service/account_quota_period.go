@@ -34,9 +34,11 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 
 	active := tx.Table("quota_allocations AS active_allocations").
 		Select("1").
+		Joins("JOIN quotas AS active_quotas ON active_quotas.id = active_allocations.quota_id").
 		Where("active_allocations.account_id = suspended_allocations.account_id").
 		Where("active_allocations.group_id = suspended_allocations.group_id").
-		Where("active_allocations.state = ?", model.QuotaAllocationActive)
+		Where("active_allocations.state = ?", model.QuotaAllocationActive).
+		Where("active_quotas.state = ?", model.QuotaStateActive)
 
 	var candidates []quotaPeriodMembershipCandidate
 	if err := tx.Table("quota_allocations AS suspended_allocations").
@@ -57,7 +59,10 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 	for _, candidate := range candidates {
 		email := strings.ToLower(strings.TrimSpace(candidate.Email))
 		if candidate.AccountID <= 0 || candidate.GroupID <= 0 || email == "" {
-			continue
+			return nil, false, fmt.Errorf(
+				"period-suspended allocation cannot be mapped to an account/inbound membership: account=%d group=%d email=%q",
+				candidate.AccountID, candidate.GroupID, candidate.Email,
+			)
 		}
 		key := quotaPeriodMembershipKey{accountID: candidate.AccountID, inboundID: candidate.GroupID}
 		desired[key] = email
