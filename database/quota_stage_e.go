@@ -346,15 +346,25 @@ func RecordCoreQuotaLedgerTx(tx *gorm.DB, sourceKey string, records []*xray.Clie
 				}
 				return err
 			}
-			groupAllowed := a.GroupID == rec.InboundId || qt.GroupID == rec.InboundId
-			if !groupAllowed && hasScopeTable {
-				var cnt int64
-				if err := tx.Model(&model.QuotaGroupScope{}).Where("quota_id = ? AND group_id = ?", qt.Id, rec.InboundId).Count(&cnt).Error; err != nil {
+			// Explicit quota scopes are authoritative. GroupID is only the legacy
+			// single-group fallback when this quota has no QuotaGroupScope rows.
+			groupAllowed := false
+			if hasScopeTable {
+				var scopeCount int64
+				if err := tx.Model(&model.QuotaGroupScope{}).Where("quota_id = ?", qt.Id).Count(&scopeCount).Error; err != nil {
 					return err
 				}
-				if cnt > 0 {
-					groupAllowed = true
+				if scopeCount > 0 {
+					var matchingScope int64
+					if err := tx.Model(&model.QuotaGroupScope{}).Where("quota_id = ? AND group_id = ?", qt.Id, rec.InboundId).Count(&matchingScope).Error; err != nil {
+						return err
+					}
+					groupAllowed = matchingScope > 0
+				} else {
+					groupAllowed = a.GroupID > 0 && a.GroupID == rec.InboundId && qt.GroupID == a.GroupID
 				}
+			} else {
+				groupAllowed = a.GroupID > 0 && a.GroupID == rec.InboundId && qt.GroupID == a.GroupID
 			}
 			if groupAllowed {
 				matchedAllocs = append(matchedAllocs, a)
