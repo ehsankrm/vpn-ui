@@ -2825,9 +2825,6 @@ func (s *InboundService) persistInboundClientRemoval(inbound *model.Inbound, set
 			return err
 		}
 		notDepleted = len(stats) == 0 || stats[0].Enable
-		if _, err := database.RefundQuotaClientByEmailTx(tx, inbound.Id, email, "client_deleted", ""); err != nil {
-			return err
-		}
 		if err := (&AccountService{}).DropMembership(tx, inbound.Id, email); err != nil {
 			return err
 		}
