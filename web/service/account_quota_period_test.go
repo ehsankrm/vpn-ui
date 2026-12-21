@@ -41,7 +41,7 @@ func TestQuotaPeriodSuspensionIsPerMembershipAndPreservesManualDisable(t *testin
 		inbound := model.Inbound{
 			Id: inboundID, Tag: "quota-group-" + string(rune('0'+inboundID-10)),
 			Protocol: model.VLESS, Settings: string(raw),
-			StreamSettings: `{"network":"tcp","security":"tls"}`,
+			StreamSettings: json.RawMessage(`{"network":"tcp","security":"tls"}`),
 		}
 		if err := db.Create(&inbound).Error; err != nil {
 			t.Fatal(err)
