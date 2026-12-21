@@ -165,6 +165,9 @@ func EnforceQuotaClientCreateTx(tx *gorm.DB, ownerID, inboundID int, clients []m
 	}
 	var lotAvailable int64
 	for _, l := range lots {
+		if l.AvailableBytes < 0 || l.AvailableBytes > maxInt64-lotAvailable {
+			return ErrQuotaAllocationSource
+		}
 		lotAvailable += l.AvailableBytes
 	}
 	if totalRequested > lotAvailable {
