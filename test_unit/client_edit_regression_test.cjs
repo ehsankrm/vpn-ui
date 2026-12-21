@@ -147,3 +147,7 @@ assert.ok(trustedCss.includes('.dark .trusted-devices') && trustedCss.includes('
   'trusted-device content and secondary metadata must have explicit dark-theme colours');
 assert.ok(trustedCss.includes('var(--dark-color-text-primary)') && trustedCss.includes('var(--dark-color-text-secondary)'),
   'trusted-device dark-theme colours must use defined theme tokens');
+
+assert.ok(trustedCss.includes('.dark .ant-calendar-date:active') &&
+  /\.dark \.ant-calendar-date:active\s*\{[^}]*color:#fff/s.test(trustedCss),
+  'calendar pressed-date text must remain readable in dark themes');

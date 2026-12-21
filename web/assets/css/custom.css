@@ -1241,6 +1241,11 @@ style attribute {
   color:rgb(0 0 0 / .65);
 }
 
+.dark .ant-calendar-date:active {
+  background-color:var(--color-primary-100);
+  color:#fff;
+}
+
 .ant-calendar-today .ant-calendar-date {
   color:var(--color-primary-100);
   font-weight:400;
