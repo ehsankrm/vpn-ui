@@ -212,7 +212,7 @@ func TestStageEXrayRealCoreNonDestructiveAndCrashRecovery(t *testing.T) {
 	}
 
 	serverConf := map[string]any{
-		"log":    map[string]any{"loglevel": "warning"},
+		"log":    map[string]any{"loglevel": "debug", "access": "none", "error": "none"},
 		"stats":  map[string]any{},
 		"policy": map[string]any{"levels": map[string]any{"0": map[string]any{"statsUserUplink": true, "statsUserDownlink": true}}, "system": map[string]any{"statsInboundUplink": true, "statsInboundDownlink": true}},
 		"api":    map[string]any{"tag": "api", "services": []string{"StatsService"}},
