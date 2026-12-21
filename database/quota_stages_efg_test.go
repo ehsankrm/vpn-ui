@@ -238,7 +238,7 @@ func TestStageGMigrationIdempotentSkipsAmbiguousAndRollback(t *testing.T) {
 	if err := db.Create(&model.ResellerClient{UserId: 2, Email: "RES2-CLIENT@EXAMPLE.TEST"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&xray.ClientTraffic{Email: acc.Email, InboundId: 1, Up: twoGiB / 2, Down: twoGiB / 2, Enable: true}).Error; err != nil {
+	if err := db.Create(&xray.ClientTraffic{Email: acc.Email, InboundId: 1, AllTime: twoGiB, Enable: true}).Error; err != nil {
 		t.Fatal(err)
 	}
 
@@ -1182,12 +1182,12 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := db.Create(&model.ResellerClient{
-		UserId: resellerID, Email: account.Email, ChargedBytes: threeGiB,
+		UserId: resellerID, Email: account.Email, ChargedBytes: threeGiB, AllTimeBase: oneGiB,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&xray.ClientTraffic{
-		Email: account.Email, InboundId: homeInboundID, Up: oneGiB, Down: 0, Enable: true,
+		Email: account.Email, InboundId: homeInboundID, AllTime: 2 * oneGiB, Enable: true,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
