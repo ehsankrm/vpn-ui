@@ -366,15 +366,8 @@ func enforceNewInboundQuotaMembershipsTx(tx *gorm.DB, actor *model.User, account
 		return nil
 	}
 
-	ownerID := account.OwnerAdminID
-	var resellerClient model.ResellerClient
-	err := tx.Where("LOWER(TRIM(email)) = ?", strings.ToLower(strings.TrimSpace(account.Email))).First(&resellerClient).Error
-	if err == nil {
-		if resellerClient.UserId <= 0 {
-			return fmt.Errorf("account %q has an invalid representative owner", account.Email)
-		}
-		ownerID = resellerClient.UserId
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+	ownerID, err := database.QuotaOwnerUserIDTx(tx, account)
+	if err != nil {
 		return err
 	}
 	// An account with no proven administrative or representative owner is a
