@@ -286,7 +286,7 @@ func (s *AccountService) listAccounts(user *model.User, page, size int, search, 
 	}
 
 	owner := map[string]int{}
-	if len(candidateEmails) > 0 {
+	if len(candidateKeys) > 0 {
 		var ledger []model.ResellerClient
 		if err := db.Where("LOWER(TRIM(email)) IN ?", candidateKeys).Order("id").Find(&ledger).Error; err != nil {
 			return nil, err
