@@ -111,7 +111,11 @@ func refundQuotaAllocationSourcesTx(tx *gorm.DB, allocation model.QuotaAllocatio
 			if sr.Error != nil { return sr.Error }
 			if sr.RowsAffected != 1 { return fmt.Errorf("%w: source slice %d changed during refund",ErrQuotaAllocationSource,source.Id) }
 			lr := tx.Model(&model.QuotaCreditLot{}).Where("id = ?",lot.Id).
-				Update("available_bytes",gorm.Expr("available_bytes + ?",take))
+				Updates(map[string]any{
+					"available_bytes": gorm.Expr("available_bytes + ?",take),
+					"state": gorm.Expr("CASE WHEN state = ? AND (expires_at = 0 OR expires_at > ?) THEN ? ELSE state END",
+						model.QuotaLotExhausted,now,model.QuotaLotAvailable),
+				})
 			if lr.Error != nil { return lr.Error }
 			if lr.RowsAffected != 1 { return fmt.Errorf("%w: credit lot %d changed during refund",ErrQuotaAllocationSource,lot.Id) }
 			remaining -= take
