@@ -440,6 +440,9 @@ func TestQuotaClientDeleteRefundResolvesRepresentativeOwner(t *testing.T) {
 	var got model.QuotaAllocation
 	if err := db.First(&got, allocation.Id).Error; err != nil { t.Fatal(err) }
 	if got.State != model.QuotaAllocationReleased { t.Fatalf("allocation was not released: %+v", got) }
+	if got.AssignedBytes != 400 {
+		t.Fatalf("refunded bytes must be removed from the allocation projection: assigned=%d want=400", got.AssignedBytes)
+	}
 	var gotLot model.QuotaCreditLot
 	if err := db.First(&gotLot, lot.Id).Error; err != nil { t.Fatal(err) }
 	if gotLot.AvailableBytes != 600 { t.Fatalf("expected 600 bytes returned to representative's original lot, got %d", gotLot.AvailableBytes) }
@@ -492,5 +495,43 @@ func TestQuotaClientUpdateHonorsStrictestSpeedCapAcrossAllAllocations(t *testing
 		return EnforceQuotaClientUpdateTx(tx, 17, oldClient, newClient, "multi-speed-update-too-fast")
 	}); !errors.Is(err, ErrQuotaSpeedLimitExceeded) {
 		t.Fatalf("update above another group's stricter speed cap must fail, got %v", err)
+	}
+}
+
+
+func TestReleasedQuotaAllocationCanBeReactivatedWithProvenFunding(t *testing.T) {
+	db := openAuditFixesTestDB(t)
+	now := time.Now().Unix()
+	account := model.Account{Id: 25, Email: "reactivate@test", OwnerAdminID: 99, TotalGB: 1000, Enable: true}
+	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
+	quota := model.Quota{OwnerUserID: 99, Name: "reactivate", GroupID: 17, State: model.QuotaStateActive, MaxClients: 5}
+	if err := db.Create(&quota).Error; err != nil { t.Fatal(err) }
+	lot := model.QuotaCreditLot{LotKey: "reactivate-lot", QuotaID: quota.Id, OwnerUserID: 99, GrantedByUserID: 99, GrantedBytes: 2000, AvailableBytes: 1600, ConsumedBytes: 400, State: model.QuotaLotAvailable, CreatedAt: now}
+	if err := db.Create(&lot).Error; err != nil { t.Fatal(err) }
+	// This released row models the older refund implementation: source slices
+	// recorded the 600-byte return, but allocation.assigned_bytes was not reduced.
+	allocation := model.QuotaAllocation{QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email, GroupID: 17, AssignedBytes: 1000, ConsumedBytes: 400, State: model.QuotaAllocationReleased, CreatedAt: now}
+	if err := db.Create(&allocation).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.QuotaAllocationSource{AllocationID: allocation.Id, CreditLotID: lot.Id, AssignedBytes: 1000, ConsumedBytes: 400, ReturnedBytes: 600, CreatedAt: now}).Error; err != nil { t.Fatal(err) }
+
+	client := model.Client{Email: account.Email, TotalGB: 1000, Enable: true}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		return EnforceQuotaClientCreateTx(tx, 99, 17, []model.Client{client}, "reactivate-quota-allocation")
+	}); err != nil { t.Fatalf("released allocation should be safely reactivated: %v", err) }
+
+	var allocations []model.QuotaAllocation
+	if err := db.Where("quota_id = ? AND account_id = ?", quota.Id, account.Id).Find(&allocations).Error; err != nil { t.Fatal(err) }
+	if len(allocations) != 1 { t.Fatalf("reactivation must reuse the unique quota/account row, got %d", len(allocations)) }
+	got := allocations[0]
+	if got.State != model.QuotaAllocationActive || got.AssignedBytes != 1400 || got.ConsumedBytes != 400 {
+		t.Fatalf("reactivated allocation has incorrect cumulative totals: %+v", got)
+	}
+	if _, err := loadQuotaAllocationSourcesTx(db, got.Id); err != nil {
+		t.Fatalf("reactivated allocation source projection is inconsistent: %v", err)
+	}
+	var gotLot model.QuotaCreditLot
+	if err := db.First(&gotLot, lot.Id).Error; err != nil { t.Fatal(err) }
+	if gotLot.AvailableBytes != 600 {
+		t.Fatalf("reactivation should fund exactly one new package, available=%d want=600", gotLot.AvailableBytes)
 	}
 }
