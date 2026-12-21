@@ -443,7 +443,7 @@ func setupQuotaScopedGroupApply(t *testing.T, scopeSecondGroup bool) (*GroupServ
 	t.Helper()
 	accounts := newAccountsDB(t)
 	a := seedInboundWithClients(t, model.VLESS, 43901, []map[string]any{{"email": "quota-multi", "id": "11111111-1111-4111-8111-111111111111", "enable": true, "totalGB": 12345, "expiryTime": 2000000000000}})
-	b := seedInboundWithClients(t, model.VLESS, 43902, []map[string]any{})
+	b := seedInboundWithClients(t, model.VMESS, 43902, []map[string]any{})
 	accounts.MigrationAccounts()
 	gs := &GroupService{}
 	if err := gs.Migrate(); err != nil {
@@ -539,7 +539,7 @@ func TestGroupApplyRejectsMembershipOutsideEveryActiveQuotaScope(t *testing.T) {
 func TestRepresentativeCanAssignClientAcrossMultipleQuotaScopedGroups(t *testing.T) {
 	accounts := newAccountsDB(t)
 	a := seedInboundWithClients(t, model.VLESS, 43911, []map[string]any{{"email": "rep-multi", "id": "11111111-1111-4111-8111-111111111111", "enable": true, "totalGB": 12345, "expiryTime": 2000000000000}})
-	b := seedInboundWithClients(t, model.VLESS, 43912, []map[string]any{})
+	b := seedInboundWithClients(t, model.VMESS, 43912, []map[string]any{})
 	accounts.MigrationAccounts()
 	gs := &GroupService{}
 	if err := gs.Migrate(); err != nil {
