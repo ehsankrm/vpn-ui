@@ -1248,6 +1248,10 @@ func (s *AccountService) ApplyMembershipsFrom(email string, anchorInboundId int,
 			}
 			return common.NewErrorf("no account for %q after the write", email)
 		}
+		beforeInboundIDs, err := accountInboundIDsTx(tx, account.Id)
+		if err != nil {
+			return err
+		}
 		// The caller said nothing about memberships, so the SET is left exactly as it
 		// is; only the account-wide fields it just changed are pushed back out.
 		if explicit {
@@ -1268,6 +1272,9 @@ func (s *AccountService) ApplyMembershipsFrom(email string, anchorInboundId int,
 		}
 		allInboundIDs, err := accountInboundIDsTx(tx, account.Id)
 		if err != nil {
+			return err
+		}
+		if err := refundRemovedInboundQuotaMembershipsTx(tx, account, removedInboundIDs(beforeInboundIDs, allInboundIDs), "direct_membership_removed"); err != nil {
 			return err
 		}
 		quotaTouched, err := enforceAccountInboundQuotaCoverageTx(tx, account, allInboundIDs)
