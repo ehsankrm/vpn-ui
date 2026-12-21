@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sort"
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
@@ -116,7 +117,7 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 
 	var users []model.User
 	if db.Migrator().HasTable(&model.User{}) {
-		if err := db.Where("is_reseller = ?", true).Order("id ASC").Find(&users).Error; err != nil {
+		if err := db.Order("id ASC").Find(&users).Error; err != nil {
 			return nil, err
 		}
 	}
@@ -150,6 +151,12 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 		}
 
 		for _, u := range users {
+			if !u.IsReseller {
+				if err := migrateLegacyOwnerAccountsQuotaTx(tx, u, knownAccountOwnerSQL+" = ? AND "+resellerAccountOwnerSQL+" IS NULL", opts, now, out); err != nil {
+					return err
+				}
+				continue
+			}
 			prof, ok := profilesByUser[u.Id]
 			if !ok {
 				out.Skipped = append(out.Skipped, StageGMigrationSkipped{
@@ -157,9 +164,18 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				})
 				continue
 			}
-			if prof.AllowanceBytes < 0 || prof.Unlimited || prof.ConsumptionBased {
+			if prof.ConsumptionBased {
+				// Consumption-based representatives have no prepaid owner balance to
+				// transfer. Preserve their current per-client finite quotas as the
+				// initial shared quota; do not convert UsageBase into prepaid credit.
+				if err := migrateLegacyOwnerAccountsQuotaTx(tx, u, resellerAccountOwnerSQL+" = ?", opts, now, out); err != nil {
+					return err
+				}
+				continue
+			}
+			if prof.AllowanceBytes < 0 || prof.Unlimited {
 				out.Skipped = append(out.Skipped, StageGMigrationSkipped{
-					Entity: "reseller_profile", ID: u.Id, Reason: "unlimited, consumption-based, or ambiguous allowance",
+					Entity: "reseller_profile", ID: u.Id, Reason: "unlimited or ambiguous legacy allowance",
 				})
 				continue
 			}
@@ -639,6 +655,244 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 		return nil, err
 	}
 	return out, nil
+}
+
+
+
+// migrateLegacyOwnerAccountsQuotaTx migrates an admin's owned finite client
+// quotas (or a consumption-based representative's finite client quotas) into
+// one non-expiring shared initial quota. Current Up+Down counters are the
+// current client-period usage; AllTime is intentionally not used because it
+// survives resets and renewals. Any mismatch or missing provenance fails closed.
+func migrateLegacyOwnerAccountsQuotaTx(
+	tx *gorm.DB,
+	owner model.User,
+	ownerPredicate string,
+	opts StageGMigrationOptions,
+	now int64,
+	out *StageGMigrationResult,
+) error {
+	if tx == nil || owner.Id <= 0 || strings.TrimSpace(ownerPredicate) == "" {
+		return errors.New("invalid legacy owner quota migration arguments")
+	}
+	if !tx.Migrator().HasTable(&model.Account{}) {
+		return nil
+	}
+	var accounts []model.Account
+	if err := tx.Table("accounts AS a").Select("a.*").
+		Where(ownerPredicate, owner.Id).Order("a.id ASC").Find(&accounts).Error; err != nil {
+		return err
+	}
+	if len(accounts) == 0 {
+		return nil
+	}
+	if !tx.Migrator().HasTable(&xray.ClientTraffic{}) || !tx.Migrator().HasTable(&model.AccountInbound{}) ||
+		!tx.Migrator().HasTable(&model.Inbound{}) || !tx.Migrator().HasTable(&model.QuotaGroupScope{}) {
+		out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+			Entity: "owner_accounts", ID: owner.Id,
+			Reason: "missing account traffic or explicit inbound/group membership tables",
+		})
+		return nil
+	}
+
+	accountIDs := make([]int, 0, len(accounts))
+	emails := make([]string, 0, len(accounts))
+	accountByEmail := make(map[string]model.Account, len(accounts))
+	for _, account := range accounts {
+		key := strings.ToLower(strings.TrimSpace(account.Email))
+		if account.Id <= 0 || key == "" {
+			out.Skipped = append(out.Skipped, StageGMigrationSkipped{Entity: "owner_accounts", ID: owner.Id, Reason: "owned account has missing ID or email"})
+			return nil
+		}
+		if _, exists := accountByEmail[key]; exists {
+			out.Skipped = append(out.Skipped, StageGMigrationSkipped{Entity: "owner_accounts", ID: owner.Id, Reason: "multiple owned accounts share a normalized email"})
+			return nil
+		}
+		accountIDs = append(accountIDs, account.Id)
+		emails = append(emails, key)
+		accountByEmail[key] = account
+	}
+
+	type trafficRow struct {
+		Email string
+		Total int64
+		Up    int64
+		Down  int64
+	}
+	var trafficRows []trafficRow
+	if err := tx.Model(&xray.ClientTraffic{}).
+		Select("email, total, up, down").
+		Where("LOWER(TRIM(email)) IN ?", emails).
+		Find(&trafficRows).Error; err != nil {
+		return err
+	}
+	trafficByEmail := make(map[string]trafficRow, len(trafficRows))
+	for _, row := range trafficRows {
+		key := strings.ToLower(strings.TrimSpace(row.Email))
+		if _, exists := trafficByEmail[key]; exists {
+			out.Skipped = append(out.Skipped, StageGMigrationSkipped{Entity: "owner_accounts", ID: owner.Id, Reason: "duplicate client traffic rows for a normalized email"})
+			return nil
+		}
+		trafficByEmail[key] = row
+	}
+
+	var grantedBytes, consumedBytes int64
+	usageByAccount := make(map[int]int64, len(accounts))
+	for key, account := range accountByEmail {
+		traffic, ok := trafficByEmail[key]
+		if !ok || account.TotalGB <= 0 || traffic.Total <= 0 || account.TotalGB != traffic.Total ||
+			traffic.Up < 0 || traffic.Down < 0 {
+			out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+				Entity: "owner_accounts", ID: owner.Id,
+				Reason: fmt.Sprintf("client %s has missing traffic, unlimited/zero quota, mismatched quota values, or invalid counters", key),
+			})
+			return nil
+		}
+		used, ok := checkedAddNonNegativeInt64(traffic.Up, traffic.Down)
+		if !ok || used > account.TotalGB {
+			out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+				Entity: "owner_accounts", ID: owner.Id,
+				Reason: fmt.Sprintf("client %s current-period usage is outside its provable quota", key),
+			})
+			return nil
+		}
+		var sumOK bool
+		grantedBytes, sumOK = checkedAddNonNegativeInt64(grantedBytes, account.TotalGB)
+		if !sumOK {
+			out.Skipped = append(out.Skipped, StageGMigrationSkipped{Entity: "owner_accounts", ID: owner.Id, Reason: "total legacy client quota overflows int64"})
+			return nil
+		}
+		consumedBytes, sumOK = checkedAddNonNegativeInt64(consumedBytes, used)
+		if !sumOK {
+			out.Skipped = append(out.Skipped, StageGMigrationSkipped{Entity: "owner_accounts", ID: owner.Id, Reason: "total legacy client usage overflows int64"})
+			return nil
+		}
+		usageByAccount[account.Id] = used
+	}
+
+	type membershipRow struct {
+		AccountID int
+		InboundID int
+	}
+	var memberships []membershipRow
+	if err := tx.Table("account_inbounds").
+		Select("account_id, inbound_id").
+		Joins("JOIN inbounds ON inbounds.id = account_inbounds.inbound_id").
+		Where("account_id IN ? AND account_inbounds.inbound_id > 0", accountIDs).
+		Order("account_id ASC, inbound_id ASC").
+		Scan(&memberships).Error; err != nil {
+		return err
+	}
+	groupsByAccount := make(map[int]map[int]bool, len(accounts))
+	groupSet := make(map[int]bool)
+	for _, membership := range memberships {
+		if groupsByAccount[membership.AccountID] == nil {
+			groupsByAccount[membership.AccountID] = make(map[int]bool)
+		}
+		groupsByAccount[membership.AccountID][membership.InboundID] = true
+		groupSet[membership.InboundID] = true
+	}
+	for _, account := range accounts {
+		if len(groupsByAccount[account.Id]) == 0 {
+			out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+				Entity: "owner_accounts", ID: owner.Id,
+				Reason: fmt.Sprintf("client %s has no provable inbound/group membership", account.Email),
+			})
+			return nil
+		}
+	}
+	groups := make([]int, 0, len(groupSet))
+	for groupID := range groupSet { groups = append(groups, groupID) }
+	sort.Ints(groups)
+
+	quotaName := fmt.Sprintf("legacy-owner-%d", owner.Id)
+	var existing model.Quota
+	if err := tx.Where("owner_user_id = ? AND name = ?", owner.Id, quotaName).First(&existing).Error; err == nil {
+		out.Skipped = append(out.Skipped, StageGMigrationSkipped{Entity: "quota", ID: existing.Id, Reason: "initial owner quota already exists"})
+		return nil
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	remainingBytes := grantedBytes - consumedBytes
+	if remainingBytes < 0 {
+		return errors.New("legacy owner quota remaining balance became negative")
+	}
+	if opts.DryRun {
+		out.MigratedQuotas++
+		out.MigratedLots++
+		out.MigratedAllocations += len(accounts)
+		return nil
+	}
+
+	quota := model.Quota{
+		OwnerUserID: owner.Id, Name: quotaName, GroupID: groups[0],
+		MaxClients: len(accounts), State: model.QuotaStateActive,
+		CreatedBy: opts.ActorUserID, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := tx.Create(&quota).Error; err != nil { return err }
+	for _, groupID := range groups {
+		if err := tx.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: groupID, CreatedAt: now}).Error; err != nil {
+			return err
+		}
+	}
+	lot := model.QuotaCreditLot{
+		LotKey: fmt.Sprintf("%s:owner-lot:%d", opts.OperationKey, owner.Id),
+		QuotaID: quota.Id, OwnerUserID: owner.Id, GrantedByUserID: opts.ActorUserID,
+		GrantedBytes: grantedBytes, AvailableBytes: 0, ConsumedBytes: consumedBytes,
+		ExpiresAt: 0, State: model.QuotaLotAvailable, CreatedAt: now,
+	}
+	if err := tx.Create(&lot).Error; err != nil { return err }
+	if err := tx.Create(&model.QuotaLedgerEntry{
+		IdempotencyKey: fmt.Sprintf("%s:owner-grant:%d", opts.OperationKey, owner.Id),
+		OwnerUserID: owner.Id, QuotaID: quota.Id, CreditLotID: lot.Id,
+		EntryType: "lot_grant", DeltaBytes: grantedBytes,
+		MetadataJSON: fmt.Sprintf(`{"source":"stage_g_legacy_owner_accounts","clientCount":%d,"initialRemainingBytes":%d,"expiresAt":0,"speedLimitsUnlimited":true}`, len(accounts), remainingBytes),
+		CreatedAt: now,
+	}).Error; err != nil { return err }
+	if consumedBytes > 0 {
+		if err := tx.Create(&model.QuotaLedgerEntry{
+			IdempotencyKey: fmt.Sprintf("%s:owner-usage:%d", opts.OperationKey, owner.Id),
+			OwnerUserID: owner.Id, QuotaID: quota.Id, CreditLotID: lot.Id,
+			EntryType: "usage_debit", DeltaBytes: -consumedBytes,
+			MetadataJSON: `{"source":"stage_g_current_period_client_counters"}`,
+			CreatedAt: now,
+		}).Error; err != nil { return err }
+	}
+	for index, account := range accounts {
+		groupsForAccount := groupsByAccount[account.Id]
+		allocationGroupID := 0
+		if len(groupsForAccount) == 1 {
+			for groupID := range groupsForAccount { allocationGroupID = groupID }
+		}
+		allocation := model.QuotaAllocation{
+			QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email,
+			GroupID: allocationGroupID, AssignedBytes: account.TotalGB,
+			ConsumedBytes: usageByAccount[account.Id], State: model.QuotaAllocationActive,
+			PackageQuotaBytes: account.TotalGB, RenewalDuration: account.RenewalDuration,
+			CreatedAt: now, UpdatedAt: now,
+		}
+		if err := tx.Create(&allocation).Error; err != nil { return err }
+		if err := tx.Create(&model.QuotaAllocationSource{
+			AllocationID: allocation.Id, CreditLotID: lot.Id,
+			AssignedBytes: account.TotalGB, ConsumedBytes: usageByAccount[account.Id],
+			CreatedAt: now, UpdatedAt: now,
+		}).Error; err != nil { return err }
+		if err := tx.Create(&model.QuotaLedgerEntry{
+			IdempotencyKey: fmt.Sprintf("%s:owner-allocation:%d:%d", opts.OperationKey, owner.Id, account.Id),
+			OwnerUserID: owner.Id, QuotaID: quota.Id, CreditLotID: lot.Id,
+			AllocationID: allocation.Id, AccountID: account.Id,
+			EntryType: "client_allocate", DeltaBytes: 0,
+			MetadataJSON: fmt.Sprintf(`{"assignedBytes":%d,"consumedBytes":%d,"source":"stage_g_legacy_owner_accounts","index":%d}`, account.TotalGB, usageByAccount[account.Id], index),
+			CreatedAt: now,
+		}).Error; err != nil { return err }
+		out.CreatedAllocIDs = append(out.CreatedAllocIDs, allocation.Id)
+		out.MigratedAllocations++
+	}
+	out.CreatedQuotaIDs = append(out.CreatedQuotaIDs, quota.Id)
+	out.CreatedLotIDs = append(out.CreatedLotIDs, lot.Id)
+	out.MigratedQuotas++
+	out.MigratedLots++
+	return nil
 }
 
 // RollbackStageGMigration safely reverts a Stage G migration when no post-migration
