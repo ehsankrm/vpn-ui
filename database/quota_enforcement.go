@@ -324,6 +324,29 @@ func EnforceQuotaSpeedOnClient(qt *model.Quota, ct *xray.ClientTraffic) {
 
 var ErrQuotaSpeedLimitExceeded = errors.New("client speed limit exceeds quota speed limit")
 
+// quotaOwnerUserIDTx resolves the billing owner of an account. A ResellerClient
+// row is authoritative for representative-owned accounts; OwnerAdminID is the
+// administrative owner for house/admin accounts and is only the fallback when
+// no representative ownership row exists.
+func quotaOwnerUserIDTx(tx *gorm.DB, account *model.Account) (int, error) {
+	if tx == nil || account == nil {
+		return 0, nil
+	}
+	var resellerClient model.ResellerClient
+	err := tx.Where("LOWER(TRIM(email)) = ?", strings.ToLower(strings.TrimSpace(account.Email))).
+		First(&resellerClient).Error
+	if err == nil {
+		if resellerClient.UserId <= 0 {
+			return 0, fmt.Errorf("invalid representative owner for account %q", account.Email)
+		}
+		return resellerClient.UserId, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, err
+	}
+	return account.OwnerAdminID, nil
+}
+
 // EnforceQuotaClientUpdateTx atomically enforces quota volume, MaxClients,
 // speed limits, unused-only reduction refunds, and email renames on client edit.
 func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient model.Client, operationKey string) error {
@@ -345,11 +368,15 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 		}
 		return err
 	}
-	if acc.OwnerAdminID <= 0 {
+	ownerID, err := quotaOwnerUserIDTx(tx, &acc)
+	if err != nil {
+		return err
+	}
+	if ownerID <= 0 {
 		return nil // legacy / super-admin unowned account
 	}
 
-	qt, err := FindOwnerQuotaForInboundTx(tx, acc.OwnerAdminID, inboundID)
+	qt, err := FindOwnerQuotaForInboundTx(tx, ownerID, inboundID)
 	if err != nil || qt == nil {
 		return err
 	}
@@ -552,10 +579,14 @@ func RefundQuotaClientByEmailTx(tx *gorm.DB, inboundID int, email, reason, opera
 		}
 		return 0, err
 	}
-	if acc.OwnerAdminID <= 0 {
+	ownerID, err := quotaOwnerUserIDTx(tx, &acc)
+	if err != nil {
+		return 0, err
+	}
+	if ownerID <= 0 {
 		return 0, nil
 	}
-	qt, err := FindOwnerQuotaForInboundTx(tx, acc.OwnerAdminID, inboundID)
+	qt, err := FindOwnerQuotaForInboundTx(tx, ownerID, inboundID)
 	if err != nil || qt == nil {
 		return 0, err
 	}
