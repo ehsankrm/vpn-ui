@@ -1512,3 +1512,75 @@ func TestCoreQuotaLegacyGroupFallbackMatchesRadiusAttribution(t *testing.T) {
 		}
 	}
 }
+
+func TestRefundQuotaClientByEmailIgnoresLegacyGroupOutsideExplicitScope(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	if err := db.AutoMigrate(&model.Inbound{}, &model.AccountInbound{}); err != nil {
+		t.Fatalf("automigrate inbound membership: %v", err)
+	}
+	const giB = int64(1) << 30
+	now := time.Now().Unix()
+	owner := model.User{Id: 96, Username: "refund-scope-owner", IsReseller: true}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	quota := model.Quota{
+		Id: 961, OwnerUserID: owner.Id, Name: "scoped-refund",
+		GroupID: 101, MaxClients: 1, State: model.QuotaStateActive, CreatedAt: now,
+	}
+	if err := db.Create(&quota).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int{101, 102} {
+		if err := db.Create(&model.Inbound{Id: id, UserId: owner.Id, Tag: fmt.Sprintf("refund-in-%d", id), Port: 21000 + id, Protocol: model.VLESS, Enable: true}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The legacy GroupID points at 101, but the explicit scope allows ONLY 102.
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: 102}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.QuotaCreditLot{
+		LotKey: "refund-scope-lot", QuotaID: quota.Id, OwnerUserID: owner.Id,
+		GrantedBytes: 10 * giB, AvailableBytes: 10 * giB, State: model.QuotaLotAvailable, CreatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	account := model.Account{Id: 961, Email: "refund-scope@test", OwnerAdminID: owner.Id, Enable: true}
+	if err := db.Create(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := EnforceQuotaClientCreateTx(tx, owner.Id, 102, []model.Client{{Email: account.Email, TotalGB: 4 * giB, Enable: true}}, "refund-scope-create"); err != nil {
+			return err
+		}
+		if err := tx.Create(&model.AccountInbound{AccountId: account.Id, InboundId: 102}).Error; err != nil {
+			return err
+		}
+		// This membership remains after deleting 102, but is outside the quota's scope.
+		return tx.Create(&model.AccountInbound{AccountId: account.Id, InboundId: 101}).Error
+	}); err != nil {
+		t.Fatalf("create scoped allocation and memberships: %v", err)
+	}
+	var refunded int64
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("account_id = ? AND inbound_id = ?", account.Id, 102).Delete(&model.AccountInbound{}).Error; err != nil {
+			return err
+		}
+		var err error
+		refunded, err = RefundQuotaClientByEmailTx(tx, 102, account.Email, "client_deleted", "refund-scope-delete")
+		return err
+	}); err != nil {
+		t.Fatalf("refund after deleting last in-scope group: %v", err)
+	}
+	if refunded != 4*giB {
+		t.Fatalf("refund=%d want=%d; out-of-scope legacy GroupID must not retain allocation", refunded, 4*giB)
+	}
+	var lot model.QuotaCreditLot
+	if err := db.Where("quota_id = ?", quota.Id).First(&lot).Error; err != nil {
+		t.Fatal(err)
+	}
+	if lot.AvailableBytes != 10*giB {
+		t.Fatalf("unallocated balance after refund=%d want=%d", lot.AvailableBytes, 10*giB)
+	}
+}
