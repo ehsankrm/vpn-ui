@@ -88,7 +88,8 @@ go run ./cmd/stageg-migrate \
   --confirm-db-path "$DB" \
   --backup "$BACKUP" \
   --confirm I_CONFIRMED_STAGING_MAINTENANCE_AND_BACKUP \
-  --operation-key "$KEY"
+  --operation-key "$KEY" \\
+  --actor-user-id 1
 ```
 
 Rollback عمداً رد می‌شود اگر ledger entry خارج از عملیات مهاجرت روی quotaهای ساخته‌شده وجود داشته
