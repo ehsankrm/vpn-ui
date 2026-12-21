@@ -199,6 +199,8 @@ type QuotaAllocation struct {
 	AutoRenewDuration   *int64 `json:"autoRenewDuration" gorm:"column:auto_renew_duration"`
 	LastRenewedAt       int64  `json:"lastRenewedAt" gorm:"not null;default:0"`
 	LastRenewalAutomatic bool  `json:"lastRenewalAutomatic" gorm:"not null;default:false"`
+	// ExpiresAt is Unix seconds, matching QuotaCreditLot.ExpiresAt and the
+	// enforcement collector. RenewalDuration remains milliseconds like Account.
 	ExpiresAt           int64  `json:"expiresAt" gorm:"not null;default:0;index"`
 }
 
