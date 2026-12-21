@@ -173,7 +173,7 @@ func TestRadiusQuotaAttributionSupportsMultipleGroupsPerQuota(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	allocation := model.QuotaAllocation{QuotaID: quota.Id, AccountID: account.Id, GroupID: 0, AssignedBytes: 1000, State: "active"}
+	allocation := model.QuotaAllocation{QuotaID: quota.Id, AccountID: account.Id, GroupID: 41, AssignedBytes: 1000, State: "active"}
 	if err := db.Create(&allocation).Error; err != nil {
 		t.Fatal(err)
 	}
