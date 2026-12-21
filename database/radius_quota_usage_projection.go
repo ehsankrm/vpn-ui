@@ -96,7 +96,7 @@ func prepareRadiusQuotaUsageProjection(tx *gorm.DB, events []QuotaBatchEvent) (*
 				if err := tx.Model(&model.QuotaGroupScope{}).Where("quota_id = ? AND group_id = ?", quota.Id, event.Journal.GroupID).Count(&matchingScope).Error; err != nil {
 					return nil, fmt.Errorf("%w: event %d quota group scope: %v", ErrRadiusQuotaUsageProjection, i, err)
 				}
-				groupMatches = matchingScope == 1 && (allocation.GroupID == 0 || allocation.GroupID == event.Journal.GroupID)
+				groupMatches = matchingScope == 1
 			} else {
 				groupMatches = allocation.GroupID > 0 && allocation.GroupID == event.Journal.GroupID &&
 					quota.GroupID == allocation.GroupID
