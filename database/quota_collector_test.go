@@ -1272,3 +1272,22 @@ func TestCollectorReconciliationDecisionIsImmutable(t *testing.T) {
 		t.Fatalf("decision count=%d want 1", count)
 	}
 }
+
+func TestCommitQuotaBatchAllowsLegacyZeroGroupAllocationForQuotaGroup(t *testing.T) {
+	gdb := quotaTestDB(t, filepath.Join(t.TempDir(), "radius-projection-legacy-zero-group.db"))
+	allocation, lot := seedRadiusQuotaUsageProjection(t, gdb, 1000, 1000)
+	if err := gdb.Model(&model.QuotaAllocation{}).Where("id = ?", allocation.Id).Update("group_id", 0).Error; err != nil {
+		t.Fatal(err)
+	}
+	input := radiusProjectionBatch("radius-projection-legacy-zero-group", allocation, lot)
+	if err := CommitQuotaBatch(gdb, input); err != nil {
+		t.Fatalf("legacy zero-group allocation should remain attributable to quota.GroupID: %v", err)
+	}
+	var got model.QuotaAllocation
+	if err := gdb.First(&got, allocation.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.ConsumedBytes != 300 {
+		t.Fatalf("legacy zero-group allocation consumed=%d want=300", got.ConsumedBytes)
+	}
+}
