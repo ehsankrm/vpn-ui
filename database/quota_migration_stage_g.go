@@ -541,7 +541,8 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 					AccountEmail:  rc.Email,
 					GroupID:       allocationGroupByEmail[emailKey],
 					AssignedBytes: rc.ChargedBytes,
-					ReservedBytes: rc.ChargedBytes - used,
+					// Migrated ChargedBytes are already allocated; the unused portion is client remainder, not a pending reservation.
+					ReservedBytes: 0,
 					ConsumedBytes: used,
 					State:         model.QuotaAllocationActive,
 					CreatedAt:     now,
