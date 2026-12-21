@@ -550,3 +550,34 @@ func TestReleasedQuotaAllocationCanBeReactivatedWithProvenFunding(t *testing.T) 
 		t.Fatalf("reactivation should fund exactly one new package, available=%d want=600", gotLot.AvailableBytes)
 	}
 }
+
+
+func TestReleasedQuotaAllocationCannotBeReusedForDifferentEmailIdentity(t *testing.T) {
+	db := openAuditFixesTestDB(t)
+	now := time.Now().Unix()
+	owner := model.User{Id: 99, Username: "identity-owner"}
+	if err := db.Create(&owner).Error; err != nil { t.Fatal(err) }
+	account := model.Account{Id: 26, Email: "new-identity@test", OwnerAdminID: owner.Id, TotalGB: 1000, Enable: true}
+	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
+	quota := model.Quota{OwnerUserID: owner.Id, Name: "identity-quota", GroupID: 17, State: model.QuotaStateActive, MaxClients: 5}
+	if err := db.Create(&quota).Error; err != nil { t.Fatal(err) }
+	lot := model.QuotaCreditLot{LotKey: "identity-lot", QuotaID: quota.Id, OwnerUserID: owner.Id, GrantedByUserID: owner.Id, GrantedBytes: 2000, AvailableBytes: 2000, State: model.QuotaLotAvailable, CreatedAt: now}
+	if err := db.Create(&lot).Error; err != nil { t.Fatal(err) }
+	allocation := model.QuotaAllocation{QuotaID: quota.Id, AccountID: account.Id, AccountEmail: "old-identity@test", GroupID: 17, State: model.QuotaAllocationReleased, CreatedAt: now}
+	if err := db.Create(&allocation).Error; err != nil { t.Fatal(err) }
+
+	err := db.Transaction(func(tx *gorm.DB) error {
+		return EnforceQuotaClientCreateTx(tx, owner.Id, 17, []model.Client{{Email: account.Email, TotalGB: account.TotalGB, Enable: true}}, "different-account-identity")
+	})
+	if !errors.Is(err, ErrQuotaAllocationSource) {
+		t.Fatalf("expected a fail-closed identity mismatch, got %v", err)
+	}
+	var got model.QuotaCreditLot
+	if err := db.First(&got, lot.Id).Error; err != nil { t.Fatal(err) }
+	if got.AvailableBytes != lot.GrantedBytes {
+		t.Fatalf("identity mismatch must not consume any credit: available=%d want=%d", got.AvailableBytes, lot.GrantedBytes)
+	}
+	var ledgerCount int64
+	if err := db.Model(&model.QuotaLedgerEntry{}).Where("quota_id = ?", quota.Id).Count(&ledgerCount).Error; err != nil { t.Fatal(err) }
+	if ledgerCount != 0 { t.Fatalf("identity mismatch must not create ledger entries: %d", ledgerCount) }
+}
