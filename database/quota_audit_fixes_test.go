@@ -459,7 +459,7 @@ func TestQuotaOwnerResolutionRejectsCaseFoldedDuplicateRepresentativeMappings(t 
 	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
 	for _, row := range []model.ResellerClient{
 		{Email: "duplicate-owner@test", UserId: 2},
-		{Email: "DUPLICATE-OWNER@TEST", UserId: 3},
+		{Email: " DUPLICATE-OWNER@TEST ", UserId: 3},
 	} {
 		if err := db.Create(&row).Error; err != nil { t.Fatal(err) }
 	}
