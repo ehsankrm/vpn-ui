@@ -397,7 +397,7 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				if err := tx.Table("account_inbounds").
 					Select("DISTINCT account_inbounds.inbound_id").
 					Joins("JOIN accounts ON accounts.id = account_inbounds.account_id").
-					Where("LOWER(TRIM(accounts.email)) IN ? AND account_inbounds.inbound_id > 0", rcEmails).
+					Where("LOWER(TRIM(accounts.email)) IN ? AND account_inbounds.inbound_id > 0 AND (account_inbounds.enable IS NULL OR account_inbounds.enable = ?) AND account_inbounds.quota_suspended = ?", rcEmails, true, false).
 					Order("account_inbounds.inbound_id ASC").
 					Pluck("account_inbounds.inbound_id", &aiInbounds).Error; err != nil {
 					return err
