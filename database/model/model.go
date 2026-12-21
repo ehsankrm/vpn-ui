@@ -841,6 +841,11 @@ type AccountInbound struct {
 	// the operator disabled would come back enabled on the next save.
 	Enable *bool `json:"enable" gorm:"column:enable"`
 
+	// QuotaSuspended is an independent, system-owned gate for this membership.
+	// It must never overwrite Enable: that field records the operator's manual
+	// choice and is intentionally nullable for legacy memberships.
+	QuotaSuspended bool `json:"-" gorm:"column:quota_suspended;not null;default:false;index"`
+
 	// Extra is the VERBATIM client entry this membership was migrated from, minus
 	// nothing: the whole original JSON object. The projection starts from it and
 	// overlays only the keys the account layer owns, so any field neither Account
