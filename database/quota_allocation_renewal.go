@@ -205,3 +205,94 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 	}
 	return renewed, nil
 }
+
+
+// ConfigureQuotaAllocationAutoRenew updates one allocation's automatic renewal
+// policy. Access is scoped exactly like the quota dashboard: super-admin or owner.
+func ConfigureQuotaAllocationAutoRenew(db *gorm.DB, caller *model.User, quotaID, allocationID int,
+	enabled bool, limit *int, quotaBytes, duration *int64, clearPackageOverride, resetCount bool) error {
+	if db == nil || caller == nil || caller.Id <= 0 || quotaID <= 0 || allocationID <= 0 {
+		return ErrQuotaAllocationAutoRenew
+	}
+	if limit != nil && (*limit < 0 || *limit > 10000) {
+		return fmt.Errorf("%w: invalid renewal limit", ErrQuotaAllocationAutoRenew)
+	}
+	if quotaBytes != nil && (*quotaBytes < 0 || *quotaBytes > maxQuotaAllocationRenewalBytes) {
+		return fmt.Errorf("%w: invalid renewal volume", ErrQuotaAllocationAutoRenew)
+	}
+	const maxDuration int64 = 10 * 365 * 24 * 60 * 60 * 1000
+	if duration != nil && (*duration < 0 || *duration > maxDuration) {
+		return fmt.Errorf("%w: invalid renewal duration", ErrQuotaAllocationAutoRenew)
+	}
+	return SnapshotTransaction(db, func(tx *gorm.DB) error {
+		var quota model.Quota
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&quota, quotaID).Error; err != nil {
+			return err
+		}
+		if !caller.IsSuperAdmin && quota.OwnerUserID != caller.Id {
+			return ErrQuotaDashboardAccessDenied
+		}
+		var allocation model.QuotaAllocation
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND quota_id = ?", allocationID, quotaID).First(&allocation).Error; err != nil {
+			return err
+		}
+		if allocation.State != model.QuotaAllocationActive || quota.State != model.QuotaStateActive {
+			return fmt.Errorf("%w: only active allocations in active quotas can auto-renew", ErrQuotaAllocationAutoRenew)
+		}
+		newLimit := allocation.AutoRenewLimit
+		if limit != nil {
+			newLimit = *limit
+		}
+		count := allocation.AutoRenewCount
+		if resetCount {
+			count = 0
+		}
+		nextQuota := allocation.AutoRenewQuotaBytes
+		nextDuration := allocation.AutoRenewDuration
+		if clearPackageOverride {
+			nextQuota, nextDuration = nil, nil
+		} else {
+			if quotaBytes != nil {
+				v := *quotaBytes
+				nextQuota = &v
+			}
+			if duration != nil {
+				v := *duration
+				nextDuration = &v
+			}
+		}
+		packageBytes := allocation.PackageQuotaBytes
+		if nextQuota != nil {
+			packageBytes = *nextQuota
+		}
+		packageDuration := allocation.RenewalDuration
+		if nextDuration != nil {
+			packageDuration = *nextDuration
+		} else if allocation.ExpiresAt > 0 && packageDuration <= 0 {
+			return fmt.Errorf("%w: current package duration is unknown; set an explicit duration", ErrQuotaAllocationAutoRenew)
+		}
+		if enabled && (packageBytes < 0 || packageBytes > maxQuotaAllocationRenewalBytes ||
+			packageDuration < 0 || (packageBytes == 0 && packageDuration == 0)) {
+			return fmt.Errorf("%w: automatic renewal needs a valid volume or duration package", ErrQuotaAllocationAutoRenew)
+		}
+		active := enabled && (newLimit == 0 || count < newLimit)
+		updates := map[string]any{
+			"auto_renew_enabled": active,
+			"auto_renew_limit": newLimit,
+			"auto_renew_count": count,
+			"auto_renew_quota_bytes": nextQuota,
+			"auto_renew_duration": nextDuration,
+			"updated_at": time.Now().Unix(),
+		}
+		result := tx.Model(&model.QuotaAllocation{}).
+			Where("id = ? AND quota_id = ?", allocationID, quotaID).Updates(updates)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return fmt.Errorf("%w: allocation policy was not updated", ErrQuotaAllocationAutoRenew)
+		}
+		return nil
+	})
+}
