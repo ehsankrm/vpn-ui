@@ -2118,6 +2118,69 @@ func (s *RadiusService) KillSessionsByEmail(emails map[string]bool) {
 	}
 }
 
+// KillSessionsByMembership tears down only sessions belonging to the suspended
+// (inbound/group, account) pairs. Non-RADIUS local adapters are intentionally left
+// to the rbridge sweep, which consumes each inbound's projected clients[].enable.
+func (s *RadiusService) KillSessionsByMembership(memberships map[int]map[string]bool) {
+	if len(memberships) == 0 {
+		return
+	}
+	type ocKill struct {
+		inboundID int
+		ip        string
+	}
+	type nativeKill struct {
+		protocol  string
+		inboundID int
+		ip        string
+	}
+	s.mu.Lock()
+	var toKill []string
+	var sstpKill []string
+	var nativeIKEKill []nativeKill
+	var ocservKill []ocKill
+	for _, sess := range s.sessions {
+		emails := memberships[sess.inboundId]
+		if !emails[strings.ToLower(strings.TrimSpace(sess.email))] {
+			continue
+		}
+		switch sess.protocol {
+		case "openconnect":
+			ocservKill = append(ocservKill, ocKill{inboundID: sess.inboundId, ip: sess.ip})
+		case "sstp":
+			sstpKill = append(sstpKill, sess.ip)
+		case "ikev2", "ipsec":
+			nativeIKEKill = append(nativeIKEKill, nativeKill{protocol: sess.protocol, inboundID: sess.inboundId, ip: sess.ip})
+		case "l2tp", "pptp", "openvpn":
+			toKill = append(toKill, sess.ip)
+		default:
+			// WireGuard, AmneziaWG, GRE and other locally reconciled sessions
+			// are evicted by their protocol adapters, never via PPP teardown.
+		}
+	}
+	s.mu.Unlock()
+
+	for _, session := range ocservKill {
+		if err := s.killEvictedClient("openconnect", session.inboundID, session.ip); err != nil {
+			logger.Warningf("RADIUS: OpenConnect membership eviction failed inbound=%d ip=%s: %v", session.inboundID, session.ip, err)
+		}
+	}
+	for _, ip := range toKill {
+		s.killPppdByIP(ip)
+		killPPPByIP(ip)
+	}
+	for _, ip := range sstpKill {
+		if inbound := sstpInboundForIP(ip); inbound != nil {
+			_ = (&SstpService{}).KillClientIP(inbound, ip)
+		}
+	}
+	for _, session := range nativeIKEKill {
+		if err := s.killEvictedClient(session.protocol, session.inboundID, session.ip); err != nil {
+			logger.Warningf("RADIUS: %s membership eviction failed inbound=%d ip=%s: %v", session.protocol, session.inboundID, session.ip, err)
+		}
+	}
+}
+
 // sstpInboundForIP returns the SSTP inbound that owns tunnel IP `ip` — the inbound
 // whose panel-managed /24 range covers it — so an accel-cmd eviction reaches that
 // inbound's own accel-pppd control socket. It is the SSTP analogue of the inboundId
