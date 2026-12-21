@@ -116,3 +116,24 @@ func TestQuotaMutationIdempotencyRejectsDuplicateAndConflictingPayload(t *testin
 		t.Fatalf("new operation should be allowed: %v",err)
 	}
 }
+
+func TestFundQuotaAllocationSkipsExpiredCreditLots(t *testing.T) {
+	db:=quotaAllocationSourceTestDB(t)
+	quota:=model.Quota{OwnerUserID:7,Name:"expiry",State:model.QuotaStateActive}
+	if err:=db.Create(&quota).Error;err!=nil { t.Fatal(err) }
+	allocation:=model.QuotaAllocation{QuotaID:quota.Id,AccountID:10,AssignedBytes:20,State:model.QuotaAllocationActive}
+	if err:=db.Create(&allocation).Error;err!=nil { t.Fatal(err) }
+	lot:=model.QuotaCreditLot{LotKey:"expired-lot",QuotaID:quota.Id,OwnerUserID:7,GrantedBytes:20,AvailableBytes:20,
+		State:model.QuotaLotAvailable,ExpiresAt:99}
+	if err:=db.Create(&lot).Error;err!=nil { t.Fatal(err) }
+	lots:=[]model.QuotaCreditLot{lot}
+	if err:=fundQuotaAllocationSourcesTx(db,allocation.Id,quota.Id,7,20,lots,"expired-funding",100);err==nil {
+		t.Fatal("expired credit lot must never fund a new allocation")
+	}
+	var got model.QuotaCreditLot
+	if err:=db.First(&got,lot.Id).Error;err!=nil { t.Fatal(err) }
+	if got.AvailableBytes!=20 { t.Fatalf("expired lot was debited: available=%d",got.AvailableBytes) }
+	var count int64
+	if err:=db.Model(&model.QuotaAllocationSource{}).Where("allocation_id = ?",allocation.Id).Count(&count).Error;err!=nil { t.Fatal(err) }
+	if count!=0 { t.Fatalf("expired lot created %d funding source rows",count) }
+}

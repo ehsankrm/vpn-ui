@@ -30,13 +30,15 @@ func fundQuotaAllocationSourcesTx(tx *gorm.DB, allocationID, quotaID, ownerID in
 		lot := lots[i]
 		if remaining == 0 { break }
 		if lot.Id <= 0 || lot.QuotaID != quotaID || lot.OwnerUserID != ownerID || lot.AvailableBytes <= 0 ||
-			(lot.State != model.QuotaLotAvailable && lot.State != "active") {
+			(lot.State != model.QuotaLotAvailable && lot.State != "active") ||
+			(lot.ExpiresAt != 0 && lot.ExpiresAt <= now) {
 			continue
 		}
 		take := remaining
 		if take > lot.AvailableBytes { take = lot.AvailableBytes }
 		res := tx.Model(&model.QuotaCreditLot{}).
-			Where("id = ? AND quota_id = ? AND owner_user_id = ? AND available_bytes >= ?", lot.Id, quotaID, ownerID, take).
+			Where("id = ? AND quota_id = ? AND owner_user_id = ? AND available_bytes >= ? AND state IN ? AND (expires_at = 0 OR expires_at > ?)",
+				lot.Id, quotaID, ownerID, take, []string{model.QuotaLotAvailable, "active"}, now).
 			Update("available_bytes", gorm.Expr("available_bytes - ?", take))
 		if res.Error != nil { return res.Error }
 		if res.RowsAffected != 1 { return fmt.Errorf("%w: credit lot %d changed during allocation", ErrQuotaAllocationSource, lot.Id) }
