@@ -61,6 +61,24 @@ func TestRadiusQuotaAttributionResolvesAccountAndExactGroup(t *testing.T) {
 		}
 	}
 
+	// A future expiry on an unrelated account/group must not bypass the account,
+	// group, quota-state, or owner predicates through SQL OR precedence.
+	foreignAccount := model.Account{Email: "mallory@example.com"}
+	if err := db.Create(&foreignAccount).Error; err != nil {
+		t.Fatal(err)
+	}
+	foreignQuota := model.Quota{OwnerUserID: 99, Name: "foreign-group", GroupID: 99, State: "active"}
+	if err := db.Create(&foreignQuota).Error; err != nil {
+		t.Fatal(err)
+	}
+	foreignAllocation := model.QuotaAllocation{
+		QuotaID: foreignQuota.Id, AccountID: foreignAccount.Id, GroupID: 99,
+		State: "active", ExpiresAt: now.Unix() + 3600,
+	}
+	if err := db.Create(&foreignAllocation).Error; err != nil {
+		t.Fatal(err)
+	}
+
 	got, err := ListRadiusQuotaCandidates(db, "  ALICE@EXAMPLE.COM ", 7, now)
 	if err != nil {
 		t.Fatal(err)

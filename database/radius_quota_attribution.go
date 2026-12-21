@@ -86,7 +86,7 @@ func ListRadiusQuotaCandidates(db *gorm.DB, accountEmail string, groupID int, no
 		Where("allocation.group_id IN (?, 0)", groupID).
 		Where("(EXISTS (SELECT 1 FROM quota_group_scopes qgs WHERE qgs.quota_id = quota.id AND qgs.group_id = ?) OR (NOT EXISTS (SELECT 1 FROM quota_group_scopes qgs WHERE qgs.quota_id = quota.id) AND quota.group_id = ?))", groupID, groupID).
 		Where("allocation.state = ? AND quota.state = ?", "active", "active").
-		Where("allocation.expires_at = 0 OR allocation.expires_at > ?", now.Unix()).
+		Where("(allocation.expires_at = 0 OR allocation.expires_at > ?)", now.Unix()).
 		Order("quota.created_at ASC").Order("quota.id ASC").
 		Scan(&candidates).Error
 	if err != nil {
