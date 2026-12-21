@@ -259,9 +259,11 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				}
 			}
 
-			// A quota allocation is keyed by (quota, account) and carries one
-			// enforcement GroupID. Do not invent that group from ClientTraffic's
-			// HOME inbound or silently broaden one allocation across memberships.
+			// One allocation is keyed by (quota, account), while the quota itself
+			// may cover multiple groups. For a multi-group account, GroupID=0 means
+			// the authoritative QuotaGroupScope rows decide which memberships draw
+			// from this shared allocation. Never infer scope from ClientTraffic's
+			// HOME/display inbound.
 			allocationGroupByEmail := make(map[string]int, len(activeEmails))
 			if len(activeEmails) > 0 {
 				if !tx.Migrator().HasTable(&model.AccountInbound{}) {
@@ -272,7 +274,7 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 					continue
 				}
 				type accountGroupRow struct {
-					Email    string
+					Email     string
 					InboundID int
 				}
 				var groupRows []accountGroupRow
@@ -291,22 +293,28 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 					}
 					groupsByEmail[row.Email][row.InboundID] = true
 				}
-				ambiguousGroup := false
+				missingMembership := false
 				for _, email := range activeEmails {
 					groups := groupsByEmail[email]
-					if len(groups) != 1 {
+					if len(groups) == 0 {
 						out.Skipped = append(out.Skipped, StageGMigrationSkipped{
 							Entity: "reseller_profile", ID: u.Id,
-							Reason: fmt.Sprintf("active reseller client %s has %d explicit inbound memberships; Stage G requires exactly one allocation group", email, len(groups)),
+							Reason: fmt.Sprintf("active reseller client %s has no explicit active inbound membership", email),
 						})
-						ambiguousGroup = true
+						missingMembership = true
 						break
 					}
-					for groupID := range groups {
-						allocationGroupByEmail[email] = groupID
+					if len(groups) == 1 {
+						for groupID := range groups {
+							allocationGroupByEmail[email] = groupID
+						}
+					} else {
+						// Explicit quota scopes are authoritative in the collector; zero
+						// prevents the legacy single-group fallback from narrowing it.
+						allocationGroupByEmail[email] = 0
 					}
 				}
-				if ambiguousGroup {
+				if missingMembership {
 					continue
 				}
 			}
