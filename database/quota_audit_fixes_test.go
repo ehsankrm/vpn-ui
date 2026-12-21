@@ -444,3 +444,19 @@ func TestQuotaClientDeleteRefundResolvesRepresentativeOwner(t *testing.T) {
 	if err := db.First(&gotLot, lot.Id).Error; err != nil { t.Fatal(err) }
 	if gotLot.AvailableBytes != 600 { t.Fatalf("expected 600 bytes returned to representative's original lot, got %d", gotLot.AvailableBytes) }
 }
+
+
+func TestQuotaOwnerResolutionRejectsCaseFoldedDuplicateRepresentativeMappings(t *testing.T) {
+	db := openAuditFixesTestDB(t)
+	account := model.Account{Email: "duplicate-owner@test", OwnerAdminID: 99}
+	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
+	for _, row := range []model.ResellerClient{
+		{Email: "duplicate-owner@test", UserId: 2},
+		{Email: "DUPLICATE-OWNER@TEST", UserId: 3},
+	} {
+		if err := db.Create(&row).Error; err != nil { t.Fatal(err) }
+	}
+	if ownerID, err := QuotaOwnerUserIDTx(db, &account); err == nil || ownerID != 0 {
+		t.Fatalf("ambiguous case-insensitive representative mapping must fail closed, owner=%d err=%v", ownerID, err)
+	}
+}
