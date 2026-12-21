@@ -15,6 +15,7 @@ var ErrRadiusQuotaUsageProjection = errors.New("radius quota usage projection re
 type radiusQuotaUsageProjection struct {
 	allocations     map[int]int64
 	creditLots      map[int]int64
+	allocationSources map[int]int64
 	preDeductedLots map[int]bool
 }
 
@@ -26,6 +27,7 @@ func prepareRadiusQuotaUsageProjection(tx *gorm.DB, events []QuotaBatchEvent) (*
 	projection := &radiusQuotaUsageProjection{
 		allocations:     make(map[int]int64),
 		creditLots:      make(map[int]int64),
+		allocationSources: make(map[int]int64),
 		preDeductedLots: make(map[int]bool),
 	}
 	hasLedgerTable := tx.Migrator().HasTable(&model.QuotaLedgerEntry{})
@@ -106,6 +108,21 @@ func prepareRadiusQuotaUsageProjection(tx *gorm.DB, events []QuotaBatchEvent) (*
 				isPreDeducted = preCnt > 0
 			}
 			if isPreDeducted {
+				var source model.QuotaAllocationSource
+				if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).
+					Where("allocation_id = ? AND credit_lot_id = ?", allocation.Id, ledger.CreditLotID).
+					First(&source).Error; err != nil {
+						return nil, fmt.Errorf("%w: event %d allocation/lot source slice: %v", ErrRadiusQuotaUsageProjection, i, err)
+				}
+				if source.AssignedBytes < 0 || source.ConsumedBytes < 0 || source.ReturnedBytes < 0 ||
+					source.ConsumedBytes > source.AssignedBytes || source.ReturnedBytes > source.AssignedBytes-source.ConsumedBytes ||
+					source.AssignedBytes-source.ConsumedBytes-source.ReturnedBytes < debitBytes {
+					return nil, fmt.Errorf("%w: event %d allocation/lot source slice has insufficient bytes", ErrRadiusQuotaUsageProjection, i)
+				}
+				if debitBytes > int64(^uint64(0)>>1)-projection.allocationSources[source.Id] {
+					return nil, fmt.Errorf("%w: event %d source slice usage overflows int64", ErrRadiusQuotaUsageProjection, i)
+				}
+				projection.allocationSources[source.Id] += debitBytes
 				projection.preDeductedLots[ledger.CreditLotID] = true
 			}
 			lotStateOK := lot.State == model.QuotaLotAvailable
@@ -189,6 +206,15 @@ func applyRadiusQuotaUsageProjection(tx *gorm.DB, projection *radiusQuotaUsagePr
 		}
 		if result.RowsAffected != 1 {
 			return fmt.Errorf("%w: allocation %d changed during commit", ErrRadiusQuotaUsageProjection, id)
+		}
+	}
+	for id, amount := range projection.allocationSources {
+		result := tx.Model(&model.QuotaAllocationSource{}).
+			Where("id = ? AND assigned_bytes - consumed_bytes - returned_bytes >= ?", id, amount).
+			Update("consumed_bytes", gorm.Expr("consumed_bytes + ?", amount))
+		if result.Error != nil { return result.Error }
+		if result.RowsAffected != 1 {
+			return fmt.Errorf("%w: allocation source slice %d changed during commit", ErrRadiusQuotaUsageProjection, id)
 		}
 	}
 	for id, amount := range projection.creditLots {

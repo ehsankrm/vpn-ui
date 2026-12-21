@@ -73,11 +73,8 @@ func LoadRadiusQuotaDebitCandidates(db *gorm.DB, candidates []RadiusQuotaCandida
 			Pluck("allocation_id", &preIDs).Error; err != nil {
 			return nil, err
 		}
-		for _, id := range preIDs {
-			preDeductedAlloc[id] = true
-		}
+		for _, id := range preIDs { preDeductedAlloc[id] = true }
 	}
-
 	result := make([]RadiusQuotaDebitCandidate, 0, len(candidates))
 	for _, candidate := range candidates {
 		quota, ok := quotaByID[candidate.QuotaID]
@@ -90,13 +87,44 @@ func LoadRadiusQuotaDebitCandidates(db *gorm.DB, candidates []RadiusQuotaCandida
 			return nil, ErrRadiusQuotaDebitCandidates
 		}
 		if preDeductedAlloc[candidate.AllocationID] {
-			// A client_allocate entry proves that the allocation was funded by one or
-			// more lots, but the legacy ledger does not persist the exact source slices.
-			// Selecting the oldest currently-active lot here fabricates provenance and
-			// can debit an unrelated grant (especially after multi-lot allocation,
-			// transfer, expiry, or refund). Fail closed until durable allocation/lot
-			// source slices are available; the caller will retain the usage as unmapped
-			// rather than corrupting a credit lot.
+			var sources []model.QuotaAllocationSource
+			if err := db.Where("allocation_id = ?", candidate.AllocationID).Order("id ASC").Find(&sources).Error; err != nil {
+				return nil, err
+			}
+			if len(sources) == 0 { continue } // legacy funding provenance is unknown; fail closed
+			var sourceLotIDs []int
+			for _, source := range sources {
+				if source.AssignedBytes < 0 || source.ConsumedBytes < 0 || source.ReturnedBytes < 0 ||
+					source.ConsumedBytes > source.AssignedBytes || source.ReturnedBytes > source.AssignedBytes-source.ConsumedBytes {
+					return nil, ErrRadiusQuotaDebitCandidates
+				}
+				if remaining := source.AssignedBytes-source.ConsumedBytes-source.ReturnedBytes; remaining > 0 {
+					sourceLotIDs = append(sourceLotIDs, source.CreditLotID)
+				}
+			}
+			var sourceLots []model.QuotaCreditLot
+			if len(sourceLotIDs) > 0 {
+				if err := db.Where("id IN ? AND quota_id = ? AND owner_user_id = ? AND (expires_at = 0 OR expires_at > ?)",
+					sourceLotIDs, candidate.QuotaID, candidate.OwnerUserID, now.Unix()).Find(&sourceLots).Error; err != nil { return nil, err }
+			}
+			lotByID := make(map[int]model.QuotaCreditLot, len(sourceLots))
+			for _, lot := range sourceLots { lotByID[lot.Id] = lot }
+			var mappedLots []RadiusQuotaDebitLot
+			var mappedAvailable int64
+			for _, source := range sources {
+				remaining := source.AssignedBytes-source.ConsumedBytes-source.ReturnedBytes
+				lot, ok := lotByID[source.CreditLotID]
+				if remaining <= 0 || !ok || (lot.State != model.QuotaLotAvailable && lot.State != model.QuotaLotExhausted && lot.State != "active") { continue }
+				mappedLots = append(mappedLots, RadiusQuotaDebitLot{ID:lot.Id,QuotaID:lot.QuotaID,AvailableBytes:remaining,CreatedAt:lot.CreatedAt})
+				mappedAvailable += remaining
+			}
+			if mappedAvailable > allocationAvailable { mappedAvailable = allocationAvailable }
+			if mappedAvailable <= 0 { continue }
+			result = append(result, RadiusQuotaDebitCandidate{
+				AllocationID:candidate.AllocationID,AccountID:candidate.AccountID,QuotaID:candidate.QuotaID,
+				OwnerUserID:candidate.OwnerUserID,GroupID:candidate.GroupID,QuotaCreatedAt:quota.CreatedAt,
+				AvailableBytes:mappedAvailable,Lots:mappedLots,
+			})
 			continue
 		}
 		eligibleLots := lotsByQuota[candidate.QuotaID]
