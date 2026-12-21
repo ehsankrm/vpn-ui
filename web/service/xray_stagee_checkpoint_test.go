@@ -118,6 +118,7 @@ func TestStageEXrayRealCoreNonDestructiveAndCrashRecovery(t *testing.T) {
 		&model.QuotaGroupScope{},
 		&model.QuotaCreditLot{},
 		&model.QuotaAllocation{},
+		&model.QuotaAllocationSource{},
 		&model.QuotaOperation{},
 		&model.QuotaLedgerEntry{},
 		&model.CollectorSource{},
@@ -138,11 +139,23 @@ func TestStageEXrayRealCoreNonDestructiveAndCrashRecovery(t *testing.T) {
 	if err := db.Create(&qt).Error; err != nil {
 		t.Fatal(err)
 	}
+	lot := model.QuotaCreditLot{
+		Id: 98, LotKey: "stage-e-xray-source", QuotaID: qt.Id, OwnerUserID: qt.OwnerUserID,
+		GrantedBytes: 10 * 1024 * 1024, AvailableBytes: 0, State: model.QuotaLotExhausted, CreatedAt: now,
+	}
+	if err := db.Create(&lot).Error; err != nil {
+		t.Fatal(err)
+	}
 	alloc := model.QuotaAllocation{
 		Id: 99, QuotaID: qt.Id, AccountID: acc.Id, AccountEmail: acc.Email, GroupID: 12,
 		AssignedBytes: 10 * 1024 * 1024, State: model.QuotaAllocationActive, CreatedAt: now,
 	}
 	if err := db.Create(&alloc).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.QuotaAllocationSource{
+		AllocationID: alloc.Id, CreditLotID: lot.Id, AssignedBytes: alloc.AssignedBytes, CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
 		t.Fatal(err)
 	}
 
