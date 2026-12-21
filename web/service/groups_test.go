@@ -657,3 +657,53 @@ func TestGroupApplyDoesNotChargeActorQuotaForUnownedLegacyAccount(t *testing.T) 
 	if err := database.GetDB().Where("lot_key = ?", "multi-group-lot").First(&lot).Error; err != nil { t.Fatal(err) }
 	if lot.AvailableBytes != grant { t.Fatalf("unowned account consumed actor quota: available=%d want=%d", lot.AvailableBytes, grant) }
 }
+
+
+func TestDirectInboundMembershipWriteEnforcesSharedQuotaCoverage(t *testing.T) {
+	gs, root, account, groupA, groupB, grant := setupQuotaScopedGroupApply(t, true)
+	_ = gs
+	_ = groupA
+	_ = groupB
+	db := database.GetDB()
+	if err := db.Where("key = ?", groupsMigrationKey).Delete(&model.Setting{}).Error; err != nil { t.Fatal(err) }
+	inboundIDs, err := (&AccountService{}).InboundIdsForEmail(account.Email)
+	if err != nil || len(inboundIDs) != 1 { t.Fatalf("unexpected initial inbound set: %v err=%v", inboundIDs, err) }
+	var second model.Inbound
+	if err := db.Where("id <> ?", inboundIDs[0]).First(&second).Error; err != nil { t.Fatal(err) }
+	if _, err := (&AccountService{}).ApplyMembershipsFrom(account.Email, inboundIDs[0], []int{inboundIDs[0], second.Id}, nil, true, database.AccountAudit{ActorID: root.Id}); err != nil {
+		t.Fatalf("direct inbound membership write bypassed or failed quota coverage: %v", err)
+	}
+	var allocations []model.QuotaAllocation
+	if err := db.Where("account_id = ?", account.Id).Find(&allocations).Error; err != nil { t.Fatal(err) }
+	if len(allocations) != 1 || allocations[0].AssignedBytes != account.TotalGB {
+		t.Fatalf("direct inbound write must create one shared allocation, got %+v", allocations)
+	}
+	var lot model.QuotaCreditLot
+	if err := db.Where("lot_key = ?", "multi-group-lot").First(&lot).Error; err != nil { t.Fatal(err) }
+	if lot.AvailableBytes != grant-account.TotalGB { t.Fatalf("direct inbound write double charged quota: %d", lot.AvailableBytes) }
+}
+
+func TestDirectInboundMembershipWriteRollsBackWhenQuotaScopeIsMissing(t *testing.T) {
+	gs, root, account, groupA, groupB, grant := setupQuotaScopedGroupApply(t, false)
+	_ = gs
+	_ = groupA
+	_ = groupB
+	db := database.GetDB()
+	if err := db.Where("key = ?", groupsMigrationKey).Delete(&model.Setting{}).Error; err != nil { t.Fatal(err) }
+	inboundIDs, err := (&AccountService{}).InboundIdsForEmail(account.Email)
+	if err != nil || len(inboundIDs) != 1 { t.Fatalf("unexpected initial inbound set: %v err=%v", inboundIDs, err) }
+	var second model.Inbound
+	if err := db.Where("id <> ?", inboundIDs[0]).First(&second).Error; err != nil { t.Fatal(err) }
+	if _, err := (&AccountService{}).ApplyMembershipsFrom(account.Email, inboundIDs[0], []int{inboundIDs[0], second.Id}, nil, true, database.AccountAudit{ActorID: root.Id}); err == nil {
+		t.Fatal("direct inbound membership outside quota scope was accepted")
+	}
+	inboundIDs, err = (&AccountService{}).InboundIdsForEmail(account.Email)
+	if err != nil || len(inboundIDs) != 1 { t.Fatalf("failed direct membership did not roll back: %v err=%v", inboundIDs, err) }
+	var allocations int64
+	if err := db.Model(&model.QuotaAllocation{}).Count(&allocations).Error; err != nil || allocations != 0 {
+		t.Fatalf("failed direct membership left allocations: %d err=%v", allocations, err)
+	}
+	var lot model.QuotaCreditLot
+	if err := db.Where("lot_key = ?", "multi-group-lot").First(&lot).Error; err != nil { t.Fatal(err) }
+	if lot.AvailableBytes != grant { t.Fatalf("failed direct membership consumed quota: %d", lot.AvailableBytes) }
+}
