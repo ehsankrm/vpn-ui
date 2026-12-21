@@ -598,6 +598,9 @@ type QuotaRenewalNotice struct {
 	QuotaID             int    `json:"quotaId" gorm:"not null;index"`
 	QuotaName           string `json:"quotaName" gorm:"not null;default:''"`
 	AmountBytes         int64  `json:"amountBytes" gorm:"not null"`
+	Kind                string `json:"kind" gorm:"not null;default:'credit_renewal';index"`
+	AccountEmail        string `json:"accountEmail" gorm:"not null;default:''"`
+	ExpiresAt           int64  `json:"expiresAt" gorm:"not null;default:0"`
 	State               string `json:"state" gorm:"not null;default:pending;index"`
 	CreatedAt           int64  `json:"createdAt" gorm:"not null;default:0;index"`
 	AttemptedAt         int64  `json:"attemptedAt" gorm:"not null;default:0"`
