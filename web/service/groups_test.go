@@ -604,3 +604,39 @@ func TestRepresentativeCanAssignClientAcrossMultipleQuotaScopedGroups(t *testing
 		t.Fatal("representative's group memberships double-charged the quota", lot.AvailableBytes)
 	}
 }
+
+
+func TestGroupDefinitionAddingInboundEnforcesQuotaForExistingMembers(t *testing.T) {
+	gs, root, account, groupA, _, _ := setupQuotaScopedGroupApply(t, true)
+	groups := mustGroups(t)
+	var inboundA, inboundB int
+	for _, group := range groups {
+		if group.ID == groupA {
+			inboundA = group.InboundIDs[0]
+		}
+	}
+	for _, group := range groups {
+		for _, id := range group.InboundIDs {
+			if id != inboundA { inboundB = id }
+		}
+	}
+	if inboundA <= 0 || inboundB <= 0 { t.Fatal("test groups do not map to two inbounds") }
+	if _, _, err := gs.Save(root, groupA, "expanded-group", []int{inboundA, inboundB}); err != nil {
+		t.Fatalf("adding an inbound to a group with existing clients should enforce quota: %v", err)
+	}
+	var allocations []model.QuotaAllocation
+	if err := database.GetDB().Where("account_id = ?", account.Id).Find(&allocations).Error; err != nil { t.Fatal(err) }
+	if len(allocations) != 1 { t.Fatalf("group definition change must create exactly one shared allocation, got %+v", allocations) }
+}
+
+func TestBulkMoveMembersEnforcesDestinationGroupQuota(t *testing.T) {
+	gs, root, account, groupA, groupB, _ := setupQuotaScopedGroupApply(t, true)
+	if moved, _, err := gs.MoveMembers(root, groupA, groupB); err != nil || moved != 1 {
+		t.Fatalf("moving account into a quota-scoped destination group failed: moved=%d err=%v", moved, err)
+	}
+	var allocations []model.QuotaAllocation
+	if err := database.GetDB().Where("account_id = ?", account.Id).Find(&allocations).Error; err != nil { t.Fatal(err) }
+	if len(allocations) != 1 || allocations[0].AssignedBytes != account.TotalGB {
+		t.Fatalf("bulk group move bypassed or duplicated quota allocation: %+v", allocations)
+	}
+}
