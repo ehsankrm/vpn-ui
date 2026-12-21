@@ -276,6 +276,13 @@ func TestStageGMigrationIdempotentSkipsAmbiguousAndRollback(t *testing.T) {
 	if err := RollbackStageGMigration(db, "mig-v113"); err != nil {
 		t.Fatalf("RollbackStageGMigration failed: %v", err)
 	}
+	if err := db.First(&lot, res.CreatedLotIDs[0]).Error; err != nil {
+		t.Fatal(err)
+	}
+	if lot.AvailableBytes != 0 || lot.ReservedBytes != 0 || lot.ConsumedBytes != twoGiB ||
+		lot.RevokedBytes != tenGiB-twoGiB {
+		t.Fatalf("rollback must preserve historical consumption and revoke the remainder: %+v", lot)
+	}
 	var reversalCountBefore int64
 	if err := db.Model(&model.QuotaLedgerEntry{}).
 		Where("idempotency_key LIKE ?", "mig-v113:rollback:%").Count(&reversalCountBefore).Error; err != nil {
@@ -1226,5 +1233,16 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 	}
 	if source.AssignedBytes != threeGiB || source.ConsumedBytes != oneGiB {
 		t.Fatalf("unexpected allocation source provenance: %+v", source)
+	}
+
+	if err := RollbackStageGMigration(db, "stage-g-active-reservation"); err != nil {
+		t.Fatalf("rollback of migrated active allocation failed: %v", err)
+	}
+	if err := db.First(&lot, lot.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if lot.AvailableBytes != 0 || lot.ReservedBytes != 0 || lot.ConsumedBytes != oneGiB ||
+		lot.RevokedBytes != tenGiB-oneGiB {
+		t.Fatalf("rollback must revoke unallocated and reserved bytes but preserve consumed history: %+v", lot)
 	}
 }
