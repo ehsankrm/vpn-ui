@@ -1,0 +1,230 @@
+// Command stageg-migrate runs the Stage G legacy reseller quota migration against
+// an explicitly selected staging SQLite database. It never discovers the panel DB.
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/mhsanaei/3x-ui/v2/database"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+const writeConfirmation = "I_CONFIRMED_STAGING_MAINTENANCE_AND_BACKUP"
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "stageg-migrate:", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	fs := flag.NewFlagSet("stageg-migrate", flag.ContinueOnError)
+	mode := fs.String("mode", "", "dry-run, apply, or rollback")
+	dbPath := fs.String("db", "", "absolute path to the existing staging SQLite database (required)")
+	environment := fs.String("environment", "", "must be exactly 'staging'")
+	operationKey := fs.String("operation-key", "", "stable unique operation key")
+	actorID := fs.Int("actor-user-id", 0, "existing operator user ID recorded in the operation")
+	planHash := fs.String("plan-sha256", "", "SHA-256 printed by dry-run; required for apply")
+	backupPath := fs.String("backup", "", "path to a non-empty verified backup; required for writes")
+	confirmPath := fs.String("confirm-db-path", "", "must exactly repeat --db for writes")
+	confirmation := fs.String("confirm", "", "must equal "+writeConfirmation+" for writes")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("unexpected positional arguments")
+	}
+	if *environment != "staging" {
+		return errors.New("--environment staging is required; this runner refuses other environments")
+	}
+	if *mode != "dry-run" && *mode != "apply" && *mode != "rollback" {
+		return errors.New("--mode must be dry-run, apply, or rollback")
+	}
+	absDB, err := validateExistingDB(*dbPath)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(*operationKey) == "" || len(*operationKey) > 128 {
+		return errors.New("--operation-key is required and must be at most 128 characters")
+	}
+	for _, r := range *operationKey {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._:-", r)) {
+			return errors.New("--operation-key may contain only letters, digits, dot, underscore, colon, and hyphen")
+		}
+	}
+	if *mode != "dry-run" {
+		if *confirmPath != absDB || *confirmation != writeConfirmation {
+			return errors.New("write refused: --confirm-db-path must exactly match --db and --confirm must be the documented confirmation phrase")
+		}
+		if err := validateBackup(*backupPath, absDB); err != nil {
+			return err
+		}
+	}
+	if *mode != "rollback" && *actorID <= 0 {
+		return errors.New("--actor-user-id must be a positive existing operator ID")
+	}
+
+	if *mode == "rollback" {
+		db, err := openDB(absDB, false)
+		if err != nil {
+			return err
+		}
+		defer closeDB(db)
+		if err := requireStageGTables(db); err != nil {
+			return err
+		}
+		if err := database.RollbackStageGMigration(db, *operationKey); err != nil {
+			return err
+		}
+		fmt.Printf("{\"operationKey\":%q,\"rolledBack\":true}\n", *operationKey)
+		return nil
+	}
+
+	// Always calculate the plan through a read-only SQLite connection. Apply is
+	// allowed only when the operator supplies the exact hash reviewed from dry-run.
+	ro, err := openDB(absDB, true)
+	if err != nil {
+		return err
+	}
+	if err := requireStageGTables(ro); err != nil {
+		closeDB(ro)
+		return err
+	}
+	plan, err := database.MigrateLegacyQuotasToStageG(ro, database.StageGMigrationOptions{
+		OperationKey: *operationKey, ActorUserID: *actorID, DryRun: true,
+	})
+	closeDB(ro)
+	if err != nil {
+		return err
+	}
+	planJSON, err := json.Marshal(plan)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(planJSON)
+	actualHash := hex.EncodeToString(sum[:])
+	if *mode == "dry-run" {
+		fmt.Printf("{\"planSha256\":%q,\"result\":%s}\n", actualHash, planJSON)
+		return nil
+	}
+	if !strings.EqualFold(strings.TrimSpace(*planHash), actualHash) {
+		return fmt.Errorf("plan changed or approval mismatch: current dry-run SHA-256 is %s; review it and rerun apply with --plan-sha256", actualHash)
+	}
+
+	rw, err := openDB(absDB, false)
+	if err != nil {
+		return err
+	}
+	defer closeDB(rw)
+	if err := requireStageGTables(rw); err != nil {
+		return err
+	}
+	result, err := database.MigrateLegacyQuotasToStageG(rw, database.StageGMigrationOptions{
+		OperationKey: *operationKey, ActorUserID: *actorID, DryRun: false,
+	})
+	if err != nil {
+		return err
+	}
+	out, err := json.MarshalIndent(result, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s\n", out)
+	return nil
+}
+
+func validateExistingDB(path string) (string, error) {
+	if strings.TrimSpace(path) == "" || !filepath.IsAbs(path) {
+		return "", errors.New("--db must be an explicit absolute path")
+	}
+	abs, err := filepath.Abs(filepath.Clean(path))
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(abs)
+	if err != nil {
+		return "", fmt.Errorf("stat --db: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() == 0 {
+		return "", errors.New("--db must be an existing, non-empty regular file and must not be a symlink")
+	}
+	return abs, nil
+}
+
+func validateBackup(path, dbPath string) error {
+	if strings.TrimSpace(path) == "" || !filepath.IsAbs(path) {
+		return errors.New("write refused: --backup must be an explicit absolute path to a verified backup")
+	}
+	backup, err := filepath.Abs(filepath.Clean(path))
+	if err != nil {
+		return err
+	}
+	if backup == dbPath {
+		return errors.New("--backup must not be the database itself")
+	}
+	info, err := os.Stat(backup)
+	if err != nil {
+		return fmt.Errorf("verified backup is not accessible: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 {
+		return errors.New("--backup must be a non-empty regular file")
+	}
+	return nil
+}
+
+func openDB(path string, readOnly bool) (*gorm.DB, error) {
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	q := url.Values{}
+	q.Set("_busy_timeout", "10000")
+	q.Set("_foreign_keys", "off")
+	if readOnly {
+		q.Set("mode", "ro")
+	} else {
+		q.Set("mode", "rw")
+	}
+	u.RawQuery = q.Encode()
+	db, err := gorm.Open(sqlite.Open(u.String()), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		return nil, fmt.Errorf("open selected SQLite database: %w", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, err
+	}
+	sqlDB.SetMaxOpenConns(1)
+	return db, nil
+}
+
+func closeDB(db *gorm.DB) {
+	if db == nil {
+		return
+	}
+	if sqlDB, err := db.DB(); err == nil {
+		_ = sqlDB.Close()
+	}
+}
+
+func requireStageGTables(db *gorm.DB) error {
+	for _, table := range []string{
+		"users", "reseller_profiles", "reseller_clients", "client_traffics",
+		"quotas", "quota_credit_lots", "quota_allocations", "quota_allocation_sources",
+		"quota_operations", "quota_ledger_entries",
+	} {
+		if !db.Migrator().HasTable(table) {
+			return fmt.Errorf("selected DB is missing required table %q; runner will not initialize or migrate schemas", table)
+		}
+	}
+	return nil
+}
