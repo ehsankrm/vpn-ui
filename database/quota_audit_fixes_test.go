@@ -590,3 +590,20 @@ func TestEffectiveQuotaSpeedCapsKeepsUnmigratedLegacySchemaWorking(t *testing.T)
 	if err != nil { t.Fatalf("legacy schema without quota tables should remain usable: %v", err) }
 	if down != 0 || up != 0 { t.Fatalf("legacy schema must not invent quota speed caps: down=%v up=%v", down, up) }
 }
+
+
+func TestEffectiveQuotaSpeedCapsUsesMigratedQuotaAndAllocationTables(t *testing.T) {
+	db := openAuditFixesTestDB(t)
+	now := time.Now().Unix()
+	owner := model.User{Id: 99, Username: "speed-table-owner"}
+	if err := db.Create(&owner).Error; err != nil { t.Fatal(err) }
+	account := model.Account{Id: 27, Email: "speed-table@test", OwnerAdminID: owner.Id, TotalGB: 1000, Enable: true}
+	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
+	q := model.Quota{OwnerUserID: owner.Id, Name: "speed-table", GroupID: 17, State: model.QuotaStateActive, SpeedLimitDownBytesPerSecond: 1024, SpeedLimitUpBytesPerSecond: 2048}
+	if err := db.Create(&q).Error; err != nil { t.Fatal(err) }
+	allocation := model.QuotaAllocation{QuotaID: q.Id, AccountID: account.Id, AccountEmail: account.Email, GroupID: 17, AssignedBytes: 1000, State: model.QuotaAllocationActive, CreatedAt: now}
+	if err := db.Create(&allocation).Error; err != nil { t.Fatal(err) }
+	down, up, err := effectiveQuotaSpeedCapsTx(db, account.Id, account.Email, now, nil)
+	if err != nil { t.Fatalf("speed-cap lookup failed against migrated tables: %v", err) }
+	if down != 1024 || up != 2048 { t.Fatalf("unexpected caps: down=%v up=%v", down, up) }
+}
