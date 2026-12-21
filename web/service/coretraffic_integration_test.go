@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,15 +38,18 @@ func TestCoreTrafficRealConcurrentProtocols(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tcpEcho.Close()
+	var tcpEchoAccepted atomic.Int64
 	go func() {
 		for {
 			c, err := tcpEcho.Accept()
 			if err != nil {
 				return
 			}
-			go func() { defer c.Close(); io.Copy(c, c) }()
+			tcpEchoAccepted.Add(1)
+			go func() { defer c.Close(); _, _ = io.Copy(c, c) }()
 		}
 	}()
+	var udpEchoPackets atomic.Int64
 	udpEcho, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -58,7 +62,8 @@ func TestCoreTrafficRealConcurrentProtocols(t *testing.T) {
 			if err != nil {
 				return
 			}
-			udpEcho.WriteTo(b[:n], addr)
+			udpEchoPackets.Add(1)
+			if _, err := udpEcho.WriteTo(b[:n], addr); err != nil { t.Logf("UDP echo write: %v", err) }
 		}
 	}()
 	tcpTarget := tcpEcho.Addr().(*net.TCPAddr).Port
@@ -107,7 +112,7 @@ func TestCoreTrafficRealConcurrentProtocols(t *testing.T) {
 	vmessListener := inbound(vmess.Tag, "vmess", vmessPort, map[string]any{"clients": []any{map[string]any{"id": uuid, "email": email}}})
 	vmessListener["sniffing"] = map[string]any{"enabled": true, "destOverride": []string{"http"}, "routeOnly": true}
 	server := map[string]any{
-		"log": map[string]any{"loglevel": "warning"}, "stats": map[string]any{},
+		"log": map[string]any{"loglevel": "debug", "access": "none", "error": "none"}, "stats": map[string]any{},
 		"policy": map[string]any{"levels": map[string]any{"0": map[string]any{"statsUserUplink": true, "statsUserDownlink": true}}, "system": map[string]any{"statsInboundUplink": true, "statsInboundDownlink": true}},
 		"api":    map[string]any{"tag": "api", "services": []string{"StatsService"}},
 		"inbounds": []any{
@@ -241,7 +246,7 @@ func TestCoreTrafficRealConcurrentProtocols(t *testing.T) {
 					return
 				}
 				if _, err = io.ReadFull(c, reply); err != nil {
-					errors <- fmt.Errorf("flow %d read: %w", i, err)
+					errors <- fmt.Errorf("flow %d (%s) read: %w", i, network, err)
 					return
 				}
 				if !bytes.Equal(payload, reply) {
@@ -282,6 +287,7 @@ func TestCoreTrafficRealConcurrentProtocols(t *testing.T) {
 		t.Error(err)
 	}
 	if t.Failed() {
+		t.Logf("echo diagnostics: tcp_accepts=%d udp_packets=%d", tcpEchoAccepted.Load(), udpEchoPackets.Load())
 		return
 	}
 	// A final snapshot drains bytes written since the last mid-transfer reset.
