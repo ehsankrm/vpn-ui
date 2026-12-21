@@ -35,6 +35,7 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 		return nil, err
 	}
 	renewed := make([]int, 0, len(ids))
+	var firstErr error
 	for _, id := range ids {
 		didRenew := false
 		err := SnapshotTransaction(db, func(tx *gorm.DB) error {
@@ -218,10 +219,10 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 			return nil
 		})
 		if err != nil {
-			// Insufficient credit, unknown package periods and unresolved
-			// reservations are non-destructive: the transaction rolls back.
-			if errors.Is(err, ErrQuotaAllocationSource) || errors.Is(err, ErrQuotaAllocationAutoRenew) {
-				return renewed, err
+			// One allocation with an insufficient/ambiguous funding source must
+			// not starve other owners' independent renewal attempts.
+			if firstErr == nil {
+				firstErr = fmt.Errorf("quota allocation %d auto-renew: %w", id, err)
 			}
 			continue
 		}
@@ -229,7 +230,7 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 			renewed = append(renewed, id)
 		}
 	}
-	return renewed, nil
+	return renewed, firstErr
 }
 
 
