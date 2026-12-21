@@ -173,7 +173,7 @@ jobs:
       - name: Run patched Xray real concurrent protocol & crash recovery tests
         run: |
           RUN_CORE_TRAFFIC_INTEGRATION=1 XRAY_TRAFFIC_BINARY="$PWD/corebundle/core/amd64/xray" \
-            go test -v -race ./web/service -run 'TestCoreTrafficRealConcurrentProtocols|TestStageEXrayRealCoreNonDestructiveAndCrashRecovery' -count=1 -timeout 10m
+            go test -v -race ./web/service -run 'TestCoreTrafficRealConcurrentProtocols|TestStageEXrayRealCoreCheckpointRollbackReplayAndCoreRestart' -count=1 -timeout 10m
 
   stages-efgh-race:
     runs-on: ubuntu-24.04
