@@ -259,6 +259,7 @@ func (s *AccountService) listAccounts(user *model.User, page, size int, search, 
 	needle := strings.ToLower(strings.TrimSpace(search))
 	candidates := make([]model.Account, 0, len(accounts))
 	candidateEmails := make([]string, 0, len(accounts))
+	candidateKeys := make([]string, 0, len(accounts))
 	candidateIDs := make([]int, 0, len(accounts))
 	for i := range accounts {
 		account := &accounts[i]
@@ -271,13 +272,14 @@ func (s *AccountService) listAccounts(user *model.User, page, size int, search, 
 		}
 		candidates = append(candidates, *account)
 		candidateEmails = append(candidateEmails, account.Email)
+		candidateKeys = append(candidateKeys, key)
 		candidateIDs = append(candidateIDs, account.Id)
 	}
 
 	usage := map[string]*xray.ClientTraffic{}
 	if len(candidateEmails) > 0 {
 		var traffics []xray.ClientTraffic
-		if err := db.Where("email IN ?", candidateEmails).Find(&traffics).Error; err != nil {
+		if err := db.Where("LOWER(TRIM(email)) IN ?", candidateKeys).Find(&traffics).Error; err != nil {
 			return nil, err
 		}
 		for i := range traffics {
@@ -288,7 +290,7 @@ func (s *AccountService) listAccounts(user *model.User, page, size int, search, 
 	owner := map[string]int{}
 	if len(candidateEmails) > 0 {
 		var ledger []model.ResellerClient
-		if err := db.Where("email IN ?", candidateEmails).Order("id").Find(&ledger).Error; err != nil {
+		if err := db.Where("LOWER(TRIM(email)) IN ?", candidateKeys).Order("id").Find(&ledger).Error; err != nil {
 			return nil, err
 		}
 		for _, rc := range ledger {
