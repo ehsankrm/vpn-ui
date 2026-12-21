@@ -22,7 +22,8 @@ func fundQuotaAllocationSourcesTx(tx *gorm.DB, allocationID, quotaID, ownerID in
 	if amount == 0 { return nil }
 	if now <= 0 { now = time.Now().Unix() }
 	remaining := amount
-	for _, lot := range lots {
+	for i := range lots {
+		lot := lots[i]
 		if remaining == 0 { break }
 		if lot.Id <= 0 || lot.QuotaID != quotaID || lot.OwnerUserID != ownerID || lot.AvailableBytes <= 0 ||
 			(lot.State != model.QuotaLotAvailable && lot.State != "active") {
@@ -40,6 +41,7 @@ func fundQuotaAllocationSourcesTx(tx *gorm.DB, allocationID, quotaID, ownerID in
 		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name:"allocation_id"},{Name:"credit_lot_id"}}, DoNothing:true}).Create(&source).Error; err != nil {
 			return err
 		}
+		lots[i].AvailableBytes -= take
 		remaining -= take
 	}
 	if remaining != 0 { return fmt.Errorf("%w: allocation %d is short by %d bytes", ErrQuotaAllocationSource, allocationID, remaining) }

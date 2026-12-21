@@ -207,24 +207,8 @@ func EnforceQuotaClientCreateTx(tx *gorm.DB, ownerID, inboundID int, clients []m
 			}
 		}
 		if allocBytes > 0 {
-			rem := allocBytes
-			for _, lot := range lots {
-				if rem <= 0 {
-					break
-				}
-				if lot.AvailableBytes <= 0 {
-					continue
-				}
-				take := rem
-				if take > lot.AvailableBytes {
-					take = lot.AvailableBytes
-				}
-				if err := tx.Model(&model.QuotaCreditLot{}).Where("id = ?", lot.Id).
-					Update("available_bytes", gorm.Expr("available_bytes - ?", take)).Error; err != nil {
-					return err
-				}
-				lot.AvailableBytes -= take
-				rem -= take
+			if err := fundQuotaAllocationSourcesTx(tx, alloc.Id, qt.Id, qt.OwnerUserID, allocBytes, lots, now); err != nil {
+				return err
 			}
 			idemKey := fmt.Sprintf("alloc:%s:%d:%d", operationKey, idx, alloc.Id)
 			if err := tx.Clauses(clause.OnConflict{
@@ -467,20 +451,8 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 		if delta > lotAvailable {
 			return fmt.Errorf("%w: requested=%d available=%d", ErrQuotaInsufficientBalance, delta, lotAvailable)
 		}
-		rem := delta
-		for _, lot := range lots {
-			if rem <= 0 {
-				break
-			}
-			take := rem
-			if take > lot.AvailableBytes {
-				take = lot.AvailableBytes
-			}
-			if err := tx.Model(&model.QuotaCreditLot{}).Where("id = ?", lot.Id).
-				Update("available_bytes", gorm.Expr("available_bytes - ?", take)).Error; err != nil {
-				return err
-			}
-			rem -= take
+		if err := fundQuotaAllocationSourcesTx(tx, alloc.Id, qt.Id, qt.OwnerUserID, delta, lots, now); err != nil {
+			return err
 		}
 		if err := tx.Model(&model.QuotaAllocation{}).Where("id = ?", alloc.Id).Updates(map[string]any{
 			"assigned_bytes": gorm.Expr("assigned_bytes + ?", delta),
