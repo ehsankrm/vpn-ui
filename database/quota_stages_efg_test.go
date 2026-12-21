@@ -1142,6 +1142,7 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 		resellerID = 2
 		accountID = 50
 		inboundID = 7
+		homeInboundID = 99
 		oneGiB = int64(1024 * 1024 * 1024)
 		twoGiB = 2 * oneGiB
 		threeGiB = 3 * oneGiB
@@ -1168,6 +1169,14 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
+	// The legacy traffic row's InboundId is only the HOME/display inbound. It
+	// must not grant the reseller scope over this main-admin-owned inbound.
+	if err := db.Create(&model.Inbound{
+		Id: homeInboundID, UserId: ownerID, Tag: "home-only", Port: 20099,
+		Protocol: model.VLESS, Enable: true,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
 	account := model.Account{Id: accountID, Email: "active-reseller-client@example.test"}
 	if err := db.Create(&account).Error; err != nil {
 		t.Fatal(err)
@@ -1178,7 +1187,7 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := db.Create(&xray.ClientTraffic{
-		Email: account.Email, InboundId: inboundID, Up: oneGiB, Down: 0, Enable: true,
+		Email: account.Email, InboundId: homeInboundID, Up: oneGiB, Down: 0, Enable: true,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -1205,6 +1214,13 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 	}
 	if result.MigratedQuotas != 1 || result.MigratedLots != 1 || result.MigratedAllocations != 1 {
 		t.Fatalf("expected one quota, lot and allocation, got %+v", result)
+	}
+	var scopes []model.QuotaGroupScope
+	if err := db.Where("quota_id = ?", result.CreatedQuotaIDs[0]).Order("group_id ASC").Find(&scopes).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(scopes) != 1 || scopes[0].GroupID != inboundID {
+		t.Fatalf("Stage G must use reseller-owned/explicit membership groups, never ClientTraffic HOME inbound %d; scopes=%+v", homeInboundID, scopes)
 	}
 
 	var lot model.QuotaCreditLot
