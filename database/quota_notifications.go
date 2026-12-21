@@ -212,7 +212,11 @@ func EvaluateQuotaThresholdAlerts(db *gorm.DB, nowUnix int64) (int, error) {
 				float64(row.UnallocatedBalanceBytes)/(1<<30),
 				row.ClientCount, row.MaxClients)
 			suffix := fmt.Sprintf("thr-%d", cfg.VolumeThresholdBytes)
-			if inserted, err := EnqueueQuotaEventNotification(db, model.QuotaAlertEventVolumeLow, row.QuotaID, row.Name, row.OwnerUserID, suffix, "هشدار نزدیک‌شدن به اتمام حجم سهمیه", msg); err == nil && inserted {
+			inserted, enqueueErr := EnqueueQuotaEventNotification(db, model.QuotaAlertEventVolumeLow, row.QuotaID, row.Name, row.OwnerUserID, suffix, "هشدار نزدیک‌شدن به اتمام حجم سهمیه", msg)
+			if enqueueErr != nil {
+				return enqueued, fmt.Errorf("enqueue volume alert for quota %d: %w", row.QuotaID, enqueueErr)
+			}
+			if inserted {
 				enqueued++
 			}
 		}
@@ -224,7 +228,11 @@ func EvaluateQuotaThresholdAlerts(db *gorm.DB, nowUnix int64) (int, error) {
 				float64(row.TotalBalanceBytes)/(1<<30),
 				row.AutoRenewEnabled)
 			suffix := fmt.Sprintf("exp-%d-thr-%d", row.ExpiresAt, cfg.ExpiryThresholdSeconds)
-			if inserted, err := EnqueueQuotaEventNotification(db, model.QuotaAlertEventExpirySoon, row.QuotaID, row.Name, row.OwnerUserID, suffix, "هشدار نزدیک‌شدن به پایان اعتبار زمانی سهمیه", msg); err == nil && inserted {
+			inserted, enqueueErr := EnqueueQuotaEventNotification(db, model.QuotaAlertEventExpirySoon, row.QuotaID, row.Name, row.OwnerUserID, suffix, "هشدار نزدیک‌شدن به پایان اعتبار زمانی سهمیه", msg)
+			if enqueueErr != nil {
+				return enqueued, fmt.Errorf("enqueue expiry alert for quota %d: %w", row.QuotaID, enqueueErr)
+			}
+			if inserted {
 				enqueued++
 			}
 		}
