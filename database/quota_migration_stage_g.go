@@ -262,6 +262,7 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				historicalDeletedUsage = totalSpent
 			}
 			var activeConsumedSum int64
+			var activeReservedSum int64
 			for _, rc := range rcRows {
 				if rc.ChargedBytes <= 0 {
 					continue
@@ -271,6 +272,7 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 					used = rc.ChargedBytes
 				}
 				activeConsumedSum += used
+				activeReservedSum += rc.ChargedBytes - used
 			}
 			totalConsumed := historicalDeletedUsage + activeConsumedSum
 
@@ -378,6 +380,7 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				GrantedByUserID: prof.CreatedBy,
 				GrantedBytes:    allowanceBytes,
 				AvailableBytes:  unallocatedBytes,
+				ReservedBytes:   activeReservedSum,
 				ConsumedBytes:   totalConsumed,
 				State:           model.QuotaLotAvailable,
 				CreatedAt:       now,
@@ -439,6 +442,7 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 					AccountID:     accID,
 					AccountEmail:  rc.Email,
 					AssignedBytes: rc.ChargedBytes,
+					ReservedBytes: rc.ChargedBytes - used,
 					ConsumedBytes: used,
 					State:         model.QuotaAllocationActive,
 					CreatedAt:     now,
