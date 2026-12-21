@@ -1,0 +1,205 @@
+package database
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"time"
+
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+var ErrQuotaAllocationAutoRenew = errors.New("quota allocation automatic renewal unavailable")
+
+const maxQuotaAllocationRenewalBytes int64 = 1<<53 - 1
+
+// RenewDueQuotaAllocations renews only allocations whose own volume or expiry
+// has reached its limit. Each allocation is an independent package, even when
+// the same account belongs to several quotas.
+func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
+	if db == nil {
+		return nil, errors.New("database unavailable")
+	}
+	if now <= 0 {
+		now = time.Now().UnixMilli()
+	}
+	var ids []int
+	if err := db.Model(&model.QuotaAllocation{}).
+		Where("auto_renew_enabled = ? AND state = ?", true, model.QuotaAllocationActive).
+		Where("(auto_renew_limit = 0 OR auto_renew_count < auto_renew_limit)").
+		Where("(expires_at > 0 AND expires_at <= ?) OR (assigned_bytes > 0 AND assigned_bytes - consumed_bytes - reserved_bytes <= 0)", now).
+		Order("id ASC").Pluck("id", &ids).Error; err != nil {
+		return nil, err
+	}
+	renewed := make([]int, 0, len(ids))
+	for _, id := range ids {
+		didRenew := false
+		err := SnapshotTransaction(db, func(tx *gorm.DB) error {
+			var allocation model.QuotaAllocation
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&allocation, id).Error; err != nil {
+				return err
+			}
+			if !allocation.AutoRenewEnabled || allocation.State != model.QuotaAllocationActive ||
+				(allocation.AutoRenewLimit > 0 && allocation.AutoRenewCount >= allocation.AutoRenewLimit) {
+				return nil
+			}
+			volumeDue := allocation.AssignedBytes > 0 &&
+				allocation.AssignedBytes-allocation.ConsumedBytes-allocation.ReservedBytes <= 0
+			timeDue := allocation.ExpiresAt > 0 && allocation.ExpiresAt <= now
+			if !volumeDue && !timeDue {
+				return nil
+			}
+			// A live reservation has an unresolved consumer. Never refund or renew
+			// around it; doing so could mint capacity or detach a pending debit.
+			if allocation.ReservedBytes != 0 {
+				return nil
+			}
+			var quota model.Quota
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&quota, allocation.QuotaID).Error; err != nil {
+				return err
+			}
+			if quota.State != model.QuotaStateActive || quota.OwnerUserID <= 0 {
+				return nil
+			}
+			var owner model.User
+			if err := tx.First(&owner, quota.OwnerUserID).Error; err != nil {
+				return err
+			}
+			if !owner.Enable {
+				return nil
+			}
+
+			packageBytes := allocation.PackageQuotaBytes
+			if allocation.AutoRenewQuotaBytes != nil {
+				packageBytes = *allocation.AutoRenewQuotaBytes
+			}
+			duration := allocation.RenewalDuration
+			if allocation.AutoRenewDuration != nil {
+				duration = *allocation.AutoRenewDuration
+			} else if allocation.ExpiresAt > 0 && duration <= 0 {
+				// Same fail-closed rule as client renewal: do not infer a package
+				// duration from a moving expiry timestamp.
+				return nil
+			}
+			if packageBytes < 0 || packageBytes > maxQuotaAllocationRenewalBytes ||
+				duration < 0 || (packageBytes == 0 && duration == 0) {
+				return nil
+			}
+			newExpiry := int64(0)
+			if duration > 0 {
+				if duration > math.MaxInt64-now {
+					return fmt.Errorf("%w: renewal expiry overflows", ErrQuotaAllocationAutoRenew)
+				}
+				newExpiry = now + duration
+			}
+			nextCount := allocation.AutoRenewCount + 1
+			operationKey := fmt.Sprintf("quota-allocation-auto-renew:%d:%d", allocation.Id, nextCount)
+			metadataBytes, err := json.Marshal(map[string]int64{
+				"packageBytes": packageBytes, "duration": duration,
+				"oldExpiry": allocation.ExpiresAt, "newExpiry": newExpiry,
+				"refundBytes": 0, "renewalNumber": int64(nextCount),
+			})
+			if err != nil {
+				return err
+			}
+			metadata := string(metadataBytes)
+			if applied, err := quotaMutationAlreadyAppliedTx(tx, operationKey, "quota_allocation_auto_renew", metadata); err != nil {
+				return err
+			} else if applied {
+				// The ledger and projection are committed atomically. Seeing the
+				// ledger while this allocation is still due signals corruption.
+				return fmt.Errorf("%w: renewal ledger exists while allocation %d remains due", ErrQuotaAllocationAutoRenew, allocation.Id)
+			}
+
+			refundBytes := int64(0)
+			if timeDue {
+				refundBytes = allocation.AssignedBytes - allocation.ConsumedBytes
+				if refundBytes < 0 {
+					return fmt.Errorf("%w: allocation %d has negative unused balance", ErrQuotaAllocationAutoRenew, allocation.Id)
+				}
+				if refundBytes > 0 {
+					if err := refundQuotaAllocationSourcesTx(tx, allocation, quota, refundBytes,
+						operationKey+":expiry-refund", "auto_renew_expiry", now/1000); err != nil {
+						return err
+					}
+					if err := tx.Model(&model.QuotaAllocation{}).Where("id = ?", allocation.Id).
+						Update("assigned_bytes", gorm.Expr("assigned_bytes - ?", refundBytes)).Error; err != nil {
+						return err
+					}
+					allocation.AssignedBytes -= refundBytes
+				}
+			}
+			if packageBytes > 0 {
+				if allocation.AssignedBytes > math.MaxInt64-packageBytes {
+					return fmt.Errorf("%w: allocation %d byte total overflows", ErrQuotaAllocationAutoRenew, allocation.Id)
+				}
+				var lots []model.QuotaCreditLot
+				if err := tx.Where("quota_id = ? AND owner_user_id = ? AND state IN ? AND available_bytes > 0 AND (expires_at = 0 OR expires_at > ?)",
+					quota.Id, quota.OwnerUserID, []string{model.QuotaLotAvailable, "active"}, now/1000).
+					Order("id ASC").Find(&lots).Error; err != nil {
+					return err
+				}
+				if err := fundQuotaAllocationSourcesTx(tx, allocation.Id, quota.Id, quota.OwnerUserID,
+					packageBytes, lots, operationKey+":fund", now/1000); err != nil {
+					return err
+				}
+			}
+			metadataBytes, err = json.Marshal(map[string]int64{
+				"packageBytes": packageBytes, "duration": duration,
+				"oldExpiry": allocation.ExpiresAt, "newExpiry": newExpiry,
+				"refundBytes": refundBytes, "renewalNumber": int64(nextCount),
+			})
+			if err != nil {
+				return err
+			}
+			metadata = string(metadataBytes)
+			entry := model.QuotaLedgerEntry{
+				IdempotencyKey: operationKey, OwnerUserID: quota.OwnerUserID,
+				QuotaID: quota.Id, AllocationID: allocation.Id, AccountID: allocation.AccountID,
+				EntryType: "quota_allocation_auto_renew", DeltaBytes: 0,
+				MetadataJSON: metadata, CreatedAt: now / 1000,
+			}
+			if err := tx.Create(&entry).Error; err != nil {
+				return err
+			}
+			updates := map[string]any{
+				"assigned_bytes": gorm.Expr("assigned_bytes + ?", packageBytes),
+				"package_quota_bytes": packageBytes,
+				"renewal_duration": duration,
+				"expires_at": newExpiry,
+				"last_renewed_at": max(now, allocation.LastRenewedAt+1),
+				"last_renewal_automatic": true,
+				"auto_renew_count": gorm.Expr("auto_renew_count + 1"),
+				"auto_renew_enabled": gorm.Expr("auto_renew_limit = 0 OR auto_renew_count + 1 < auto_renew_limit"),
+				"updated_at": now / 1000,
+			}
+			result := tx.Model(&model.QuotaAllocation{}).
+				Where("id = ? AND auto_renew_enabled = ? AND auto_renew_count = ? AND state = ?",
+					allocation.Id, true, allocation.AutoRenewCount, model.QuotaAllocationActive).
+				Updates(updates)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return fmt.Errorf("%w: allocation %d changed during renewal", ErrQuotaAllocationAutoRenew, allocation.Id)
+			}
+			didRenew = true
+			return nil
+		})
+		if err != nil {
+			// Insufficient credit, unknown package periods and unresolved
+			// reservations are non-destructive: the transaction rolls back.
+			if errors.Is(err, ErrQuotaAllocationSource) || errors.Is(err, ErrQuotaAllocationAutoRenew) {
+				return renewed, err
+			}
+			continue
+		}
+		if didRenew {
+			renewed = append(renewed, id)
+		}
+	}
+	return renewed, nil
+}
