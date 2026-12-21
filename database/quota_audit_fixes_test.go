@@ -28,6 +28,7 @@ func openAuditFixesTestDB(t *testing.T) *gorm.DB {
 	}
 	if err := db.AutoMigrate(
 		&model.User{},
+		&model.ResellerClient{},
 		&model.Setting{},
 		&model.Inbound{},
 		&model.Account{},
@@ -370,4 +371,76 @@ func TestCoreUsageDebitsExactPersistedAllocationLotSlices(t *testing.T) {
 	if len(lots)!=2 || lots[0].ConsumedBytes!=40 || lots[1].ConsumedBytes!=30 {
 		t.Fatalf("Core lot consumption mismatch: %+v",lots)
 	}
+}
+
+
+func TestQuotaClientUpdateResolvesRepresentativeOwner(t *testing.T) {
+	db := openAuditFixesTestDB(t)
+	now := time.Now().Unix()
+	admin := model.User{Id: 99, Username: "admin-owner"}
+	rep := model.User{Id: 2, Username: "representative", IsReseller: true}
+	for _, user := range []*model.User{&admin, &rep} {
+		if err := db.Create(user).Error; err != nil { t.Fatal(err) }
+	}
+	account := model.Account{Id: 22, Email: "rep-update@test", OwnerAdminID: admin.Id, TotalGB: 1000, Enable: true}
+	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.ResellerClient{Email: account.Email, UserId: rep.Id}).Error; err != nil { t.Fatal(err) }
+	quota := model.Quota{OwnerUserID: rep.Id, Name: "rep-update", GroupID: 17, State: model.QuotaStateActive}
+	if err := db.Create(&quota).Error; err != nil { t.Fatal(err) }
+	lot := model.QuotaCreditLot{LotKey: "rep-update-lot", QuotaID: quota.Id, OwnerUserID: rep.Id, GrantedBytes: 1500, AvailableBytes: 500, ConsumedBytes: 0, State: model.QuotaLotAvailable, CreatedAt: now}
+	if err := db.Create(&lot).Error; err != nil { t.Fatal(err) }
+	allocation := model.QuotaAllocation{QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email, GroupID: 17, AssignedBytes: 1000, State: model.QuotaAllocationActive, CreatedAt: now}
+	if err := db.Create(&allocation).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.QuotaAllocationSource{AllocationID: allocation.Id, CreditLotID: lot.Id, AssignedBytes: 1000, CreatedAt: now}).Error; err != nil { t.Fatal(err) }
+
+	oldClient := model.Client{Email: account.Email, TotalGB: 1000, Enable: true}
+	newClient := model.Client{Email: account.Email, TotalGB: 1500, Enable: true}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		return EnforceQuotaClientUpdateTx(tx, 17, oldClient, newClient, "rep-update-1")
+	}); err != nil {
+		t.Fatalf("representative quota update should be enforced against the representative's quota: %v", err)
+	}
+	var got model.QuotaAllocation
+	if err := db.First(&got, allocation.Id).Error; err != nil { t.Fatal(err) }
+	if got.AssignedBytes != 1500 { t.Fatalf("expected representative allocation to grow to 1500, got %+v", got) }
+	var gotLot model.QuotaCreditLot
+	if err := db.First(&gotLot, lot.Id).Error; err != nil { t.Fatal(err) }
+	if gotLot.AvailableBytes != 0 { t.Fatalf("expected representative lot to fund the 500-byte increase, available=%d", gotLot.AvailableBytes) }
+}
+
+func TestQuotaClientDeleteRefundResolvesRepresentativeOwner(t *testing.T) {
+	db := openAuditFixesTestDB(t)
+	now := time.Now().Unix()
+	admin := model.User{Id: 99, Username: "admin-delete-owner"}
+	rep := model.User{Id: 2, Username: "representative-delete", IsReseller: true}
+	for _, user := range []*model.User{&admin, &rep} {
+		if err := db.Create(user).Error; err != nil { t.Fatal(err) }
+	}
+	account := model.Account{Id: 23, Email: "rep-delete@test", OwnerAdminID: admin.Id, Enable: true}
+	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.ResellerClient{Email: account.Email, UserId: rep.Id}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: 17}).Error; err != nil { t.Fatal(err) }
+	quota := model.Quota{OwnerUserID: rep.Id, Name: "rep-delete", GroupID: 17, State: model.QuotaStateActive}
+	if err := db.Create(&quota).Error; err != nil { t.Fatal(err) }
+	lot := model.QuotaCreditLot{LotKey: "rep-delete-lot", QuotaID: quota.Id, OwnerUserID: rep.Id, GrantedBytes: 1000, AvailableBytes: 0, ConsumedBytes: 400, State: model.QuotaLotAvailable, CreatedAt: now}
+	if err := db.Create(&lot).Error; err != nil { t.Fatal(err) }
+	allocation := model.QuotaAllocation{QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email, GroupID: 17, AssignedBytes: 1000, ConsumedBytes: 400, State: model.QuotaAllocationActive, CreatedAt: now}
+	if err := db.Create(&allocation).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.QuotaAllocationSource{AllocationID: allocation.Id, CreditLotID: lot.Id, AssignedBytes: 1000, ConsumedBytes: 400, CreatedAt: now}).Error; err != nil { t.Fatal(err) }
+
+	var refunded int64
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		refunded, err = RefundQuotaClientByEmailTx(tx, 17, account.Email, "delete", "rep-delete-1")
+		return err
+	}); err != nil {
+		t.Fatalf("representative allocation refund failed: %v", err)
+	}
+	if refunded != 600 { t.Fatalf("expected 600 unused bytes refunded to representative, got %d", refunded) }
+	var got model.QuotaAllocation
+	if err := db.First(&got, allocation.Id).Error; err != nil { t.Fatal(err) }
+	if got.State != model.QuotaAllocationReleased { t.Fatalf("allocation was not released: %+v", got) }
+	var gotLot model.QuotaCreditLot
+	if err := db.First(&gotLot, lot.Id).Error; err != nil { t.Fatal(err) }
+	if gotLot.AvailableBytes != 600 { t.Fatalf("expected 600 bytes returned to representative's original lot, got %d", gotLot.AvailableBytes) }
 }
