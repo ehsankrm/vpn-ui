@@ -481,7 +481,6 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				GrantedByUserID: prof.CreatedBy,
 				GrantedBytes:    allowanceBytes,
 				AvailableBytes:  unallocatedBytes,
-				ReservedBytes:   activeReservedSum,
 				ConsumedBytes:   totalConsumed,
 				State:           model.QuotaLotAvailable,
 				CreatedAt:       now,
