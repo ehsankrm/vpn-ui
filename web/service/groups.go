@@ -397,6 +397,16 @@ func enforceAccountInboundQuotaCoverageTx(tx *gorm.DB, account *model.Account, i
 		if err := database.EnforceQuotaClientCreateTx(tx, ownerID, inboundID, []model.Client{client}, ""); err != nil {
 			return nil, err
 		}
+		// Each quota can lower the account-level speed cap. Carry the updated
+		// value forward so a later, looser quota cannot overwrite a stricter cap.
+		var refreshed model.Account
+		if err := tx.First(&refreshed, account.Id).Error; err != nil {
+			return nil, err
+		}
+		account.SpeedLimitDown = refreshed.SpeedLimitDown
+		account.SpeedLimitUp = refreshed.SpeedLimitUp
+		client.SpeedLimitDown = refreshed.SpeedLimitDown
+		client.SpeedLimitUp = refreshed.SpeedLimitUp
 	}
 	// Quota enforcement may clamp account-level speed overrides. Re-project so
 	// every inbound receives the same authoritative account values before reload.
