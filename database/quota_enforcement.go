@@ -502,7 +502,7 @@ func effectiveQuotaSpeedCapsTx(tx *gorm.DB, accountID int, accountEmail string, 
 	}
 	var mismatched int64
 	if err := tx.Model(&model.QuotaAllocation{}).
-		Where("account_id = ? AND state <> ? AND LOWER(TRIM(account_email)) <> ?", accountID, model.QuotaAllocationReleased, strings.ToLower(strings.TrimSpace(accountEmail))).
+		Where("account_id = ? AND state <> ? AND (TRIM(account_email) = '' OR LOWER(TRIM(account_email)) <> ?)", accountID, model.QuotaAllocationReleased, strings.ToLower(strings.TrimSpace(accountEmail))).
 		Count(&mismatched).Error; err != nil {
 		return 0, 0, err
 	}
