@@ -80,3 +80,17 @@ func TestFundQuotaAllocationMergesRepeatedFundingFromSameLot(t *testing.T) {
 		t.Fatalf("repeated source funding was not merged: source=%d available=%d",source.AssignedBytes,got.AvailableBytes)
 	}
 }
+
+func TestRefundQuotaAllocationRejectsPartialLegacySourceCoverage(t *testing.T) {
+	db:=quotaAllocationSourceTestDB(t)
+	quota:=model.Quota{OwnerUserID:7,Name:"partial",State:model.QuotaStateActive}
+	if err:=db.Create(&quota).Error;err!=nil { t.Fatal(err) }
+	allocation:=model.QuotaAllocation{QuotaID:quota.Id,AccountID:10,AssignedBytes:100,State:model.QuotaAllocationActive}
+	if err:=db.Create(&allocation).Error;err!=nil { t.Fatal(err) }
+	lot:=model.QuotaCreditLot{LotKey:"partial-lot",QuotaID:quota.Id,OwnerUserID:7,AvailableBytes:0,State:model.QuotaLotAvailable}
+	if err:=db.Create(&lot).Error;err!=nil { t.Fatal(err) }
+	if err:=db.Create(&model.QuotaAllocationSource{AllocationID:allocation.Id,CreditLotID:lot.Id,AssignedBytes:20}).Error;err!=nil { t.Fatal(err) }
+	if err:=refundQuotaAllocationSourcesTx(db,allocation,quota,20,"partial-refund","test",200);err==nil {
+		t.Fatal("partial source coverage must not be treated as complete funding provenance")
+	}
+}
