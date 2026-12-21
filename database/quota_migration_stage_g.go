@@ -183,12 +183,13 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				return err
 			}
 			rcEmails := make([]string, 0, len(rcRows))
+			allTimeBaseByEmail := make(map[string]int64, len(rcRows))
 			var activeChargedSum int64
 			for _, rc := range rcRows {
-				if rc.ChargedBytes < 0 {
+				if rc.ChargedBytes < 0 || rc.AllTimeBase < 0 {
 					out.Skipped = append(out.Skipped, StageGMigrationSkipped{
 						Entity: "reseller_client", ID: rc.Id,
-						Reason: "negative charged_bytes",
+						Reason: "negative charged_bytes or all_time_base",
 					})
 					rcEmails = nil
 					activeChargedSum = -1
@@ -196,7 +197,9 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				}
 				activeChargedSum += rc.ChargedBytes
 				if strings.TrimSpace(rc.Email) != "" {
-					rcEmails = append(rcEmails, strings.ToLower(strings.TrimSpace(rc.Email)))
+					emailKey := strings.ToLower(strings.TrimSpace(rc.Email))
+					rcEmails = append(rcEmails, emailKey)
+					allTimeBaseByEmail[emailKey] = rc.AllTimeBase
 				}
 			}
 			if activeChargedSum < 0 {
@@ -206,31 +209,47 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 			trafficByEmail := make(map[string]int64, len(rcEmails))
 			var activeTrafficSum int64
 			if len(rcEmails) > 0 {
-				var negCount int64
-				if err := tx.Model(&xray.ClientTraffic{}).
-					Where("LOWER(TRIM(email)) IN ? AND (up < 0 OR down < 0)", rcEmails).
-					Count(&negCount).Error; err != nil {
-					return err
-				}
-				if negCount > 0 {
-					out.Skipped = append(out.Skipped, StageGMigrationSkipped{
-						Entity: "reseller_profile", ID: u.Id,
-						Reason: "negative historical client traffic",
-					})
-					continue
-				}
 				var trafficRows []xray.ClientTraffic
 				if err := tx.Model(&xray.ClientTraffic{}).
-					Select("email, up, down").
+					Select("email, all_time").
 					Where("LOWER(TRIM(email)) IN ?", rcEmails).
 					Find(&trafficRows).Error; err != nil {
 					return err
 				}
 				for _, tr := range trafficRows {
-					used := tr.Up + tr.Down
 					key := strings.ToLower(strings.TrimSpace(tr.Email))
-					trafficByEmail[key] += used
+					base := allTimeBaseByEmail[key]
+					if tr.AllTime < base {
+						out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+							Entity: "reseller_profile", ID: u.Id,
+							Reason: fmt.Sprintf("client traffic all_time is below charge baseline for %s", key),
+						})
+						trafficByEmail = nil
+						break
+					}
+					used := tr.AllTime - base
+					trafficByEmail[key] = used
 					activeTrafficSum += used
+				}
+				if trafficByEmail == nil {
+					continue
+				}
+				for _, rc := range rcRows {
+					if rc.ChargedBytes <= 0 {
+						continue
+					}
+					key := strings.ToLower(strings.TrimSpace(rc.Email))
+					if _, ok := trafficByEmail[key]; !ok {
+						out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+							Entity: "reseller_profile", ID: u.Id,
+							Reason: fmt.Sprintf("missing client traffic history for active reseller client %s", key),
+						})
+						trafficByEmail = nil
+						break
+					}
+				}
+				if trafficByEmail == nil {
+					continue
 				}
 			}
 
