@@ -2151,8 +2151,10 @@ func (s *RadiusService) KillSessionsByMembership(memberships map[int]map[string]
 			sstpKill = append(sstpKill, sess.ip)
 		case "ikev2", "ipsec":
 			nativeIKEKill = append(nativeIKEKill, nativeKill{protocol: sess.protocol, inboundID: sess.inboundId, ip: sess.ip})
-		case "l2tp", "pptp", "openvpn":
+		case "l2tp", "pptp":
 			toKill = append(toKill, sess.ip)
+		case "openvpn":
+			// OpenVPN owns its own per-inbound client-kill path; it is not PPP.
 		default:
 			// WireGuard, AmneziaWG, GRE and other locally reconciled sessions
 			// are evicted by their protocol adapters, never via PPP teardown.
