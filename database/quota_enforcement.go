@@ -581,7 +581,7 @@ func RefundQuotaClientByEmailTx(tx *gorm.DB, inboundID int, email, reason, opera
 		}
 		return 0, err
 	}
-	ownerID, err := quotaOwnerUserIDTx(tx, &acc)
+	ownerID, err := QuotaOwnerUserIDTx(tx, &acc)
 	if err != nil {
 		return 0, err
 	}
