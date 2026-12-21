@@ -1896,9 +1896,15 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound, ownerIDs ...int) 
 			addedClients = append(addedClients, nc)
 		}
 	}
+	accountService := &AccountService{}
 	for k, oc := range oldByEmail {
 		if _, kept := newByEmail[k]; !kept {
-			if _, err = database.RefundQuotaClientByEmailTx(tx, oldInbound.Id, oc.Email, "inbound_update_client_removed", ""); err != nil {
+			// UpdateInbound replaces the inbound client list. Remove the matching
+			// account membership first, then refund through DropMembership. This
+			// keeps AccountInbound and quota eligibility in sync and makes the refund
+			// safe against stale retries. Group-managed memberships must be changed
+			// through GroupService, which DropMembership enforces fail-closed.
+			if err = accountService.DropMembership(tx, oldInbound.Id, oc.Email); err != nil {
 				return inbound, false, err
 			}
 		}
