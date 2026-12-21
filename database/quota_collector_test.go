@@ -943,7 +943,7 @@ func TestCommitQuotaBatchAppliesSharedQuotaAcrossExplicitGroupScopes(t *testing.
 			t.Fatal(err)
 		}
 	}
-	allocation := model.QuotaAllocation{QuotaID: quota.Id, AccountID: 11, GroupID: 0, AssignedBytes: 1000, State: model.QuotaAllocationActive}
+	allocation := model.QuotaAllocation{QuotaID: quota.Id, AccountID: 11, GroupID: 8, AssignedBytes: 1000, State: model.QuotaAllocationActive}
 	if err := gdb.Create(&allocation).Error; err != nil {
 		t.Fatal(err)
 	}
