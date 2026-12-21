@@ -1825,3 +1825,42 @@ func TestStageGMigrationCreatesNonExpiringAdminInitialQuota(t *testing.T) {
 		t.Fatalf("admin owner migration must be idempotent: %+v err=%v", replay, err)
 	}
 }
+
+
+func TestStageGMigrationCreatesInitialQuotaForConsumptionBasedRepresentative(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	const oneGiB = int64(1024 * 1024 * 1024)
+	const threeGiB = 3 * oneGiB
+	const tenGiB = 10 * oneGiB
+	root := model.User{Id: 1, Username: "panel-owner", IsSuperAdmin: true, IsPanelOwner: true}
+	rep := model.User{Id: 2, Username: "consumption-rep", IsReseller: true}
+	for _, u := range []model.User{root, rep} {
+		if err := db.Create(&u).Error; err != nil { t.Fatal(err) }
+	}
+	if err := db.Create(&model.ResellerProfile{
+		UserId: rep.Id, ConsumptionBased: true, Unlimited: true, UsageBase: 5 * oneGiB, CreatedBy: root.Id,
+	}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.Inbound{Id: 91, UserId: rep.Id, Tag: "consumption-group", Port: 2091, Protocol: model.VLESS, Enable: true}).Error; err != nil { t.Fatal(err) }
+	account := model.Account{Id: 99, Email: "consumption-client@example.test", TotalGB: tenGiB}
+	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: 91}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.ResellerClient{
+		Email: account.Email, UserId: rep.Id, InboundId: 91, AllTimeBase: 5 * oneGiB,
+	}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&xray.ClientTraffic{
+		Email: account.Email, InboundId: 91, Total: tenGiB, Up: oneGiB, Down: 2 * oneGiB, AllTime: 20 * oneGiB,
+	}).Error; err != nil { t.Fatal(err) }
+
+	result, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{
+		OperationKey: "consumption-rep-initial", ActorUserID: root.Id,
+	})
+	if err != nil { t.Fatal(err) }
+	if result.MigratedQuotas != 1 || result.MigratedLots != 1 || result.MigratedAllocations != 1 || len(result.Skipped) != 0 {
+		t.Fatalf("consumption-based representative quota migration failed: %+v", result)
+	}
+	var lot model.QuotaCreditLot
+	if err := db.First(&lot, result.CreatedLotIDs[0]).Error; err != nil { t.Fatal(err) }
+	if lot.GrantedBytes != tenGiB || lot.ConsumedBytes != threeGiB || lot.AvailableBytes != 0 || lot.ExpiresAt != 0 {
+		t.Fatalf("initial quota must preserve current client-period balance, not add UsageBase: %+v", lot)
+	}
+}
