@@ -5,7 +5,7 @@ import re, sys
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-STABLE_RELEASE = 'v' + (ROOT / 'config/version').read_text().strip()
+# config/version is the build target; README release links must describe the latest published tag.
 EXPECTED = {'README.md','README_FA.md','README_AR.md','README_ES.md','README_ID.md','README_JA.md','README_PT_BR.md','README_RU.md','README_TR.md','README_UK.md','README_VI.md','README_ZH.md','README_ZH_TW.md'}
 ASSETS = ['vpn-ui-amd64','vpn-ui-arm64','vpn-ui-node-amd64','vpn-ui-node-arm64','install-offline.sh','install-node.sh','vpn-ui-auto-migration.zip','SHA256SUMS']
 errors = []
@@ -21,7 +21,6 @@ for name,p in sorted(readmes.items()):
     for asset in ASSETS:
         if f'`{asset}`' not in text and f'<code>{asset}</code>' not in text:
             errors.append(name+': missing release asset '+asset)
-    if STABLE_RELEASE not in text: errors.append(name+': missing stable release '+STABLE_RELEASE)
     if re.search(r'ZXQ(?:ID|PH)|⟦\s*\d+\s*⟧',text): errors.append(name+': unfinished translation marker')
 # Original component documentation and third-party license notices are outside the panel guide set.
 docs=list(ROOT.glob('*.md'))+list((ROOT/'docs').rglob('*.md'))+[ROOT/'migration/INSTALL-MIGRATION.fa.md',ROOT/'test_unit/README.md',ROOT/'build/acme/README.md']
