@@ -188,6 +188,32 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 			if result.RowsAffected != 1 {
 				return fmt.Errorf("%w: allocation %d changed during renewal", ErrQuotaAllocationAutoRenew, allocation.Id)
 			}
+			op := model.QuotaOperation{
+				OperationKey: operationKey, OperationType: "quota_allocation_auto_renew",
+				ActorUserID: quota.OwnerUserID, State: model.QuotaOperationCompleted,
+				RequestJSON: metadata, ResultJSON: fmt.Sprintf(`{"allocationId":%d,"renewalCount":%d}`, allocation.Id, nextCount),
+				CreatedAt: now / 1000, CompletedAt: now / 1000,
+			}
+			if err := tx.Create(&op).Error; err != nil {
+				return err
+			}
+			var telegram model.TelegramManager
+			if err := tx.Where("user_id = ?", quota.OwnerUserID).First(&telegram).Error; err != nil {
+				if !errors.Is(err, gorm.ErrRecordNotFound) {
+					return err
+				}
+			} else if telegram.TelegramID != nil && *telegram.TelegramID > 0 {
+				notice := model.QuotaRenewalNotice{
+					OperationKey: operationKey, OperationID: op.Id,
+					RecipientUserID: quota.OwnerUserID, RecipientTelegramID: *telegram.TelegramID,
+					QuotaID: quota.Id, QuotaName: quota.Name, AmountBytes: packageBytes,
+					Kind: "allocation_auto_renew", AccountEmail: allocation.AccountEmail,
+					ExpiresAt: newExpiry, State: model.QuotaNoticePending, CreatedAt: now / 1000,
+				}
+				if err := tx.Create(&notice).Error; err != nil {
+					return err
+				}
+			}
 			didRenew = true
 			return nil
 		})
