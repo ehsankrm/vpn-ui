@@ -423,7 +423,7 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 		metadata := fmt.Sprintf(`{"deltaBytes":%d,"inboundId":%d}`, delta, inboundID)
 		if applied, err := quotaMutationAlreadyAppliedTx(tx, idemKey, "client_allocate", metadata); err != nil { return err } else if applied { return nil }
 		var lots []model.QuotaCreditLot
-		if err := tx.Where("quota_id = ? AND state IN ? AND available_bytes > 0", qt.Id, []string{"available", "active"}).
+		if err := tx.Where("quota_id = ? AND state IN ? AND available_bytes > 0 AND (expires_at = 0 OR expires_at > ?)", qt.Id, []string{"available", "active"}, now).
 			Order("id ASC").Find(&lots).Error; err != nil {
 			return err
 		}
