@@ -472,8 +472,11 @@ func (j *XrayTrafficJob) reconcileQuotaMaintenance(nowUnix int64) {
 				// client lists; WireGuard/AmneziaWG/GRE/IKEv2 reconcile on next tick.
 				j.xrayService.SetToNeedRestart()
 			}
-			if len(suspendedMemberships) > 0 && j.radiusService != nil {
-				j.radiusService.KillSessionsByMembership(suspendedMemberships)
+			if len(suspendedMemberships) > 0 {
+				if j.radiusService != nil {
+					j.radiusService.KillSessionsByMembership(suspendedMemberships)
+				}
+				j.sshService.KillPeriodSuspendedMemberships(suspendedMemberships)
 			}
 		}
 	}
