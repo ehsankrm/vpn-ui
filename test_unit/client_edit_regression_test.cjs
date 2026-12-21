@@ -151,3 +151,60 @@ const trustedCss = fs.readFileSync('web/assets/css/custom.css', 'utf8');
 assert.ok(trustedCss.includes('.dark .ant-calendar-date:active') &&
   /\.dark \.ant-calendar-date:active\s*\{[^}]*background-color:var\(--accent-strong\);[^}]*color:var\(--on-accent\)/s.test(trustedCss),
   'calendar pressed-date text must remain readable in dark themes');
+
+
+// Semantic theme text colours must meet WCAG AA normal-text contrast (4.5:1).
+// Include alpha-composited dark-theme tokens; treating rgba white as opaque
+// would hide regressions in secondary and disabled-state text.
+function themeBlock(selector) {
+  const start = themeTokens.indexOf(selector);
+  assert.ok(start >= 0, 'missing theme selector: ' + selector);
+  const open = themeTokens.indexOf('{', start);
+  const close = themeTokens.indexOf('}', open);
+  assert.ok(open >= 0 && close > open, 'invalid theme block: ' + selector);
+  return themeTokens.slice(open + 1, close);
+}
+function themeToken(block, name) {
+  const match = block.match(new RegExp('(?:^|\\n)\\s*' + name + ':\\s*([^;]+);'));
+  assert.ok(match, 'missing theme token: ' + name);
+  return match[1].trim();
+}
+function parseThemeColor(value) {
+  if (value.startsWith('#')) {
+    let hex = value.slice(1);
+    if (hex.length === 3) hex = [...hex].map(ch => ch + ch).join('');
+    return [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16)).concat(1);
+  }
+  const match = value.match(/rgba?\\(([^)]+)\\)/);
+  assert.ok(match, 'unsupported theme color: ' + value);
+  const parts = match[1].split(',').map(Number);
+  return [parts[0], parts[1], parts[2], parts.length > 3 ? parts[3] : 1];
+}
+function themeLuminance(color, background) {
+  const fg = parseThemeColor(color), bg = parseThemeColor(background);
+  const rgb = fg.slice(0, 3).map((channel, i) => channel * fg[3] + bg[i] * (1 - fg[3]));
+  const linear = rgb.map(channel => {
+    const value = channel / 255;
+    return value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+}
+function themeContrast(foreground, background) {
+  const a = themeLuminance(foreground, background);
+  const b = themeLuminance(background, background);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+const lightTheme = themeBlock(':root {');
+const darkTheme = themeBlock('body.dark {');
+const ultraTheme = themeBlock("html[data-theme='ultra-dark'] body.dark {");
+for (const [name, block, surface] of [
+  ['light', lightTheme, '#ffffff'],
+  ['dark', darkTheme, '#151f31'],
+  ['ultra-dark', ultraTheme, '#0c0e12'],
+]) {
+  for (const token of ['--text', '--text-2', '--text-3', '--accent', '--ok', '--info', '--warn', '--error', '--off']) {
+    const ratio = themeContrast(themeToken(block, token), surface);
+    assert.ok(ratio >= 4.5, name + ' ' + token + ' contrast is ' + ratio.toFixed(2) + ':1; expected at least 4.5:1');
+  }
+}
+console.log('Light, dark and ultra-dark semantic text/status tokens meet WCAG AA contrast');
