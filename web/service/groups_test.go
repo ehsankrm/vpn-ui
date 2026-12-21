@@ -736,3 +736,33 @@ func TestMultiQuotaGroupAssignmentKeepsStrictestSpeedCap(t *testing.T) {
 		t.Fatalf("expected one allocation in each independent quota, got %d err=%v", allocations, err)
 	}
 }
+
+
+func TestRemovingLastQuotaScopedGroupRefundsAndReaddingReactivatesSameAllocation(t *testing.T) {
+	gs, root, account, groupA, groupB, grant := setupQuotaScopedGroupApply(t, true)
+	if _, err := gs.Apply(root, account.Email, 0, []int{groupA, groupB}); err != nil { t.Fatal(err) }
+	var before []model.QuotaAllocation
+	if err := database.GetDB().Where("account_id = ?", account.Id).Find(&before).Error; err != nil { t.Fatal(err) }
+	if len(before) != 1 || before[0].State != model.QuotaAllocationActive { t.Fatalf("expected one active shared allocation before removal: %+v", before) }
+	allocationID := before[0].Id
+
+	if _, err := gs.Apply(root, account.Email, 0, []int{}); err != nil { t.Fatalf("removing all group memberships failed: %v", err) }
+	var released model.QuotaAllocation
+	if err := database.GetDB().First(&released, allocationID).Error; err != nil { t.Fatal(err) }
+	if released.State != model.QuotaAllocationReleased || released.AssignedBytes != 0 {
+		t.Fatalf("last membership removal must release the unused package: %+v", released)
+	}
+	var lot model.QuotaCreditLot
+	if err := database.GetDB().Where("lot_key = ?", "multi-group-lot").First(&lot).Error; err != nil { t.Fatal(err) }
+	if lot.AvailableBytes != grant { t.Fatalf("unused quota was not returned to its original lot: %d want=%d", lot.AvailableBytes, grant) }
+
+	if _, err := gs.Apply(root, account.Email, 0, []int{groupA}); err != nil { t.Fatalf("re-adding a quota-scoped group should reactivate the released allocation: %v", err) }
+	var after []model.QuotaAllocation
+	if err := database.GetDB().Where("account_id = ?", account.Id).Find(&after).Error; err != nil { t.Fatal(err) }
+	if len(after) != 1 || after[0].Id != allocationID || after[0].State != model.QuotaAllocationActive || after[0].AssignedBytes != account.TotalGB {
+		t.Fatalf("re-add must reuse and fund the original allocation row exactly once: %+v", after)
+	}
+	if _, err := database.LoadQuotaAllocationSourcesForTest(database.GetDB(), allocationID); err != nil {
+		t.Fatalf("reactivated source slices are inconsistent: %v", err)
+	}
+}
