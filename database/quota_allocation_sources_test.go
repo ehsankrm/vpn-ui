@@ -1,0 +1,62 @@
+package database
+
+import (
+	"path/filepath"
+	"testing"
+
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+)
+
+func quotaAllocationSourceTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "quota-allocation-source.db")+sqliteDSNParams), &gorm.Config{})
+	if err != nil { t.Fatal(err) }
+	sqlDB, err := db.DB()
+	if err != nil { t.Fatal(err) }
+	t.Cleanup(func(){ _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&model.Quota{}, &model.QuotaCreditLot{}, &model.QuotaAllocation{},
+		&model.QuotaAllocationSource{}, &model.QuotaLedgerEntry{}); err != nil { t.Fatal(err) }
+	return db
+}
+
+func TestFundAndRefundQuotaAllocationPreservesOriginalLotSlices(t *testing.T) {
+	db := quotaAllocationSourceTestDB(t)
+	quota := model.Quota{OwnerUserID:7,Name:"multi-lot",State:model.QuotaStateActive}
+	if err:=db.Create(&quota).Error; err!=nil { t.Fatal(err) }
+	allocation := model.QuotaAllocation{QuotaID:quota.Id,AccountID:10,AssignedBytes:100,State:model.QuotaAllocationActive}
+	if err:=db.Create(&allocation).Error; err!=nil { t.Fatal(err) }
+	lots:=[]model.QuotaCreditLot{
+		{LotKey:"lot-a",QuotaID:quota.Id,OwnerUserID:7,GrantedBytes:40,AvailableBytes:40,State:model.QuotaLotAvailable,CreatedAt:10},
+		{LotKey:"lot-b",QuotaID:quota.Id,OwnerUserID:7,GrantedBytes:60,AvailableBytes:60,State:model.QuotaLotAvailable,CreatedAt:20},
+	}
+	for i:=range lots { if err:=db.Create(&lots[i]).Error; err!=nil { t.Fatal(err) } }
+	if err:=fundQuotaAllocationSourcesTx(db,allocation.Id,quota.Id,7,100,lots,100); err!=nil { t.Fatal(err) }
+	var sources []model.QuotaAllocationSource
+	if err:=db.Where("allocation_id = ?",allocation.Id).Order("id ASC").Find(&sources).Error; err!=nil { t.Fatal(err) }
+	if len(sources)!=2 || sources[0].CreditLotID!=lots[0].Id || sources[0].AssignedBytes!=40 ||
+		sources[1].CreditLotID!=lots[1].Id || sources[1].AssignedBytes!=60 {
+		t.Fatalf("incorrect source slices: %+v",sources)
+	}
+	if err:=db.Model(&model.QuotaAllocationSource{}).Where("id = ?",sources[0].Id).Update("consumed_bytes",10).Error; err!=nil { t.Fatal(err) }
+	if err:=db.Model(&model.QuotaCreditLot{}).Where("id = ?",lots[0].Id).Update("consumed_bytes",10).Error; err!=nil { t.Fatal(err) }
+	if err:=refundQuotaAllocationSourcesTx(db,allocation,quota,30,"reduce-1","test",200); err!=nil { t.Fatal(err) }
+	var gotA,gotB model.QuotaCreditLot
+	if err:=db.First(&gotA,lots[0].Id).Error; err!=nil { t.Fatal(err) }
+	if err:=db.First(&gotB,lots[1].Id).Error; err!=nil { t.Fatal(err) }
+	if gotA.AvailableBytes!=30 || gotB.AvailableBytes!=0 {
+		t.Fatalf("refund went to wrong source lot: A=%d B=%d",gotA.AvailableBytes,gotB.AvailableBytes)
+	}
+	if err:=db.First(&sources[0],sources[0].Id).Error; err!=nil { t.Fatal(err) }
+	if sources[0].ConsumedBytes!=10 || sources[0].ReturnedBytes!=30 {
+		t.Fatalf("source slice projection mismatch: %+v",sources[0])
+	}
+}
+
+func TestLoadQuotaAllocationSourcesRejectsLegacyUnknownProvenance(t *testing.T) {
+	db:=quotaAllocationSourceTestDB(t)
+	if _,err:=loadQuotaAllocationSourcesTx(db,123); err==nil {
+		t.Fatal("legacy allocation without source slices must not be assigned guessed provenance")
+	}
+}
