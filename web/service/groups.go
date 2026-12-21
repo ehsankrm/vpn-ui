@@ -712,10 +712,6 @@ func (s *GroupService) Apply(user *model.User, email string, anchor int, groupID
 		if account == nil {
 			return errors.New("account not found")
 		}
-		beforeInboundIDs, err := accountInboundIDsTx(tx, account.Id)
-		if err != nil {
-			return err
-		}
 		var existing []model.AccountGroup
 		if err := tx.Where("account_id = ?", account.Id).Find(&existing).Error; err != nil {
 			return err
