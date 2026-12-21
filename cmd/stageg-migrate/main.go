@@ -187,6 +187,9 @@ func validateExistingDB(path string) (string, error) {
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() == 0 {
 		return "", errors.New("--db must be an existing, non-empty regular file and must not be a symlink")
 	}
+	if !strings.Contains(strings.ToLower(filepath.ToSlash(abs)), "staging") {
+		return "", errors.New("--db path must visibly include a staging directory/name; production-like paths are refused")
+	}
 	return abs, nil
 }
 
@@ -201,12 +204,19 @@ func validateBackup(path, dbPath string) error {
 	if backup == dbPath {
 		return errors.New("--backup must not be the database itself")
 	}
-	info, err := os.Stat(backup)
+	info, err := os.Lstat(backup)
 	if err != nil {
 		return fmt.Errorf("verified backup is not accessible: %w", err)
 	}
-	if !info.Mode().IsRegular() || info.Size() == 0 {
-		return errors.New("--backup must be a non-empty regular file")
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() == 0 {
+		return errors.New("--backup must be a non-empty regular file and must not be a symlink")
+	}
+	dbInfo, err := os.Stat(dbPath)
+	if err != nil {
+		return err
+	}
+	if os.SameFile(info, dbInfo) {
+		return errors.New("--backup must be a separate file, not a hard link to the database")
 	}
 	return nil
 }
