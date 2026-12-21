@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"database/sql"
 	"path/filepath"
 	"strings"
 
@@ -102,6 +103,15 @@ func run(args []string) error {
 		closeDB(ro)
 		return err
 	}
+	sourceHash, err := sourceFingerprint(ro)
+	if err != nil {
+		closeDB(ro)
+		return fmt.Errorf("fingerprint source tables: %w", err)
+	}
+	if err := requireActor(ro, *actorID); err != nil {
+		closeDB(ro)
+		return err
+	}
 	plan, err := database.MigrateLegacyQuotasToStageG(ro, database.StageGMigrationOptions{
 		OperationKey: *operationKey, ActorUserID: *actorID, DryRun: true,
 	})
@@ -113,7 +123,15 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	sum := sha256.Sum256(planJSON)
+	fingerprintedPlan, err := json.Marshal(struct {
+		Database string `json:"database"`
+		SourceSHA256 string `json:"sourceSha256"`
+		Result json.RawMessage `json:"result"`
+	}{Database: absDB, SourceSHA256: sourceHash, Result: planJSON})
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(fingerprintedPlan)
 	actualHash := hex.EncodeToString(sum[:])
 	if *mode == "dry-run" {
 		fmt.Printf("{\"planSha256\":%q,\"result\":%s}\n", actualHash, planJSON)
@@ -129,6 +147,16 @@ func run(args []string) error {
 	}
 	defer closeDB(rw)
 	if err := requireStageGTables(rw); err != nil {
+		return err
+	}
+	currentSourceHash, err := sourceFingerprint(rw)
+	if err != nil {
+		return err
+	}
+	if currentSourceHash != sourceHash {
+		return errors.New("source tables changed after DryRun; Apply refused. Stop the staging panel, rerun DryRun, review the new report, and retry")
+	}
+	if err := requireActor(rw, *actorID); err != nil {
 		return err
 	}
 	result, err := database.MigrateLegacyQuotasToStageG(rw, database.StageGMigrationOptions{
@@ -205,6 +233,65 @@ func openDB(path string, readOnly bool) (*gorm.DB, error) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	return db, nil
+}
+
+func requireActor(db *gorm.DB, actorID int) error {
+	var count int64
+	if err := db.Table("users").Where("id = ?", actorID).Count(&count).Error; err != nil {
+		return fmt.Errorf("verify actor user: %w", err)
+	}
+	if count != 1 {
+		return fmt.Errorf("actor user ID %d does not exist in the selected staging database", actorID)
+	}
+	return nil
+}
+
+// sourceFingerprint hashes every source table read by Stage G in stable rowid order.
+// It is checked again on the writable connection immediately before Apply, so changes
+// in byte balances are detected even when the summary counters happen to be unchanged.
+func sourceFingerprint(db *gorm.DB) (string, error) {
+	tables := []string{"users", "reseller_profiles", "reseller_clients", "client_traffics", "accounts", "account_inbounds", "inbounds"}
+	h := sha256.New()
+	for _, table := range tables {
+		rows, err := db.Raw("SELECT * FROM " + table + " ORDER BY rowid").Rows()
+		if err != nil {
+			return "", fmt.Errorf("read source table %s: %w", table, err)
+		}
+		columns, err := rows.Columns()
+		if err != nil {
+			rows.Close()
+			return "", err
+		}
+		for rows.Next() {
+			values := make([]any, len(columns))
+			dest := make([]any, len(columns))
+			for i := range values {
+				dest[i] = &values[i]
+			}
+			if err := rows.Scan(dest...); err != nil {
+				rows.Close()
+				return "", err
+			}
+			encoded, err := json.Marshal(values)
+			if err != nil {
+				rows.Close()
+				return "", err
+			}
+			_, _ = h.Write([]byte(table))
+			_, _ = h.Write([]byte{0})
+			_, _ = h.Write(encoded)
+			_, _ = h.Write([]byte{0})
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return "", err
+		}
+		if err := rows.Close(); err != nil {
+			return "", err
+		}
+		_, _ = h.Write([]byte(table + "\\n"))
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func closeDB(db *gorm.DB) {
