@@ -445,6 +445,9 @@ func reconcileReleasedQuotaAllocationSourcesTx(tx *gorm.DB, allocation *model.Qu
 		return err
 	}
 	if len(sources) == 0 {
+		if allocation.AssignedBytes == 0 && allocation.ConsumedBytes == 0 && allocation.ReservedBytes == 0 {
+			return nil
+		}
 		return fmt.Errorf("%w: released allocation %d has no source slices", ErrQuotaAllocationSource, allocation.Id)
 	}
 	var netAssigned, sourceConsumed, totalReturned int64
