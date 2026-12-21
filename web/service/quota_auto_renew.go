@@ -11,14 +11,11 @@ import (
 // transaction, source-lot funding, ledger and idempotency guarantees.
 func (s *QuotaService) RenewDueAllocations() ([]int, error) {
 	ids, err := database.RenewDueQuotaAllocations(database.GetDB(), time.Now().UnixMilli())
-	if err != nil {
-		return ids, err
-	}
 	if len(ids) > 0 {
 		MarkSpeedLimitsDirty()
 		RequestAdmissionRefresh()
 	}
-	return ids, nil
+	return ids, err
 }
 
 // QuotaService is the lifecycle entry point for named quota policies.
