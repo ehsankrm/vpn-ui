@@ -1266,9 +1266,17 @@ func (s *AccountService) ApplyMembershipsFrom(email string, anchorInboundId int,
 		if err != nil {
 			return err
 		}
-		touched = changed
+		allInboundIDs, err := accountInboundIDsTx(tx, account.Id)
+		if err != nil {
+			return err
+		}
+		quotaTouched, err := enforceAccountInboundQuotaCoverageTx(tx, account, allInboundIDs)
+		if err != nil {
+			return err
+		}
+		touched = unionGroupIDs(changed, quotaTouched)
 		// Bring the mirror back in step with what the projection just wrote.
-		for _, inboundId := range changed {
+		for _, inboundId := range touched {
 			if err := s.syncClientOnInbound(tx, inboundId, email, 0); err != nil {
 				return err
 			}
