@@ -73,7 +73,7 @@ func ListRadiusQuotaCandidates(db *gorm.DB, accountEmail string, groupID int, no
 			allocation.account_id AS account_id,
 			allocation.quota_id AS quota_id,
 			quota.owner_user_id AS owner_user_id,
-			CASE WHEN allocation.group_id = 0 THEN ? ELSE allocation.group_id END AS group_id,
+			? AS group_id,
 			allocation.priority AS priority,
 			allocation.assigned_bytes AS assigned_bytes,
 			allocation.reserved_bytes AS reserved_bytes,
