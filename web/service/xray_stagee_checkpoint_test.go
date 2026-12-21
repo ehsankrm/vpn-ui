@@ -230,7 +230,7 @@ func TestStageEXrayRealCoreNonDestructiveAndCrashRecovery(t *testing.T) {
 			map[string]any{
 				"protocol": "freedom",
 				"settings": map[string]any{
-					"finalRules": []any{map[string]any{"action": "allow", "ip": []string{"127.0.0.1/32"}}},
+					"ipsBlocked": []string{}, "finalRules": []any{map[string]any{"action": "allow", "ip": []string{"127.0.0.1/32"}}},
 				},
 			},
 		},
