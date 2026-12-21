@@ -11,7 +11,7 @@ import (
 func quotaAutoRenewTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := quotaAllocationSourceTestDB(t)
-	if err := db.AutoMigrate(&model.User{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.TelegramManager{}, &model.QuotaOperation{}, &model.QuotaRenewalNotice{}); err != nil {
 		t.Fatal(err)
 	}
 	return db
