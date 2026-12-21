@@ -1864,3 +1864,35 @@ func TestStageGMigrationCreatesInitialQuotaForConsumptionBasedRepresentative(t *
 		t.Fatalf("initial quota must preserve current client-period balance, not add UsageBase: %+v", lot)
 	}
 }
+
+
+func TestStageGMigrationUsesClientQuotaWhenPrepaidRepresentativeBalanceIsZero(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	const oneGiB = int64(1024 * 1024 * 1024)
+	const tenGiB = 10 * oneGiB
+	root := model.User{Id: 1, Username: "panel-owner", IsSuperAdmin: true, IsPanelOwner: true}
+	rep := model.User{Id: 2, Username: "zero-balance-rep", IsReseller: true}
+	for _, u := range []model.User{root, rep} {
+		if err := db.Create(&u).Error; err != nil { t.Fatal(err) }
+	}
+	if err := db.Create(&model.ResellerProfile{UserId: rep.Id, CreatedBy: root.Id}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.Inbound{Id: 101, UserId: rep.Id, Tag: "zero-balance-group", Port: 2101, Protocol: model.VLESS, Enable: true}).Error; err != nil { t.Fatal(err) }
+	account := model.Account{Id: 109, Email: "zero-balance-client@example.test", TotalGB: tenGiB}
+	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: 101}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.ResellerClient{Email: account.Email, UserId: rep.Id, InboundId: 101}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&xray.ClientTraffic{Email: account.Email, InboundId: 101, Total: tenGiB, Up: oneGiB, Enable: true}).Error; err != nil { t.Fatal(err) }
+
+	result, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{
+		OperationKey: "zero-balance-rep-initial", ActorUserID: root.Id,
+	})
+	if err != nil { t.Fatal(err) }
+	if result.MigratedQuotas != 1 || result.MigratedLots != 1 || result.MigratedAllocations != 1 || len(result.Skipped) != 0 {
+		t.Fatalf("zero-balance representative client quota migration failed: %+v", result)
+	}
+	var lot model.QuotaCreditLot
+	if err := db.First(&lot, result.CreatedLotIDs[0]).Error; err != nil { t.Fatal(err) }
+	if lot.GrantedBytes != tenGiB || lot.ConsumedBytes != oneGiB || lot.AvailableBytes != 0 || lot.ExpiresAt != 0 {
+		t.Fatalf("expected finite client remainder without invented owner balance: %+v", lot)
+	}
+}
