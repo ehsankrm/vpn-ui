@@ -1160,11 +1160,13 @@ func (s *GreService) SetupRouting() error {
 	// A GRE netdev is NOARP and the catch-all is fed by learned neighbour entries, so
 	// strict reverse-path filtering on it would drop perfectly good customer traffic.
 	for name := range s.currentIfaces() {
-		s.runCmd("sysctl", "-w", fmt.Sprintf("net.ipv4.conf.%s.rp_filter=0", name))
+		if err := s.runCmd("sysctl", "-w", fmt.Sprintf("net.ipv4.conf.%s.rp_filter=0", name)); err != nil {
+			return fmt.Errorf("GRE reverse-path filtering on %s: %w", name, err)
+		}
 	}
 
 	if err := s.syncIpsec(); err != nil {
-		logger.Warning("GRE: IPsec sync failed:", err)
+		return fmt.Errorf("GRE IPsec synchronization: %w", err)
 	}
 	return s.nftService.ApplyNftRules()
 }
