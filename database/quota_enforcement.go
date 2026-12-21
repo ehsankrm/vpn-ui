@@ -349,6 +349,48 @@ func QuotaOwnerUserIDTx(tx *gorm.DB, account *model.Account) (int, error) {
 	return account.OwnerAdminID, nil
 }
 
+type quotaSpeedCapRow struct {
+	DownBytes int64
+	UpBytes   int64
+}
+
+// effectiveQuotaSpeedCapsTx returns the strictest non-zero speed cap across all
+// live quota allocations for an account. A client can belong to several quotas
+// through different groups, so checking only the quota for the edited inbound
+// would let an edit raise speed above another group's limit.
+func effectiveQuotaSpeedCapsTx(tx *gorm.DB, accountID int, now int64, current *model.Quota) (float64, float64, error) {
+	var rows []quotaSpeedCapRow
+	err := tx.Table("quota_allocations AS qa").
+		Select("q.speed_limit_down_bytes_per_second AS down_bytes, q.speed_limit_up_bytes_per_second AS up_bytes").
+		Joins("JOIN quotas q ON q.id = qa.quota_id").
+		Where("qa.account_id = ? AND qa.state <> ? AND (qa.expires_at = 0 OR qa.expires_at > ?) AND q.state = ?",
+			accountID, model.QuotaAllocationReleased, now, model.QuotaStateActive).
+		Scan(&rows).Error
+	if err != nil {
+		return 0, 0, err
+	}
+	// Include the quota currently being edited even if its allocation is expired
+	// or otherwise inactive and the caller is attempting a legitimate reactivation.
+	if current != nil && current.State == model.QuotaStateActive {
+		rows = append(rows, quotaSpeedCapRow{
+			DownBytes: current.SpeedLimitDownBytesPerSecond,
+			UpBytes:   current.SpeedLimitUpBytesPerSecond,
+		})
+	}
+	var downCap, upCap float64
+	for _, row := range rows {
+		if row.DownBytes > 0 {
+			capKB := float64(row.DownBytes) / 1024.0
+			if downCap == 0 || capKB < downCap { downCap = capKB }
+		}
+		if row.UpBytes > 0 {
+			capKB := float64(row.UpBytes) / 1024.0
+			if upCap == 0 || capKB < upCap { upCap = capKB }
+		}
+	}
+	return downCap, upCap, nil
+}
+
 // EnforceQuotaClientUpdateTx atomically enforces quota volume, MaxClients,
 // speed limits, unused-only reduction refunds, and email renames on client edit.
 func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient model.Client, operationKey string) error {
@@ -397,30 +439,32 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 	if newClient.SpeedLimitUp != nil && *newClient.SpeedLimitUp < 0 {
 		return fmt.Errorf("%w: negative up limit", ErrQuotaSpeedLimitExceeded)
 	}
-	if qt.SpeedLimitDownBytesPerSecond > 0 {
-		capKB := float64(qt.SpeedLimitDownBytesPerSecond) / 1024.0
-		if newClient.SpeedLimitDown != nil && *newClient.SpeedLimitDown > capKB {
-			return fmt.Errorf("%w: down limit exceeds %.2f KB/s", ErrQuotaSpeedLimitExceeded, capKB)
-		}
-		if newClient.SpeedLimitDown == nil || *newClient.SpeedLimitDown <= 0 {
-			if err := tx.Model(&model.Account{}).Where("id = ?", acc.Id).Update("speed_limit_down", capKB).Error; err != nil {
-				return err
-			}
-		}
-	}
-	if qt.SpeedLimitUpBytesPerSecond > 0 {
-		capKB := float64(qt.SpeedLimitUpBytesPerSecond) / 1024.0
-		if newClient.SpeedLimitUp != nil && *newClient.SpeedLimitUp > capKB {
-			return fmt.Errorf("%w: up limit exceeds %.2f KB/s", ErrQuotaSpeedLimitExceeded, capKB)
-		}
-		if newClient.SpeedLimitUp == nil || *newClient.SpeedLimitUp <= 0 {
-			if err := tx.Model(&model.Account{}).Where("id = ?", acc.Id).Update("speed_limit_up", capKB).Error; err != nil {
-				return err
-			}
-		}
-	}
 
 	now := time.Now().Unix()
+	downCap, upCap, err := effectiveQuotaSpeedCapsTx(tx, acc.Id, now, qt)
+	if err != nil {
+		return err
+	}
+	if downCap > 0 {
+		if newClient.SpeedLimitDown != nil && *newClient.SpeedLimitDown > downCap {
+			return fmt.Errorf("%w: down limit exceeds %.2f KB/s", ErrQuotaSpeedLimitExceeded, downCap)
+		}
+		if newClient.SpeedLimitDown == nil || *newClient.SpeedLimitDown <= 0 {
+			if err := tx.Model(&model.Account{}).Where("id = ?", acc.Id).Update("speed_limit_down", downCap).Error; err != nil {
+				return err
+			}
+		}
+	}
+	if upCap > 0 {
+		if newClient.SpeedLimitUp != nil && *newClient.SpeedLimitUp > upCap {
+			return fmt.Errorf("%w: up limit exceeds %.2f KB/s", ErrQuotaSpeedLimitExceeded, upCap)
+		}
+		if newClient.SpeedLimitUp == nil || *newClient.SpeedLimitUp <= 0 {
+			if err := tx.Model(&model.Account{}).Where("id = ?", acc.Id).Update("speed_limit_up", upCap).Error; err != nil {
+				return err
+			}
+		}
+	}
 	if _, err := ReconcileQuotaPeriodLimitsTx(tx, qt.Id, now); err != nil {
 		return err
 	}
