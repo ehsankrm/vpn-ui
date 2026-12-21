@@ -107,23 +107,13 @@ func LoadRadiusQuotaDebitCandidates(db *gorm.DB, candidates []RadiusQuotaCandida
 			return nil, ErrRadiusQuotaDebitCandidates
 		}
 		if preDeductedAlloc[candidate.AllocationID] {
-			qLots := allLotsByQuota[candidate.QuotaID]
-			if len(qLots) == 0 || allocationAvailable <= 0 {
-				continue
-			}
-			// Allocation already reserved/deducted its AssignedBytes from QuotaCreditLot.AvailableBytes
-			// at creation/migration time; the oldest non-revoked lot carries provenance for usage debits.
-			preLots := []RadiusQuotaDebitLot{{
-				ID:             qLots[0].ID,
-				QuotaID:        qLots[0].QuotaID,
-				AvailableBytes: allocationAvailable,
-				CreatedAt:      qLots[0].CreatedAt,
-			}}
-			result = append(result, RadiusQuotaDebitCandidate{
-				AllocationID: candidate.AllocationID, AccountID: candidate.AccountID, QuotaID: candidate.QuotaID,
-				OwnerUserID: candidate.OwnerUserID, GroupID: candidate.GroupID, QuotaCreatedAt: quota.CreatedAt,
-				AvailableBytes: allocationAvailable, Lots: preLots,
-			})
+			// A client_allocate entry proves that the allocation was funded by one or
+			// more lots, but the legacy ledger does not persist the exact source slices.
+			// Selecting the oldest currently-active lot here fabricates provenance and
+			// can debit an unrelated grant (especially after multi-lot allocation,
+			// transfer, expiry, or refund). Fail closed until durable allocation/lot
+			// source slices are available; the caller will retain the usage as unmapped
+			// rather than corrupting a credit lot.
 			continue
 		}
 		eligibleLots := lotsByQuota[candidate.QuotaID]

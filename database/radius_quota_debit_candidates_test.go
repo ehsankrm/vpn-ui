@@ -104,3 +104,41 @@ func TestLoadRadiusQuotaDebitCandidatesReturnsEmptyForNoSpendableLots(t *testing
 		t.Fatalf("empty quota produced spendable candidate: %+v", got)
 	}
 }
+
+func TestLoadRadiusQuotaDebitCandidatesDoesNotGuessPreDeductedLotProvenance(t *testing.T) {
+	db := radiusDebitCandidatesDB(t)
+	quota := model.Quota{OwnerUserID: 7, Name: "multi-lot", GroupID: 8, State: model.QuotaStateActive}
+	if err := db.Create(&quota).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, lot := range []model.QuotaCreditLot{
+		{LotKey: "source-a", QuotaID: quota.Id, OwnerUserID: 7, AvailableBytes: 0, ConsumedBytes: 0, State: model.QuotaLotAvailable, CreatedAt: 10},
+		{LotKey: "source-b", QuotaID: quota.Id, OwnerUserID: 7, AvailableBytes: 25, State: model.QuotaLotAvailable, CreatedAt: 20},
+	} {
+		if err := db.Create(&lot).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.AutoMigrate(&model.QuotaLedgerEntry{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.QuotaLedgerEntry{
+		IdempotencyKey: "allocation-funded-from-multiple-lots",
+		OwnerUserID: 7, QuotaID: quota.Id, AllocationID: 3, AccountID: 4,
+		EntryType: "client_allocate", DeltaBytes: 0,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	input := []RadiusQuotaCandidate{{
+		AllocationID: 3, AccountID: 4, QuotaID: quota.Id, OwnerUserID: 7, GroupID: 8,
+		AssignedBytes: 100, ConsumedBytes: 10, AllocationState: model.QuotaAllocationActive,
+		QuotaState: model.QuotaStateActive,
+	}}
+	got, err := LoadRadiusQuotaDebitCandidates(db, input, time.Unix(1000, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("pre-deducted allocation was assigned guessed lot provenance: %+v", got)
+	}
+}
