@@ -154,6 +154,117 @@ func ClassifyQuotaLedgerEntry(entryType string) string {
 	}
 }
 
+
+const quotaLedgerSummaryBatchSize = 500
+
+type quotaLedgerSummary struct {
+	history        QuotaLedgerHistorySummary
+	netBalance     int64
+	grants         int64
+	consumedByAlloc map[int]int64
+	recent         []QuotaLedgerHistoryEntry
+}
+
+// summarizeQuotaLedger reads immutable ledger rows in bounded keyset batches.
+// Financial totals still cover the complete ledger; only recent display rows
+// are retained in memory when requested.
+func summarizeQuotaLedger(db *gorm.DB, quotaID int, includeHistory bool, historyLimit int) (quotaLedgerSummary, error) {
+	out := quotaLedgerSummary{consumedByAlloc: make(map[int]int64)}
+	if includeHistory {
+		out.recent = make([]QuotaLedgerHistoryEntry, 0, historyLimit)
+	}
+	beforeID := 0
+	for {
+		var batch []model.QuotaLedgerEntry
+		q := db.Model(&model.QuotaLedgerEntry{}).Where("quota_id = ?", quotaID)
+		if beforeID > 0 {
+			q = q.Where("id < ?", beforeID)
+		}
+		if err := q.Select("id, entry_type, delta_bytes, owner_user_id, quota_id, credit_lot_id, related_credit_lot_id, allocation_id, account_id, operation_id, source_event_id, metadata_json, created_at").Order("id DESC").Limit(quotaLedgerSummaryBatchSize).Find(&batch).Error; err != nil {
+			return quotaLedgerSummary{}, err
+		}
+		if len(batch) == 0 {
+			break
+		}
+		for _, e := range batch {
+			out.history.TotalEntries++
+			cat := ClassifyQuotaLedgerEntry(e.EntryType)
+			if e.AllocationID > 0 && cat == "consumption" {
+				out.consumedByAlloc[e.AllocationID] += absInt64(e.DeltaBytes)
+			}
+			switch cat {
+			case "grants":
+				if e.DeltaBytes > 0 { out.grants += e.DeltaBytes }
+				lower := strings.ToLower(e.EntryType)
+				if strings.Contains(lower, "transfer_in") || strings.Contains(lower, "renew_in") || strings.Contains(lower, "renewal_in") {
+					out.history.TransferInBytes += absInt64(e.DeltaBytes)
+				}
+				out.netBalance += e.DeltaBytes
+			case "transfers_out":
+				out.history.TransferOutBytes += absInt64(e.DeltaBytes)
+				out.netBalance += e.DeltaBytes
+			case "allocations":
+				amt := absInt64(e.DeltaBytes)
+				if amt == 0 && e.MetadataJSON != "" {
+					var meta struct { AssignedBytes int64 `json:"assignedBytes"` }
+					if json.Unmarshal([]byte(e.MetadataJSON), &meta) == nil && meta.AssignedBytes > 0 { amt = meta.AssignedBytes }
+				}
+				out.history.AllocationsBytes += amt
+			case "reductions":
+				amt := absInt64(e.DeltaBytes)
+				if amt == 0 && e.MetadataJSON != "" {
+					var meta struct { RefundedBytes int64 `json:"refundedBytes"` }
+					if json.Unmarshal([]byte(e.MetadataJSON), &meta) == nil && meta.RefundedBytes > 0 { amt = meta.RefundedBytes }
+				}
+				out.history.ReductionsBytes += amt
+				if strings.Contains(strings.ToLower(e.EntryType), "revoke") {
+					out.history.RevokedBytes += absInt64(e.DeltaBytes)
+					out.netBalance += e.DeltaBytes
+				}
+			case "deletions":
+				amt := absInt64(e.DeltaBytes)
+				if amt == 0 && e.MetadataJSON != "" {
+					var meta struct { RefundedBytes int64 `json:"refundedBytes"` }
+					if json.Unmarshal([]byte(e.MetadataJSON), &meta) == nil && meta.RefundedBytes > 0 { amt = meta.RefundedBytes }
+				}
+				out.history.DeletionsBytes += amt
+			case "unmapped":
+				if e.MetadataJSON != "" {
+					var meta struct { UnmappedBytes int64 `json:"unmappedBytes"` }
+					if json.Unmarshal([]byte(e.MetadataJSON), &meta) == nil && meta.UnmappedBytes > 0 { out.history.UnmappedBytes += meta.UnmappedBytes }
+				}
+			case "consumption":
+				if strings.EqualFold(e.EntryType, "usage_overage") && e.MetadataJSON != "" {
+					var meta struct { OverageBytes int64 `json:"overageBytes"` }
+					if json.Unmarshal([]byte(e.MetadataJSON), &meta) == nil && meta.OverageBytes > 0 { out.history.OverageBytes += meta.OverageBytes }
+				}
+				amt := absInt64(e.DeltaBytes)
+				out.history.ConsumptionBytes += amt
+				out.netBalance -= amt
+			case "refunds":
+				amt := absInt64(e.DeltaBytes)
+				out.history.RefundsBytes += amt
+				out.netBalance += amt
+			case "adjustments":
+				out.history.AdjustmentsBytes += e.DeltaBytes
+				out.netBalance += e.DeltaBytes
+			}
+			if includeHistory && len(out.recent) < historyLimit {
+				out.recent = append(out.recent, QuotaLedgerHistoryEntry{
+					Id:e.Id, EntryType:e.EntryType, Category:cat, DeltaBytes:e.DeltaBytes,
+					OwnerUserID:e.OwnerUserID, QuotaID:e.QuotaID, CreditLotID:e.CreditLotID,
+					RelatedCreditLotID:e.RelatedCreditLotID, AllocationID:e.AllocationID,
+					AccountID:e.AccountID, OperationID:e.OperationID, SourceEventID:e.SourceEventID,
+					MetadataJSON:e.MetadataJSON, CreatedAt:e.CreatedAt,
+				})
+			}
+		}
+		beforeID = batch[len(batch)-1].Id
+		if len(batch) < quotaLedgerSummaryBatchSize { break }
+	}
+	return out, nil
+}
+
 // GetQuotaDashboard computes per-quota and per-owner financial metrics directly
 // from QuotaLedgerEntry, QuotaCreditLot, QuotaAllocation, and QuotaGroupScope.
 // Main Admins (IsSuperAdmin) can inspect all admins/resellers or filter by owner;
@@ -246,16 +357,7 @@ func GetQuotaDashboard(db *gorm.DB, caller *model.User, ownerUserIDFilter int, i
 		}
 	}
 
-	ledgerByQuota := make(map[int][]model.QuotaLedgerEntry)
-	if db.Migrator().HasTable(&model.QuotaLedgerEntry{}) {
-		var entries []model.QuotaLedgerEntry
-		if err := db.Model(&model.QuotaLedgerEntry{}).Where("quota_id IN ?", quotaIDs).Order("id DESC").Find(&entries).Error; err != nil {
-			return nil, err
-		}
-		for _, e := range entries {
-			ledgerByQuota[e.QuotaID] = append(ledgerByQuota[e.QuotaID], e)
-		}
-	}
+	ledgerAvailable := db.Migrator().HasTable(&model.QuotaLedgerEntry{})
 
 	rows := make([]QuotaDashboardRow, 0, len(quotas))
 	ownerAgg := make(map[int]*QuotaOwnerSummary)
@@ -269,7 +371,6 @@ func GetQuotaDashboard(db *gorm.DB, caller *model.User, ownerUserIDFilter int, i
 
 		lots := lotsByQuota[qt.Id]
 		allocs := allocsByQuota[qt.Id]
-		entries := ledgerByQuota[qt.Id]
 
 		var lotGranted, lotAvailable, lotReserved, lotRevoked int64
 		var startsAt, expiresAt int64
@@ -289,12 +390,15 @@ func GetQuotaDashboard(db *gorm.DB, caller *model.User, ownerUserIDFilter int, i
 			startsAt = qt.CreatedAt
 		}
 
-		consumedByAlloc := make(map[int]int64)
-		for _, e := range entries {
-			if e.AllocationID > 0 && ClassifyQuotaLedgerEntry(e.EntryType) == "consumption" {
-				consumedByAlloc[e.AllocationID] += absInt64(e.DeltaBytes)
+		ledgerSummary := quotaLedgerSummary{}
+		if ledgerAvailable {
+			var err error
+			ledgerSummary, err = summarizeQuotaLedger(db, qt.Id, includeHistory, historyLimit)
+			if err != nil {
+				return nil, fmt.Errorf("summarize ledger for quota %d: %w", qt.Id, err)
 			}
 		}
+		consumedByAlloc := ledgerSummary.consumedByAlloc
 
 		var clientAssigned, clientRemaining, allocReserved int64
 		var clientCount int
@@ -326,14 +430,12 @@ func GetQuotaDashboard(db *gorm.DB, caller *model.User, ownerUserIDFilter int, i
 			}
 		}
 
-		var hist QuotaLedgerHistorySummary
-		var ledgerNetBalance int64
-		var ledgerGrants int64
-		var recent []QuotaLedgerHistoryEntry
-		if includeHistory {
-			recent = make([]QuotaLedgerHistoryEntry, 0, historyLimit)
-		}
+		hist := ledgerSummary.history
+		ledgerNetBalance := ledgerSummary.netBalance
+		ledgerGrants := ledgerSummary.grants
+		recent := ledgerSummary.recent
 
+		/* Ledger history and balances are summarized in bounded keyset batches above.
 		for _, e := range entries {
 			hist.TotalEntries++
 			cat := ClassifyQuotaLedgerEntry(e.EntryType)
@@ -435,6 +537,7 @@ func GetQuotaDashboard(db *gorm.DB, caller *model.User, ownerUserIDFilter int, i
 				})
 			}
 		}
+		*/
 
 		initialCredit := ledgerGrants
 		if initialCredit == 0 && lotGranted > 0 {
@@ -452,7 +555,7 @@ func GetQuotaDashboard(db *gorm.DB, caller *model.User, ownerUserIDFilter int, i
 		// if a legacy/seeded quota only has lots & allocations without initial grant
 		// ledger entries yet, fall back to the lot+allocation projection.
 		totalBalance := ledgerNetBalance
-		if len(entries) == 0 && (lotAvailable > 0 || clientRemaining > 0 || totalReserved > 0) {
+		if hist.TotalEntries == 0 && (lotAvailable > 0 || clientRemaining > 0 || totalReserved > 0) {
 			totalBalance = lotAvailable + clientRemaining + totalReserved
 		}
 		invariantDelta := totalBalance - (lotAvailable + clientRemaining + totalReserved)
