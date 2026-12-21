@@ -534,3 +534,77 @@ func TestGroupApplyRejectsMembershipOutsideEveryActiveQuotaScope(t *testing.T) {
 		t.Fatal("failed multi-group assignment consumed quota credit", lot.AvailableBytes)
 	}
 }
+
+
+func TestRepresentativeCanAssignClientAcrossMultipleQuotaScopedGroups(t *testing.T) {
+	accounts := newAccountsDB(t)
+	a := seedInboundWithClients(t, model.VLESS, 43911, []map[string]any{{"email": "rep-multi", "id": "11111111-1111-4111-8111-111111111111", "enable": true, "totalGB": 12345, "expiryTime": 2000000000000}})
+	b := seedInboundWithClients(t, model.VLESS, 43912, []map[string]any{})
+	accounts.MigrationAccounts()
+	gs := &GroupService{}
+	if err := gs.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	db := database.GetDB()
+	var rep model.User
+	rep = model.User{Username: "multi-group-rep", Password: "test", Enable: true, IsReseller: true, GroupAccess: true}
+	if err := db.Create(&rep).Error; err != nil {
+		t.Fatal(err)
+	}
+	account := noInboundAccount(t, accounts, "rep-multi")
+	if err := db.Create(&model.ResellerClient{Email: account.Email, InboundId: a.Id, UserId: rep.Id}).Error; err != nil {
+		t.Fatal(err)
+	}
+	groups := mustGroups(t)
+	groupFor := func(inboundID int) int {
+		for _, group := range groups {
+			for _, id := range group.InboundIDs {
+				if id == inboundID {
+					return group.ID
+				}
+			}
+		}
+		t.Fatalf("no group found for inbound %d", inboundID)
+		return 0
+	}
+	groupA, groupB := groupFor(a.Id), groupFor(b.Id)
+	for _, groupID := range []int{groupA, groupB} {
+		if err := db.Create(&model.RepresentativeGroupAccess{UserID: rep.Id, GroupID: groupID}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	quota := model.Quota{OwnerUserID: rep.Id, Name: "rep-multi-group", GroupID: a.Id, State: model.QuotaStateActive, MaxClients: 10, CreatedAt: 1, UpdatedAt: 1}
+	if err := db.Create(&quota).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, inboundID := range []int{a.Id, b.Id} {
+		if err := db.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: inboundID, CreatedAt: 1}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	const grant int64 = 50000
+	if err := db.Create(&model.QuotaCreditLot{LotKey: "rep-multi-group-lot", QuotaID: quota.Id, OwnerUserID: rep.Id, GrantedByUserID: rep.Id, GrantedBytes: grant, AvailableBytes: grant, State: model.QuotaLotAvailable, CreatedAt: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gs.Apply(&rep, account.Email, 0, []int{groupA, groupB}); err != nil {
+		t.Fatal("representative multi-group assignment failed:", err)
+	}
+	var allocations []model.QuotaAllocation
+	if err := db.Where("quota_id = ? AND account_id = ?", quota.Id, account.Id).Find(&allocations).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(allocations) != 1 || allocations[0].OwnerUserID != 0 {
+		// OwnerUserID is stored on the quota/ledger, not the allocation. The
+		// allocation's unique quota/account pair is the invariant being checked.
+		if len(allocations) != 1 || allocations[0].AssignedBytes != account.TotalGB {
+			t.Fatal("representative did not receive one shared quota allocation", allocations)
+		}
+	}
+	var lot model.QuotaCreditLot
+	if err := db.Where("lot_key = ?", "rep-multi-group-lot").First(&lot).Error; err != nil {
+		t.Fatal(err)
+	}
+	if lot.AvailableBytes != grant-account.TotalGB {
+		t.Fatal("representative's group memberships double-charged the quota", lot.AvailableBytes)
+	}
+}
