@@ -352,6 +352,11 @@ func TestCoreUsageDebitsExactPersistedAllocationLotSlices(t *testing.T) {
 	if err:=db.Transaction(func(tx *gorm.DB)error{
 		return RecordCoreQuotaLedgerTx(tx,"core-source-tick",[]*xray.ClientTraffic{{Email:acc.Email,InboundId:317,Up:70,Down:0,CheckpointSource:"xray"}})
 	});err!=nil { t.Fatal(err) }
+	// Replaying the same source key must not spill into another lot after the
+	// original source slices have been partially consumed.
+	if err:=db.Transaction(func(tx *gorm.DB)error{
+		return RecordCoreQuotaLedgerTx(tx,"core-source-tick",[]*xray.ClientTraffic{{Email:acc.Email,InboundId:317,Up:70,Down:0,CheckpointSource:"xray"}})
+	});err!=nil { t.Fatal(err) }
 	var allocation model.QuotaAllocation
 	if err:=db.Where("account_id = ?",acc.Id).First(&allocation).Error;err!=nil { t.Fatal(err) }
 	if allocation.ConsumedBytes!=70 { t.Fatalf("allocation consumed=%d want 70",allocation.ConsumedBytes) }
