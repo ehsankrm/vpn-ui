@@ -246,11 +246,13 @@ func openDB(path string, readOnly bool) (*gorm.DB, error) {
 
 func requireActor(db *gorm.DB, actorID int) error {
 	var count int64
-	if err := db.Table("users").Where("id = ?", actorID).Count(&count).Error; err != nil {
-		return fmt.Errorf("verify actor user: %w", err)
+	if err := db.Table("users").
+		Where("id = ? AND (is_super_admin = ? OR is_panel_owner = ?)", actorID, true, true).
+		Count(&count).Error; err != nil {
+		return fmt.Errorf("verify migration actor authority: %w", err)
 	}
 	if count != 1 {
-		return fmt.Errorf("actor user ID %d does not exist in the selected staging database", actorID)
+		return fmt.Errorf("actor user ID %d is missing or is not a super administrator/panel owner in the selected staging database", actorID)
 	}
 	return nil
 }
