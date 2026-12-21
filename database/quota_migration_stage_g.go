@@ -285,31 +285,21 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 					provableGroups = append(provableGroups, gid)
 				}
 			}
-			if len(rcEmails) > 0 {
-				var ctInbounds []int
-				if err := tx.Model(&xray.ClientTraffic{}).
-					Distinct("inbound_id").
-					Where("LOWER(TRIM(email)) IN ? AND inbound_id > 0", rcEmails).
-					Order("inbound_id ASC").
-					Pluck("inbound_id", &ctInbounds).Error; err != nil {
+			if len(rcEmails) > 0 && tx.Migrator().HasTable(&model.Account{}) && tx.Migrator().HasTable(&model.AccountInbound{}) {
+				// ClientTraffic.InboundId is only the legacy HOME/display inbound, not
+				// proof that the account is served by that group. Only explicit
+				// AccountInbound memberships may establish account-specific scope.
+				var aiInbounds []int
+				if err := tx.Table("account_inbounds").
+					Select("DISTINCT account_inbounds.inbound_id").
+					Joins("JOIN accounts ON accounts.id = account_inbounds.account_id").
+					Where("LOWER(TRIM(accounts.email)) IN ? AND account_inbounds.inbound_id > 0", rcEmails).
+					Order("account_inbounds.inbound_id ASC").
+					Pluck("account_inbounds.inbound_id", &aiInbounds).Error; err != nil {
 					return err
 				}
-				for _, gid := range ctInbounds {
+				for _, gid := range aiInbounds {
 					addGroup(gid)
-				}
-				if tx.Migrator().HasTable(&model.Account{}) && tx.Migrator().HasTable(&model.AccountInbound{}) {
-					var aiInbounds []int
-					if err := tx.Table("account_inbounds").
-						Select("DISTINCT account_inbounds.inbound_id").
-						Joins("JOIN accounts ON accounts.id = account_inbounds.account_id").
-						Where("LOWER(TRIM(accounts.email)) IN ? AND account_inbounds.inbound_id > 0", rcEmails).
-						Order("account_inbounds.inbound_id ASC").
-						Pluck("account_inbounds.inbound_id", &aiInbounds).Error; err != nil {
-						return err
-					}
-					for _, gid := range aiInbounds {
-						addGroup(gid)
-					}
 				}
 			}
 			if tx.Migrator().HasTable(&model.Inbound{}) {
