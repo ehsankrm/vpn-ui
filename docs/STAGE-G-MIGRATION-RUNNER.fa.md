@@ -9,7 +9,7 @@ Runner دیتابیس را از تنظیمات پنل پیدا نمی‌کند،
 - یک کپی staging از دیتابیس واقعی، روی میزبان/محیط جدا از Production.
 - توقف کامل سرویس vpn-ui که دیتابیس staging را باز نگه می‌دارد.
 - تهیه و بررسی یک backup سازگار SQLite شامل آخرین وضعیت WAL.
-- ثبت مسیر مطلق دیتابیس و backup؛ از symlink استفاده نکنید.
+- ثبت مسیر مطلق دیتابیس و backup؛ نام مسیر دیتابیس باید شامل `staging` باشد؛ از symlink یا hard-link برای backup استفاده نکنید.
 - ابتدا DryRun و بررسی انسانی کامل گزارش، مخصوصاً `skipped`ها و تعداد quota/lot/allocationها.
 - Apply فقط با همان Operation Key و Plan SHA-256 که از DryRun بررسی‌شده گرفته شده است.
 
