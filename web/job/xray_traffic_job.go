@@ -473,6 +473,14 @@ func (j *XrayTrafficJob) reconcileQuotaMaintenance(nowUnix int64) {
 	}
 	prev := j.lastQuotaNotifyUnix.Load()
 	if nowUnix-prev >= 60 && j.lastQuotaNotifyUnix.CompareAndSwap(prev, nowUnix) {
+		// Evaluate thresholds independently of Telegram availability. The durable
+		// outbox must be populated while the bot is offline too; dispatch can happen
+		// on a later tick after Telegram is configured/reconnected.
+		if db := database.GetDB(); db != nil {
+			if _, err := database.EvaluateQuotaThresholdAlerts(db, nowUnix); err != nil {
+				logger.Warning("periodic quota threshold evaluation:", err)
+			}
+		}
 		var bot service.Tgbot
 		if bot.IsRunning() {
 			if _, _, err := bot.SendQuotaNotifications(); err != nil {
