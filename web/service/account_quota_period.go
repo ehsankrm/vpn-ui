@@ -45,11 +45,10 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 
 	var candidates []quotaPeriodMembershipCandidate
 	if err := tx.Table("quota_allocations AS suspended_allocations").
-		Select("suspended_allocations.account_id, suspended_allocations.group_id, accounts.email AS email").
-		Joins("JOIN accounts ON accounts.id = suspended_allocations.account_id").
+		Select("suspended_allocations.account_id, suspended_allocations.group_id, COALESCE(accounts.email, '') AS email").
+		Joins("LEFT JOIN accounts ON accounts.id = suspended_allocations.account_id").
 		Where("suspended_allocations.state = ?", database.QuotaAllocationPeriodSuspended).
-		Where("suspended_allocations.account_id > 0 AND suspended_allocations.group_id > 0").
-		Where("TRIM(suspended_allocations.account_email) <> ''").
+		Where("suspended_allocations.account_id > 0").
 		Where("NOT EXISTS (?)", active).
 		Group("suspended_allocations.account_id, suspended_allocations.group_id").
 		Order("suspended_allocations.account_id, suspended_allocations.group_id").
