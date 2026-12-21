@@ -271,6 +271,20 @@ func TestStageGMigrationIdempotentSkipsAmbiguousAndRollback(t *testing.T) {
 	if lot.GrantedBytes != tenGiB || lot.ConsumedBytes != twoGiB || lot.AvailableBytes != (tenGiB-twoGiB) {
 		t.Fatalf("unexpected migrated lot balances: %+v", lot)
 	}
+	var migratedQuota model.Quota
+	if err := db.First(&migratedQuota, res.CreatedQuotaIDs[0]).Error; err != nil {
+		t.Fatal(err)
+	}
+	if migratedQuota.MaxClients != 1 {
+		t.Fatalf("legacy quota must cap clients at the pre-migration owner count, got %+v", migratedQuota)
+	}
+	var placeholderAllocations int64
+	if err := db.Model(&model.QuotaAllocation{}).Where("quota_id = ? AND account_id = ? AND assigned_bytes = 0 AND state = ?", migratedQuota.Id, acc.Id, model.QuotaAllocationActive).Count(&placeholderAllocations).Error; err != nil {
+		t.Fatal(err)
+	}
+	if placeholderAllocations != 1 {
+		t.Fatalf("zero-charged legacy client must retain one active client slot, got %d", placeholderAllocations)
+	}
 
 	// Re-running same OperationKey is idempotent (no duplicate migration).
 	replay, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "mig_v113", ActorUserID: 1})
@@ -1719,6 +1733,9 @@ func TestStageGMigrationSupportsOneClientAcrossMultipleGroups(t *testing.T) {
 
 	var quota model.Quota
 	if err := db.First(&quota, result.CreatedQuotaIDs[0]).Error; err != nil { t.Fatal(err) }
+	if quota.MaxClients != 1 {
+		t.Fatalf("expected max-client capacity to match the one migrated client, got %d", quota.MaxClients)
+	}
 	var scopes []model.QuotaGroupScope
 	if err := db.Where("quota_id = ?", quota.Id).Order("group_id").Find(&scopes).Error; err != nil { t.Fatal(err) }
 	if len(scopes) != 2 || scopes[0].GroupID != 71 || scopes[1].GroupID != 72 {
