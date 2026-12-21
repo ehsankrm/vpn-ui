@@ -4,6 +4,7 @@ import (
 	"errors"
 	"sync"
 	"sync/atomic"
+	"strings"
 	"testing"
 	"time"
 
@@ -656,5 +657,32 @@ func TestOutboxCrashWhileSendingRecoveryAndRBACIdempotency(t *testing.T) {
 	}
 	if err := RetryQuotaNotification(db, &owner, stale.Id); err == nil {
 		t.Fatal("expected error when retrying an already sent notification")
+	}
+}
+
+
+func TestEvaluateQuotaThresholdAlertsReturnsOutboxInsertErrors(t *testing.T) {
+	db := openNotificationsEnforcementTestDB(t)
+	now := time.Now().Unix()
+	owner := model.User{Id: 88, Username: "alert-error-owner", IsReseller: true}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	qt := model.Quota{Id: 880, OwnerUserID: owner.Id, Name: "LowBalance", GroupID: 8, State: model.QuotaStateActive, CreatedAt: now}
+	if err := db.Create(&qt).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.QuotaCreditLot{LotKey: "alert-error-lot", QuotaID: qt.Id, OwnerUserID: owner.Id, GrantedBytes: 1, AvailableBytes: 1, State: model.QuotaLotAvailable, CreatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.QuotaLedgerEntry{IdempotencyKey: "alert-error-grant", OwnerUserID: owner.Id, QuotaID: qt.Id, EntryType: "grant", DeltaBytes: 1, CreatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE TRIGGER reject_quota_alert_insert BEFORE INSERT ON quota_notifications BEGIN SELECT RAISE(ABORT, 'injected outbox failure'); END").Error; err != nil {
+		t.Fatal(err)
+	}
+	enqueued, err := EvaluateQuotaThresholdAlerts(db, now)
+	if err == nil || !strings.Contains(err.Error(), "enqueue volume alert for quota 880") {
+		t.Fatalf("expected surfaced volume outbox error, enqueued=%d err=%v", enqueued, err)
 	}
 }
