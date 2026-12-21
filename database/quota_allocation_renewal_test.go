@@ -11,7 +11,7 @@ import (
 func quotaAutoRenewTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := quotaAllocationSourceTestDB(t)
-	if err := db.AutoMigrate(&model.User{}, &model.TelegramManager{}, &model.QuotaOperation{}, &model.QuotaRenewalNotice{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.Account{}, &model.TelegramManager{}, &model.QuotaOperation{}, &model.QuotaRenewalNotice{}); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -23,8 +23,10 @@ func TestQuotaAllocationAutoRenewOnVolumeExhaustionIsAtomicAndLimited(t *testing
 	if err := db.Create(&owner).Error; err != nil { t.Fatal(err) }
 	quota := model.Quota{OwnerUserID: owner.Id, Name: "silver", State: model.QuotaStateActive}
 	if err := db.Create(&quota).Error; err != nil { t.Fatal(err) }
+	account := model.Account{Email: "client@example.test", Enable: true}
+	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
 	allocation := model.QuotaAllocation{
-		QuotaID: quota.Id, AccountID: 22, AccountEmail: "client@example.test",
+		QuotaID: quota.Id, AccountID: account.Id, AccountEmail: "client@example.test",
 		AssignedBytes: 100, ConsumedBytes: 100, PackageQuotaBytes: 100,
 		RenewalDuration: 60000, State: model.QuotaAllocationActive,
 		AutoRenewEnabled: true, AutoRenewLimit: 1,
@@ -66,8 +68,10 @@ func TestQuotaAllocationAutoRenewExpiryRefundsUnusedBeforeFundingNextPeriod(t *t
 	if err := db.Create(&owner).Error; err != nil { t.Fatal(err) }
 	quota := model.Quota{OwnerUserID: owner.Id, Name: "bronze", State: model.QuotaStateActive}
 	if err := db.Create(&quota).Error; err != nil { t.Fatal(err) }
+	account := model.Account{Email: "expiry@example.test", Enable: true}
+	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
 	allocation := model.QuotaAllocation{
-		QuotaID: quota.Id, AccountID: 23, AccountEmail: "expiry@example.test",
+		QuotaID: quota.Id, AccountID: account.Id, AccountEmail: "expiry@example.test",
 		AssignedBytes: 100, ConsumedBytes: 30, PackageQuotaBytes: 100,
 		RenewalDuration: 60000, ExpiresAt: 999, State: model.QuotaAllocationActive,
 		AutoRenewEnabled: true,
@@ -146,9 +150,11 @@ func TestQuotaAllocationTimeOnlyRenewalDoesNotImmediatelyRetriggerOnVolume(t *te
 	if err := db.Create(&owner).Error; err != nil { t.Fatal(err) }
 	quota := model.Quota{OwnerUserID: owner.Id, Name: "time-only", State: model.QuotaStateActive}
 	if err := db.Create(&quota).Error; err != nil { t.Fatal(err) }
+	account := model.Account{Email: "time-only@example.test", Enable: true}
+	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
 	duration := int64(60000)
 	allocation := model.QuotaAllocation{
-		QuotaID: quota.Id, AccountID: 24, AccountEmail: "time-only@example.test",
+		QuotaID: quota.Id, AccountID: account.Id, AccountEmail: "time-only@example.test",
 		AssignedBytes: 50, ConsumedBytes: 50, PackageQuotaBytes: 0,
 		RenewalDuration: duration, ExpiresAt: 999, State: model.QuotaAllocationActive,
 		AutoRenewEnabled: true,
