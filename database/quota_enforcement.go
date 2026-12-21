@@ -328,21 +328,23 @@ var ErrQuotaSpeedLimitExceeded = errors.New("client speed limit exceeds quota sp
 // row is authoritative for representative-owned accounts; OwnerAdminID is the
 // administrative owner for house/admin accounts and is only the fallback when
 // no representative ownership row exists.
-func quotaOwnerUserIDTx(tx *gorm.DB, account *model.Account) (int, error) {
+func QuotaOwnerUserIDTx(tx *gorm.DB, account *model.Account) (int, error) {
 	if tx == nil || account == nil {
 		return 0, nil
 	}
-	var resellerClient model.ResellerClient
-	err := tx.Where("LOWER(TRIM(email)) = ?", strings.ToLower(strings.TrimSpace(account.Email))).
-		First(&resellerClient).Error
-	if err == nil {
-		if resellerClient.UserId <= 0 {
+	var resellerClients []model.ResellerClient
+	if err := tx.Where("LOWER(TRIM(email)) = ?", strings.ToLower(strings.TrimSpace(account.Email))).
+		Limit(2).Find(&resellerClients).Error; err != nil {
+		return 0, err
+	}
+	if len(resellerClients) > 1 {
+		return 0, fmt.Errorf("ambiguous representative ownership for account %q", account.Email)
+	}
+	if len(resellerClients) == 1 {
+		if resellerClients[0].UserId <= 0 {
 			return 0, fmt.Errorf("invalid representative owner for account %q", account.Email)
 		}
-		return resellerClient.UserId, nil
-	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return 0, err
+		return resellerClients[0].UserId, nil
 	}
 	return account.OwnerAdminID, nil
 }
@@ -368,7 +370,7 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 		}
 		return err
 	}
-	ownerID, err := quotaOwnerUserIDTx(tx, &acc)
+	ownerID, err := QuotaOwnerUserIDTx(tx, &acc)
 	if err != nil {
 		return err
 	}
