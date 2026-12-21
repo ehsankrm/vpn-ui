@@ -2276,8 +2276,18 @@ func (t *Tgbot) SendQuotaRenewalNotices() {
 		if notice == nil {
 			return
 		}
-		msg := fmt.Sprintf("<b>Quota credit renewed</b>\nQuota: %s\nAdded: %.2f GiB",
-			html.EscapeString(notice.QuotaName), float64(notice.AmountBytes)/(1<<30))
+		msg := ""
+		if notice.Kind == "allocation_auto_renew" {
+			msg = fmt.Sprintf("<b>Quota allocation auto-renewed</b>\nQuota: %s\nClient: %s\nAdded: %.2f GiB",
+				html.EscapeString(notice.QuotaName), html.EscapeString(notice.AccountEmail),
+				float64(notice.AmountBytes)/(1<<30))
+			if notice.ExpiresAt > 0 {
+				msg += "\nExpires: " + html.EscapeString(t.formatMessageTime(time.UnixMilli(notice.ExpiresAt)))
+			}
+		} else {
+			msg = fmt.Sprintf("<b>Quota credit renewed</b>\nQuota: %s\nAdded: %.2f GiB",
+				html.EscapeString(notice.QuotaName), float64(notice.AmountBytes)/(1<<30))
+		}
 		if notice.RecipientTelegramID > 0 && !slices.Contains(chatIsAdmin, notice.RecipientTelegramID) {
 			msg += t.telegramBrandForChat(notice.RecipientTelegramID).footer(t.I18nBot("tgbot.supportContact"))
 		}
