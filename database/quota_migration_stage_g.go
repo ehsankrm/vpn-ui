@@ -567,6 +567,7 @@ func RollbackStageGMigration(db *gorm.DB, operationKey string) error {
 					Updates(map[string]any{
 						"available_bytes": 0,
 						"reserved_bytes":  0,
+						"revoked_bytes":   gorm.Expr("granted_bytes - consumed_bytes"),
 						"state":           model.QuotaLotRevoked,
 					}).Error; err != nil {
 					return err
