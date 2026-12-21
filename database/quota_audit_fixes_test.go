@@ -452,6 +452,8 @@ func TestQuotaClientDeleteRefundResolvesRepresentativeOwner(t *testing.T) {
 
 func TestQuotaOwnerResolutionRejectsCaseFoldedDuplicateRepresentativeMappings(t *testing.T) {
 	db := openAuditFixesTestDB(t)
+	owner := model.User{Id: 99, Username: "duplicate-owner-admin"}
+	if err := db.Create(&owner).Error; err != nil { t.Fatal(err) }
 	account := model.Account{Email: "duplicate-owner@test", OwnerAdminID: 99}
 	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
 	for _, row := range []model.ResellerClient{
@@ -469,6 +471,8 @@ func TestQuotaOwnerResolutionRejectsCaseFoldedDuplicateRepresentativeMappings(t 
 func TestQuotaClientUpdateHonorsStrictestSpeedCapAcrossAllAllocations(t *testing.T) {
 	db := openAuditFixesTestDB(t)
 	now := time.Now().Unix()
+	owner := model.User{Id: 99, Username: "multi-speed-admin"}
+	if err := db.Create(&owner).Error; err != nil { t.Fatal(err) }
 	account := model.Account{Id: 24, Email: "multi-speed@test", OwnerAdminID: 99, TotalGB: 1000, Enable: true}
 	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
 	quotas := []model.Quota{
@@ -503,6 +507,8 @@ func TestQuotaClientUpdateHonorsStrictestSpeedCapAcrossAllAllocations(t *testing
 func TestReleasedQuotaAllocationCanBeReactivatedWithProvenFunding(t *testing.T) {
 	db := openAuditFixesTestDB(t)
 	now := time.Now().Unix()
+	owner := model.User{Id: 99, Username: "reactivation-admin"}
+	if err := db.Create(&owner).Error; err != nil { t.Fatal(err) }
 	account := model.Account{Id: 25, Email: "reactivate@test", OwnerAdminID: 99, TotalGB: 1000, Enable: true}
 	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
 	quota := model.Quota{OwnerUserID: 99, Name: "reactivate", GroupID: 17, State: model.QuotaStateActive, MaxClients: 5}
