@@ -149,5 +149,5 @@ assert.ok(/html\[data-theme='ultra-dark'\] body\.dark\s*\{[^}]*--text:\s*rgba\(2
   'ultra-dark theme must define readable primary and secondary text tokens');
 const trustedCss = fs.readFileSync('web/assets/css/custom.css', 'utf8');
 assert.ok(trustedCss.includes('.dark .ant-calendar-date:active') &&
-  /\.dark \.ant-calendar-date:active\s*\{[^}]*color:#fff/s.test(trustedCss),
+  /\.dark \.ant-calendar-date:active\s*\{[^}]*background-color:var\(--accent-strong\);[^}]*color:var\(--on-accent\)/s.test(trustedCss),
   'calendar pressed-date text must remain readable in dark themes');

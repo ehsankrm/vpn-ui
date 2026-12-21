@@ -2659,6 +2659,6 @@ body.dark .custom-geo-section .ant-table:not(.ant-table-expanded-row .ant-table)
 
 
 .dark .ant-calendar-date:active {
-  background-color:var(--color-primary-100);
-  color:#fff;
+  background-color:var(--accent-strong);
+  color:var(--on-accent);
 }
