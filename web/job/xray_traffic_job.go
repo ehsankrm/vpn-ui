@@ -14,7 +14,6 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/web/websocket"
 	"github.com/mhsanaei/3x-ui/v2/xray"
 
-	"github.com/valyala/fasthttp"
 	"gorm.io/gorm"
 )
 
