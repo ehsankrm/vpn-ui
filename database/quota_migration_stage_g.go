@@ -335,6 +335,11 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 			if opts.DryRun {
 				out.MigratedQuotas++
 				out.MigratedLots++
+				for _, rc := range rcRows {
+					if rc.ChargedBytes > 0 {
+						out.MigratedAllocations++
+					}
+				}
 				continue
 			}
 
@@ -472,6 +477,8 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				}).Error; err != nil {
 					return err
 				}
+				out.MigratedAllocations++
+				out.CreatedAllocIDs = append(out.CreatedAllocIDs, alloc.Id)
 			}
 		}
 
