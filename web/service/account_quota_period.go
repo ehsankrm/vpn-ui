@@ -40,7 +40,8 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 
 	var candidates []quotaPeriodMembershipCandidate
 	if err := tx.Table("quota_allocations AS suspended_allocations").
-		Select("suspended_allocations.account_id, suspended_allocations.group_id, MIN(suspended_allocations.account_email) AS email").
+		Select("suspended_allocations.account_id, suspended_allocations.group_id, accounts.email AS email").
+		Joins("JOIN accounts ON accounts.id = suspended_allocations.account_id").
 		Where("suspended_allocations.state = ?", database.QuotaAllocationPeriodSuspended).
 		Where("suspended_allocations.account_id > 0 AND suspended_allocations.group_id > 0").
 		Where("TRIM(suspended_allocations.account_email) <> ''").
@@ -69,6 +70,15 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 	var memberships []model.AccountInbound
 	if err := tx.Find(&memberships).Error; err != nil {
 		return nil, false, err
+	}
+	membershipExists := make(map[quotaPeriodMembershipKey]bool, len(memberships))
+	for _, membership := range memberships {
+		membershipExists[quotaPeriodMembershipKey{accountID: membership.AccountId, inboundID: membership.InboundId}] = true
+	}
+	for key := range desired {
+		if !membershipExists[key] {
+			return nil, false, fmt.Errorf("period-suspended allocation has no account/inbound membership: account=%d group=%d", key.accountID, key.inboundID)
+		}
 	}
 	changedAccounts := make(map[int]bool)
 	changed := false
