@@ -437,3 +437,96 @@ func TestMoveGroupMembersPreservesOtherGroupsAndRollsBack(t *testing.T) {
 		t.Fatalf("duplicate transfer moved %d accounts: %v", moved, err)
 	}
 }
+
+
+func setupQuotaScopedGroupApply(t *testing.T, scopedInboundIDs []int) (*GroupService, *model.User, *model.Account, int, int, int64) {
+	t.Helper()
+	accounts := newAccountsDB(t)
+	a := seedInboundWithClients(t, model.VLESS, 43901, []map[string]any{{"email": "quota-multi", "id": "11111111-1111-4111-8111-111111111111", "enable": true, "totalGB": 12345, "expiryTime": 2000000000000}})
+	b := seedInboundWithClients(t, model.VLESS, 43902, []map[string]any{})
+	accounts.MigrationAccounts()
+	gs := &GroupService{}
+	if err := gs.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	root := groupRoot(t)
+	account := noInboundAccount(t, accounts, "quota-multi")
+	if err := database.GetDB().Model(&model.Account{}).Where("id = ?", account.Id).Update("owner_admin_id", root.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	quota := model.Quota{OwnerUserID: root.Id, Name: "multi-group", GroupID: a.Id, State: model.QuotaStateActive, MaxClients: 10, CreatedAt: 1, UpdatedAt: 1}
+	if err := database.GetDB().Create(&quota).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, inboundID := range scopedInboundIDs {
+		if err := database.GetDB().Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: inboundID, CreatedAt: 1}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	const grant int64 = 50000
+	lot := model.QuotaCreditLot{LotKey: "multi-group-lot", QuotaID: quota.Id, OwnerUserID: root.Id, GrantedByUserID: root.Id, GrantedBytes: grant, AvailableBytes: grant, State: model.QuotaLotAvailable, CreatedAt: 1}
+	if err := database.GetDB().Create(&lot).Error; err != nil {
+		t.Fatal(err)
+	}
+	groups := mustGroups(t)
+	groupFor := func(inboundID int) int {
+		for _, group := range groups {
+			for _, id := range group.InboundIDs {
+				if id == inboundID {
+					return group.ID
+				}
+			}
+		}
+		t.Fatalf("no group found for inbound %d", inboundID)
+		return 0
+	}
+	return gs, root, account, groupFor(a.Id), groupFor(b.Id), grant
+}
+
+func TestGroupApplySharesOneQuotaAllocationAcrossAllScopedGroups(t *testing.T) {
+	gs, root, account, groupA, groupB, grant := setupQuotaScopedGroupApply(t, []int{1, 2})
+	if _, err := gs.Apply(root, account.Email, 0, []int{groupA, groupB}); err != nil {
+		t.Fatal("multi-group assignment within one quota scope failed:", err)
+	}
+	db := database.GetDB()
+	var allocations []model.QuotaAllocation
+	if err := db.Find(&allocations).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(allocations) != 1 || allocations[0].AccountID != account.Id || allocations[0].AssignedBytes != account.TotalGB {
+		t.Fatal("multi-group client must have exactly one shared allocation", allocations)
+	}
+	var memberships int64
+	if err := db.Model(&model.AccountInbound{}).Where("account_id = ?", account.Id).Count(&memberships).Error; err != nil || memberships != 2 {
+		t.Fatal("client was not projected onto both groups", memberships, err)
+	}
+	var lot model.QuotaCreditLot
+	if err := db.Where("lot_key = ?", "multi-group-lot").First(&lot).Error; err != nil {
+		t.Fatal(err)
+	}
+	if lot.AvailableBytes != grant-account.TotalGB {
+		t.Fatal("shared group memberships double-charged or failed to reserve the allocation", lot.AvailableBytes)
+	}
+}
+
+func TestGroupApplyRejectsMembershipOutsideEveryActiveQuotaScope(t *testing.T) {
+	gs, root, account, groupA, groupB, grant := setupQuotaScopedGroupApply(t, []int{1})
+	if _, err := gs.Apply(root, account.Email, 0, []int{groupA, groupB}); err == nil {
+		t.Fatal("group outside the owner's active quota scope was accepted")
+	}
+	if got := groupIDsFor(t, account.Id); len(got) != 1 || got[0] != groupA {
+		t.Fatal("failed quota validation did not roll back group membership", got)
+	}
+	db := database.GetDB()
+	var allocations int64
+	if err := db.Model(&model.QuotaAllocation{}).Count(&allocations).Error; err != nil || allocations != 0 {
+		t.Fatal("failed multi-group assignment left a quota allocation", allocations, err)
+	}
+	var lot model.QuotaCreditLot
+	if err := db.Where("lot_key = ?", "multi-group-lot").First(&lot).Error; err != nil {
+		t.Fatal(err)
+	}
+	if lot.AvailableBytes != grant {
+		t.Fatal("failed multi-group assignment consumed quota credit", lot.AvailableBytes)
+	}
+}
