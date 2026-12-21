@@ -104,7 +104,7 @@ func TestStageEXrayAttachCheckpointsAndConcurrentSafety(t *testing.T) {
 }
 
 // This integration test funds its allocation from a concrete lot so the ledger path is exercised, not treated as legacy provenance.
-func TestStageEXrayRealCoreNonDestructiveAndCrashRecovery(t *testing.T) {
+func TestStageEXrayRealCoreCheckpointRollbackReplayAndCoreRestart(t *testing.T) {
 	binary := os.Getenv("XRAY_TRAFFIC_BINARY")
 	if binary == "" {
 		t.Skip("set XRAY_TRAFFIC_BINARY to run real Xray core crash/restart test")
@@ -348,9 +348,11 @@ func TestStageEXrayRealCoreNonDestructiveAndCrashRecovery(t *testing.T) {
 		t.Fatalf("expected >=8192 bytes from real xray core, got %+v", clients1)
 	}
 	firstTotal := clients1[0].Up + clients1[0].Down
-	_ = commitClients(clients1, true) // rollback!
+	if err := commitClients(clients1, true); err == nil {
+		t.Fatal("expected the injected checkpoint transaction failure to roll back")
+	}
 
-	// Re-query after simulated panel crash: non-destructive Xray still holds all bytes!
+	// Re-query after the injected collector transaction failure: non-destructive Xray still holds all bytes.
 	_, clientsAfterCrash := queryNonDestructive()
 	if got := clientsAfterCrash[0].Up + clientsAfterCrash[0].Down; got != firstTotal {
 		t.Fatalf("expected %d bytes preserved after crash rollback, got %d", firstTotal, got)
@@ -359,7 +361,7 @@ func TestStageEXrayRealCoreNonDestructiveAndCrashRecovery(t *testing.T) {
 		t.Fatalf("commit after crash: %v", err)
 	}
 
-	// 2. Panel restart / replay with Xray still running -> ZERO double counting.
+	// 2. Collector replay after rollback, with Xray still running -> ZERO double counting.
 	_, clientsIdle := queryNonDestructive()
 	if clientsIdle[0].Up != 0 || clientsIdle[0].Down != 0 {
 		t.Fatalf("expected (0,0) delta on idle replay, got (%d,%d)", clientsIdle[0].Up, clientsIdle[0].Down)
@@ -376,7 +378,7 @@ func TestStageEXrayRealCoreNonDestructiveAndCrashRecovery(t *testing.T) {
 		t.Fatalf("commit second flow: %v", err)
 	}
 
-	// 4. Restart real Xray server process -> counters reset to 0 -> send 2048B -> exact new delta recorded.
+	// 4. Restart the real Xray server process -> counters reset -> send 2048B -> record only the new delta.
 	srvCancel()
 	_ = srvCmd.Wait()
 	srvCmd2, srvCancel2 := startCore("server-restarted", serverConf, apiPort)
