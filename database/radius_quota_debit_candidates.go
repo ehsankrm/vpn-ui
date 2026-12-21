@@ -78,23 +78,6 @@ func LoadRadiusQuotaDebitCandidates(db *gorm.DB, candidates []RadiusQuotaCandida
 		}
 	}
 
-	var allLots []model.QuotaCreditLot
-	if err := db.Where("quota_id IN ? AND state IN ? AND (expires_at = 0 OR expires_at > ?)",
-		quotaIDs, []string{model.QuotaLotAvailable, "active", model.QuotaLotExhausted}, now.Unix()).
-		Order("created_at ASC").Order("id ASC").Find(&allLots).Error; err != nil {
-		return nil, err
-	}
-	allLotsByQuota := make(map[int][]RadiusQuotaDebitLot, len(quotaIDs))
-	for _, lot := range allLots {
-		quota, ok := quotaByID[lot.QuotaID]
-		if !ok || lot.OwnerUserID != quota.OwnerUserID || lot.AvailableBytes < 0 {
-			continue
-		}
-		allLotsByQuota[lot.QuotaID] = append(allLotsByQuota[lot.QuotaID], RadiusQuotaDebitLot{
-			ID: lot.Id, QuotaID: lot.QuotaID, AvailableBytes: lot.AvailableBytes, CreatedAt: lot.CreatedAt,
-		})
-	}
-
 	result := make([]RadiusQuotaDebitCandidate, 0, len(candidates))
 	for _, candidate := range candidates {
 		quota, ok := quotaByID[candidate.QuotaID]
