@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
@@ -62,6 +63,22 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 			// around it; doing so could mint capacity or detach a pending debit.
 			if allocation.ReservedBytes != 0 {
 				return nil
+			}
+			var account model.Account
+			if err := tx.First(&account, allocation.AccountID).Error; err != nil {
+				return err
+			}
+			if !account.Enable || account.RepresentativeBlocked ||
+				strings.TrimSpace(account.Email) == "" ||
+				!strings.EqualFold(strings.TrimSpace(account.Email), strings.TrimSpace(allocation.AccountEmail)) {
+				// Match client auto-renew's manual-disable and representative-block
+				// gates. A stale allocation identity is never repaired by guessing.
+				return nil
+			}
+			if allocation.AssignedBytes > 0 || allocation.ConsumedBytes > 0 {
+				if _, err := loadQuotaAllocationSourcesTx(tx, allocation.Id); err != nil {
+					return err
+				}
 			}
 			var quota model.Quota
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&quota, allocation.QuotaID).Error; err != nil {
