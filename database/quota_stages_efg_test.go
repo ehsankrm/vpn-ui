@@ -1192,13 +1192,13 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := db.Create(&model.Inbound{
-		Id: 8, UserId: resellerID, Tag: "manually-disabled-group", Port: 20008,
+		Id: 8, UserId: ownerID, Tag: "manually-disabled-group", Port: 20008,
 		Protocol: model.VLESS, Enable: true,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&model.Inbound{
-		Id: 9, UserId: resellerID, Tag: "quota-suspended-group", Port: 20009,
+		Id: 9, UserId: ownerID, Tag: "quota-suspended-group", Port: 20009,
 		Protocol: model.VLESS, Enable: true,
 	}).Error; err != nil {
 		t.Fatal(err)
