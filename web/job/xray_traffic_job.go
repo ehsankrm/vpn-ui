@@ -15,6 +15,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/xray"
 
 	"github.com/valyala/fasthttp"
+	"gorm.io/gorm"
 )
 
 // XrayTrafficJob collects and processes traffic statistics from Xray, updating the database and optionally informing external APIs.
@@ -445,22 +446,35 @@ func (j *XrayTrafficJob) reconcileQuotaMaintenance(nowUnix int64) {
 		nowUnix = time.Now().Unix()
 	}
 	if db := database.GetDB(); db != nil {
-		// Full quota-period reconciliation is a bounded background sweep. Actual
-		// usage paths reconcile the affected quota in their own transaction.
-		prevReconcile := j.lastQuotaReconcileUnix.Load()
-		if nowUnix-prevReconcile >= 60 && j.lastQuotaReconcileUnix.CompareAndSwap(prevReconcile, nowUnix) {
-			if err := database.ReconcileAllQuotaPeriodLimitsTx(db, nowUnix); err != nil {
-				logger.Warning("reconcile quota period limits:", err)
+		var suspendedMemberships map[int]map[string]bool
+		var projectionChanged bool
+		err := db.Transaction(func(tx *gorm.DB) error {
+			// Period state and its per-inbound projection commit together. Usage
+			// paths reconcile their quota immediately; this bounded sweep handles
+			// idle periods and rollover without requiring a frontend connection.
+			prevReconcile := j.lastQuotaReconcileUnix.Load()
+			if nowUnix-prevReconcile >= 60 && j.lastQuotaReconcileUnix.CompareAndSwap(prevReconcile, nowUnix) {
+				if err := database.ReconcileAllQuotaPeriodLimitsTx(tx, nowUnix); err != nil {
+					j.lastQuotaReconcileUnix.Store(prevReconcile)
+					return err
+				}
 			}
-		}
-		if suspendedEmails, err := database.ListPeriodSuspendedAccountEmails(db); err != nil {
-			logger.Warning("list period-suspended quota accounts:", err)
-		} else if len(suspendedEmails) > 0 && j.radiusService != nil {
-			evict := make(map[string]bool, len(suspendedEmails))
-			for _, email := range suspendedEmails {
-				evict[email] = true
+			var err error
+			suspendedMemberships, projectionChanged, err = (&service.AccountService{}).ReconcileQuotaPeriodMemberships(tx)
+			return err
+		})
+		if err != nil {
+			logger.Warning("reconcile quota period membership enforcement:", err)
+		} else {
+			if projectionChanged {
+				// Account settings are the shared projection consumed by Xray and
+				// every local protocol adapter. Ask Xray to reload the changed
+				// client lists; WireGuard/AmneziaWG/GRE/IKEv2 reconcile on next tick.
+				j.xrayService.SetToNeedRestart()
 			}
-			j.radiusService.KillSessionsByEmail(evict)
+			if len(suspendedMemberships) > 0 && j.radiusService != nil {
+				j.radiusService.KillSessionsByMembership(suspendedMemberships)
+			}
 		}
 	}
 	prev := j.lastQuotaNotifyUnix.Load()
