@@ -336,6 +336,71 @@ func projectGroups(tx *gorm.DB, accountID int) ([]int, error) {
 	}
 	return accounts.ProjectAccount(tx, accountID)
 }
+
+// enforceNewGroupQuotaMembershipsTx makes group membership changes participate in
+// the quota ledger. One allocation is created per matching quota/account pair;
+// additional inbound memberships covered by the same quota reuse that allocation.
+func enforceNewGroupQuotaMembershipsTx(tx *gorm.DB, actor *model.User, account *model.Account, addedGroupIDs []int) error {
+	if tx == nil || actor == nil || account == nil || len(addedGroupIDs) == 0 {
+		return nil
+	}
+
+	ownerID := account.OwnerAdminID
+	var resellerClient model.ResellerClient
+	err := tx.Where("LOWER(TRIM(email)) = ?", strings.ToLower(strings.TrimSpace(account.Email))).First(&resellerClient).Error
+	if err == nil {
+		ownerID = resellerClient.UserId
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	if ownerID <= 0 {
+		ownerID = actor.Id
+	}
+	if ownerID <= 0 {
+		return nil
+	}
+
+	// No quota records means this owner is still on the legacy path. Once an
+	// owner has quota records, however, every newly assigned inbound must be
+	// covered by an active quota; otherwise the new membership would be served
+	// outside the owner's quota accounting.
+	var quotaCount int64
+	if err := tx.Model(&model.Quota{}).Where("owner_user_id = ? AND state <> ?", ownerID, model.QuotaStateClosed).Count(&quotaCount).Error; err != nil {
+		return err
+	}
+	if quotaCount == 0 {
+		return nil
+	}
+
+	var inboundIDs []int
+	if err := tx.Model(&model.GroupInbound{}).Where("group_id IN ?", uniqueGroupIDs(addedGroupIDs)).
+		Distinct().Order("inbound_id").Pluck("inbound_id", &inboundIDs).Error; err != nil {
+		return err
+	}
+
+	client := model.Client{
+		Email: account.Email, TotalGB: account.TotalGB, ExpiryTime: account.ExpiryTime,
+		RenewalDuration: account.RenewalDuration, Enable: account.Enable,
+		LimitIP: account.LimitIP, SpeedLimitDown: account.SpeedLimitDown,
+		SpeedLimitUp: account.SpeedLimitUp, FairUse: account.FairUse,
+		UserLimitOverride: account.UserLimitOverride, WgConfigCount: account.WgConfigCount,
+		AwgConfigCount: account.AwgConfigCount, GreConfigCount: account.GreConfigCount,
+	}
+	for _, inboundID := range inboundIDs {
+		quota, err := database.FindOwnerQuotaForInboundTx(tx, ownerID, inboundID)
+		if err != nil {
+			return err
+		}
+		if quota == nil {
+			return fmt.Errorf("inbound %d is not covered by an active quota for owner %d", inboundID, ownerID)
+		}
+		if err := database.EnforceQuotaClientCreateTx(tx, ownerID, inboundID, []model.Client{client}, ""); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *GroupService) Save(user *model.User, id int, name string, inboundIDs []int, disabled ...bool) (*GroupView, []int, error) {
 	action := model.PermCreateGroup
 	if id > 0 {
@@ -651,13 +716,21 @@ func (s *GroupService) Apply(user *model.User, email string, anchor int, groupID
 				return err
 			}
 		}
+		addedGroupIDs := make([]int, 0, len(keep))
 		for id := range keep {
+			addedGroupIDs = append(addedGroupIDs, id)
+		}
+		sort.Ints(addedGroupIDs)
+		for _, id := range addedGroupIDs {
 			if err := tx.Create(&model.AccountGroup{AccountID: account.Id, GroupID: id}).Error; err != nil {
 				return err
 			}
 		}
 		touched, err = projectGroups(tx, account.Id)
-		return err
+		if err != nil {
+			return err
+		}
+		return enforceNewGroupQuotaMembershipsTx(tx, user, account, addedGroupIDs)
 	}, operation...)
 	return touched, err
 }
