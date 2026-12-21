@@ -1,0 +1,216 @@
+# RADIUS allocation saga and exact account/group attribution coverage are kept in the database test stages.
+# rbridge ownership collision tests are included in the service test stage.
+# Model-derived table names keep resolver tests aligned with the repository's GORM schema.
+name: Quota Stage D NFTables counters
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/quota-stage-d-nftables
+    paths:
+      - "web/service/nft_quota_counter*.go"
+      - "web/service/nft_quota_batch*.go"
+      - "web/service/nft_quota_adapter*.go"
+      - "web/service/nft_quota_generation_linux*.go"
+      - "web/service/nft_quota_linux_reader*.go"
+      - "web/service/nft_quota_binding_registry*.go"
+      - "web/service/nft_quota_session_coordinator_linux*.go"
+      - "web/service/nft_quota_collector_lifecycle_linux*.go"
+      - "web/service/nft_quota_runtime_linux*.go"
+      - "web/service/nft_quota_rules*.go"
+      - "web/service/nft_quota_replace_batch*.go"
+      - "web/service/nft_quota_reconcile_lock_linux.go"
+      - "web/service/nft_quota_reconcile_lock_linux_test.go"
+      - "web/service/nft_quota_reconciler_linux.go"
+      - "web/service/nft_quota_reconciler_linux_test.go"
+      - "web/service/nftables.go"
+      - "web/service/nftables_acct_test.go"
+      - "web/service/radius.go"
+      - "web/service/rbridge/*.go"
+      - "web/service/radius_test.go"
+      - "web/service/radius_openconnect_test.go"
+      - "web/service/radius_eap*.go"
+      - "web/service/radius_*_stage_d*.go"
+      - "web/service/radius_legacy_fold_test.go"
+      - "web/service/radius_stage4b_integration_test.go"
+      - "web/service/ikev2.go"
+      - "web/service/openconnect.go"
+      - "web/service/trafficmultiplier.go"
+      - "web/service/membershipusage.go"
+      - "web/service/radius_allocation_reservation*.go"
+      - "web/service/radius_retirement_worker*.go"
+      - "web/service/radius_retirement_operations_linux*.go"
+      - "web/service/nft_quota_rules.go"
+      - "web/service/nft_quota_rules_test.go"
+      - "database/model/quota.go"
+      - "database/model/quota_test.go"
+      - "database/db.go"
+      - "database/quota_collector.go"
+      - "database/quota_credit_transfer.go"
+      - "database/quota_credit_transfer_test.go"
+      - "database/quota_renewal_notice.go"
+      - "database/quota_renewal_notice_test.go"
+      - "database/radius_quota_usage_projection.go"
+      - "database/quota_collector_test.go"
+      - "database/nft_quota_binding.go"
+      - "database/nft_quota_auth_session.go"
+      - "database/nft_quota_generation*.go"
+      - "database/nft_quota_binding_test.go"
+      - "database/quota_schema_test.go"
+      - "web/service/reseller.go"
+      - "web/service/tgbot.go"
+      - "web/web.go"
+      - "web/web_shutdown_test.go"
+      - "web/web_http_shutdown_test.go"
+      - "web/service/reseller_quota_renewal_options_test.go"
+      - "web/controller/reseller.go"
+      - "web/controller/reseller_quota_credit_test.go"
+      - "web/controller/quota_reconciliation*.go"
+      - "web/controller/api.go"
+      - "web/html/resellers.html"
+      - "web/translation/translate.*.toml"
+      - "database/radius_allocation_saga*.go"
+      - "database/radius_allocation_fold_sample*.go"
+      - "database/radius_quota_attribution*.go"
+      - "database/radius_quota_debit_target*.go"
+      - "database/radius_quota_debit_plan*.go"
+      - "database/radius_quota_debit_candidates*.go"
+      - "database/radius_quota_event_mapper*.go"
+      - "database/quota_dashboard.go"
+      - "database/quota_stage_e.go"
+      - "database/quota_migration_stage_g.go"
+      - "database/radius_request_dedup.go"
+      - "database/quota_*_test.go"
+      - "web/controller/quota_dashboard*.go"
+      - "web/service/xray.go"
+      - "web/service/inbound.go"
+      - "web/service/outbound.go"
+      - "web/service/mtproto.go"
+      - "web/service/account_quota_period*.go"
+      - "web/service/accountproject.go"
+      - "web/service/ssh.go"
+      - "web/service/ssh_server.go"
+      - "web/service/openvpn.go"
+      - "web/service/wgc.go"
+      - "web/service/awg.go"
+      - "web/service/gre.go"
+      - "web/service/softether.go"
+      - "web/job/xray_traffic_job.go"
+      - "database/quota_period_limits*.go"
+      - "database/model/model.go"
+      - "web/service/radius_stagef_dedup_test.go"
+      - "web/service/xray_stagee_checkpoint_test.go"
+      - "web/service/coretraffic_integration_test.go"
+      - "xray/traffic.go"
+      - "xray/client_traffic.go"
+      - "nodeagent/agent_test.go"
+      - ".github/workflows/quota-stage-d-nftables.yml"
+      - "go.mod"
+      - "go.sum"
+
+permissions:
+  contents: read
+
+jobs:
+  nft-quota-counters:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Test cumulative NFT counter parsing, identity and LOST detection
+        run: go test ./web/service -run 'Test(Rbridge|SweeperTick|TrimToLimit|LegacyNftCounterNames|NftCounterNamesFromListing|QuotaCreditRenewalOptions|ParseNftQuotaCounter|NftQuotaCounterDelta|BuildNftQuotaSourceBatch|BuildNftQuotaRetirementSourceBatch|NftQuotaAdapter|InitializeNftQuotaBaseline|ExtendOpenNftQuotaBaseline|LinuxNftQuotaSnapshotReader|NftQuotaRulesetIdentity|PrepareLocalNftQuotaGeneration|RunLocalNftQuotaCollectorOnce|NftQuotaAllocation|ClassifyNftQuotaAllocation|NftQuotaCounterNames|NftQuotaCounterProvisioner|ValidateNftQuotaMatchIP|NftQuotaRuleHandles|BuildNftQuotaReplaceBatch|ReplaceNftQuotaClientAccounting|NormalizeNftQuotaIPv4HostPrefix|NftQuotaReconcileLock|NftQuotaRuleReconciler|RemoveNftQuotaClientAccountingFailsClosed|EnsureNftQuotaRuleFailsClosed|GormNftQuotaBindingRegistry|NftQuotaSessionCoordinator|NftQuotaBindingSessionKey|NftQuotaSessionCoordinatorAtomicallyReplacesIPOwner|CommitNoTrafficRetirementCheckpoint|LocalSessionOwnershipChanged|LocalRadiusRetirement|RadiusRetirementWorker|ClientEmailInInboundSettings|UniqueInboundID|AllocationReservationBook|RadiusServiceReservation)' -count=1 -timeout 10m
+      - name: Run NFT quota counter race tests
+        run: go test -race ./web/service -run 'Test(ParseNftQuotaCounter|NftQuotaCounterDelta|NftQuotaCounterProvisioner|BuildNftQuotaSourceBatch|NftQuotaAdapter|InitializeNftQuotaBaseline|LinuxNftQuotaSnapshotReader|NftQuotaRulesetIdentity|PrepareLocalNftQuotaGeneration|RunLocalNftQuotaCollectorOnce|NftQuotaAllocation|NftQuotaRuleReconciler|GormNftQuotaBindingRegistry|NftQuotaSessionCoordinator|ReplaceNftQuotaClientAccounting|LocalRadiusRetirement|RadiusRetirementWorker|AllocationReservationBook|RadiusServiceReservation)' -count=1 -timeout 10m
+      - name: Run web server shutdown and collector scheduler race tests
+        run: go test -race ./web -run 'Test(ServerStop|ServerHTTPShutdown|NftQuotaCollectorCronJob)' -count=1 -timeout 10m
+      - name: Test SQLite collector atomicity, crash recovery and idempotent replay
+        run: go test ./database -run 'Test(CommitQuotaBatch|TransferQuotaCredit|RenewQuotaCredit|QuotaRenewalNotice|CollectorEngine|QuotaSQLiteProductionPragmas|QuotaLedgerDatabaseGuards|NftQuotaBinding|NftQuotaSessionAlias|NftQuotaAuthSession|PrepareNftQuotaGeneration|NftQuotaGenerationKey|RadiusAllocation|RadiusAllocationFoldSample|RadiusRetirementSharedCounter|NoTrafficCheckpoint|RadiusQuotaAttribution|RadiusQuotaDebitCandidates|RadiusQuotaEventMapper|NftQuotaEventMapper|PlanRadiusQuotaUsageDebits|InspectRadiusQuotaDebitTarget)' -count=1 -timeout 15m
+      - name: Run SQLite collector concurrency and crash recovery race tests
+        run: go test -race ./database -run 'Test(CommitQuotaBatchConcurrent|CommitQuotaBatchProcessCrashRecovery|CollectorEngine|NftQuotaBinding|NftQuotaSessionAlias|NftQuotaAuthSession|RadiusAllocation|RadiusAllocationFoldSample|InspectRadiusQuotaDebitTarget)' -count=1 -timeout 20m
+      - name: Run full Go test suite
+        run: go test -p 2 ./... -count=1 -timeout 20m
+
+  stage4b-protocol-race:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run Stage 4B protocol, legacy fold, and concurrency race tests
+        run: go test -race ./web/service -run 'Test(Stage4B|LegacyFold|CleanStaleSessions|AllocateBlockIP|IKEv2StageD|OpenvpnStageD|WgAndAwg|L2TP|PPP|ReadCounterWithRunner)' -count=1 -timeout 15m
+
+  patched-xray-core-e2e:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build patched Xray Core and verify patch set
+        run: |
+          git -C third_party/Xray-core rev-parse HEAD
+          GEO_LEAN=1 bash build/core/build.sh amd64
+          sha256sum corebundle/core/amd64/xray
+          grep -q "XRAY_CLIENT_ACTIVITY_DIR" xray/process.go
+          grep -q "SourceTagged" xray/client_traffic.go
+      - name: Run patched Xray real concurrent protocol & crash recovery tests
+        run: |
+          RUN_CORE_TRAFFIC_INTEGRATION=1 XRAY_TRAFFIC_BINARY="$PWD/corebundle/core/amd64/xray" \
+            go test -v -race ./web/service -run 'TestCoreTrafficRealConcurrentProtocols|TestStageEXrayRealCoreNonDestructiveAndCrashRecovery' -count=1 -timeout 10m
+
+  stages-efgh-race:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run Stage E-H database, controller, service, and nodeagent race tests
+        run: |
+          go build ./...
+          go test -race ./database/... -count=1 -timeout 10m
+          go test -race ./web/controller -run 'TestQuota' -count=1 -timeout 5m
+          go test -race ./web/service -run 'Test(StageEXray|StageFRadius|Mtproto)' -count=1 -timeout 10m
+          go test -race ./nodeagent/... -count=1 -timeout 5m
+
+  runner-protocol-capability-probe:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Probe kernel modules, root, netns, and VPN daemon capabilities
+        run: |
+          set +e
+          echo "kernel=$(uname -r)"
+          echo "sudo_uid=$(sudo -n id -u 2>&1)"
+          sudo ip netns add rr_ci_probe && sudo ip netns del rr_ci_probe && echo "netns=OK" || echo "netns=FAIL"
+          sudo nft list tables >/dev/null 2>&1 && echo "nf_tables=OK" || echo "nf_tables=FAIL"
+          test -c /dev/net/tun && echo "tun=OK" || echo "tun=FAIL"
+          sudo modprobe wireguard 2>/dev/null || true
+          sudo ip link add wg_ci_probe type wireguard 2>/dev/null && sudo ip link del wg_ci_probe && echo "wireguard=OK" || echo "wireguard=UNSUPPORTED"
+          sudo modprobe xfrm_user 2>/dev/null || true
+          sudo ip xfrm state >/dev/null 2>&1 && echo "xfrm_user=OK" || echo "xfrm_user=UNSUPPORTED"
+          sudo modprobe ppp_generic 2>/dev/null || true
+          test -c /dev/ppp && echo "ppp_generic=OK" || echo "ppp_generic=UNSUPPORTED"
+          for bin in openvpn swanctl wg awg ocserv occtl pppd xl2tpd telemt; do
+            command -v "$bin" >/dev/null 2>&1 && echo "$bin=PRESENT" || echo "$bin=MISSING"
+          done
