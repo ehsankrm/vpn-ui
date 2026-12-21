@@ -1241,11 +1241,6 @@ style attribute {
   color:rgb(0 0 0 / .65);
 }
 
-.dark .ant-calendar-date:active {
-  background-color:var(--color-primary-100);
-  color:#fff;
-}
-
 .ant-calendar-today .ant-calendar-date {
   color:var(--color-primary-100);
   font-weight:400;
@@ -2663,32 +2658,7 @@ body.dark .custom-geo-section .ant-table:not(.ant-table-expanded-row .ant-table)
 }
 
 
-/* Trusted-device details use explicit theme-aware colours; never rely on undefined --text tokens. */
-.trusted-devices {
-  color:rgb(0 0 0 / .65);
-}
-
-.trusted-device-item {
-  border-color:#e8e8e8;
-}
-
-.dark .trusted-devices {
-  color:var(--dark-color-text-primary);
-}
-
-.dark .trusted-device-item {
-  border-color:var(--dark-color-surface-400);
-}
-
-.trusted-device-details,
-.trusted-device-browser {
-  color:inherit;
-}
-
-.trusted-device-meta {
-  color:rgb(0 0 0 / .55);
-}
-
-.dark .trusted-device-meta {
-  color:var(--dark-color-text-secondary);
+.dark .ant-calendar-date:active {
+  background-color:var(--color-primary-100);
+  color:#fff;
 }
