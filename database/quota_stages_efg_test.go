@@ -1442,3 +1442,72 @@ func TestFindOwnerQuotaForInboundTxExplicitScopesOverrideLegacyGroupID(t *testin
 		t.Fatalf("expected explicitly-scoped quota for group 9202; got %+v", got)
 	}
 }
+
+func TestCoreQuotaLegacyGroupFallbackMatchesRadiusAttribution(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	if err := db.AutoMigrate(&model.Inbound{}); err != nil {
+		t.Fatalf("automigrate Inbound: %v", err)
+	}
+	now := time.Now().Unix()
+	owner := model.User{Id: 93, Username: "legacy-scope-owner", IsReseller: true}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Inbound{Id: 903, UserId: owner.Id, Tag: "legacy-scope", Port: 20903, Protocol: model.VLESS, Enable: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	type fixture struct {
+		accountID int
+		quotaID int
+		allocationGroupID int
+		quotaGroupID int
+	}
+	cases := []fixture{
+		{accountID: 93, quotaID: 930, allocationGroupID: 0, quotaGroupID: 903},   // legacy zero group remains valid
+		{accountID: 94, quotaID: 931, allocationGroupID: 904, quotaGroupID: 903}, // wrong allocation group rejected
+		{accountID: 95, quotaID: 932, allocationGroupID: 903, quotaGroupID: 904}, // wrong quota group rejected
+	}
+	var records []*xray.ClientTraffic
+	for i, tc := range cases {
+		account := model.Account{Id: tc.accountID, Email: fmt.Sprintf("legacy-scope-%d@test", i), OwnerAdminID: owner.Id, Enable: true}
+		if err := db.Create(&account).Error; err != nil {
+			t.Fatal(err)
+		}
+		quota := model.Quota{Id: tc.quotaID, OwnerUserID: owner.Id, Name: fmt.Sprintf("legacy-%d", i), GroupID: tc.quotaGroupID, State: model.QuotaStateActive, CreatedAt: now + int64(i)}
+		if err := db.Create(&quota).Error; err != nil {
+			t.Fatal(err)
+		}
+		lot := model.QuotaCreditLot{LotKey: fmt.Sprintf("legacy-scope-lot-%d", i), QuotaID: quota.Id, OwnerUserID: owner.Id, GrantedBytes: 1000, AvailableBytes: 0, State: model.QuotaLotExhausted, CreatedAt: now}
+		if err := db.Create(&lot).Error; err != nil {
+			t.Fatal(err)
+		}
+		allocation := model.QuotaAllocation{
+			QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email,
+			GroupID: tc.allocationGroupID, AssignedBytes: 1000, State: model.QuotaAllocationActive, CreatedAt: now,
+		}
+		if err := db.Create(&allocation).Error; err != nil {
+			t.Fatal(err)
+		}
+		seedQuotaAllocationSourceForTest(t, db, allocation, lot)
+		records = append(records, &xray.ClientTraffic{Email: account.Email, InboundId: 903, Up: 100, CheckpointSource: "xray"})
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		return RecordCoreQuotaLedgerTx(tx, "legacy-group-fallback", records)
+	}); err != nil {
+		t.Fatalf("record legacy Core usage: %v", err)
+	}
+	for i, tc := range cases {
+		var allocation model.QuotaAllocation
+		if err := db.Where("quota_id = ? AND account_id = ?", tc.quotaID, tc.accountID).First(&allocation).Error; err != nil {
+			t.Fatal(err)
+		}
+		want := int64(0)
+		if i == 0 {
+			want = 100
+		}
+		if allocation.ConsumedBytes != want {
+			t.Fatalf("case %d allocation group=%d quota group=%d consumed=%d want=%d", i, tc.allocationGroupID, tc.quotaGroupID, allocation.ConsumedBytes, want)
+		}
+	}
+}
