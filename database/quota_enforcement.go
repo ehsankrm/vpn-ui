@@ -186,7 +186,7 @@ func EnforceQuotaClientCreateTx(tx *gorm.DB, ownerID, inboundID int, clients []m
 			AssignedBytes:    allocBytes,
 			PackageQuotaBytes: allocBytes,
 			RenewalDuration:   c.RenewalDuration,
-			ExpiresAt:         c.ExpiryTime,
+			ExpiresAt:         c.ExpiryTime / 1000,
 			State:             model.QuotaAllocationActive,
 			CreatedAt:         now,
 			UpdatedAt:         now,
@@ -512,7 +512,7 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 	if err := tx.Model(&model.QuotaAllocation{}).Where("id = ?", alloc.Id).Updates(map[string]any{
 		"package_quota_bytes": newTotal,
 		"renewal_duration":    newClient.RenewalDuration,
-		"expires_at":          newClient.ExpiryTime,
+		"expires_at":          newClient.ExpiryTime / 1000,
 		"updated_at":          now,
 	}).Error; err != nil {
 		return err
