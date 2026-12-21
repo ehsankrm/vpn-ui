@@ -258,7 +258,6 @@ func (s *AccountService) listAccounts(user *model.User, page, size int, search, 
 	// reseller ownership row and group link even for a one-account search.
 	needle := strings.ToLower(strings.TrimSpace(search))
 	candidates := make([]model.Account, 0, len(accounts))
-	candidateEmails := make([]string, 0, len(accounts))
 	candidateKeys := make([]string, 0, len(accounts))
 	candidateIDs := make([]int, 0, len(accounts))
 	for i := range accounts {
@@ -271,13 +270,12 @@ func (s *AccountService) listAccounts(user *model.User, page, size int, search, 
 			continue
 		}
 		candidates = append(candidates, *account)
-		candidateEmails = append(candidateEmails, account.Email)
-		candidateKeys = append(candidateKeys, key)
+		candidateKeys = append(candidateKeys, accountKey(account.Email))
 		candidateIDs = append(candidateIDs, account.Id)
 	}
 
 	usage := map[string]*xray.ClientTraffic{}
-	if len(candidateEmails) > 0 {
+	if len(candidateKeys) > 0 {
 		var traffics []xray.ClientTraffic
 		if err := db.Where("LOWER(TRIM(email)) IN ?", candidateKeys).Find(&traffics).Error; err != nil {
 			return nil, err
