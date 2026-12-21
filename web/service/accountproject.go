@@ -530,13 +530,20 @@ func (s *AccountService) SyncInboundAccounts(tx *gorm.DB, inboundId int, creator
 		}
 		dropped = append(dropped, membership.AccountId)
 	}
-	if len(dropped) > 0 && GroupsMigrated(tx) {
-		return errors.New("group-managed account membership must be changed through group operations")
-	}
 	if len(dropped) > 0 {
 		var droppedAccounts []model.Account
 		if err := tx.Where("id IN ?", dropped).Find(&droppedAccounts).Error; err != nil { return err }
 		for i := range droppedAccounts {
+			if GroupsMigrated(tx) {
+				var groupMemberships int64
+				if err := tx.Table("account_groups AS ag").
+					Joins("JOIN group_inbounds gi ON gi.group_id = ag.group_id").
+					Where("ag.account_id = ? AND gi.inbound_id = ?", droppedAccounts[i].Id, inboundId).
+					Count(&groupMemberships).Error; err != nil { return err }
+				if groupMemberships > 0 {
+					return errors.New("group-managed account membership must be changed through group operations")
+				}
+			}
 			if err := refundRemovedInboundQuotaMembershipsTx(tx, &droppedAccounts[i], []int{inboundId}, "inbound_sync_membership_removed"); err != nil {
 				return err
 			}
