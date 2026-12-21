@@ -248,23 +248,47 @@ func (s *AccountService) listAccounts(user *model.User, page, size int, search, 
 		return nil, err
 	}
 
-	// Usage comes from client_traffics, which is one row per account panel-wide.
-	usage := map[string]*xray.ClientTraffic{}
-	var traffics []xray.ClientTraffic
-	if err := db.Find(&traffics).Error; err != nil {
-		return nil, err
+	// Filter by caller visibility and search before loading the account-side
+	// projections. The previous implementation scanned every traffic row,
+	// reseller ownership row and group link even for a one-account search.
+	needle := strings.ToLower(strings.TrimSpace(search))
+	candidates := make([]model.Account, 0, len(accounts))
+	candidateEmails := make([]string, 0, len(accounts))
+	candidateIDs := make([]int, 0, len(accounts))
+	for i := range accounts {
+		account := &accounts[i]
+		mine := memberships[account.Id]
+		if !(expiredOwned && user.IsPanelOwner) && !visible(account, mine) {
+			continue
+		}
+		if needle != "" && !accountMatches(account, mine, needle) {
+			continue
+		}
+		candidates = append(candidates, *account)
+		candidateEmails = append(candidateEmails, account.Email)
+		candidateIDs = append(candidateIDs, account.Id)
 	}
-	for i := range traffics {
-		usage[accountKey(traffics[i].Email)] = &traffics[i]
+
+	usage := map[string]*xray.ClientTraffic{}
+	if len(candidateEmails) > 0 {
+		var traffics []xray.ClientTraffic
+		if err := db.Where("email IN ?", candidateEmails).Find(&traffics).Error; err != nil {
+			return nil, err
+		}
+		for i := range traffics {
+			usage[accountKey(traffics[i].Email)] = &traffics[i]
+		}
 	}
 
 	owner := map[string]int{}
-	var ledger []model.ResellerClient
-	if err := db.Order("id").Find(&ledger).Error; err != nil {
-		return nil, err
-	}
-	for _, rc := range ledger {
-		owner[accountKey(rc.Email)] = rc.UserId
+	if len(candidateEmails) > 0 {
+		var ledger []model.ResellerClient
+		if err := db.Where("email IN ?", candidateEmails).Order("id").Find(&ledger).Error; err != nil {
+			return nil, err
+		}
+		for _, rc := range ledger {
+			owner[accountKey(rc.Email)] = rc.UserId
+		}
 	}
 
 	var admins []model.User
@@ -290,28 +314,23 @@ func (s *AccountService) listAccounts(user *model.User, page, size int, search, 
 		return nil, err
 	}
 
-	needle := strings.ToLower(strings.TrimSpace(search))
-	rows := make([]AccountRow, 0, len(accounts))
+	rows := make([]AccountRow, 0, len(candidates))
 	groupIDs := map[int][]int{}
-	var groupLinks []model.AccountGroup
-	if err := db.Order("group_id").Find(&groupLinks).Error; err != nil {
-		return nil, err
+	if len(candidateIDs) > 0 {
+		var groupLinks []model.AccountGroup
+		if err := db.Where("account_id IN ?", candidateIDs).Order("group_id").Find(&groupLinks).Error; err != nil {
+			return nil, err
+		}
+		for _, link := range groupLinks {
+			groupIDs[link.AccountID] = append(groupIDs[link.AccountID], link.GroupID)
+		}
 	}
-	for _, link := range groupLinks {
-		groupIDs[link.AccountID] = append(groupIDs[link.AccountID], link.GroupID)
-	}
-	createdAt := make(map[int]int64, len(accounts))
+	createdAt := make(map[int]int64, len(candidates))
 	now := time.Now().UnixMilli()
-	for i := range accounts {
-		account := &accounts[i]
+	for i := range candidates {
+		account := &candidates[i]
 		key := accountKey(account.Email)
 		mine := memberships[account.Id]
-		if !(expiredOwned && user.IsPanelOwner) && !visible(account, mine) {
-			continue
-		}
-		if needle != "" && !accountMatches(account, mine, needle) {
-			continue
-		}
 		row := AccountRow{
 			Id: account.Id, Email: account.Email, Enable: account.Enable,
 			SubID: account.SubID, Comment: account.Comment,
