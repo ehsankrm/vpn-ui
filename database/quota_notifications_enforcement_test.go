@@ -431,6 +431,11 @@ func TestQuotaUpdateClientAndDeleteRefundEnforcement(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	var debugAllocation model.QuotaAllocation
+	if err := db.Where("account_email = ?", "upd@test").First(&debugAllocation).Error; err != nil { t.Fatal(err) }
+	var debugSources []model.QuotaAllocationSource
+	if err := db.Where("allocation_id = ?", debugAllocation.Id).Order("id ASC").Find(&debugSources).Error; err != nil { t.Fatal(err) }
+	t.Logf("before volume reduce: allocation=%+v sourceSlices=%+v", debugAllocation, debugSources)
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		return EnforceQuotaClientUpdateTx(tx, 5,
 			model.Client{Email: "upd@test", TotalGB: 6 * oneGiB, Enable: true},
