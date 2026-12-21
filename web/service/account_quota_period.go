@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
@@ -39,7 +40,8 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 		Where("active_allocations.account_id = suspended_allocations.account_id").
 		Where("active_allocations.group_id = suspended_allocations.group_id").
 		Where("active_allocations.state = ?", model.QuotaAllocationActive).
-		Where("active_quotas.state = ?", model.QuotaStateActive)
+		Where("active_quotas.state = ?", model.QuotaStateActive).
+		Where("(active_allocations.expires_at = 0 OR active_allocations.expires_at > ?)", time.Now().Unix())
 
 	var candidates []quotaPeriodMembershipCandidate
 	if err := tx.Table("quota_allocations AS suspended_allocations").
