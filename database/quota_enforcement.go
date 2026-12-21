@@ -197,6 +197,10 @@ func EnforceQuotaClientCreateTx(tx *gorm.DB, ownerID, inboundID int, clients []m
 		var existingAlloc model.QuotaAllocation
 		err := tx.Where("quota_id = ? AND account_id = ?", qt.Id, acc.Id).First(&existingAlloc).Error
 		if err == nil {
+			if strings.TrimSpace(existingAlloc.AccountEmail) == "" ||
+				!strings.EqualFold(strings.TrimSpace(existingAlloc.AccountEmail), strings.TrimSpace(acc.Email)) {
+				return fmt.Errorf("%w: allocation %d account identity does not match account row", ErrQuotaAllocationSource, existingAlloc.Id)
+			}
 			switch existingAlloc.State {
 			case model.QuotaAllocationActive, QuotaAllocationPeriodSuspended, "exhausted":
 				// Existing allocations, including suspended or exhausted packages,
