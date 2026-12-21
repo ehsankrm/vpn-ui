@@ -26,6 +26,7 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 	if now <= 0 {
 		now = time.Now().UnixMilli()
 	}
+	nowSeconds := now / 1000
 	var ids []int
 	if err := db.Model(&model.QuotaAllocation{}).
 		Where("auto_renew_enabled = ? AND state = ?", true, model.QuotaAllocationActive).
@@ -53,7 +54,7 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 			}
 			volumeDue := packageBytes > 0 && allocation.AssignedBytes > 0 &&
 				allocation.AssignedBytes-allocation.ConsumedBytes-allocation.ReservedBytes <= 0
-			timeDue := allocation.ExpiresAt > 0 && allocation.ExpiresAt <= now
+			timeDue := allocation.ExpiresAt > 0 && allocation.ExpiresAt <= nowSeconds
 			if !volumeDue && !timeDue {
 				return nil
 			}
@@ -91,10 +92,14 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 			}
 			newExpiry := int64(0)
 			if duration > 0 {
-				if duration > math.MaxInt64-now {
+				durationSeconds := duration / 1000
+				if duration%1000 != 0 {
+					durationSeconds++
+				}
+				if durationSeconds > math.MaxInt64-nowSeconds {
 					return fmt.Errorf("%w: renewal expiry overflows", ErrQuotaAllocationAutoRenew)
 				}
-				newExpiry = now + duration
+				newExpiry = nowSeconds + durationSeconds
 			}
 			nextCount := allocation.AutoRenewCount + 1
 			operationKey := fmt.Sprintf("quota-allocation-auto-renew:%d:%d", allocation.Id, nextCount)
@@ -125,7 +130,7 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 			if timeDue {
 				if refundBytes > 0 {
 					if err := refundQuotaAllocationSourcesTx(tx, allocation, quota, refundBytes,
-						operationKey+":expiry-refund", "auto_renew_expiry", now/1000); err != nil {
+						operationKey+":expiry-refund", "auto_renew_expiry", nowSeconds); err != nil {
 						return err
 					}
 					if err := tx.Model(&model.QuotaAllocation{}).Where("id = ?", allocation.Id).
@@ -141,12 +146,12 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 				}
 				var lots []model.QuotaCreditLot
 				if err := tx.Where("quota_id = ? AND owner_user_id = ? AND state IN ? AND available_bytes > 0 AND (expires_at = 0 OR expires_at > ?)",
-					quota.Id, quota.OwnerUserID, []string{model.QuotaLotAvailable, "active"}, now/1000).
+					quota.Id, quota.OwnerUserID, []string{model.QuotaLotAvailable, "active"}, nowSeconds).
 					Order("id ASC").Find(&lots).Error; err != nil {
 					return err
 				}
 				if err := fundQuotaAllocationSourcesTx(tx, allocation.Id, quota.Id, quota.OwnerUserID,
-					packageBytes, lots, operationKey+":fund", now/1000); err != nil {
+					packageBytes, lots, operationKey+":fund", nowSeconds); err != nil {
 					return err
 				}
 			}
@@ -163,7 +168,7 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 				IdempotencyKey: operationKey, OwnerUserID: quota.OwnerUserID,
 				QuotaID: quota.Id, AllocationID: allocation.Id, AccountID: allocation.AccountID,
 				EntryType: "quota_allocation_auto_renew", DeltaBytes: 0,
-				MetadataJSON: metadata, CreatedAt: now / 1000,
+				MetadataJSON: metadata, CreatedAt: nowSeconds,
 			}
 			if err := tx.Create(&entry).Error; err != nil {
 				return err
@@ -177,7 +182,7 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 				"last_renewal_automatic": true,
 				"auto_renew_count": gorm.Expr("auto_renew_count + 1"),
 				"auto_renew_enabled": gorm.Expr("auto_renew_limit = 0 OR auto_renew_count + 1 < auto_renew_limit"),
-				"updated_at": now / 1000,
+				"updated_at": nowSeconds,
 			}
 			result := tx.Model(&model.QuotaAllocation{}).
 				Where("id = ? AND auto_renew_enabled = ? AND auto_renew_count = ? AND state = ?",
@@ -193,7 +198,7 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 				OperationKey: operationKey, OperationType: "quota_allocation_auto_renew",
 				ActorUserID: quota.OwnerUserID, State: model.QuotaOperationCompleted,
 				RequestJSON: metadata, ResultJSON: fmt.Sprintf(`{"allocationId":%d,"renewalCount":%d}`, allocation.Id, nextCount),
-				CreatedAt: now / 1000, CompletedAt: now / 1000,
+				CreatedAt: nowSeconds, CompletedAt: nowSeconds,
 			}
 			if err := tx.Create(&op).Error; err != nil {
 				return err
@@ -209,7 +214,7 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 					RecipientUserID: quota.OwnerUserID, RecipientTelegramID: *telegram.TelegramID,
 					QuotaID: quota.Id, QuotaName: quota.Name, AmountBytes: packageBytes,
 					Kind: "allocation_auto_renew", AccountEmail: allocation.AccountEmail,
-					ExpiresAt: newExpiry, State: model.QuotaNoticePending, CreatedAt: now / 1000,
+					ExpiresAt: newExpiry, State: model.QuotaNoticePending, CreatedAt: nowSeconds,
 				}
 				if err := tx.Create(&notice).Error; err != nil {
 					return err
