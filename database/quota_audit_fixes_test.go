@@ -329,3 +329,40 @@ func TestPeriodSuspendedBlocksCoreAndDashboardUnmappedVisibility(t *testing.T) {
 			dash.Quotas[0].UnmappedBytes, dash.Quotas[0].ConsumedBytes, dash.Quotas[0].OverageBytes)
 	}
 }
+
+func TestCoreUsageDebitsExactPersistedAllocationLotSlices(t *testing.T) {
+	db:=openAuditFixesTestDB(t)
+	now:=time.Now().Unix()
+	owner:=model.User{Id:31,Username:"core-source-owner",IsReseller:true}
+	if err:=db.Create(&owner).Error;err!=nil { t.Fatal(err) }
+	if err:=db.Create(&model.Inbound{Id:317,UserId:owner.Id,Tag:"core-source",Port:5317,Protocol:model.VLESS,Enable:true}).Error;err!=nil { t.Fatal(err) }
+	acc:=model.Account{Id:310,Email:"core-source@test",OwnerAdminID:owner.Id,Enable:true}
+	if err:=db.Create(&acc).Error;err!=nil { t.Fatal(err) }
+	quota:=model.Quota{Id:301,OwnerUserID:owner.Id,Name:"core-multi-lot",GroupID:317,State:model.QuotaStateActive,CreatedAt:now}
+	if err:=db.Create(&quota).Error;err!=nil { t.Fatal(err) }
+	for _,lot:=range []model.QuotaCreditLot{
+		{LotKey:"core-a",QuotaID:quota.Id,OwnerUserID:owner.Id,GrantedBytes:40,AvailableBytes:40,State:model.QuotaLotAvailable,CreatedAt:10},
+		{LotKey:"core-b",QuotaID:quota.Id,OwnerUserID:owner.Id,GrantedBytes:60,AvailableBytes:60,State:model.QuotaLotAvailable,CreatedAt:20},
+	} {
+		if err:=db.Create(&lot).Error;err!=nil { t.Fatal(err) }
+	}
+	if err:=db.Transaction(func(tx *gorm.DB)error{
+		return EnforceQuotaClientCreateTx(tx,owner.Id,317,[]model.Client{{Email:acc.Email,TotalGB:100,Enable:true}},"core-source-alloc")
+	});err!=nil { t.Fatal(err) }
+	if err:=db.Transaction(func(tx *gorm.DB)error{
+		return RecordCoreQuotaLedgerTx(tx,"core-source-tick",[]*xray.ClientTraffic{{Email:acc.Email,InboundId:317,Up:70,Down:0,CheckpointSource:"xray"}})
+	});err!=nil { t.Fatal(err) }
+	var allocation model.QuotaAllocation
+	if err:=db.Where("account_id = ?",acc.Id).First(&allocation).Error;err!=nil { t.Fatal(err) }
+	if allocation.ConsumedBytes!=70 { t.Fatalf("allocation consumed=%d want 70",allocation.ConsumedBytes) }
+	var sources []model.QuotaAllocationSource
+	if err:=db.Where("allocation_id = ?",allocation.Id).Order("id ASC").Find(&sources).Error;err!=nil { t.Fatal(err) }
+	if len(sources)!=2 || sources[0].ConsumedBytes!=40 || sources[1].ConsumedBytes!=30 {
+		t.Fatalf("Core usage did not follow exact lot slices: %+v",sources)
+	}
+	var lots []model.QuotaCreditLot
+	if err:=db.Where("quota_id = ?",quota.Id).Order("created_at ASC").Find(&lots).Error;err!=nil { t.Fatal(err) }
+	if len(lots)!=2 || lots[0].ConsumedBytes!=40 || lots[1].ConsumedBytes!=30 {
+		t.Fatalf("Core lot consumption mismatch: %+v",lots)
+	}
+}
