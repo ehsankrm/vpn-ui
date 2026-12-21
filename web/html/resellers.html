@@ -285,8 +285,10 @@
                     </div>
                     <a-tabs default-active-key="allocs" size="small">
                       <a-tab-pane key="allocs" :tab="'Clients (' + (quotaDetails.data.allocations || []).length + ')'">
-                        <div v-for="a in (quotaDetails.data.allocations || [])" :key="'al-' + a.id" style="font-size:12px; padding:4px 0; border-bottom:1px solid var(--border, rgba(128,128,128,0.2));">
-                          <b>[[ a.accountEmail ]]</b> ([[ a.state ]]) — Assigned: [[ fmtBytes(a.assignedBytes) ]] | Consumed: [[ fmtBytes(a.consumedBytes) ]] | Reserved: [[ fmtBytes(a.reservedBytes) ]]
+                        <div v-for="a in (quotaDetails.data.allocations || [])" :key="'al-' + a.id" style="font-size:12px; padding:8px 0; border-bottom:1px solid var(--border, rgba(128,128,128,0.2));">
+                          <div><b>[[ a.accountEmail ]]</b> ([[ a.state ]]) — Assigned: [[ fmtBytes(a.assignedBytes) ]] | Consumed: [[ fmtBytes(a.consumedBytes) ]] | Reserved: [[ fmtBytes(a.reservedBytes) ]]</div>
+                          <div class="bo-muted">Package: [[ fmtBytes(a.packageQuotaBytes) ]] | Expires: [[ fmtUnix(a.expiresAt) ]] | Auto-Renew: [[ a.autoRenewEnabled ? ('ON (' + a.autoRenewCount + '/' + (a.autoRenewLimit || '∞') + ')') : 'OFF' ]]</div>
+                          <div style="margin-top:4px;"><a-button size="small" @click="openAllocationAutoRenew(quotaDetails.data.quota, a)">Configure Auto-Renew</a-button></div>
                         </div>
                       </a-tab-pane>
                       <a-tab-pane key="lots" :tab="'Lots &amp; Renewals (' + (quotaDetails.data.lots || []).length + ')'">
@@ -302,6 +304,36 @@
                     </a-tabs>
                   </div>
                 </a-spin>
+              </a-modal>
+
+              <a-modal
+                :visible="allocationRenewal.visible"
+                title="Allocation Auto-Renew"
+                :confirm-loading="allocationRenewal.saving"
+                :class="themeSwitcher.currentTheme"
+                @ok="saveAllocationAutoRenew()"
+                @cancel="allocationRenewal.visible = false">
+                <div style="font-size:12px; margin-bottom:12px;"><b>[[ allocationRenewal.accountEmail ]]</b> · [[ allocationRenewal.quotaName ]]</div>
+                <div style="display:flex; align-items:center; gap:10px; margin-bottom:12px;">
+                  <span>Enable Auto-Renew</span>
+                  <a-switch v-model="allocationRenewal.enabled"></a-switch>
+                </div>
+                <div style="display:flex; flex-wrap:wrap; gap:12px; margin-bottom:12px;">
+                  <div>
+                    <div class="bo-muted">Renewal limit (0 = unlimited)</div>
+                    <a-input-number v-model.number="allocationRenewal.limit" :min="0" :max="10000" style="width:160px"></a-input-number>
+                  </div>
+                  <div>
+                    <div class="bo-muted">Package volume (GiB)</div>
+                    <a-input-number v-model.number="allocationRenewal.quotaGiB" :min="0" :step="0.1" :disabled="allocationRenewal.inheritPackage" style="width:160px"></a-input-number>
+                  </div>
+                  <div>
+                    <div class="bo-muted">Package duration (days)</div>
+                    <a-input-number v-model.number="allocationRenewal.durationDays" :min="0" :step="1" :disabled="allocationRenewal.inheritPackage" style="width:160px"></a-input-number>
+                  </div>
+                </div>
+                <a-checkbox v-model="allocationRenewal.inheritPackage">Use the allocation's current package volume and duration</a-checkbox>
+                <div class="bo-muted" style="margin-top:8px;">The renewal starts a new package when its volume is exhausted or its expiry is reached. Zero limit means unlimited renewals.</div>
               </a-modal>
 
               <a-modal
@@ -501,6 +533,7 @@
       quotaDash: { loading: false, ownerFilter: undefined, quotas: [], owners: [] },
       quotaLedger: { visible: false, loading: false, quotaId: 0, quotaName: '', category: 'all', rows: [], more: false, nextBefore: 0 },
       quotaDetails: { visible: false, loading: false, quotaName: '', data: null },
+      allocationRenewal: { visible: false, saving: false, quotaId: 0, allocationId: 0, quotaName: '', accountEmail: '', enabled: false, limit: 0, quotaGiB: 0, durationDays: 0, inheritPackage: true },
       quotaAlertForm: { ownerUserId: 0, volumeAlertEnabled: true, volumeThresholdGiB: 10, expiryAlertEnabled: true, expiryThresholdHours: 24, saving: false },
       quotaAlerts: { loading: false, evaluating: false, rows: [] },
     },
@@ -595,6 +628,40 @@
         const bps = Number(bytesPerSec) || 0;
         if (bps <= 0) return '∞';
         return ((bps * 8) / 1000000).toFixed(2) + ' Mbps';
+      },
+      openAllocationAutoRenew(q, a) {
+        const quotaBytes = a.autoRenewQuota != null ? a.autoRenewQuota : a.packageQuotaBytes;
+        const duration = a.autoRenewDuration != null ? a.autoRenewDuration : a.renewalDuration;
+        this.allocationRenewal = {
+          visible: true, saving: false, quotaId: q.quotaId, allocationId: a.id,
+          quotaName: q.name, accountEmail: a.accountEmail, enabled: !!a.autoRenewEnabled,
+          limit: Number(a.autoRenewLimit) || 0,
+          quotaGiB: Math.round((Number(quotaBytes) || 0) / 1073741824 * 100) / 100,
+          durationDays: Math.round((Number(duration) || 0) / 86400000 * 100) / 100,
+          inheritPackage: a.autoRenewQuota == null && a.autoRenewDuration == null,
+        };
+      },
+      async saveAllocationAutoRenew() {
+        const f = this.allocationRenewal;
+        f.saving = true;
+        const payload = {
+          enabled: !!f.enabled,
+          limit: Number(f.limit) || 0,
+          resetCount: false,
+          clearPackageOverride: !!f.inheritPackage,
+        };
+        if (!f.inheritPackage) {
+          payload.quotaBytes = Math.round((Number(f.quotaGiB) || 0) * 1073741824);
+          payload.duration = Math.round((Number(f.durationDays) || 0) * 86400000);
+        }
+        const msg = await HttpUtil.post('/panel/api/quota/dashboard/' + f.quotaId + '/allocations/' + f.allocationId + '/auto-renew', payload);
+        f.saving = false;
+        if (msg && msg.success) {
+          const quota = { quotaId: f.quotaId, name: f.quotaName };
+          f.visible = false;
+          await this.openQuotaDetails(quota);
+          await this.loadQuotaDashboard();
+        }
       },
       async openQuotaDetails(q) {
         this.quotaDetails.quotaName = q.name;
