@@ -183,10 +183,13 @@ func EnforceQuotaClientCreateTx(tx *gorm.DB, ownerID, inboundID int, clients []m
 			AccountID:     acc.Id,
 			AccountEmail:  acc.Email,
 			GroupID:       inboundID,
-			AssignedBytes: allocBytes,
-			State:         model.QuotaAllocationActive,
-			CreatedAt:     now,
-			UpdatedAt:     now,
+			AssignedBytes:    allocBytes,
+			PackageQuotaBytes: allocBytes,
+			RenewalDuration:   c.RenewalDuration,
+			ExpiresAt:         c.ExpiryTime,
+			State:             model.QuotaAllocationActive,
+			CreatedAt:         now,
+			UpdatedAt:         now,
 		}
 		if err := tx.Create(&alloc).Error; err != nil {
 			return err
