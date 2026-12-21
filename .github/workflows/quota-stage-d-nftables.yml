@@ -107,6 +107,7 @@ on:
       - "xray/client_traffic.go"
       - "nodeagent/agent_test.go"
       - ".github/workflows/quota-stage-d-nftables.yml"
+      - "test_unit/protocol_runtime_smoke.sh"
       - "go.mod"
       - "go.sum"
 
@@ -215,3 +216,16 @@ jobs:
           for bin in openvpn swanctl strongswan charon-systemd wg awg ocserv occtl pppd pptpd xl2tpd sstpd accel-ppp telemt sing-box naive hysteria tuic-server xray; do
             command -v "$bin" >/dev/null 2>&1 && echo "$bin=PRESENT" || echo "$bin=MISSING"
           done
+
+
+  protocol-runtime-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install real tunnel clients and dataplane tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends openvpn wireguard-tools iproute2 iputils-ping openssl
+      - name: Establish real WireGuard, OpenVPN UDP/TLS, and GRE tunnels
+        run: bash test_unit/protocol_runtime_smoke.sh
