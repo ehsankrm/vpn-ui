@@ -21,6 +21,9 @@ func fundQuotaAllocationSourcesTx(tx *gorm.DB, allocationID, quotaID, ownerID in
 	}
 	if amount == 0 { return nil }
 	if now <= 0 { now = time.Now().Unix() }
+	var allocation model.QuotaAllocation
+	if err := tx.First(&allocation, allocationID).Error; err != nil { return err }
+	if allocation.QuotaID != quotaID { return ErrQuotaAllocationSource }
 	remaining := amount
 	for i := range lots {
 		lot := lots[i]
@@ -46,6 +49,17 @@ func fundQuotaAllocationSourcesTx(tx *gorm.DB, allocationID, quotaID, ownerID in
 			}),
 		}).Create(&source).Error; err != nil {
 			return err
+		}
+		var persisted model.QuotaAllocationSource
+		if err := tx.Where("allocation_id = ? AND credit_lot_id = ?",allocationID,lot.Id).First(&persisted).Error; err != nil { return err }
+		if tx.Migrator().HasTable(&model.QuotaLedgerEntry{}) {
+			entry := model.QuotaLedgerEntry{
+				IdempotencyKey: fmt.Sprintf("allocation-source-fund:%d:%d:%d",allocationID,lot.Id,persisted.AssignedBytes),
+				OwnerUserID:ownerID,QuotaID:quotaID,CreditLotID:lot.Id,AllocationID:allocationID,AccountID:allocation.AccountID,
+				EntryType:"client_allocate_source",DeltaBytes:0,
+				MetadataJSON:fmt.Sprintf(`{"assignedSliceBytes":%d,"cumulativeSourceBytes":%d}`,take,persisted.AssignedBytes),CreatedAt:now,
+			}
+			if err := tx.Clauses(clause.OnConflict{Columns:[]clause.Column{{Name:"idempotency_key"}},DoNothing:true}).Create(&entry).Error; err != nil { return err }
 		}
 		lots[i].AvailableBytes -= take
 		remaining -= take
