@@ -1247,6 +1247,7 @@ func (s *AccountService) ApplyMemberships(email string, wanted []int, removable 
 // explicit=false with nothing wanted is still a no-op, and only a caller that
 // SPOKE about memberships can empty an account.
 func (s *AccountService) ApplyMembershipsFrom(email string, anchorInboundId int, wanted []int, removable []int, explicit bool, operation ...database.AccountAudit) ([]int, error) {
+	defer database.LockQuotaMutation()()
 	if email == "" {
 		return nil, nil
 	}
