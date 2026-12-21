@@ -309,6 +309,15 @@ func RefundQuotaClientAllocationTx(tx *gorm.DB, quotaID int, accountEmail string
 	if err := refundQuotaAllocationSourcesTx(tx, alloc, qt, unused, operationKey, refundReason, now); err != nil {
 		return 0, err
 	}
+	// Keep the allocation projection equal to the net source slices. Returned
+	// bytes no longer belong to this allocation; leaving them in AssignedBytes
+	// makes a later reactivation disagree with its funding provenance.
+	if err := tx.Model(&model.QuotaAllocation{}).Where("id = ?", alloc.Id).Updates(map[string]any{
+		"assigned_bytes": gorm.Expr("assigned_bytes - ?", unused),
+		"updated_at":     now,
+	}).Error; err != nil {
+		return 0, err
+	}
 	return unused, nil
 }
 
@@ -347,6 +356,50 @@ func QuotaOwnerUserIDTx(tx *gorm.DB, account *model.Account) (int, error) {
 		return resellerClients[0].UserId, nil
 	}
 	return account.OwnerAdminID, nil
+}
+
+// reconcileReleasedQuotaAllocationSourcesTx repairs only the known legacy
+// projection mismatch caused by refunds that returned source bytes without
+// reducing allocation.assigned_bytes. Any other mismatch fails closed.
+func reconcileReleasedQuotaAllocationSourcesTx(tx *gorm.DB, allocation *model.QuotaAllocation) error {
+	if tx == nil || allocation == nil || allocation.Id <= 0 {
+		return ErrQuotaAllocationSource
+	}
+	var sources []model.QuotaAllocationSource
+	if err := tx.Where("allocation_id = ?", allocation.Id).Order("id ASC").Find(&sources).Error; err != nil {
+		return err
+	}
+	if len(sources) == 0 {
+		return fmt.Errorf("%w: released allocation %d has no source slices", ErrQuotaAllocationSource, allocation.Id)
+	}
+	var netAssigned, sourceConsumed, totalReturned int64
+	maxInt64 := int64(^uint64(0) >> 1)
+	for _, source := range sources {
+		if source.AssignedBytes < 0 || source.ConsumedBytes < 0 || source.ReturnedBytes < 0 ||
+			source.ConsumedBytes > source.AssignedBytes || source.ReturnedBytes > source.AssignedBytes-source.ConsumedBytes {
+			return fmt.Errorf("%w: allocation %d has inconsistent source slice %d", ErrQuotaAllocationSource, allocation.Id, source.Id)
+		}
+		net := source.AssignedBytes - source.ReturnedBytes
+		if net > maxInt64-netAssigned || source.ConsumedBytes > maxInt64-sourceConsumed || source.ReturnedBytes > maxInt64-totalReturned {
+			return ErrQuotaAllocationSource
+		}
+		netAssigned += net
+		sourceConsumed += source.ConsumedBytes
+		totalReturned += source.ReturnedBytes
+	}
+	if sourceConsumed != allocation.ConsumedBytes || allocation.AssignedBytes < netAssigned ||
+		(allocation.AssignedBytes != netAssigned && allocation.AssignedBytes-netAssigned != totalReturned) {
+		return fmt.Errorf("%w: released allocation %d cannot reconcile assigned=%d sourceNet=%d returned=%d consumed=%d sourceConsumed=%d",
+			ErrQuotaAllocationSource, allocation.Id, allocation.AssignedBytes, netAssigned, totalReturned, allocation.ConsumedBytes, sourceConsumed)
+	}
+	if allocation.AssignedBytes != netAssigned {
+		if err := tx.Model(&model.QuotaAllocation{}).Where("id = ? AND state = ?", allocation.Id, model.QuotaAllocationReleased).
+			Update("assigned_bytes", netAssigned).Error; err != nil {
+			return err
+		}
+		allocation.AssignedBytes = netAssigned
+	}
+	return nil
 }
 
 type quotaSpeedCapRow struct {
