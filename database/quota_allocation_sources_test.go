@@ -43,6 +43,7 @@ func TestFundAndRefundQuotaAllocationPreservesOriginalLotSlices(t *testing.T) {
 	if err:=db.Model(&model.QuotaCreditLot{}).Where("id = ?",lots[0].Id).Update("state",model.QuotaLotExhausted).Error;err!=nil { t.Fatal(err) }
 	if err:=db.Model(&model.QuotaCreditLot{}).Where("id = ?",lots[0].Id).Update("consumed_bytes",10).Error; err!=nil { t.Fatal(err) }
 	if err:=refundQuotaAllocationSourcesTx(db,allocation,quota,30,"reduce-1","test",200); err!=nil { t.Fatal(err) }
+	if err:=db.Model(&model.QuotaAllocation{}).Where("id = ?",allocation.Id).Update("assigned_bytes",70).Error;err!=nil { t.Fatal(err) }
 	var gotA,gotB model.QuotaCreditLot
 	if err:=db.First(&gotA,lots[0].Id).Error; err!=nil { t.Fatal(err) }
 	if err:=db.First(&gotB,lots[1].Id).Error; err!=nil { t.Fatal(err) }

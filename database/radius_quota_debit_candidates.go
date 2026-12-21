@@ -119,6 +119,7 @@ func LoadRadiusQuotaDebitCandidates(db *gorm.DB, candidates []RadiusQuotaCandida
 				remaining := source.AssignedBytes-source.ConsumedBytes-source.ReturnedBytes
 				lot, ok := lotByID[source.CreditLotID]
 				if remaining <= 0 || !ok || (lot.State != model.QuotaLotAvailable && lot.State != model.QuotaLotExhausted && lot.State != "active") { continue }
+				if remaining > int64(^uint64(0)>>1)-mappedAvailable { return nil, ErrRadiusQuotaDebitCandidates }
 				mappedLots = append(mappedLots, RadiusQuotaDebitLot{ID:lot.Id,QuotaID:lot.QuotaID,AvailableBytes:remaining,CreatedAt:lot.CreatedAt})
 				mappedAvailable += remaining
 			}
