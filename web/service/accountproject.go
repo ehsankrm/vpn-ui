@@ -192,7 +192,7 @@ func preserveOrDefaultID(entry map[string]any, email string) {
 // MembershipEnabled reports whether a membership is switched on. A nil Enable is
 // every row written before the column existed, and those are all serving.
 func MembershipEnabled(membership *model.AccountInbound) bool {
-	return membership == nil || membership.Enable == nil || *membership.Enable
+	return membership == nil || (!membership.QuotaSuspended && (membership.Enable == nil || *membership.Enable))
 }
 
 // renderClientEntry produces the settings.clients entry for one membership,
