@@ -543,6 +543,11 @@ func (s *Server) startRuntimeTasks() {
 		} else if len(ids) > 0 {
 			controller.ReconcileClientMemberships(ids)
 		}
+		if renewed, err := (&service.QuotaService{}).RenewDueAllocations(); err != nil {
+			logger.Warning("automatic quota allocation renewal check:", err)
+		} else if len(renewed) > 0 {
+			logger.Infof("automatically renewed %d quota allocations", len(renewed))
+		}
 		if err := (&service.ActivityService{}).ScanExpired(time.Now()); err != nil {
 			logger.Warning("client expiry notices:", err)
 		}
