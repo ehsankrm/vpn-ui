@@ -371,7 +371,7 @@ func (s *L2tpService) l2tpIpsecPeers(inbounds []*model.Inbound, requireEnable bo
 			continue
 		}
 		settings, err := s.parseSettings(inbound)
-		if err != nil || !settings.IpsecEnable || settings.IpsecPsk == "" {
+		if err != nil || !l2tpInboundHasIpsec(inbound) || settings.IpsecPsk == "" {
 			continue
 		}
 		out = append(out, l2tpIpsecPeer{
@@ -809,16 +809,9 @@ func (s *L2tpService) RestartServices() error {
 	}
 
 	// IPsec layer.
-	needIpsec := false
-	for _, inbound := range inbounds {
-		if !inbound.Enable {
-			continue
-		}
-		if settings, err := s.parseSettings(inbound); err == nil && settings.IpsecEnable {
-			needIpsec = true
-			break
-		}
-	}
+	// Match the exact same compatibility rule as the swanctl peer generator:
+	// missing ipsecEnable is legacy-enabled, but a PSK is still required to dial.
+	needIpsec := len(s.l2tpIpsecPeers(inbounds, true)) > 0
 
 	if backend.HasStrongswanBundle() {
 		// UNIFIED path (amd64): serve L2TP/IPsec (IKEv1 transport PSK) on the SAME bundled
