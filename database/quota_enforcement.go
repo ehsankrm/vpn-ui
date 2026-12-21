@@ -512,7 +512,7 @@ func effectiveQuotaSpeedCapsTx(tx *gorm.DB, accountID int, accountEmail string, 
 	var rows []quotaSpeedCapRow
 	err := tx.Table("quota_allocations AS qa").
 		Select("q.speed_limit_down_bytes_per_second AS down_bytes, q.speed_limit_up_bytes_per_second AS up_bytes").
-		Joins("JOIN quotas q ON q.id = qa.quota_id").
+		Joins("JOIN quota q ON q.id = qa.quota_id").
 		Where("qa.account_id = ? AND qa.state <> ? AND (qa.expires_at = 0 OR qa.expires_at > ?) AND q.state = ?",
 			accountID, model.QuotaAllocationReleased, now, model.QuotaStateActive).
 		Scan(&rows).Error
