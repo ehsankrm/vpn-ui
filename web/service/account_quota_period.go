@@ -27,6 +27,7 @@ type quotaPeriodMembershipCandidate struct {
 // period rollover can never undo an operator's manual disable.
 func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]map[string]bool, bool, error) {
 	if tx == nil || !tx.Migrator().HasTable(&model.QuotaAllocation{}) ||
+		!tx.Migrator().HasTable(&model.Quota{}) ||
 		!tx.Migrator().HasTable(&model.AccountInbound{}) ||
 		!tx.Migrator().HasTable(&model.Account{}) {
 		return nil, false, nil
