@@ -461,10 +461,13 @@ bindaddr	*
 // into Xray instead of NAT'd to the internet. Shares the fwmark policy route and
 // nftables regeneration with the other VPN protocols.
 func (s *OcservService) SetupRouting() error {
-	s.runCmd("sysctl", "-w", "net.ipv4.ip_forward=1")
-
-	s.runCmd("modprobe", "tun")
-	s.runCmd("modprobe", "nf_tproxy_ipv4")
+	if err := runRequiredNetworkCommands(s.runCmd,
+			[]string{"sysctl", "-w", "net.ipv4.ip_forward=1"},
+			[]string{"modprobe", "tun"},
+			[]string{"modprobe", "nf_tproxy_ipv4"},
+		); err != nil {
+			return fmt.Errorf("OpenConnect prerequisites: %w", err)
+		}
 
 	if err := ensureVpnPolicyRoute(s.runCmd); err != nil {
 		return fmt.Errorf("OpenConnect policy routing: %w", err)

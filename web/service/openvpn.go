@@ -845,12 +845,13 @@ func (s *OpenVpnService) writeCertFiles(inbound *model.Inbound) error {
 // loads the tproxy/tun modules, installs the fwmark policy route, and reapplies
 // the nftables rules. Mirrors L2tpService.SetupAllTproxy.
 func (s *OpenVpnService) SetupRouting() error {
-	// Enable IP forwarding
-	s.runCmd("sysctl", "-w", "net.ipv4.ip_forward=1")
-
-	// Kernel modules for the tun device + TPROXY redirect.
-	s.runCmd("modprobe", "tun")
-	s.runCmd("modprobe", "nf_tproxy_ipv4")
+	if err := runRequiredNetworkCommands(s.runCmd,
+			[]string{"sysctl", "-w", "net.ipv4.ip_forward=1"},
+			[]string{"modprobe", "tun"},
+			[]string{"modprobe", "nf_tproxy_ipv4"},
+		); err != nil {
+			return fmt.Errorf("OpenVPN prerequisites: %w", err)
+		}
 
 	// Deliver fwmark-1 packets locally so TPROXY can hand them to the dokodemo
 	// socket (shared table 100 with L2TP/PPTP; add/replace are idempotent).

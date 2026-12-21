@@ -612,14 +612,15 @@ func ipsecSupportsModp1024() bool {
 
 // SetupAllTproxy sets up kernel modules, ip rules, and nftables rules for TPROXY.
 func (s *L2tpService) SetupAllTproxy() error {
-	// Enable IP forwarding
-	s.runCmd("sysctl", "-w", "net.ipv4.ip_forward=1")
-
-	// Load kernel modules
-	s.runCmd("modprobe", "l2tp_ppp")
-	s.runCmd("modprobe", "ppp_generic")
-	s.runCmd("modprobe", "af_key")
-	s.runCmd("modprobe", "nf_tproxy_ipv4")
+	if err := runRequiredNetworkCommands(s.runCmd,
+			[]string{"sysctl", "-w", "net.ipv4.ip_forward=1"},
+			[]string{"modprobe", "l2tp_ppp"},
+			[]string{"modprobe", "ppp_generic"},
+			[]string{"modprobe", "af_key"},
+			[]string{"modprobe", "nf_tproxy_ipv4"},
+		); err != nil {
+			return fmt.Errorf("L2TP prerequisites: %w", err)
+		}
 
 	// Set up the shared ip rule and route table (idempotent, and it collapses the
 	// duplicates the old per-protocol guard piled up).

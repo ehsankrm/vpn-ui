@@ -303,15 +303,16 @@ func (s *PptpService) getDisabledEmails() map[string]bool {
 
 // SetupAllTproxy sets up kernel modules, ip rules, and nftables rules for TPROXY.
 func (s *PptpService) SetupAllTproxy() error {
-	// Enable IP forwarding
-	s.runCmd("sysctl", "-w", "net.ipv4.ip_forward=1")
-
-	// Load kernel modules needed for PPTP
-	s.runCmd("modprobe", "nf_conntrack_pptp")
-	s.runCmd("modprobe", "ip_gre")
-	s.runCmd("modprobe", "ppp_generic")
-	s.runCmd("modprobe", "ppp_mppe")
-	s.runCmd("modprobe", "nf_tproxy_ipv4")
+	if err := runRequiredNetworkCommands(s.runCmd,
+			[]string{"sysctl", "-w", "net.ipv4.ip_forward=1"},
+			[]string{"modprobe", "nf_conntrack_pptp"},
+			[]string{"modprobe", "ip_gre"},
+			[]string{"modprobe", "ppp_generic"},
+			[]string{"modprobe", "ppp_mppe"},
+			[]string{"modprobe", "nf_tproxy_ipv4"},
+		); err != nil {
+			return fmt.Errorf("PPTP prerequisites: %w", err)
+		}
 
 	// Set up the shared ip rule and route table (idempotent, and it collapses the
 	// duplicates the old per-protocol guard piled up).
