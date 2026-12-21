@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - feature/quota-stage-d-nftables
+      - release/v1.1.4-final
     paths:
       - "web/service/nft_quota_counter*.go"
       - "web/service/nft_quota_batch*.go"
