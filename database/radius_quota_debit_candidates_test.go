@@ -2,6 +2,7 @@ package database
 
 import (
 	"path/filepath"
+	"fmt"
 	"testing"
 	"time"
 
@@ -140,5 +141,27 @@ func TestLoadRadiusQuotaDebitCandidatesDoesNotGuessPreDeductedLotProvenance(t *t
 	}
 	if len(got) != 0 {
 		t.Fatalf("pre-deducted allocation was assigned guessed lot provenance: %+v", got)
+	}
+}
+
+func TestLoadRadiusQuotaDebitCandidatesUsesPersistedSlicesAndAllowsSharedQuotaAndLot(t *testing.T) {
+	db := radiusDebitCandidatesDB(t)
+	if err := db.AutoMigrate(&model.QuotaAllocationSource{}, &model.QuotaLedgerEntry{}); err != nil { t.Fatal(err) }
+	quota := model.Quota{OwnerUserID: 7, Name: "shared", GroupID: 8, State: model.QuotaStateActive}
+	if err := db.Create(&quota).Error; err != nil { t.Fatal(err) }
+	lot := model.QuotaCreditLot{LotKey:"shared-lot",QuotaID:quota.Id,OwnerUserID:7,GrantedBytes:100,AvailableBytes:0,State:model.QuotaLotAvailable,CreatedAt:10}
+	if err := db.Create(&lot).Error; err != nil { t.Fatal(err) }
+	for _, id := range []int{11,12} {
+		if err := db.Create(&model.QuotaLedgerEntry{IdempotencyKey:fmt.Sprintf("allocated-%d",id),OwnerUserID:7,QuotaID:quota.Id,AllocationID:id,EntryType:"client_allocate"}).Error; err != nil { t.Fatal(err) }
+		if err := db.Create(&model.QuotaAllocationSource{AllocationID:id,CreditLotID:lot.Id,AssignedBytes:40,CreatedAt:10}).Error; err != nil { t.Fatal(err) }
+	}
+	candidates := []RadiusQuotaCandidate{
+		{AllocationID:11,AccountID:21,QuotaID:quota.Id,OwnerUserID:7,GroupID:8,AssignedBytes:40,AllocationState:model.QuotaAllocationActive,QuotaState:model.QuotaStateActive},
+		{AllocationID:12,AccountID:22,QuotaID:quota.Id,OwnerUserID:7,GroupID:8,AssignedBytes:40,AllocationState:model.QuotaAllocationActive,QuotaState:model.QuotaStateActive},
+	}
+	got, err := LoadRadiusQuotaDebitCandidates(db,candidates,time.Unix(1000,0))
+	if err != nil { t.Fatal(err) }
+	if len(got)!=2 || len(got[0].Lots)!=1 || len(got[1].Lots)!=1 || got[0].Lots[0].ID!=lot.Id || got[1].Lots[0].ID!=lot.Id {
+		t.Fatalf("persisted source slices not loaded for both allocations: %+v",got)
 	}
 }

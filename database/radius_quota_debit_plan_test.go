@@ -57,3 +57,15 @@ func TestPlanRadiusQuotaUsageDebitsRejectsInsufficientCreditWithoutPartialPlan(t
 		t.Fatalf("partial/invalid plan returned effects=%+v err=%v", effects, err)
 	}
 }
+
+func TestPlanRadiusQuotaUsageDebitsAllowsSameLotToFundDifferentAllocations(t *testing.T) {
+	candidates := []RadiusQuotaDebitCandidate{
+		{AllocationID:1,AccountID:9,QuotaID:3,OwnerUserID:7,GroupID:4,AvailableBytes:40,Lots:[]RadiusQuotaDebitLot{{ID:5,QuotaID:3,AvailableBytes:40}}},
+		{AllocationID:2,AccountID:9,QuotaID:3,OwnerUserID:7,GroupID:4,AvailableBytes:40,Lots:[]RadiusQuotaDebitLot{{ID:5,QuotaID:3,AvailableBytes:40}}},
+	}
+	effects,err:=PlanRadiusQuotaUsageDebits(4,70,candidates)
+	if err!=nil { t.Fatal(err) }
+	if len(effects)!=2 || effects[0].CreditLotID!=5 || effects[1].CreditLotID!=5 || effects[0].Bytes+effects[1].Bytes!=70 {
+		t.Fatalf("shared lot provenance not split across allocations: %+v",effects)
+	}
+}
