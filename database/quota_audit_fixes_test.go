@@ -452,8 +452,9 @@ func TestQuotaClientDeleteRefundResolvesRepresentativeOwner(t *testing.T) {
 
 func TestQuotaOwnerResolutionRejectsCaseFoldedDuplicateRepresentativeMappings(t *testing.T) {
 	db := openAuditFixesTestDB(t)
-	owner := model.User{Id: 99, Username: "duplicate-owner-admin"}
-	if err := db.Create(&owner).Error; err != nil { t.Fatal(err) }
+	for _, user := range []model.User{{Id: 99, Username: "duplicate-owner-admin"}, {Id: 2, Username: "duplicate-rep-a"}, {Id: 3, Username: "duplicate-rep-b"}} {
+		if err := db.Create(&user).Error; err != nil { t.Fatal(err) }
+	}
 	account := model.Account{Email: "duplicate-owner@test", OwnerAdminID: 99}
 	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
 	for _, row := range []model.ResellerClient{
