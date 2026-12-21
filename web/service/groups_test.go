@@ -439,7 +439,7 @@ func TestMoveGroupMembersPreservesOtherGroupsAndRollsBack(t *testing.T) {
 }
 
 
-func setupQuotaScopedGroupApply(t *testing.T, scopedInboundIDs []int) (*GroupService, *model.User, *model.Account, int, int, int64) {
+func setupQuotaScopedGroupApply(t *testing.T, scopeSecondGroup bool) (*GroupService, *model.User, *model.Account, int, int, int64) {
 	t.Helper()
 	accounts := newAccountsDB(t)
 	a := seedInboundWithClients(t, model.VLESS, 43901, []map[string]any{{"email": "quota-multi", "id": "11111111-1111-4111-8111-111111111111", "enable": true, "totalGB": 12345, "expiryTime": 2000000000000}})
@@ -457,6 +457,10 @@ func setupQuotaScopedGroupApply(t *testing.T, scopedInboundIDs []int) (*GroupSer
 	quota := model.Quota{OwnerUserID: root.Id, Name: "multi-group", GroupID: a.Id, State: model.QuotaStateActive, MaxClients: 10, CreatedAt: 1, UpdatedAt: 1}
 	if err := database.GetDB().Create(&quota).Error; err != nil {
 		t.Fatal(err)
+	}
+	scopedInboundIDs := []int{a.Id}
+	if scopeSecondGroup {
+		scopedInboundIDs = append(scopedInboundIDs, b.Id)
 	}
 	for _, inboundID := range scopedInboundIDs {
 		if err := database.GetDB().Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: inboundID, CreatedAt: 1}).Error; err != nil {
@@ -484,7 +488,7 @@ func setupQuotaScopedGroupApply(t *testing.T, scopedInboundIDs []int) (*GroupSer
 }
 
 func TestGroupApplySharesOneQuotaAllocationAcrossAllScopedGroups(t *testing.T) {
-	gs, root, account, groupA, groupB, grant := setupQuotaScopedGroupApply(t, []int{1, 2})
+	gs, root, account, groupA, groupB, grant := setupQuotaScopedGroupApply(t, true)
 	if _, err := gs.Apply(root, account.Email, 0, []int{groupA, groupB}); err != nil {
 		t.Fatal("multi-group assignment within one quota scope failed:", err)
 	}
@@ -510,7 +514,7 @@ func TestGroupApplySharesOneQuotaAllocationAcrossAllScopedGroups(t *testing.T) {
 }
 
 func TestGroupApplyRejectsMembershipOutsideEveryActiveQuotaScope(t *testing.T) {
-	gs, root, account, groupA, groupB, grant := setupQuotaScopedGroupApply(t, []int{1})
+	gs, root, account, groupA, groupB, grant := setupQuotaScopedGroupApply(t, false)
 	if _, err := gs.Apply(root, account.Email, 0, []int{groupA, groupB}); err == nil {
 		t.Fatal("group outside the owner's active quota scope was accepted")
 	}
