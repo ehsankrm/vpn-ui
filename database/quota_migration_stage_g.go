@@ -447,6 +447,13 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				if err := tx.Create(&alloc).Error; err != nil {
 					return err
 				}
+				if err := tx.Create(&model.QuotaAllocationSource{
+					AllocationID: alloc.Id, CreditLotID: lot.Id,
+					AssignedBytes: rc.ChargedBytes, ConsumedBytes: used,
+					CreatedAt: now, UpdatedAt: now,
+				}).Error; err != nil {
+					return err
+				}
 				if err := tx.Create(&model.QuotaLedgerEntry{
 					IdempotencyKey: fmt.Sprintf("%s:alloc:%d:%d:%d", opKey, u.Id, rcIdx, alloc.Id),
 					OwnerUserID:    u.Id,
@@ -551,6 +558,12 @@ func RollbackStageGMigration(db *gorm.DB, operationKey string) error {
 						"reserved_bytes":  0,
 						"state":           model.QuotaLotRevoked,
 					}).Error; err != nil {
+					return err
+				}
+			}
+			if tx.Migrator().HasTable(&model.QuotaAllocationSource{}) {
+				if err := tx.Where("allocation_id IN (SELECT id FROM quota_allocations WHERE quota_id IN ?)", res.CreatedQuotaIDs).
+					Delete(&model.QuotaAllocationSource{}).Error; err != nil {
 					return err
 				}
 			}
