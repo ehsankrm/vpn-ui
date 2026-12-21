@@ -707,3 +707,32 @@ func TestDirectInboundMembershipWriteRollsBackWhenQuotaScopeIsMissing(t *testing
 	if err := db.Where("lot_key = ?", "multi-group-lot").First(&lot).Error; err != nil { t.Fatal(err) }
 	if lot.AvailableBytes != grant { t.Fatalf("failed direct membership consumed quota: %d", lot.AvailableBytes) }
 }
+
+
+func TestMultiQuotaGroupAssignmentKeepsStrictestSpeedCap(t *testing.T) {
+	gs, root, account, groupA, groupB, _ := setupQuotaScopedGroupApply(t, false)
+	db := database.GetDB()
+	var inboundA, inboundB int
+	for _, group := range mustGroups(t) {
+		if group.ID == groupA { inboundA = group.InboundIDs[0] }
+		if group.ID == groupB { inboundB = group.InboundIDs[0] }
+	}
+	if inboundA <= 0 || inboundB <= 0 { t.Fatal("missing inbound ids for test groups") }
+	if err := db.Model(&model.Quota{}).Where("owner_user_id = ? AND name = ?", root.Id, "multi-group").
+		Update("speed_limit_down_bytes_per_second", 1024).Error; err != nil { t.Fatal(err) }
+		secondQuota := model.Quota{OwnerUserID: root.Id, Name: "second-group", GroupID: inboundB, State: model.QuotaStateActive, MaxClients: 10, SpeedLimitDownBytesPerSecond: 2048, CreatedAt: 2, UpdatedAt: 2}
+	if err := db.Create(&secondQuota).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: secondQuota.Id, GroupID: inboundB, CreatedAt: 2}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.QuotaCreditLot{LotKey: "second-group-lot", QuotaID: secondQuota.Id, OwnerUserID: root.Id, GrantedByUserID: root.Id, GrantedBytes: 50000, AvailableBytes: 50000, State: model.QuotaLotAvailable, CreatedAt: 2}).Error; err != nil { t.Fatal(err) }
+
+	if _, err := gs.Apply(root, account.Email, 0, []int{groupA, groupB}); err != nil { t.Fatal(err) }
+	var refreshed model.Account
+	if err := db.First(&refreshed, account.Id).Error; err != nil { t.Fatal(err) }
+	if refreshed.SpeedLimitDown == nil || *refreshed.SpeedLimitDown != 1 {
+		t.Fatalf("looser second quota overwrote the stricter first quota speed cap: got %v want 1 KB/s", refreshed.SpeedLimitDown)
+	}
+	var allocations int64
+	if err := db.Model(&model.QuotaAllocation{}).Where("account_id = ?", account.Id).Count(&allocations).Error; err != nil || allocations != 2 {
+		t.Fatalf("expected one allocation in each independent quota, got %d err=%v", allocations, err)
+	}
+}
