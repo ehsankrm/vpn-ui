@@ -15,6 +15,17 @@ import (
 
 const stageGMigrationOperationType = "stage_g_legacy_migration"
 
+const maxInt64Value int64 = 1<<63 - 1
+
+// checkedAddNonNegativeInt64 prevents corrupt or extreme legacy counters from
+// wrapping during financial migration arithmetic. Inputs must be non-negative.
+func checkedAddNonNegativeInt64(a, b int64) (int64, bool) {
+	if a < 0 || b < 0 || a > maxInt64Value-b {
+		return 0, false
+	}
+	return a + b, true
+}
+
 // StageGMigrationOptions controls controlled migration from legacy ResellerProfile
 // and ClientTraffic structures into Stage A/B Quota, QuotaCreditLot, and QuotaLedgerEntry.
 type StageGMigrationOptions struct {
@@ -196,7 +207,14 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 					activeChargedSum = -1
 					break
 				}
-				activeChargedSum += rc.ChargedBytes
+				var sumOK bool
+				activeChargedSum, sumOK = checkedAddNonNegativeInt64(activeChargedSum, rc.ChargedBytes)
+				if !sumOK {
+					out.Skipped = append(out.Skipped, StageGMigrationSkipped{Entity: "reseller_profile", ID: u.Id, Reason: "active reseller charged-byte total overflows int64"})
+					rcEmails = nil
+					activeChargedSum = -1
+					break
+				}
 				if rc.ChargedBytes > 0 && strings.TrimSpace(rc.Email) == "" {
 					out.Skipped = append(out.Skipped, StageGMigrationSkipped{
 						Entity: "reseller_client", ID: rc.Id,
@@ -316,7 +334,13 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 					}
 					used := tr.AllTime - base
 					trafficByEmail[key] = used
-					activeTrafficSum += used
+					var sumOK bool
+					activeTrafficSum, sumOK = checkedAddNonNegativeInt64(activeTrafficSum, used)
+					if !sumOK {
+						out.Skipped = append(out.Skipped, StageGMigrationSkipped{Entity: "reseller_profile", ID: u.Id, Reason: "historical client traffic total overflows int64"})
+						trafficByEmail = nil
+						break
+					}
 				}
 				if trafficByEmail == nil {
 					continue
@@ -376,9 +400,20 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				if used > rc.ChargedBytes {
 					used = rc.ChargedBytes
 				}
-				activeConsumedSum += used
+				var sumOK bool
+				activeConsumedSum, sumOK = checkedAddNonNegativeInt64(activeConsumedSum, used)
+				if !sumOK {
+					out.Skipped = append(out.Skipped, StageGMigrationSkipped{Entity: "reseller_profile", ID: u.Id, Reason: "active consumed-byte total overflows int64"})
+					activeConsumedSum = -1
+					break
+				}
 			}
-			totalConsumed := historicalDeletedUsage + activeConsumedSum
+			if activeConsumedSum < 0 { continue }
+			totalConsumed, totalConsumedOK := checkedAddNonNegativeInt64(historicalDeletedUsage, activeConsumedSum)
+			if !totalConsumedOK || totalConsumed > allowanceBytes {
+				out.Skipped = append(out.Skipped, StageGMigrationSkipped{Entity: "reseller_profile", ID: u.Id, Reason: "total historical consumption is outside the provable allowance"})
+				continue
+			}
 
 			// Collect provable inbound/group scopes from explicit AccountInbound membership and reseller-owned inbounds.
 			groupSet := make(map[int]bool)
