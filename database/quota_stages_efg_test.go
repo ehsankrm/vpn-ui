@@ -32,6 +32,8 @@ func openStagesEFGTestDB(t *testing.T) *gorm.DB {
 		&model.ResellerProfile{},
 		&model.ResellerClient{},
 		&model.Account{},
+		&model.Inbound{},
+		&model.AccountInbound{},
 		&xray.ClientTraffic{},
 		&model.Quota{},
 		&model.QuotaGroupScope{},
@@ -236,6 +238,9 @@ func TestStageGMigrationIdempotentSkipsAmbiguousAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := db.Create(&model.ResellerClient{UserId: 2, Email: "RES2-CLIENT@EXAMPLE.TEST"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Inbound{Id: 1, UserId: 2, Tag: "reseller-group", Port: 20001, Protocol: model.VLESS, Enable: true}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&xray.ClientTraffic{Email: acc.Email, InboundId: 1, AllTime: twoGiB, Enable: true}).Error; err != nil {
@@ -622,6 +627,9 @@ func TestStageGBackupRestoreUpgradeAndLegacyPreservation(t *testing.T) {
 	if err := db.Create(&model.ResellerClient{UserId: 2, Email: "legacy-keep@example.test"}).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Create(&model.Inbound{Id: 1, UserId: 2, Tag: "legacy-group", Port: 20001, Protocol: model.VLESS, Enable: true}).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Create(&xray.ClientTraffic{Email: "legacy-keep@example.test", InboundId: 1, Up: 6000, Down: 6000, Enable: true}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -695,7 +703,13 @@ func TestStageGMigrationPreservesActiveClientChargedBytesAndHistory(t *testing.T
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Create(&model.Inbound{Id: 1, UserId: 2, Tag: "active-group", Port: 20001, Protocol: model.VLESS, Enable: true}).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Create(&model.Account{Id: 10, Email: "active@example.test", OwnerAdminID: 2}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.AccountInbound{AccountId: 10, InboundId: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&model.ResellerClient{
