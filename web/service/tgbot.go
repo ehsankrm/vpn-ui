@@ -2284,7 +2284,7 @@ func (t *Tgbot) SendQuotaRenewalNotices() {
 				msg += fmt.Sprintf("\nAdded: %.2f GiB", float64(notice.AmountBytes)/(1<<30))
 			}
 			if notice.ExpiresAt > 0 {
-				msg += "\nExpires: " + html.EscapeString(t.formatMessageTime(time.UnixMilli(notice.ExpiresAt)))
+				msg += "\nExpires: " + html.EscapeString(t.formatMessageTime(time.Unix(notice.ExpiresAt, 0)))
 			} else {
 				msg += "\nValidity: unlimited"
 			}
