@@ -2663,8 +2663,16 @@ body.dark .custom-geo-section .ant-table:not(.ant-table-expanded-row .ant-table)
   color:rgb(0 0 0 / .65);
 }
 
+.trusted-device-item {
+  border-color:#e8e8e8;
+}
+
 .dark .trusted-devices {
   color:var(--dark-color-text-primary);
+}
+
+.dark .trusted-device-item {
+  border-color:var(--dark-color-surface-400);
 }
 
 .trusted-device-details,

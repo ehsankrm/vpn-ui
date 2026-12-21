@@ -44,7 +44,7 @@
         </a-space>
         <a-input-search v-if="owner && devices.length" v-model="search" placeholder='{{ i18n "trustedDevice.search" }}' :style="{marginTop:'16px'}"></a-input-search>
         <a-list v-if="devices.length" :data-source="visibleDevices" :pagination="{pageSize: 8}" :style="{marginTop:'12px'}">
-          <a-list-item slot="renderItem" slot-scope="device" :style="{borderColor: 'var(--border)'}">
+          <a-list-item class="trusted-device-item" slot="renderItem" slot-scope="device">
             <div class="trusted-device-details" :style="{minWidth: 0, width: '100%', overflowWrap: 'anywhere'}">
               <strong>[[ device.username ]]</strong>
               <a-tag v-if="owner">[[ role(device) ]]</a-tag>

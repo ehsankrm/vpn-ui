@@ -139,10 +139,10 @@ assert.ok(fairUseMarkup.includes("minWidth: '112px'"),
   'speed unit selectors must retain enough width to show the full unit');
 const trusted = fs.readFileSync('web/html/component/trusted_devices.html', 'utf8');
 const trustedCss = fs.readFileSync('web/assets/css/custom.css', 'utf8');
-assert.ok(trusted.includes('class="trusted-devices"') && trusted.includes('class="trusted-device-meta"'),
+assert.ok(trusted.includes('class="trusted-devices"') && trusted.includes('class="trusted-device-meta"') && trusted.includes('class="trusted-device-item"'),
   'trusted-device details must use explicit semantic classes');
-assert.ok(!/var\(--text(?:-2)?\)/.test(trusted),
-  'trusted-device markup must not reference undefined text variables');
+assert.ok(!/var\(--(?:text(?:-2)?|border)\)/.test(trusted),
+  'trusted-device markup must not reference undefined theme variables');
 assert.ok(trustedCss.includes('.dark .trusted-devices') && trustedCss.includes('.dark .trusted-device-meta'),
   'trusted-device content and secondary metadata must have explicit dark-theme colours');
 assert.ok(trustedCss.includes('var(--dark-color-text-primary)') && trustedCss.includes('var(--dark-color-text-secondary)'),
