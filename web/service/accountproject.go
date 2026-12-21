@@ -530,6 +530,9 @@ func (s *AccountService) SyncInboundAccounts(tx *gorm.DB, inboundId int, creator
 		}
 		dropped = append(dropped, membership.AccountId)
 	}
+	if len(dropped) > 0 && GroupsMigrated(tx) {
+		return errors.New("group-managed account membership must be changed through group operations")
+	}
 	if len(dropped) > 0 {
 		var droppedAccounts []model.Account
 		if err := tx.Where("id IN ?", dropped).Find(&droppedAccounts).Error; err != nil { return err }
@@ -1969,14 +1972,11 @@ func (s *AccountService) DropMembership(tx *gorm.DB, inboundId int, email string
 		return err
 	}
 
+	if GroupsMigrated(tx) {
+		return errors.New("group-managed accounts must be removed through group membership operations")
+	}
 	if err := deleteLastTrashClients(tx, inboundId, []int{account.Id}); err != nil {
 		return err
 	}
-	if err := tx.Where("account_id = ? AND inbound_id = ?", account.Id, inboundId).Delete(&model.AccountInbound{}).Error; err != nil {
-		return err
-	}
-	// DropMembership is also used by background sync and reseller cascade paths,
-	// not only the interactive controller. Refund here so every caller releases
-	// unused quota when this was the last membership inside its quota scope.
-	return refundRemovedInboundQuotaMembershipsTx(tx, &account, []int{inboundId}, "account_membership_dropped")
+	return tx.Where("account_id = ? AND inbound_id = ?", account.Id, inboundId).Delete(&model.AccountInbound{}).Error
 }
