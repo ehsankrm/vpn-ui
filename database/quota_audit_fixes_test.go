@@ -460,3 +460,37 @@ func TestQuotaOwnerResolutionRejectsCaseFoldedDuplicateRepresentativeMappings(t 
 		t.Fatalf("ambiguous case-insensitive representative mapping must fail closed, owner=%d err=%v", ownerID, err)
 	}
 }
+
+
+func TestQuotaClientUpdateHonorsStrictestSpeedCapAcrossAllAllocations(t *testing.T) {
+	db := openAuditFixesTestDB(t)
+	now := time.Now().Unix()
+	account := model.Account{Id: 24, Email: "multi-speed@test", OwnerAdminID: 99, TotalGB: 1000, Enable: true}
+	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
+	quotas := []model.Quota{
+		{OwnerUserID: 99, Name: "strict", GroupID: 17, State: model.QuotaStateActive, SpeedLimitDownBytesPerSecond: 1024},
+		{OwnerUserID: 99, Name: "loose", GroupID: 18, State: model.QuotaStateActive, SpeedLimitDownBytesPerSecond: 2048},
+	}
+	for i := range quotas {
+		if err := db.Create(&quotas[i]).Error; err != nil { t.Fatal(err) }
+		if err := db.Create(&model.QuotaAllocation{QuotaID: quotas[i].Id, AccountID: account.Id, AccountEmail: account.Email, GroupID: quotas[i].GroupID, AssignedBytes: 1000, PackageQuotaBytes: 1000, State: model.QuotaAllocationActive, CreatedAt: now}).Error; err != nil { t.Fatal(err) }
+	}
+	oldClient := model.Client{Email: account.Email, TotalGB: 1000, Enable: true}
+	newClient := model.Client{Email: account.Email, TotalGB: 1000, Enable: true}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		return EnforceQuotaClientUpdateTx(tx, 17, oldClient, newClient, "multi-speed-update")
+	}); err != nil { t.Fatal(err) }
+	var refreshed model.Account
+	if err := db.First(&refreshed, account.Id).Error; err != nil { t.Fatal(err) }
+	if refreshed.SpeedLimitDown == nil || *refreshed.SpeedLimitDown != 1 {
+		t.Fatalf("update did not apply strictest quota speed cap: got %v want 1 KB/s", refreshed.SpeedLimitDown)
+	}
+
+	tooFast := 1.5
+	newClient.SpeedLimitDown = &tooFast
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		return EnforceQuotaClientUpdateTx(tx, 17, oldClient, newClient, "multi-speed-update-too-fast")
+	}); !errors.Is(err, ErrQuotaSpeedLimitExceeded) {
+		t.Fatalf("update above another group's stricter speed cap must fail, got %v", err)
+	}
+}
