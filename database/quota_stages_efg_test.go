@@ -1233,11 +1233,8 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 		t.Fatal(err)
 	}
 	if lot.GrantedBytes != tenGiB || lot.AvailableBytes != 7*oneGiB ||
-		lot.ReservedBytes != twoGiB || lot.ConsumedBytes != oneGiB {
-		t.Fatalf("migrated lot must conserve grant across available/reserved/consumed; got %+v", lot)
-	}
-	if lot.AvailableBytes+lot.ReservedBytes+lot.ConsumedBytes != lot.GrantedBytes {
-		t.Fatalf("migrated lot balance does not reconcile: %+v", lot)
+		lot.ReservedBytes != 0 || lot.ConsumedBytes != oneGiB {
+		t.Fatalf("migrated lot must retain only unallocated availability; client reservation belongs to the allocation: %+v", lot)
 	}
 
 	var allocation model.QuotaAllocation
@@ -1254,6 +1251,11 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 	}
 	if source.AssignedBytes != threeGiB || source.ConsumedBytes != oneGiB {
 		t.Fatalf("unexpected allocation source provenance: %+v", source)
+	}
+	dashboard, err := GetQuotaDashboard(db, &model.User{Id: ownerID, IsSuperAdmin: true}, 0, false, 10)
+	if err != nil || len(dashboard.Quotas) != 1 || !dashboard.Quotas[0].AccountingBalanced ||
+		dashboard.Quotas[0].TotalBalanceBytes != 9*oneGiB {
+		t.Fatalf("migrated active allocation must reconcile without double-counting lot and allocation reservations: %+v err=%v", dashboard, err)
 	}
 
 	if err := RollbackStageGMigration(db, "stage-g-active-reservation"); err != nil {
