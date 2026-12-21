@@ -2278,11 +2278,15 @@ func (t *Tgbot) SendQuotaRenewalNotices() {
 		}
 		msg := ""
 		if notice.Kind == "allocation_auto_renew" {
-			msg = fmt.Sprintf("<b>Quota allocation auto-renewed</b>\nQuota: %s\nClient: %s\nAdded: %.2f GiB",
-				html.EscapeString(notice.QuotaName), html.EscapeString(notice.AccountEmail),
-				float64(notice.AmountBytes)/(1<<30))
+			msg = fmt.Sprintf("<b>Quota allocation auto-renewed</b>\nQuota: %s\nClient: %s",
+				html.EscapeString(notice.QuotaName), html.EscapeString(notice.AccountEmail))
+			if notice.AmountBytes > 0 {
+				msg += fmt.Sprintf("\nAdded: %.2f GiB", float64(notice.AmountBytes)/(1<<30))
+			}
 			if notice.ExpiresAt > 0 {
 				msg += "\nExpires: " + html.EscapeString(t.formatMessageTime(time.UnixMilli(notice.ExpiresAt)))
+			} else {
+				msg += "\nValidity: unlimited"
 			}
 		} else {
 			msg = fmt.Sprintf("<b>Quota credit renewed</b>\nQuota: %s\nAdded: %.2f GiB",
