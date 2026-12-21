@@ -762,7 +762,14 @@ func TestRemovingLastQuotaScopedGroupRefundsAndReaddingReactivatesSameAllocation
 	if len(after) != 1 || after[0].Id != allocationID || after[0].State != model.QuotaAllocationActive || after[0].AssignedBytes != account.TotalGB {
 		t.Fatalf("re-add must reuse and fund the original allocation row exactly once: %+v", after)
 	}
-	if _, err := database.LoadQuotaAllocationSourcesForTest(database.GetDB(), allocationID); err != nil {
-		t.Fatalf("reactivated source slices are inconsistent: %v", err)
+	var sources []model.QuotaAllocationSource
+	if err := database.GetDB().Where("allocation_id = ?", allocationID).Find(&sources).Error; err != nil { t.Fatal(err) }
+	var netAssigned, sourceConsumed int64
+	for _, source := range sources {
+		netAssigned += source.AssignedBytes - source.ReturnedBytes
+		sourceConsumed += source.ConsumedBytes
+	}
+	if len(sources) == 0 || netAssigned != after[0].AssignedBytes || sourceConsumed != after[0].ConsumedBytes {
+		t.Fatalf("reactivated source slices are inconsistent: sources=%+v allocation=%+v", sources, after[0])
 	}
 }
