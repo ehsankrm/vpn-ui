@@ -198,6 +198,16 @@ func EnforceQuotaClientCreateTx(tx *gorm.DB, ownerID, inboundID int, clients []m
 			case model.QuotaAllocationActive, QuotaAllocationPeriodSuspended, "exhausted":
 				// Existing allocations, including suspended or exhausted packages,
 				// are the same quota/account assignment across all its inbounds.
+				// Still apply this quota's speed cap: a previous edit or older code
+				// may have left the shared account above the quota's limit.
+				updates := map[string]any{}
+				if c.SpeedLimitDown != nil { updates["speed_limit_down"] = *c.SpeedLimitDown }
+				if c.SpeedLimitUp != nil { updates["speed_limit_up"] = *c.SpeedLimitUp }
+				if len(updates) > 0 {
+					if err := tx.Model(&model.Account{}).Where("id = ?", acc.Id).Updates(updates).Error; err != nil {
+						return err
+					}
+				}
 				continue
 			case model.QuotaAllocationReleased:
 				if existingAlloc.ReservedBytes != 0 {
