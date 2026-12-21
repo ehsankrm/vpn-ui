@@ -792,6 +792,32 @@ func migrateLegacyOwnerAccountsQuotaTx(
 		groupsByAccount[membership.AccountID][membership.InboundID] = true
 		groupSet[membership.InboundID] = true
 	}
+	// The initial pool must also be usable on groups the owner is allowed to
+	// create clients on, not only groups where an old client happened to exist.
+	if tx.Migrator().HasTable(&model.InboundAccess{}) {
+		var grantedInboundIDs []int
+		if err := tx.Model(&model.InboundAccess{}).Where("user_id = ?", owner.Id).
+			Pluck("inbound_id", &grantedInboundIDs).Error; err != nil {
+			return err
+		}
+		for _, groupID := range grantedInboundIDs {
+			if groupID > 0 { groupSet[groupID] = true }
+		}
+	}
+	var additionalInboundIDs []int
+	if owner.IsSuperAdmin || owner.IsPanelOwner {
+		if err := tx.Model(&model.Inbound{}).Order("id ASC").Pluck("id", &additionalInboundIDs).Error; err != nil {
+			return err
+		}
+	} else {
+		if err := tx.Model(&model.Inbound{}).Where("user_id = ?", owner.Id).
+			Order("id ASC").Pluck("id", &additionalInboundIDs).Error; err != nil {
+			return err
+		}
+	}
+	for _, groupID := range additionalInboundIDs {
+		if groupID > 0 { groupSet[groupID] = true }
+	}
 	for _, account := range accounts {
 		if len(groupsByAccount[account.Id]) == 0 {
 			out.Skipped = append(out.Skipped, StageGMigrationSkipped{
