@@ -59,6 +59,7 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 
 	desired := make(map[quotaPeriodMembershipKey]string, len(candidates))
 	suspendedByInbound := make(map[int]map[string]bool)
+	candidateAccounts := make(map[int]bool, len(candidates))
 	for _, candidate := range candidates {
 		email := strings.ToLower(strings.TrimSpace(candidate.Email))
 		if candidate.AccountID <= 0 || candidate.GroupID <= 0 || email == "" {
@@ -69,14 +70,28 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 		}
 		key := quotaPeriodMembershipKey{accountID: candidate.AccountID, inboundID: candidate.GroupID}
 		desired[key] = email
+		candidateAccounts[candidate.AccountID] = true
 		if suspendedByInbound[candidate.GroupID] == nil {
 			suspendedByInbound[candidate.GroupID] = make(map[string]bool)
 		}
 		suspendedByInbound[candidate.GroupID][email] = true
 	}
 
+	// Reconcile only memberships for affected accounts plus previously suspended
+	// rows that may need clearing after a rollover. Scanning every AccountInbound
+	// on every traffic tick makes this maintenance path scale with the whole panel.
 	var memberships []model.AccountInbound
-	if err := tx.Find(&memberships).Error; err != nil {
+	membershipQuery := tx
+	if len(candidateAccounts) > 0 {
+		accountIDs := make([]int, 0, len(candidateAccounts))
+		for accountID := range candidateAccounts {
+			accountIDs = append(accountIDs, accountID)
+		}
+		membershipQuery = membershipQuery.Where("quota_suspended = ? OR account_id IN ?", true, accountIDs)
+	} else {
+		membershipQuery = membershipQuery.Where("quota_suspended = ?", true)
+	}
+	if err := membershipQuery.Find(&memberships).Error; err != nil {
 		return nil, false, err
 	}
 	membershipExists := make(map[quotaPeriodMembershipKey]bool, len(memberships))
