@@ -566,21 +566,31 @@ func RefundQuotaClientByEmailTx(tx *gorm.DB, inboundID int, email, reason, opera
 			Pluck("inbound_id", &otherInboundIDs).Error; err != nil {
 			return 0, err
 		}
-		hasScopeTable := tx.Migrator().HasTable(&model.QuotaGroupScope{})
-		for _, otherID := range otherInboundIDs {
-			if qt.GroupID == otherID {
-				return 0, nil
+		hasExplicitScope := false
+		if tx.Migrator().HasTable(&model.QuotaGroupScope{}) {
+			var scopeCount int64
+			if err := tx.Model(&model.QuotaGroupScope{}).Where("quota_id = ?", qt.Id).Count(&scopeCount).Error; err != nil {
+				return 0, err
 			}
-			if hasScopeTable {
-				var cnt int64
+			hasExplicitScope = scopeCount > 0
+		}
+		for _, otherID := range otherInboundIDs {
+			if hasExplicitScope {
+				// Once a quota has explicit scopes, its legacy GroupID is metadata
+				// only. Another account membership retains the allocation only when
+				// that group is also present in the authoritative scope.
+				var matchingScope int64
 				if err := tx.Model(&model.QuotaGroupScope{}).
 					Where("quota_id = ? AND group_id = ?", qt.Id, otherID).
-					Count(&cnt).Error; err != nil {
+					Count(&matchingScope).Error; err != nil {
 					return 0, err
 				}
-				if cnt > 0 {
+				if matchingScope > 0 {
 					return 0, nil
 				}
+			} else if qt.GroupID == otherID {
+				// Legacy single-group quotas still use GroupID as their scope.
+				return 0, nil
 			}
 		}
 	}
