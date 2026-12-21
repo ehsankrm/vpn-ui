@@ -41,18 +41,28 @@ func FindOwnerQuotaForInboundTx(tx *gorm.DB, ownerID, inboundID int) (*model.Quo
 	hasScopeTable := tx.Migrator().HasTable(&model.QuotaGroupScope{})
 	for i := range quotas {
 		q := quotas[i]
+		if hasScopeTable {
+			var scopeCount int64
+			if err := tx.Model(&model.QuotaGroupScope{}).
+				Where("quota_id = ?", q.Id).Count(&scopeCount).Error; err != nil {
+				return nil, err
+			}
+			if scopeCount > 0 {
+				var matchingScope int64
+				if err := tx.Model(&model.QuotaGroupScope{}).
+					Where("quota_id = ? AND group_id = ?", q.Id, inboundID).
+					Count(&matchingScope).Error; err != nil {
+					return nil, err
+				}
+				if matchingScope > 0 {
+					return &q, nil
+				}
+				continue
+			}
+		}
+		// Legacy quotas without explicit scopes continue to use GroupID.
 		if q.GroupID == inboundID {
 			return &q, nil
-		}
-		if hasScopeTable {
-			var cnt int64
-			if err := tx.Model(&model.QuotaGroupScope{}).
-				Where("quota_id = ? AND group_id = ?", q.Id, inboundID).
-				Count(&cnt).Error; err != nil {
-				return nil, err
-			} else if cnt > 0 {
-				return &q, nil
-			}
 		}
 	}
 	return nil, nil
