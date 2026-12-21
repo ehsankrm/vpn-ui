@@ -1197,6 +1197,12 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Create(&model.Inbound{
+		Id: 9, UserId: resellerID, Tag: "quota-suspended-group", Port: 20009,
+		Protocol: model.VLESS, Enable: true,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
 	account := model.Account{Id: accountID, Email: "active-reseller-client@example.test"}
 	if err := db.Create(&account).Error; err != nil {
 		t.Fatal(err)
@@ -1209,6 +1215,11 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 	disabledMembership := false
 	if err := db.Create(&model.AccountInbound{
 		AccountId: accountID, InboundId: 8, Enable: &disabledMembership,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.AccountInbound{
+		AccountId: accountID, InboundId: 9, QuotaSuspended: true,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
