@@ -2,6 +2,7 @@ package database
 
 import (
 	"testing"
+	"errors"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"gorm.io/gorm"
@@ -99,5 +100,39 @@ func TestQuotaAllocationAutoRenewExpiryRefundsUnusedBeforeFundingNextPeriod(t *t
 	for _, source := range sources { netAssigned += source.AssignedBytes-source.ReturnedBytes; consumed += source.ConsumedBytes }
 	if netAssigned != got.AssignedBytes || consumed != got.ConsumedBytes {
 		t.Fatalf("source provenance no longer reconciles: assigned=%d/%d consumed=%d/%d", netAssigned, got.AssignedBytes, consumed, got.ConsumedBytes)
+	}
+}
+
+func TestConfigureQuotaAllocationAutoRenewIsOwnerScopedAndValidatesPlan(t *testing.T) {
+	db := quotaAutoRenewTestDB(t)
+	owner := model.User{Username: "policy-owner", Enable: true}
+	other := model.User{Username: "other-owner", Enable: true}
+	if err := db.Create(&owner).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&other).Error; err != nil { t.Fatal(err) }
+	quota := model.Quota{OwnerUserID: owner.Id, Name: "policy", State: model.QuotaStateActive}
+	if err := db.Create(&quota).Error; err != nil { t.Fatal(err) }
+	allocation := model.QuotaAllocation{QuotaID: quota.Id, AccountID: 31, AssignedBytes: 100,
+		PackageQuotaBytes: 100, State: model.QuotaAllocationActive}
+	if err := db.Create(&allocation).Error; err != nil { t.Fatal(err) }
+
+	limit, volume, duration := 3, int64(200), int64(86400000)
+	if err := ConfigureQuotaAllocationAutoRenew(db, &other, quota.Id, allocation.Id,
+		true, &limit, &volume, &duration, false, true); !errors.Is(err, ErrQuotaDashboardAccessDenied) {
+		t.Fatalf("non-owner must not configure another quota: %v", err)
+	}
+	if err := ConfigureQuotaAllocationAutoRenew(db, &owner, quota.Id, allocation.Id,
+		true, &limit, &volume, &duration, false, true); err != nil { t.Fatal(err) }
+	var got model.QuotaAllocation
+	if err := db.First(&got, allocation.Id).Error; err != nil { t.Fatal(err) }
+	if !got.AutoRenewEnabled || got.AutoRenewLimit != 3 || got.AutoRenewCount != 0 ||
+		got.AutoRenewQuotaBytes == nil || *got.AutoRenewQuotaBytes != volume ||
+		got.AutoRenewDuration == nil || *got.AutoRenewDuration != duration {
+		t.Fatalf("auto-renew package was not persisted: %+v", got)
+	}
+	if err := ConfigureQuotaAllocationAutoRenew(db, &owner, quota.Id, allocation.Id,
+		true, nil, nil, nil, true, false); err != nil { t.Fatal(err) }
+	if err := db.First(&got, allocation.Id).Error; err != nil { t.Fatal(err) }
+	if got.AutoRenewQuotaBytes != nil || got.AutoRenewDuration != nil || !got.AutoRenewEnabled {
+		t.Fatalf("clearing overrides should inherit the current package: %+v", got)
 	}
 }
