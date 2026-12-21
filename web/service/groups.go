@@ -437,6 +437,7 @@ func enforceAccountInboundQuotaCoverageTx(tx *gorm.DB, account *model.Account, i
 }
 
 func (s *GroupService) Save(user *model.User, id int, name string, inboundIDs []int, disabled ...bool) (*GroupView, []int, error) {
+	defer database.LockQuotaMutation()()
 	action := model.PermCreateGroup
 	if id > 0 {
 		action = model.PermEditGroup
@@ -660,6 +661,7 @@ func (s *GroupService) Delete(user *model.User, id int) error {
 // Apply writes account-to-group links and their inbound union in one transaction.
 // Invisible existing groups are retained for delegated editors.
 func (s *GroupService) Apply(user *model.User, email string, anchor int, groupIDs []int, operation ...database.AccountAudit) ([]int, error) {
+	defer database.LockQuotaMutation()()
 	choices, err := s.List(user, false)
 	if err != nil {
 		return nil, err
@@ -795,6 +797,7 @@ func (s *GroupService) Apply(user *model.User, email string, anchor int, groupID
 
 // MoveMembers replaces the source association for every account in the group.
 func (s *GroupService) MoveMembers(user *model.User, source, destination int) (int, []int, error) {
+	defer database.LockQuotaMutation()()
 	if user == nil || user.IsRepresentativeAccount() || user.IsReseller || !user.Can(model.PermBulkOperation) {
 		return 0, nil, ErrBulkNoMembership
 	}
