@@ -90,6 +90,7 @@ func initModels() error {
 		&model.QuotaGroupScope{},
 		&model.QuotaCreditLot{},
 		&model.QuotaAllocation{},
+		&model.QuotaAllocationSource{},
 		&model.QuotaOperation{},
 		&model.QuotaRenewalNotice{},
 		&model.QuotaLedgerEntry{},

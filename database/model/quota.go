@@ -193,6 +193,20 @@ type QuotaAllocation struct {
 	ExpiresAt        int64  `json:"expiresAt" gorm:"not null;default:0;index"`
 }
 
+// QuotaAllocationSource records the exact credit-lot slices that funded an allocation.
+// AssignedBytes is the amount moved out of the lot; ConsumedBytes and ReturnedBytes
+// are monotonic projections updated transactionally with the corresponding ledger effects.
+type QuotaAllocationSource struct {
+	Id             int   `json:"id" gorm:"primaryKey;autoIncrement"`
+	AllocationID   int   `json:"allocationId" gorm:"not null;uniqueIndex:ux_quota_allocation_source,priority:1;index"`
+	CreditLotID    int   `json:"creditLotId" gorm:"not null;uniqueIndex:ux_quota_allocation_source,priority:2;index"`
+	AssignedBytes  int64 `json:"assignedBytes" gorm:"not null;default:0"`
+	ConsumedBytes  int64 `json:"consumedBytes" gorm:"not null;default:0"`
+	ReturnedBytes  int64 `json:"returnedBytes" gorm:"not null;default:0"`
+	CreatedAt      int64 `json:"createdAt" gorm:"not null;default:0"`
+	UpdatedAt      int64 `json:"updatedAt" gorm:"not null;default:0"`
+}
+
 // QuotaOperation is the idempotency envelope for grants, transfers, renewals and allocations.
 type QuotaOperation struct {
 	Id            int    `json:"id" gorm:"primaryKey;autoIncrement"`
