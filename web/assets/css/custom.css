@@ -2657,3 +2657,25 @@ body.dark .custom-geo-section .ant-table:not(.ant-table-expanded-row .ant-table)
   border-color:var(--dark-color-surface-400);
 }
 
+
+/* Trusted-device details use explicit theme-aware colours; never rely on undefined --text tokens. */
+.trusted-devices {
+  color:rgb(0 0 0 / .65);
+}
+
+.dark .trusted-devices {
+  color:var(--dark-color-text-primary);
+}
+
+.trusted-device-details,
+.trusted-device-browser {
+  color:inherit;
+}
+
+.trusted-device-meta {
+  color:rgb(0 0 0 / .55);
+}
+
+.dark .trusted-device-meta {
+  color:var(--dark-color-text-secondary);
+}
