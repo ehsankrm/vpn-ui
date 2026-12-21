@@ -19,7 +19,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/xray"
 )
 
-// Real VMess and Shadowsocks TCP/UDP flows share one account while QueryStats
+// Real VMess, Shadowsocks, VLESS and Trojan flows share one account while QueryStats
 // repeatedly resets counters. Both memberships must keep their own exact bytes,
 // and the account must be charged their sum once. No internet/root is needed.
 func TestCoreTrafficRealConcurrentProtocols(t *testing.T) {
@@ -83,10 +83,12 @@ func TestCoreTrafficRealConcurrentProtocols(t *testing.T) {
 		u.Close()
 		return n
 	}
-	vmessPort, ssPort, apiPort := port(), port(), port()
+	vmessPort, ssPort, vlessPort, trojanPort, apiPort := port(), port(), port(), port(), port()
 	vmess := seedTaggedInbound(t, model.VMESS, vmessPort, []map[string]any{{"id": uuid, "email": email, "enable": true, "totalGB": float64(0)}})
 	ss := seedTaggedInbound(t, model.Shadowsocks, ssPort, nil)
-	seedAccountOn(t, svc, email, vmess, ss)
+	vless := seedTaggedInbound(t, model.Protocol("vless"), vlessPort, []map[string]any{{"id": uuid, "email": email, "enable": true}})
+	trojan := seedTaggedInbound(t, model.Protocol("trojan"), trojanPort, []map[string]any{{"password": "trojan-integration-secret", "email": email, "enable": true}})
+	seedAccountOn(t, svc, email, vmess, ss, vless, trojan)
 	seedAccountTraffic(t, email, vmess.Id)
 	account, err := svc.GetAccountByEmail(email)
 	if err != nil || account == nil {
@@ -119,32 +121,31 @@ func TestCoreTrafficRealConcurrentProtocols(t *testing.T) {
 		"inbounds": []any{
 			vmessListener,
 			inbound(ss.Tag, "shadowsocks", ssPort, map[string]any{"method": "chacha20-ietf-poly1305", "clients": []any{map[string]any{"method": "chacha20-ietf-poly1305", "password": "integration-secret", "email": email}}, "network": "tcp,udp"}),
+			inbound(vless.Tag, "vless", vlessPort, map[string]any{"decryption": "none", "clients": []any{map[string]any{"id": uuid, "email": email}}}),
+			inbound(trojan.Tag, "trojan", trojanPort, map[string]any{"clients": []any{map[string]any{"password": "trojan-integration-secret", "email": email}}}),
 			inbound("api", "dokodemo-door", apiPort, map[string]any{"address": "127.0.0.1"}),
 		},
 		"outbounds": []any{map[string]any{"protocol": "freedom", "settings": map[string]any{"ipsBlocked": []string{}, "finalRules": []any{map[string]any{"action": "allow", "ip": []string{"127.0.0.1/32"}}}}}},
 		"routing":   map[string]any{"rules": []any{map[string]any{"type": "field", "inboundTag": []string{"api"}, "outboundTag": "api"}}},
 	}
-	entry := []int{port(), port(), port(), port()}
+	flowNames := []string{"vmess-tcp", "vmess-udp", "ss-tcp", "ss-udp", "vless-tcp", "trojan-tcp"}
+	flowNetworks := []string{"tcp", "udp", "tcp", "udp", "tcp", "tcp"}
+	flowTargets := []int{tcpTarget, udpTarget, tcpTarget, udpTarget, tcpTarget, tcpTarget}
+	flowOutbounds := []string{"vmess-out", "vmess-out", "ss-out", "ss-out", "vless-out", "trojan-out"}
+	entry := make([]int, len(flowNames))
 	var ins, rules []any
-	for i, name := range []string{"vmess-tcp", "vmess-udp", "ss-tcp", "ss-udp"} {
-		network := "tcp"
-		target := tcpTarget
-		if i%2 == 1 {
-			network = "udp"
-			target = udpTarget
-		}
-		out := "vmess-out"
-		if i >= 2 {
-			out = "ss-out"
-		}
-		ins = append(ins, inbound(name, "dokodemo-door", entry[i], map[string]any{"address": "127.0.0.1", "port": target, "network": network}))
-		rules = append(rules, map[string]any{"type": "field", "inboundTag": []string{name}, "outboundTag": out})
+	for i, name := range flowNames {
+		entry[i] = port()
+		ins = append(ins, inbound(name, "dokodemo-door", entry[i], map[string]any{"address": "127.0.0.1", "port": flowTargets[i], "network": flowNetworks[i]}))
+		rules = append(rules, map[string]any{"type": "field", "inboundTag": []string{name}, "outboundTag": flowOutbounds[i]})
 	}
 	client := map[string]any{
 		"log": map[string]any{"loglevel": "debug"}, "inbounds": ins, "routing": map[string]any{"rules": rules},
 		"outbounds": []any{
 			map[string]any{"tag": "vmess-out", "protocol": "vmess", "settings": map[string]any{"vnext": []any{map[string]any{"address": "127.0.0.1", "port": vmessPort, "users": []any{map[string]any{"id": uuid, "security": "aes-128-gcm"}}}}}},
 			map[string]any{"tag": "ss-out", "protocol": "shadowsocks", "settings": map[string]any{"servers": []any{map[string]any{"address": "127.0.0.1", "port": ssPort, "method": "chacha20-ietf-poly1305", "password": "integration-secret"}}}},
+			map[string]any{"tag": "vless-out", "protocol": "vless", "settings": map[string]any{"vnext": []any{map[string]any{"address": "127.0.0.1", "port": vlessPort, "users": []any{map[string]any{"id": uuid, "encryption": "none"}}}}}},
+			map[string]any{"tag": "trojan-out", "protocol": "trojan", "settings": map[string]any{"servers": []any{map[string]any{"address": "127.0.0.1", "port": trojanPort, "password": "trojan-integration-secret"}}}},
 		},
 	}
 	start := func(name string, conf any, ready int) {
@@ -212,20 +213,19 @@ func TestCoreTrafficRealConcurrentProtocols(t *testing.T) {
 	}
 	defer api.Close()
 	var wg sync.WaitGroup
-	errors := make(chan error, 4)
+	errors := make(chan error, len(entry))
 	for i, p := range entry {
 		wg.Add(1)
 		go func(i, p int) {
 			defer wg.Done()
-			network := "tcp"
+			network := flowNetworks[i]
 			size, count := 32768, 8
-			if i >= 2 {
+			if i == 2 || i == 3 {
 				size, count = 49152, 11
 			}
-			if i%2 == 1 {
-				network = "udp"
+			if network == "udp" {
 				size, count = 1000, 5
-				if i >= 2 {
+				if i == 3 {
 					size = 1500
 				}
 			}
@@ -293,7 +293,12 @@ func TestCoreTrafficRealConcurrentProtocols(t *testing.T) {
 	}
 	// A final snapshot drains bytes written since the last mid-transfer reset.
 	collect()
-	expected := map[int]int64{vmess.Id: 32768*8 + 1000*5, ss.Id: 49152*11 + 1500*5}
+	expected := map[int]int64{
+		vmess.Id: 32768*8 + 1000*5,
+		ss.Id: 49152*11 + 1500*5,
+		vless.Id: 32768 * 8,
+		trojan.Id: 32768 * 8,
+	}
 	var sum int64
 	for id, want := range expected {
 		share := membershipUsageOf(t, email, id)
