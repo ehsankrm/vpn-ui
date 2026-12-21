@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -19,10 +20,11 @@ const crashTestTemplate = `{"inbounds":[],"outbounds":[{"protocol":"freedom","ta
 
 func initCrashTestDB(t *testing.T, dbDir string) {
 	t.Helper()
-	logger.InitLogger(logging.CRITICAL)
 	t.Setenv("VPNUI_DB_FOLDER", dbDir)
+	t.Setenv("VPNUI_LOG_FOLDER", filepath.Join(dbDir, "logs"))
 	t.Setenv("VPNUI_OFFLINE", "1")
 	t.Setenv("VPNUI_NODE_AGENT", "1")
+	logger.InitLogger(logging.CRITICAL)
 	if err := database.InitDB(config.GetDBPath()); err != nil {
 		t.Fatalf("InitDB(%s): %v", dbDir, err)
 	}
