@@ -46,7 +46,7 @@ func TestQuotaAllocationAutoRenewOnVolumeExhaustionIsAtomicAndLimited(t *testing
 	var got model.QuotaAllocation
 	if err := db.First(&got, allocation.Id).Error; err != nil { t.Fatal(err) }
 	if got.AssignedBytes != 200 || got.ConsumedBytes != 100 || got.AutoRenewCount != 1 ||
-		got.AutoRenewEnabled || got.ExpiresAt != 1060000 || !got.LastRenewalAutomatic {
+		got.AutoRenewEnabled || got.ExpiresAt != 1060 || !got.LastRenewalAutomatic {
 		t.Fatalf("unexpected allocation after renewal: %+v", got)
 	}
 	var lot model.QuotaCreditLot
@@ -69,7 +69,7 @@ func TestQuotaAllocationAutoRenewExpiryRefundsUnusedBeforeFundingNextPeriod(t *t
 	allocation := model.QuotaAllocation{
 		QuotaID: quota.Id, AccountID: 23, AccountEmail: "expiry@example.test",
 		AssignedBytes: 100, ConsumedBytes: 30, PackageQuotaBytes: 100,
-		RenewalDuration: 60000, ExpiresAt: 999999, State: model.QuotaAllocationActive,
+		RenewalDuration: 60000, ExpiresAt: 999, State: model.QuotaAllocationActive,
 		AutoRenewEnabled: true,
 	}
 	if err := db.Create(&allocation).Error; err != nil { t.Fatal(err) }
@@ -88,7 +88,7 @@ func TestQuotaAllocationAutoRenewExpiryRefundsUnusedBeforeFundingNextPeriod(t *t
 	if len(renewed) != 1 { t.Fatalf("expected one expiry renewal, got %v", renewed) }
 	var got model.QuotaAllocation
 	if err := db.First(&got, allocation.Id).Error; err != nil { t.Fatal(err) }
-	if got.AssignedBytes != 130 || got.ConsumedBytes != 30 || got.ExpiresAt != 1060000 {
+	if got.AssignedBytes != 130 || got.ConsumedBytes != 30 || got.ExpiresAt != 1060 {
 		t.Fatalf("unused prior bytes were not refunded before next package: %+v", got)
 	}
 	var prior model.QuotaCreditLot
