@@ -1,0 +1,68 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestValidateExistingDBRequiresAbsoluteRegularFile(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "staging.db")
+	if err := os.WriteFile(dbPath, []byte("sqlite-placeholder"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := validateExistingDB(dbPath)
+	if err != nil || got != dbPath {
+		t.Fatalf("valid db path: got %q, err=%v", got, err)
+	}
+	if _, err := validateExistingDB("relative.db"); err == nil {
+		t.Fatal("relative database path must be rejected")
+	}
+	if _, err := validateExistingDB(filepath.Join(dir, "missing.db")); err == nil {
+		t.Fatal("missing database must be rejected")
+	}
+	empty := filepath.Join(dir, "empty.db")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := validateExistingDB(empty); err == nil {
+		t.Fatal("empty database must be rejected")
+	}
+}
+
+func TestValidateExistingDBRejectsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.db")
+	if err := os.WriteFile(target, []byte("db"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.db")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if _, err := validateExistingDB(link); err == nil {
+		t.Fatal("symlink database path must be rejected")
+	}
+}
+
+func TestValidateBackupRequiresSeparateNonEmptyFile(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "staging.db")
+	backup := filepath.Join(dir, "backup.db")
+	if err := os.WriteFile(dbPath, []byte("db"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(backup, []byte("backup"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateBackup(backup, dbPath); err != nil {
+		t.Fatalf("valid backup rejected: %v", err)
+	}
+	if err := validateBackup(dbPath, dbPath); err == nil {
+		t.Fatal("database itself must not be accepted as backup")
+	}
+	if err := validateBackup("relative-backup.db", dbPath); err == nil {
+		t.Fatal("relative backup path must be rejected")
+	}
+}
