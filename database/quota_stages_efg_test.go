@@ -1181,6 +1181,11 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 	if err := db.Create(&account).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Create(&model.AccountInbound{
+		AccountId: accountID, InboundId: inboundID,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Create(&model.ResellerClient{
 		UserId: resellerID, Email: account.Email, ChargedBytes: threeGiB, AllTimeBase: oneGiB,
 	}).Error; err != nil {
@@ -1239,7 +1244,7 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 	if err := db.First(&allocation, result.CreatedAllocIDs[0]).Error; err != nil {
 		t.Fatal(err)
 	}
-	if allocation.AssignedBytes != threeGiB || allocation.ReservedBytes != twoGiB ||
+	if allocation.GroupID != inboundID || allocation.AssignedBytes != threeGiB || allocation.ReservedBytes != twoGiB ||
 		allocation.ConsumedBytes != oneGiB {
 		t.Fatalf("migrated active allocation must preserve unconsumed reservation; got %+v", allocation)
 	}
