@@ -694,6 +694,13 @@ func TestStageGMigrationPreservesActiveClientChargedBytesAndHistory(t *testing.T
 	if alloc.AssignedBytes != 20*giB || alloc.ConsumedBytes != 3*giB {
 		t.Fatalf("unexpected allocation: assigned=%d consumed=%d", alloc.AssignedBytes, alloc.ConsumedBytes)
 	}
+	var source model.QuotaAllocationSource
+	if err := db.Where("allocation_id = ? AND credit_lot_id = ?", alloc.Id, res.CreatedLotIDs[0]).First(&source).Error; err != nil {
+		t.Fatalf("expected exact migrated allocation source slice: %v", err)
+	}
+	if source.AssignedBytes != 20*giB || source.ConsumedBytes != 3*giB || source.ReturnedBytes != 0 {
+		t.Fatalf("unexpected migrated source slice: %+v", source)
+	}
 
 	dash, err := GetQuotaDashboard(db, &model.User{Id: 1, IsSuperAdmin: true}, 0, false, 10)
 	if err != nil || len(dash.Quotas) != 1 {
@@ -714,6 +721,13 @@ func TestStageGMigrationPreservesActiveClientChargedBytesAndHistory(t *testing.T
 	}
 	if allocCount != 0 {
 		t.Fatalf("expected 0 allocations after rollback, got %d", allocCount)
+	}
+	var sourceCount int64
+	if err := db.Model(&model.QuotaAllocationSource{}).Where("allocation_id = ?", alloc.Id).Count(&sourceCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if sourceCount != 0 {
+		t.Fatalf("expected source slices removed with rolled-back allocations, got %d", sourceCount)
 	}
 }
 
