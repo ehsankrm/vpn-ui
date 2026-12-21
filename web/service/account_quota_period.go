@@ -1,0 +1,100 @@
+package service
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/mhsanaei/3x-ui/v2/database"
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"gorm.io/gorm"
+)
+
+type quotaPeriodMembershipKey struct {
+	accountID int
+	inboundID int
+}
+
+type quotaPeriodMembershipCandidate struct {
+	AccountID int
+	GroupID   int
+	Email     string
+}
+
+// ReconcileQuotaPeriodMemberships projects period-limit suspension onto the
+// exact account/inbound membership. A quota's GroupID is the inbound ID; the
+// same account may therefore remain enabled on another group with an active
+// allocation. QuotaSuspended is kept separate from AccountInbound.Enable so a
+// period rollover can never undo an operator's manual disable.
+func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]map[string]bool, bool, error) {
+	if tx == nil || !tx.Migrator().HasTable(&model.QuotaAllocation{}) ||
+		!tx.Migrator().HasTable(&model.AccountInbound{}) ||
+		!tx.Migrator().HasTable(&model.Account{}) {
+		return nil, false, nil
+	}
+
+	active := tx.Table("quota_allocations AS active_allocations").
+		Select("1").
+		Where("active_allocations.account_id = suspended_allocations.account_id").
+		Where("active_allocations.group_id = suspended_allocations.group_id").
+		Where("active_allocations.state = ?", model.QuotaAllocationActive)
+
+	var candidates []quotaPeriodMembershipCandidate
+	if err := tx.Table("quota_allocations AS suspended_allocations").
+		Select("suspended_allocations.account_id, suspended_allocations.group_id, MIN(suspended_allocations.account_email) AS email").
+		Where("suspended_allocations.state = ?", database.QuotaAllocationPeriodSuspended).
+		Where("suspended_allocations.account_id > 0 AND suspended_allocations.group_id > 0").
+		Where("TRIM(suspended_allocations.account_email) <> ''").
+		Where("NOT EXISTS (?)", active).
+		Group("suspended_allocations.account_id, suspended_allocations.group_id").
+		Order("suspended_allocations.account_id, suspended_allocations.group_id").
+		Scan(&candidates).Error; err != nil {
+		return nil, false, err
+	}
+
+	desired := make(map[quotaPeriodMembershipKey]string, len(candidates))
+	suspendedByInbound := make(map[int]map[string]bool)
+	for _, candidate := range candidates {
+		email := strings.ToLower(strings.TrimSpace(candidate.Email))
+		if candidate.AccountID <= 0 || candidate.GroupID <= 0 || email == "" {
+			continue
+		}
+		key := quotaPeriodMembershipKey{accountID: candidate.AccountID, inboundID: candidate.GroupID}
+		desired[key] = email
+		if suspendedByInbound[candidate.GroupID] == nil {
+			suspendedByInbound[candidate.GroupID] = make(map[string]bool)
+		}
+		suspendedByInbound[candidate.GroupID][email] = true
+	}
+
+	var memberships []model.AccountInbound
+	if err := tx.Find(&memberships).Error; err != nil {
+		return nil, false, err
+	}
+	changedAccounts := make(map[int]bool)
+	changed := false
+	for _, membership := range memberships {
+		key := quotaPeriodMembershipKey{accountID: membership.AccountId, inboundID: membership.InboundId}
+		_, shouldSuspend := desired[key]
+		if membership.QuotaSuspended == shouldSuspend {
+			continue
+		}
+		if err := tx.Model(&model.AccountInbound{}).
+			Where("account_id = ? AND inbound_id = ?", membership.AccountId, membership.InboundId).
+			Update("quota_suspended", shouldSuspend).Error; err != nil {
+			return nil, false, err
+		}
+		changedAccounts[membership.AccountId] = true
+		changed = true
+	}
+
+	accountIDs := make([]int, 0, len(changedAccounts))
+	for accountID := range changedAccounts {
+		accountIDs = append(accountIDs, accountID)
+	}
+	for _, accountID := range accountIDs {
+		if _, err := s.ProjectAccount(tx, accountID); err != nil {
+			return nil, false, fmt.Errorf("project quota period suspension for account %d: %w", accountID, err)
+		}
+	}
+	return suspendedByInbound, changed, nil
+}
