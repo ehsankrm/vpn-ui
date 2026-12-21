@@ -1,13 +1,14 @@
 # RADIUS allocation saga and exact account/group attribution coverage are kept in the database test stages.
 # rbridge ownership collision tests are included in the service test stage.
 # Model-derived table names keep resolver tests aligned with the repository's GORM schema.
-name: Quota Stage D NFTables counters
+name: Quota Stage D-H integration and protocol validation
 
 on:
   workflow_dispatch:
   push:
     branches:
       - feature/quota-stage-d-nftables
+      - release/v1.1.4-final
     paths:
       - "web/service/nft_quota_counter*.go"
       - "web/service/nft_quota_batch*.go"
