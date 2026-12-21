@@ -466,3 +466,45 @@ func TestAFreeEmailIsStillFreeAfterParkingSomeoneElse(t *testing.T) {
 		t.Errorf("an unused email was refused as a duplicate: %q", dupe)
 	}
 }
+
+
+// Scoped projection queries must keep the account layer's case/space-insensitive
+// identity semantics. The traffic and reseller-ledger rows can retain a legacy
+// spelling that differs from accounts.email; narrowing with raw IN would silently
+// drop both usage and ownership from the Clients page.
+func TestListAccountsScopedProjectionsMatchNormalizedEmail(t *testing.T) {
+	svc := newAccountsDB(t)
+	db := database.GetDB()
+	owner := model.User{Username: "projection-owner", Enable: true, IsReseller: true}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	account, err := svc.SaveAccountWithoutInbound(map[string]any{
+		"email": "Mixed.Case@example.com", "enable": true, "totalGB": float64(5 << 30),
+	}, owner.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&xray.ClientTraffic{}).Where("email = ?", account.Email).
+		Updates(map[string]any{"email": "  mixed.case@example.com  ", "up": 1234, "down": 5678}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ResellerClient{Email: "  mixed.case@example.com  ", UserId: owner.Id}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := svc.ListAccounts(&model.User{Id: 1, IsSuperAdmin: true}, 1, 50, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(result.Rows))
+	}
+	row := result.Rows[0]
+	if row.Up != 1234 || row.Down != 5678 {
+		t.Fatalf("traffic projection lost legacy email spelling: up=%d down=%d", row.Up, row.Down)
+	}
+	if row.OwnerID != owner.Id || row.OwnedByReseller != owner.Id {
+		t.Fatalf("ownership projection lost legacy email spelling: owner=%d reseller=%d want %d", row.OwnerID, row.OwnedByReseller, owner.Id)
+	}
+}
