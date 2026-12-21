@@ -261,7 +261,7 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				if err := tx.Table("account_inbounds").
 					Select("LOWER(TRIM(accounts.email)) AS email, account_inbounds.inbound_id AS inbound_id").
 					Joins("JOIN accounts ON accounts.id = account_inbounds.account_id").
-					Where("LOWER(TRIM(accounts.email)) IN ? AND account_inbounds.inbound_id > 0", activeEmails).
+					Where("LOWER(TRIM(accounts.email)) IN ? AND account_inbounds.inbound_id > 0 AND (account_inbounds.enable IS NULL OR account_inbounds.enable = ?) AND account_inbounds.quota_suspended = ?", activeEmails, true, false).
 					Order("LOWER(TRIM(accounts.email)), account_inbounds.inbound_id").
 					Scan(&groupRows).Error; err != nil {
 					return err
