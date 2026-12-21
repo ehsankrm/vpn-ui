@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"database/sql"
 	"path/filepath"
 	"strings"
 
