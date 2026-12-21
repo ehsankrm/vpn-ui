@@ -25,14 +25,18 @@ func LoadRadiusQuotaDebitCandidates(db *gorm.DB, candidates []RadiusQuotaCandida
 		now = time.Now()
 	}
 	quotaIDs := make([]int, 0, len(candidates))
-	seen := make(map[int]bool, len(candidates))
+	seenQuotas := make(map[int]bool, len(candidates))
+	seenAllocations := make(map[int]bool, len(candidates))
 	for _, candidate := range candidates {
 		if candidate.AllocationID <= 0 || candidate.AccountID <= 0 || candidate.QuotaID <= 0 ||
-			candidate.OwnerUserID <= 0 || candidate.GroupID <= 0 || seen[candidate.QuotaID] {
+			candidate.OwnerUserID <= 0 || candidate.GroupID <= 0 || seenAllocations[candidate.AllocationID] {
 			return nil, ErrRadiusQuotaDebitCandidates
 		}
-		seen[candidate.QuotaID] = true
-		quotaIDs = append(quotaIDs, candidate.QuotaID)
+		seenAllocations[candidate.AllocationID] = true
+		if !seenQuotas[candidate.QuotaID] {
+			seenQuotas[candidate.QuotaID] = true
+			quotaIDs = append(quotaIDs, candidate.QuotaID)
+		}
 	}
 
 	var quotas []model.Quota

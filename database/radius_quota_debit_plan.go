@@ -60,7 +60,7 @@ func PlanRadiusQuotaUsageDebits(groupID int, bytes int64, candidates []RadiusQuo
 	})
 
 	seenAllocations := make(map[int]bool, len(ordered))
-	seenLots := make(map[int]bool)
+	seenLots := make(map[[2]int]bool)
 	remaining := bytes
 	effects := make([]RadiusQuotaDebitEffect, 0, len(ordered))
 	for _, candidate := range ordered {
@@ -82,10 +82,11 @@ func PlanRadiusQuotaUsageDebits(groupID int, bytes int64, candidates []RadiusQuo
 		})
 		allocationRemaining := candidate.AvailableBytes
 		for _, lot := range lots {
-			if lot.ID <= 0 || lot.QuotaID != candidate.QuotaID || lot.AvailableBytes < 0 || seenLots[lot.ID] {
-				return nil, fmt.Errorf("%w: invalid, duplicate, or mismatched credit lot", ErrRadiusQuotaDebitPlan)
+			lotKey := [2]int{candidate.AllocationID, lot.ID}
+			if lot.ID <= 0 || lot.QuotaID != candidate.QuotaID || lot.AvailableBytes < 0 || seenLots[lotKey] {
+				return nil, fmt.Errorf("%w: invalid, duplicate, or mismatched allocation/credit-lot source", ErrRadiusQuotaDebitPlan)
 			}
-			seenLots[lot.ID] = true
+			seenLots[lotKey] = true
 			if remaining == 0 || allocationRemaining == 0 {
 				break
 			}
