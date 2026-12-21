@@ -99,7 +99,7 @@
   /* Brand. --accent is the identity colour and is used for text, borders,
      icons and rings. --accent-strong is ONLY for filled surfaces that carry
      --on-accent text, where the brand green is fractionally too light. */
-  --accent:#008771;        /*  4.46:1 as text on --surface */
+  --accent:#00806b;        /*  4.88:1 as text on --surface */
   --accent-strong:#00806b; /*  4.88:1 behind white text */
   --accent-weak:#e2f2ee;
   --on-accent:#ffffff;
@@ -209,7 +209,7 @@ html[data-theme='ultra-dark'] body.dark {
   --info:#3c89e8;
   --warn:#e89a3c;
   --error:#e84749;
-  --off:#5a5f6b;
+  --off:#858b99;              /*  5.66:1 as text on --surface */
 
   --ok-weak:rgba(89,203,172,.14);
   --info-weak:rgba(60,137,232,.14);
