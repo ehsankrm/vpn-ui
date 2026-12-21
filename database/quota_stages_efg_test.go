@@ -1042,3 +1042,47 @@ func TestStageEExpiredAllocationIsUnmappedAndNeverDebited(t *testing.T) {
 		t.Fatalf("unmapped reason must identify expiry, got %s", unmapped.MetadataJSON)
 	}
 }
+
+
+func TestStageECoreQuotaDebitsOldestQuotaBeforeAllocationPriority(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	account := model.Account{Id: 901, Email: "quota-age-core@example.test"}
+	if err := db.Create(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	older := model.Quota{Id: 902, OwnerUserID: 1, Name: "older", GroupID: 45, State: model.QuotaStateActive, CreatedAt: 100}
+	newer := model.Quota{Id: 903, OwnerUserID: 1, Name: "newer", GroupID: 45, State: model.QuotaStateActive, CreatedAt: 200}
+	for _, q := range []model.Quota{older, newer} {
+		if err := db.Create(&q).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldAlloc := model.QuotaAllocation{
+		Id: 904, QuotaID: older.Id, AccountID: account.Id, AccountEmail: account.Email,
+		GroupID: 45, Priority: 999, AssignedBytes: 1000, State: model.QuotaAllocationActive,
+	}
+	newAlloc := model.QuotaAllocation{
+		Id: 905, QuotaID: newer.Id, AccountID: account.Id, AccountEmail: account.Email,
+		GroupID: 45, Priority: -999, AssignedBytes: 1000, State: model.QuotaAllocationActive,
+	}
+	for _, a := range []model.QuotaAllocation{oldAlloc, newAlloc} {
+		if err := db.Create(&a).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RecordCoreQuotaLedgerTx(db, "quota-age-core", []*xray.ClientTraffic{{
+		Email: account.Email, InboundId: 45, Up: 150, Down: 0,
+	}}); err != nil {
+		t.Fatalf("RecordCoreQuotaLedgerTx: %v", err)
+	}
+	var gotOld, gotNew model.QuotaAllocation
+	if err := db.First(&gotOld, oldAlloc.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&gotNew, newAlloc.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotOld.ConsumedBytes != 150 || gotNew.ConsumedBytes != 0 {
+		t.Fatalf("core usage must debit oldest quota first, independent of priority: older=%d newer=%d", gotOld.ConsumedBytes, gotNew.ConsumedBytes)
+	}
+}

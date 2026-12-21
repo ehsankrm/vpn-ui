@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -363,6 +364,20 @@ func RecordCoreQuotaLedgerTx(tx *gorm.DB, sourceKey string, records []*xray.Clie
 		if len(matchedAllocs) == 0 {
 			continue
 		}
+
+		// Match the RADIUS/NFT debit planner: quota age is the deterministic
+		// fallback order; allocation priority is display metadata, not billing order.
+		sort.Slice(matchedAllocs, func(i, j int) bool {
+			left := matchedQuotas[matchedAllocs[i].Id]
+			right := matchedQuotas[matchedAllocs[j].Id]
+			if left.CreatedAt != right.CreatedAt {
+				return left.CreatedAt < right.CreatedAt
+			}
+			if left.Id != right.Id {
+				return left.Id < right.Id
+			}
+			return matchedAllocs[i].Id < matchedAllocs[j].Id
+		})
 
 		remainingDebit := delta
 		for _, ma := range matchedAllocs {
