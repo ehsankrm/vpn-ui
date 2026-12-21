@@ -97,10 +97,17 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 			}
 			nextCount := allocation.AutoRenewCount + 1
 			operationKey := fmt.Sprintf("quota-allocation-auto-renew:%d:%d", allocation.Id, nextCount)
+			refundBytes := int64(0)
+			if timeDue {
+				refundBytes = allocation.AssignedBytes - allocation.ConsumedBytes
+				if refundBytes < 0 {
+					return fmt.Errorf("%w: allocation %d has negative unused balance", ErrQuotaAllocationAutoRenew, allocation.Id)
+				}
+			}
 			metadataBytes, err := json.Marshal(map[string]int64{
 				"packageBytes": packageBytes, "duration": duration,
 				"oldExpiry": allocation.ExpiresAt, "newExpiry": newExpiry,
-				"refundBytes": 0, "renewalNumber": int64(nextCount),
+				"refundBytes": refundBytes, "renewalNumber": int64(nextCount),
 			})
 			if err != nil {
 				return err
@@ -114,12 +121,7 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 				return fmt.Errorf("%w: renewal ledger exists while allocation %d remains due", ErrQuotaAllocationAutoRenew, allocation.Id)
 			}
 
-			refundBytes := int64(0)
 			if timeDue {
-				refundBytes = allocation.AssignedBytes - allocation.ConsumedBytes
-				if refundBytes < 0 {
-					return fmt.Errorf("%w: allocation %d has negative unused balance", ErrQuotaAllocationAutoRenew, allocation.Id)
-				}
 				if refundBytes > 0 {
 					if err := refundQuotaAllocationSourcesTx(tx, allocation, quota, refundBytes,
 						operationKey+":expiry-refund", "auto_renew_expiry", now/1000); err != nil {
