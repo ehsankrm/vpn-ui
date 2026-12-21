@@ -993,3 +993,51 @@ func TestStageGMigrationRejectsReusedForeignPendingAndRolledBackOperationKeys(t 
 		})
 	}
 }
+
+
+func TestStageEExpiredAllocationIsUnmappedAndNeverDebited(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	now := time.Now().Unix()
+	account := model.Account{Id: 801, Email: "expired-core@example.test"}
+	if err := db.Create(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	quota := model.Quota{Id: 802, OwnerUserID: 1, Name: "expired-core", GroupID: 44, State: model.QuotaStateActive, CreatedAt: now - 100}
+	if err := db.Create(&quota).Error; err != nil {
+		t.Fatal(err)
+	}
+	allocation := model.QuotaAllocation{
+		Id: 803, QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email,
+		GroupID: 44, AssignedBytes: 1000, ConsumedBytes: 100, State: model.QuotaAllocationActive,
+		ExpiresAt: now - 1, CreatedAt: now - 100,
+	}
+	if err := db.Create(&allocation).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordCoreQuotaLedgerTx(db, "expired-core-source", []*xray.ClientTraffic{{
+		Email: account.Email, InboundId: 44, Up: 200, Down: 300,
+	}}); err != nil {
+		t.Fatalf("RecordCoreQuotaLedgerTx: %v", err)
+	}
+	var got model.QuotaAllocation
+	if err := db.First(&got, allocation.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.ConsumedBytes != 100 {
+		t.Fatalf("expired allocation must not be debited: consumed=%d", got.ConsumedBytes)
+	}
+	var debits int64
+	if err := db.Model(&model.QuotaLedgerEntry{}).Where("quota_id = ? AND entry_type IN ?", quota.Id, []string{"usage_debit", "usage"}).Count(&debits).Error; err != nil {
+		t.Fatal(err)
+	}
+	if debits != 0 {
+		t.Fatalf("expired allocation created %d usage debits", debits)
+	}
+	var unmapped model.QuotaLedgerEntry
+	if err := db.Where("quota_id = ? AND entry_type = ?", quota.Id, "usage_unmapped").First(&unmapped).Error; err != nil {
+		t.Fatalf("expected auditable usage_unmapped entry: %v", err)
+	}
+	if !strings.Contains(unmapped.MetadataJSON, "allocation_expired") {
+		t.Fatalf("unmapped reason must identify expiry, got %s", unmapped.MetadataJSON)
+	}
+}

@@ -283,33 +283,49 @@ func RecordCoreQuotaLedgerTx(tx *gorm.DB, sourceKey string, records []*xray.Clie
 		}
 
 		var allocs []model.QuotaAllocation
-		if err := tx.Where("account_id = ? AND state = ?", acc.Id, model.QuotaAllocationActive).
+		if err := tx.Where("account_id = ? AND state = ? AND (expires_at = 0 OR expires_at > ?)", acc.Id, model.QuotaAllocationActive, now).
 			Order("priority ASC, id ASC").Find(&allocs).Error; err != nil {
 			return err
 		}
 		if len(allocs) == 0 {
-			var suspAlloc model.QuotaAllocation
-			if serr := tx.Where("account_id = ? AND state = ?", acc.Id, QuotaAllocationPeriodSuspended).
-				Order("id DESC").First(&suspAlloc).Error; serr == nil {
-				var suspQt model.Quota
-				_ = tx.First(&suspQt, suspAlloc.QuotaID).Error
-				suspKey := fmt.Sprintf("core-suspended:%s:%d:%s:%d:%d", sourceKey, rec.InboundId, emailKey, idx, suspAlloc.Id)
+			// Preserve an auditable unmapped fact when a previously allocated client
+			// reports traffic after its allocation expired, was released, exhausted,
+			// or was suspended by a period limit. Never debit an expired allocation.
+			var unavailable model.QuotaAllocation
+			if serr := tx.Where("account_id = ?", acc.Id).Order("id DESC").First(&unavailable).Error; serr == nil {
+				reason := "no_active_allocation"
+				switch {
+				case unavailable.State == QuotaAllocationPeriodSuspended:
+					reason = "period_suspended"
+				case unavailable.State == model.QuotaAllocationReleased:
+					reason = "allocation_released"
+				case unavailable.ExpiresAt != 0 && unavailable.ExpiresAt <= now:
+					reason = "allocation_expired"
+				case unavailable.AssignedBytes-unavailable.ConsumedBytes-unavailable.ReservedBytes <= 0:
+					reason = "allocation_exhausted"
+				}
+				var unavailableQuota model.Quota
+				if err := tx.First(&unavailableQuota, unavailable.QuotaID).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+					return err
+				}
+				unmappedKey := fmt.Sprintf("core-unmapped:%s:%d:%s:%d:%d", sourceKey, rec.InboundId, emailKey, idx, unavailable.Id)
 				if !hasExplicitSourceKey && rec.CheckpointStreamKey != "" && rec.CheckpointSequence > 0 {
-					suspKey = fmt.Sprintf("core-suspended:cp:%s:%d:%d:%d", rec.CheckpointStreamKey, rec.CheckpointSequence, rec.InboundId, suspAlloc.Id)
+					unmappedKey = fmt.Sprintf("core-unmapped:cp:%s:%d:%d:%d", rec.CheckpointStreamKey, rec.CheckpointSequence, rec.InboundId, unavailable.Id)
+				}
+				metadata, merr := json.Marshal(map[string]any{
+					"source": "core", "inboundId": rec.InboundId, "unmappedBytes": delta,
+					"reason": reason, "needsReview": true,
+				})
+				if merr != nil {
+					return merr
 				}
 				if err := tx.Clauses(clause.OnConflict{
-					Columns:   []clause.Column{{Name: "idempotency_key"}},
-					DoNothing: true,
+					Columns: []clause.Column{{Name: "idempotency_key"}}, DoNothing: true,
 				}).Create(&model.QuotaLedgerEntry{
-					IdempotencyKey: suspKey,
-					OwnerUserID:    suspQt.OwnerUserID,
-					QuotaID:        suspAlloc.QuotaID,
-					AllocationID:   suspAlloc.Id,
-					AccountID:      acc.Id,
-					EntryType:      "usage_unmapped",
-					DeltaBytes:     0,
-					MetadataJSON:   fmt.Sprintf(`{"source":"core","inboundId":%d,"unmappedBytes":%d,"reason":"period_suspended","needsReview":true}`, rec.InboundId, delta),
-					CreatedAt:      now,
+					IdempotencyKey: unmappedKey, OwnerUserID: unavailableQuota.OwnerUserID,
+					QuotaID: unavailable.QuotaID, AllocationID: unavailable.Id,
+					AccountID: acc.Id, EntryType: "usage_unmapped", DeltaBytes: 0,
+					MetadataJSON: string(metadata), CreatedAt: now,
 				}).Error; err != nil {
 					return err
 				}
