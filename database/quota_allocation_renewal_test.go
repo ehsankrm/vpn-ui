@@ -150,7 +150,7 @@ func TestQuotaAllocationTimeOnlyRenewalDoesNotImmediatelyRetriggerOnVolume(t *te
 	allocation := model.QuotaAllocation{
 		QuotaID: quota.Id, AccountID: 24, AccountEmail: "time-only@example.test",
 		AssignedBytes: 50, ConsumedBytes: 50, PackageQuotaBytes: 0,
-		RenewalDuration: duration, ExpiresAt: 999999, State: model.QuotaAllocationActive,
+		RenewalDuration: duration, ExpiresAt: 999, State: model.QuotaAllocationActive,
 		AutoRenewEnabled: true,
 	}
 	if err := db.Create(&allocation).Error; err != nil { t.Fatal(err) }
@@ -166,7 +166,7 @@ func TestQuotaAllocationTimeOnlyRenewalDoesNotImmediatelyRetriggerOnVolume(t *te
 	if err != nil || len(again) != 0 { t.Fatalf("time-only package must not immediately retrigger on exhausted historical bytes, ids=%v err=%v", again, err) }
 	var got model.QuotaAllocation
 	if err := db.First(&got, allocation.Id).Error; err != nil { t.Fatal(err) }
-	if got.PackageQuotaBytes != 0 || got.ExpiresAt != 1060000 || got.AutoRenewCount != 1 {
+	if got.PackageQuotaBytes != 0 || got.ExpiresAt != 1060 || got.AutoRenewCount != 1 {
 		t.Fatalf("unexpected time-only package state: %+v", got)
 	}
 }
