@@ -248,6 +248,11 @@ func (s *AccountService) listAccounts(user *model.User, page, size int, search, 
 		return nil, err
 	}
 
+	visible, err := s.visibilityFilter(user)
+	if err != nil {
+		return nil, err
+	}
+
 	// Filter by caller visibility and search before loading the account-side
 	// projections. The previous implementation scanned every traffic row,
 	// reseller ownership row and group link even for a one-account search.
@@ -309,11 +314,6 @@ func (s *AccountService) listAccounts(user *model.User, page, size int, search, 
 	if rootID == 0 {
 		rootID = firstSuperID
 	}
-	visible, err := s.visibilityFilter(user)
-	if err != nil {
-		return nil, err
-	}
-
 	rows := make([]AccountRow, 0, len(candidates))
 	groupIDs := map[int][]int{}
 	if len(candidateIDs) > 0 {
