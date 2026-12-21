@@ -241,6 +241,58 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				}
 			}
 
+			// A quota allocation is keyed by (quota, account) and carries one
+			// enforcement GroupID. Do not invent that group from ClientTraffic's
+			// HOME inbound or silently broaden one allocation across memberships.
+			allocationGroupByEmail := make(map[string]int, len(activeEmails))
+			if len(activeEmails) > 0 {
+				if !tx.Migrator().HasTable(&model.AccountInbound{}) {
+					out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+						Entity: "reseller_profile", ID: u.Id,
+						Reason: "missing account_inbounds table for active allocation group mapping",
+					})
+					continue
+				}
+				type accountGroupRow struct {
+					Email    string
+					InboundID int
+				}
+				var groupRows []accountGroupRow
+				if err := tx.Table("account_inbounds").
+					Select("LOWER(TRIM(accounts.email)) AS email, account_inbounds.inbound_id AS inbound_id").
+					Joins("JOIN accounts ON accounts.id = account_inbounds.account_id").
+					Where("LOWER(TRIM(accounts.email)) IN ? AND account_inbounds.inbound_id > 0", activeEmails).
+					Order("LOWER(TRIM(accounts.email)), account_inbounds.inbound_id").
+					Scan(&groupRows).Error; err != nil {
+					return err
+				}
+				groupsByEmail := make(map[string]map[int]bool, len(activeEmails))
+				for _, row := range groupRows {
+					if groupsByEmail[row.Email] == nil {
+						groupsByEmail[row.Email] = make(map[int]bool)
+					}
+					groupsByEmail[row.Email][row.InboundID] = true
+				}
+				ambiguousGroup := false
+				for _, email := range activeEmails {
+					groups := groupsByEmail[email]
+					if len(groups) != 1 {
+						out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+							Entity: "reseller_profile", ID: u.Id,
+							Reason: fmt.Sprintf("active reseller client %s has %d explicit inbound memberships; Stage G requires exactly one allocation group", email, len(groups)),
+						})
+						ambiguousGroup = true
+						break
+					}
+					for groupID := range groups {
+						allocationGroupByEmail[email] = groupID
+					}
+				}
+				if ambiguousGroup {
+					continue
+				}
+			}
+
 			trafficByEmail := make(map[string]int64, len(rcEmails))
 			var activeTrafficSum int64
 			if len(rcEmails) > 0 {
@@ -490,6 +542,7 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 					QuotaID:       qt.Id,
 					AccountID:     accID,
 					AccountEmail:  rc.Email,
+					GroupID:       allocationGroupByEmail[emailKey],
 					AssignedBytes: rc.ChargedBytes,
 					ReservedBytes: rc.ChargedBytes - used,
 					ConsumedBytes: used,
