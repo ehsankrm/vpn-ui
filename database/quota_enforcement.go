@@ -775,6 +775,18 @@ func RefundQuotaClientByEmailTx(tx *gorm.DB, inboundID int, email, reason, opera
 		return 0, err
 	}
 	if tx.Migrator().HasTable(&model.AccountInbound{}) {
+		// Refund only after the membership row is gone. Besides preventing stale
+		// retries from refunding a newly reactivated allocation, this makes the
+		// caller's membership transition the source of truth for refund eligibility.
+		var currentMembershipCount int64
+		if err := tx.Model(&model.AccountInbound{}).
+			Where("account_id = ? AND inbound_id = ?", acc.Id, inboundID).
+			Count(&currentMembershipCount).Error; err != nil {
+			return 0, err
+		}
+		if currentMembershipCount > 0 {
+			return 0, nil
+		}
 		var otherInboundIDs []int
 		if err := tx.Model(&model.AccountInbound{}).
 			Where("account_id = ? AND inbound_id <> ?", acc.Id, inboundID).
