@@ -1973,10 +1973,22 @@ func (s *AccountService) DropMembership(tx *gorm.DB, inboundId int, email string
 	}
 
 	if GroupsMigrated(tx) {
-		return errors.New("group-managed accounts must be removed through group membership operations")
+		var groupMemberships int64
+		if err := tx.Table("account_groups AS ag").
+			Joins("JOIN group_inbounds gi ON gi.group_id = ag.group_id").
+			Where("ag.account_id = ? AND gi.inbound_id = ?", account.Id, inboundId).
+			Count(&groupMemberships).Error; err != nil {
+			return err
+		}
+		if groupMemberships > 0 {
+			return errors.New("remove the client from its group membership instead of deleting a single inbound membership")
+		}
 	}
 	if err := deleteLastTrashClients(tx, inboundId, []int{account.Id}); err != nil {
 		return err
 	}
-	return tx.Where("account_id = ? AND inbound_id = ?", account.Id, inboundId).Delete(&model.AccountInbound{}).Error
+	if err := tx.Where("account_id = ? AND inbound_id = ?", account.Id, inboundId).Delete(&model.AccountInbound{}).Error; err != nil {
+		return err
+	}
+	return refundRemovedInboundQuotaMembershipsTx(tx, &account, []int{inboundId}, "account_membership_dropped")
 }
