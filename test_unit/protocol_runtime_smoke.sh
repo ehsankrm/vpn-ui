@@ -120,12 +120,12 @@ grep -Eq 'Initialization Sequence Completed' "$TMP/client.log" || { cat "$TMP/cl
 
 echo "=== GRE kernel tunnel ==="
 make_veth_pair vpnui-gre-s vpnui-gre-c greout0 greout1 203.0.113.1 203.0.113.2
-ip -n vpnui-gre-s tunnel add gre0 mode gre local 203.0.113.1 remote 203.0.113.2 ttl 64
-ip -n vpnui-gre-c tunnel add gre0 mode gre local 203.0.113.2 remote 203.0.113.1 ttl 64
-ip -n vpnui-gre-s addr add 10.99.0.1/30 dev gre0
-ip -n vpnui-gre-c addr add 10.99.0.2/30 dev gre0
-ip -n vpnui-gre-s link set gre0 up
-ip -n vpnui-gre-c link set gre0 up
+ip -n vpnui-gre-s tunnel add gre-ci0 mode gre local 203.0.113.1 remote 203.0.113.2 ttl 64
+ip -n vpnui-gre-c tunnel add gre-ci0 mode gre local 203.0.113.2 remote 203.0.113.1 ttl 64
+ip -n vpnui-gre-s addr add 10.99.0.1/30 dev gre-ci0
+ip -n vpnui-gre-c addr add 10.99.0.2/30 dev gre-ci0
+ip -n vpnui-gre-s link set gre-ci0 up
+ip -n vpnui-gre-c link set gre-ci0 up
 wait_for_ping vpnui-gre-c 10.99.0.1 gre_encapsulation_and_ping
 
 echo "All real tunnel dataplane smoke tests passed."
