@@ -397,6 +397,21 @@ func RecordCoreQuotaLedgerTx(tx *gorm.DB, sourceKey string, records []*xray.Clie
 			if !hasExplicitSourceKey && rec.CheckpointStreamKey != "" && rec.CheckpointSequence > 0 {
 				idemKey = fmt.Sprintf("core:cp:%s:%d:%d:%d", rec.CheckpointStreamKey, rec.CheckpointSequence, rec.InboundId, ma.Id)
 			}
+			// Claim the whole allocation/event pair before splitting it across source
+			// lots. Per-lot idempotency keys alone are insufficient: after the first
+			// debit, remaining slices change and a replay could otherwise spill into a
+			// different lot or create a false unmapped remainder.
+			claim := model.QuotaLedgerEntry{
+				IdempotencyKey: idemKey, OwnerUserID: qt.OwnerUserID, QuotaID: qt.Id,
+				AllocationID: ma.Id, AccountID: acc.Id, EntryType: "usage_debit_event",
+				DeltaBytes: 0, MetadataJSON: fmt.Sprintf(`{"source":"core","inboundId":%d,"measuredBytes":%d}`,rec.InboundId,debit), CreatedAt: now,
+			}
+			claimed := tx.Clauses(clause.OnConflict{Columns:[]clause.Column{{Name:"idempotency_key"}},DoNothing:true}).Create(&claim)
+			if claimed.Error != nil { return claimed.Error }
+			if claimed.RowsAffected == 0 {
+				remainingDebit -= debit
+				continue
+			}
 			var sources []model.QuotaAllocationSource
 			if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("allocation_id = ?", ma.Id).Order("id ASC").Find(&sources).Error; err != nil {
 				return err
