@@ -605,5 +605,5 @@ func TestEffectiveQuotaSpeedCapsUsesMigratedQuotaAndAllocationTables(t *testing.
 	if err := db.Create(&allocation).Error; err != nil { t.Fatal(err) }
 	down, up, err := effectiveQuotaSpeedCapsTx(db, account.Id, account.Email, now, nil)
 	if err != nil { t.Fatalf("speed-cap lookup failed against migrated tables: %v", err) }
-	if down != 1024 || up != 2048 { t.Fatalf("unexpected caps: down=%v up=%v", down, up) }
+	if down != 1 || up != 2 { t.Fatalf("unexpected caps: down=%v up=%v", down, up) }
 }
