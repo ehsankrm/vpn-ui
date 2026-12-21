@@ -397,32 +397,73 @@ func RecordCoreQuotaLedgerTx(tx *gorm.DB, sourceKey string, records []*xray.Clie
 			if !hasExplicitSourceKey && rec.CheckpointStreamKey != "" && rec.CheckpointSequence > 0 {
 				idemKey = fmt.Sprintf("core:cp:%s:%d:%d:%d", rec.CheckpointStreamKey, rec.CheckpointSequence, rec.InboundId, ma.Id)
 			}
-			entry := model.QuotaLedgerEntry{
-				IdempotencyKey: idemKey,
-				OwnerUserID:    qt.OwnerUserID,
-				QuotaID:        qt.Id,
-				AllocationID:   ma.Id,
-				AccountID:      acc.Id,
-				EntryType:      "usage_debit",
-				DeltaBytes:     -debit,
-				MetadataJSON:   fmt.Sprintf(`{"inboundId":%d,"up":%d,"down":%d}`, rec.InboundId, rec.Up, rec.Down),
-				CreatedAt:      now,
+			var sources []model.QuotaAllocationSource
+			if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("allocation_id = ?", ma.Id).Order("id ASC").Find(&sources).Error; err != nil {
+				return err
 			}
-			res := tx.Clauses(clause.OnConflict{
-				Columns:   []clause.Column{{Name: "idempotency_key"}},
-				DoNothing: true,
-			}).Create(&entry)
-			if res.Error != nil {
-				return res.Error
-			}
-			if res.RowsAffected == 0 {
+			if len(sources) == 0 {
+				// Legacy allocations have no trustworthy lot provenance. Preserve the
+				// measured traffic as unmapped instead of charging an arbitrary grant.
+				metadata, merr := json.Marshal(map[string]any{"source":"core","inboundId":rec.InboundId,
+					"unmappedBytes":debit,"reason":"allocation_source_provenance_unknown","needsReview":true})
+				if merr != nil { return merr }
+				unmappedKey := idemKey + ":unmapped"
+				if err := tx.Clauses(clause.OnConflict{Columns:[]clause.Column{{Name:"idempotency_key"}},DoNothing:true}).Create(&model.QuotaLedgerEntry{
+					IdempotencyKey:unmappedKey,OwnerUserID:qt.OwnerUserID,QuotaID:qt.Id,AllocationID:ma.Id,
+					AccountID:acc.Id,EntryType:"usage_unmapped",DeltaBytes:0,MetadataJSON:string(metadata),CreatedAt:now,
+				}).Error; err != nil { return err }
 				remainingDebit -= debit
 				continue
 			}
-			if err := tx.Model(&model.QuotaAllocation{}).
-				Where("id = ?", ma.Id).
-				Update("consumed_bytes", gorm.Expr("consumed_bytes + ?", debit)).Error; err != nil {
-				return err
+			left := debit
+			var applied int64
+			for _, source := range sources {
+				if left <= 0 { break }
+				if source.AssignedBytes < 0 || source.ConsumedBytes < 0 || source.ReturnedBytes < 0 ||
+					source.ConsumedBytes > source.AssignedBytes || source.ReturnedBytes > source.AssignedBytes-source.ConsumedBytes {
+					return fmt.Errorf("quota allocation %d has invalid source slice %d", ma.Id, source.Id)
+				}
+				available := source.AssignedBytes-source.ConsumedBytes-source.ReturnedBytes
+				if available <= 0 { continue }
+				take := left
+				if take > available { take = available }
+				var lot model.QuotaCreditLot
+				if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("id = ? AND quota_id = ? AND owner_user_id = ?",source.CreditLotID,qt.Id,qt.OwnerUserID).First(&lot).Error; err != nil {
+					return fmt.Errorf("quota allocation %d source lot %d: %w",ma.Id,source.CreditLotID,err)
+				}
+				if lot.ExpiresAt != 0 && lot.ExpiresAt <= now { continue }
+				sourceKey := fmt.Sprintf("%s:source:%d",idemKey,source.Id)
+				res := tx.Clauses(clause.OnConflict{Columns:[]clause.Column{{Name:"idempotency_key"}},DoNothing:true}).Create(&model.QuotaLedgerEntry{
+					IdempotencyKey:sourceKey,OwnerUserID:qt.OwnerUserID,QuotaID:qt.Id,CreditLotID:lot.Id,
+					AllocationID:ma.Id,AccountID:acc.Id,EntryType:"usage_debit",DeltaBytes:-take,
+					MetadataJSON:fmt.Sprintf(`{"source":"core","inboundId":%d,"sourceSliceId":%d}`,rec.InboundId,source.Id),CreatedAt:now,
+				})
+				if res.Error != nil { return res.Error }
+				if res.RowsAffected == 0 { left -= take; continue }
+				sr := tx.Model(&model.QuotaAllocationSource{}).
+					Where("id = ? AND assigned_bytes - consumed_bytes - returned_bytes >= ?",source.Id,take).
+					Update("consumed_bytes",gorm.Expr("consumed_bytes + ?",take))
+				if sr.Error != nil { return sr.Error }
+				if sr.RowsAffected != 1 { return fmt.Errorf("quota allocation source %d changed during core debit",source.Id) }
+				lr := tx.Model(&model.QuotaCreditLot{}).Where("id = ?",lot.Id).
+					Update("consumed_bytes",gorm.Expr("consumed_bytes + ?",take))
+				if lr.Error != nil { return lr.Error }
+				if lr.RowsAffected != 1 { return fmt.Errorf("quota credit lot %d changed during core debit",lot.Id) }
+				left -= take
+				applied += take
+			}
+			if applied > 0 {
+				if err := tx.Model(&model.QuotaAllocation{}).Where("id = ?",ma.Id).
+					Update("consumed_bytes",gorm.Expr("consumed_bytes + ?",applied)).Error; err != nil { return err }
+			}
+			if left > 0 {
+				metadata, merr := json.Marshal(map[string]any{"source":"core","inboundId":rec.InboundId,
+					"unmappedBytes":left,"reason":"allocation_source_slices_insufficient","needsReview":true})
+				if merr != nil { return merr }
+				if err := tx.Clauses(clause.OnConflict{Columns:[]clause.Column{{Name:"idempotency_key"}},DoNothing:true}).Create(&model.QuotaLedgerEntry{
+					IdempotencyKey:idemKey+":unmapped",OwnerUserID:qt.OwnerUserID,QuotaID:qt.Id,AllocationID:ma.Id,
+					AccountID:acc.Id,EntryType:"usage_unmapped",DeltaBytes:0,MetadataJSON:string(metadata),CreatedAt:now,
+				}).Error; err != nil { return err }
 			}
 			remainingDebit -= debit
 		}
