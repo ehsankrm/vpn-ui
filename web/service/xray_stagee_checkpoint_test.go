@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"strings"
 	"testing"
 	"time"
 
@@ -305,7 +306,9 @@ func TestStageEXrayRealCoreNonDestructiveAndCrashRecovery(t *testing.T) {
 		}
 		attachXrayCheckpoints(db, traffics, clients)
 		for _, c := range clients {
-			if c != nil && !c.Online && !c.OnlineSnapshot {
+			if c != nil && strings.EqualFold(strings.TrimSpace(c.Email), email) {
+				// This isolated fixture has exactly one authenticated inbound/group.
+				// The raw StatsService response has no panel inbound ID to infer here.
 				c.InboundId = 12
 			}
 		}
