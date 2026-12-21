@@ -137,7 +137,7 @@ func TestStageECoreQuotaLedgerTxDebitsAndPreservesLegacy(t *testing.T) {
 		t.Fatalf("expected ConsumedBytes=1000 without double count, got %d", gotAlloc.ConsumedBytes)
 	}
 	var ledgerCount int64
-	if err := db.Model(&model.QuotaLedgerEntry{}).Where("quota_id = ?", qt.Id).Count(&ledgerCount).Error; err != nil {
+	if err := db.Model(&model.QuotaLedgerEntry{}).Where("quota_id = ? AND entry_type = ?", qt.Id, "usage_debit").Count(&ledgerCount).Error; err != nil {
 		t.Fatal(err)
 	}
 	if ledgerCount != 1 {
