@@ -141,7 +141,7 @@ const trusted = fs.readFileSync('web/html/component/trusted_devices.html', 'utf8
 const trustedCss = fs.readFileSync('web/assets/css/custom.css', 'utf8');
 assert.ok(trusted.includes('class="trusted-devices"') && trusted.includes('class="trusted-device-meta"'),
   'trusted-device details must use explicit semantic classes');
-assert.ok(!/var\\(--text(?:-2)?\\)/.test(trusted),
+assert.ok(!/var\(--text(?:-2)?\)/.test(trusted),
   'trusted-device markup must not reference undefined text variables');
 assert.ok(trustedCss.includes('.dark .trusted-devices') && trustedCss.includes('.dark .trusted-device-meta'),
   'trusted-device content and secondary metadata must have explicit dark-theme colours');
