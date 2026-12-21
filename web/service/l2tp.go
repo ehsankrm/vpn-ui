@@ -623,7 +623,9 @@ func (s *L2tpService) SetupAllTproxy() error {
 
 	// Set up the shared ip rule and route table (idempotent, and it collapses the
 	// duplicates the old per-protocol guard piled up).
-	ensureVpnPolicyRoute(s.runCmd)
+	if err := ensureVpnPolicyRoute(s.runCmd); err != nil {
+		return fmt.Errorf("L2TP policy routing: %w", err)
+	}
 
 	return s.nftService.ApplyNftRules()
 }

@@ -854,7 +854,9 @@ func (s *OpenVpnService) SetupRouting() error {
 
 	// Deliver fwmark-1 packets locally so TPROXY can hand them to the dokodemo
 	// socket (shared table 100 with L2TP/PPTP; add/replace are idempotent).
-	ensureVpnPolicyRoute(s.runCmd)
+	if err := ensureVpnPolicyRoute(s.runCmd); err != nil {
+		return fmt.Errorf("OpenVPN policy routing: %w", err)
+	}
 
 	return s.nftService.ApplyNftRules()
 }

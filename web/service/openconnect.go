@@ -466,7 +466,9 @@ func (s *OcservService) SetupRouting() error {
 	s.runCmd("modprobe", "tun")
 	s.runCmd("modprobe", "nf_tproxy_ipv4")
 
-	ensureVpnPolicyRoute(s.runCmd)
+	if err := ensureVpnPolicyRoute(s.runCmd); err != nil {
+		return fmt.Errorf("OpenConnect policy routing: %w", err)
+	}
 
 	return s.nftService.ApplyNftRules()
 }
