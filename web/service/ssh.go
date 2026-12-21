@@ -337,6 +337,12 @@ func (s *SshService) KillDisabledSessions() {
 	sshMgr.enforce(s, s.getDisabledEmails())
 }
 
+// KillPeriodSuspendedMemberships closes only SSH sessions on the suspended
+// inbound/group. It does not alter the account-wide manual/expiry disable state.
+func (s *SshService) KillPeriodSuspendedMemberships(memberships map[int]map[string]bool) {
+	sshMgr.enforceMemberships(memberships)
+}
+
 // DisableClients is the edge-triggered analogue; KillDisabledSessions already derives
 // the disabled set from the DB, so this just runs it. Present for shape parity.
 func (s *SshService) DisableClients(emails []string) {
