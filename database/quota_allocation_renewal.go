@@ -30,7 +30,7 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 	if err := db.Model(&model.QuotaAllocation{}).
 		Where("auto_renew_enabled = ? AND state = ?", true, model.QuotaAllocationActive).
 		Where("(auto_renew_limit = 0 OR auto_renew_count < auto_renew_limit)").
-		Where("(expires_at > 0 AND expires_at <= ?) OR (assigned_bytes > 0 AND assigned_bytes - consumed_bytes - reserved_bytes <= 0)", now).
+		Where("(expires_at > 0 AND expires_at <= ?) OR (COALESCE(auto_renew_quota_bytes, package_quota_bytes) > 0 AND assigned_bytes > 0 AND assigned_bytes - consumed_bytes - reserved_bytes <= 0)", now).
 		Order("id ASC").Pluck("id", &ids).Error; err != nil {
 		return nil, err
 	}
@@ -47,7 +47,11 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 				(allocation.AutoRenewLimit > 0 && allocation.AutoRenewCount >= allocation.AutoRenewLimit) {
 				return nil
 			}
-			volumeDue := allocation.AssignedBytes > 0 &&
+			packageBytes := allocation.PackageQuotaBytes
+			if allocation.AutoRenewQuotaBytes != nil {
+				packageBytes = *allocation.AutoRenewQuotaBytes
+			}
+			volumeDue := packageBytes > 0 && allocation.AssignedBytes > 0 &&
 				allocation.AssignedBytes-allocation.ConsumedBytes-allocation.ReservedBytes <= 0
 			timeDue := allocation.ExpiresAt > 0 && allocation.ExpiresAt <= now
 			if !volumeDue && !timeDue {
@@ -73,21 +77,17 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 				return nil
 			}
 
-			packageBytes := allocation.PackageQuotaBytes
-			if allocation.AutoRenewQuotaBytes != nil {
-				packageBytes = *allocation.AutoRenewQuotaBytes
-			}
 			duration := allocation.RenewalDuration
 			if allocation.AutoRenewDuration != nil {
 				duration = *allocation.AutoRenewDuration
 			} else if allocation.ExpiresAt > 0 && duration <= 0 {
 				// Same fail-closed rule as client renewal: do not infer a package
 				// duration from a moving expiry timestamp.
-				return nil
+				return fmt.Errorf("%w: allocation %d renewal duration is unknown", ErrQuotaAllocationAutoRenew, allocation.Id)
 			}
 			if packageBytes < 0 || packageBytes > maxQuotaAllocationRenewalBytes ||
 				duration < 0 || (packageBytes == 0 && duration == 0) {
-				return nil
+				return fmt.Errorf("%w: allocation %d has an invalid renewal package", ErrQuotaAllocationAutoRenew, allocation.Id)
 			}
 			newExpiry := int64(0)
 			if duration > 0 {
