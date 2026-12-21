@@ -207,7 +207,7 @@ func EnforceQuotaClientCreateTx(tx *gorm.DB, ownerID, inboundID int, clients []m
 			}
 		}
 		if allocBytes > 0 {
-			if err := fundQuotaAllocationSourcesTx(tx, alloc.Id, qt.Id, qt.OwnerUserID, allocBytes, lots, now); err != nil {
+			if err := fundQuotaAllocationSourcesTx(tx, alloc.Id, qt.Id, qt.OwnerUserID, allocBytes, lots, operationKey, now); err != nil {
 				return err
 			}
 			idemKey := fmt.Sprintf("alloc:%s:%d:%d", operationKey, idx, alloc.Id)
@@ -431,7 +431,7 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 		if delta > lotAvailable {
 			return fmt.Errorf("%w: requested=%d available=%d", ErrQuotaInsufficientBalance, delta, lotAvailable)
 		}
-		if err := fundQuotaAllocationSourcesTx(tx, alloc.Id, qt.Id, qt.OwnerUserID, delta, lots, now); err != nil {
+		if err := fundQuotaAllocationSourcesTx(tx, alloc.Id, qt.Id, qt.OwnerUserID, delta, lots, operationKey, now); err != nil {
 			return err
 		}
 		if err := tx.Model(&model.QuotaAllocation{}).Where("id = ?", alloc.Id).Updates(map[string]any{

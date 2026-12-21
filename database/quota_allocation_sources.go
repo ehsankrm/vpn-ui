@@ -15,8 +15,8 @@ var ErrQuotaAllocationSource = errors.New("quota allocation source provenance un
 // fundQuotaAllocationSourcesTx moves bytes from lots into an allocation and persists
 // the exact source slices in the same transaction. The caller must pass lots ordered
 // by the policy's deterministic grant order.
-func fundQuotaAllocationSourcesTx(tx *gorm.DB, allocationID, quotaID, ownerID int, amount int64, lots []model.QuotaCreditLot, now int64) error {
-	if tx == nil || allocationID <= 0 || quotaID <= 0 || ownerID <= 0 || amount < 0 {
+func fundQuotaAllocationSourcesTx(tx *gorm.DB, allocationID, quotaID, ownerID int, amount int64, lots []model.QuotaCreditLot, operationKey string, now int64) error {
+	if tx == nil || allocationID <= 0 || quotaID <= 0 || ownerID <= 0 || strings.TrimSpace(operationKey) == "" || amount < 0 {
 		return ErrQuotaAllocationSource
 	}
 	if amount == 0 { return nil }
@@ -54,7 +54,7 @@ func fundQuotaAllocationSourcesTx(tx *gorm.DB, allocationID, quotaID, ownerID in
 		if err := tx.Where("allocation_id = ? AND credit_lot_id = ?",allocationID,lot.Id).First(&persisted).Error; err != nil { return err }
 		if tx.Migrator().HasTable(&model.QuotaLedgerEntry{}) {
 			entry := model.QuotaLedgerEntry{
-				IdempotencyKey: fmt.Sprintf("allocation-source-fund:%d:%d:%d",allocationID,lot.Id,persisted.AssignedBytes),
+				IdempotencyKey: fmt.Sprintf("allocation-source-fund:%s:%d:%d",operationKey,allocationID,lot.Id),
 				OwnerUserID:ownerID,QuotaID:quotaID,CreditLotID:lot.Id,AllocationID:allocationID,AccountID:allocation.AccountID,
 				EntryType:"client_allocate_source",DeltaBytes:0,
 				MetadataJSON:fmt.Sprintf(`{"assignedSliceBytes":%d,"cumulativeSourceBytes":%d}`,take,persisted.AssignedBytes),CreatedAt:now,

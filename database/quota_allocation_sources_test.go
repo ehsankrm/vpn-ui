@@ -32,7 +32,7 @@ func TestFundAndRefundQuotaAllocationPreservesOriginalLotSlices(t *testing.T) {
 		{LotKey:"lot-b",QuotaID:quota.Id,OwnerUserID:7,GrantedBytes:60,AvailableBytes:60,State:model.QuotaLotAvailable,CreatedAt:20},
 	}
 	for i:=range lots { if err:=db.Create(&lots[i]).Error; err!=nil { t.Fatal(err) } }
-	if err:=fundQuotaAllocationSourcesTx(db,allocation.Id,quota.Id,7,100,lots,100); err!=nil { t.Fatal(err) }
+	if err:=fundQuotaAllocationSourcesTx(db,allocation.Id,quota.Id,7,100,lots,"source-create-1",100); err!=nil { t.Fatal(err) }
 	var sources []model.QuotaAllocationSource
 	if err:=db.Where("allocation_id = ?",allocation.Id).Order("id ASC").Find(&sources).Error; err!=nil { t.Fatal(err) }
 	if len(sources)!=2 || sources[0].CreditLotID!=lots[0].Id || sources[0].AssignedBytes!=40 ||
@@ -77,8 +77,8 @@ func TestFundQuotaAllocationMergesRepeatedFundingFromSameLot(t *testing.T) {
 	lot:=model.QuotaCreditLot{LotKey:"repeat-lot",QuotaID:quota.Id,OwnerUserID:7,GrantedBytes:100,AvailableBytes:100,State:model.QuotaLotAvailable}
 	if err:=db.Create(&lot).Error;err!=nil { t.Fatal(err) }
 	lots:=[]model.QuotaCreditLot{lot}
-	if err:=fundQuotaAllocationSourcesTx(db,allocation.Id,quota.Id,7,40,lots,100);err!=nil { t.Fatal(err) }
-	if err:=fundQuotaAllocationSourcesTx(db,allocation.Id,quota.Id,7,20,lots,101);err!=nil { t.Fatal(err) }
+	if err:=fundQuotaAllocationSourcesTx(db,allocation.Id,quota.Id,7,40,lots,"source-increase-1",100);err!=nil { t.Fatal(err) }
+	if err:=fundQuotaAllocationSourcesTx(db,allocation.Id,quota.Id,7,20,lots,"source-increase-2",101);err!=nil { t.Fatal(err) }
 	var source model.QuotaAllocationSource
 	if err:=db.Where("allocation_id = ? AND credit_lot_id = ?",allocation.Id,lot.Id).First(&source).Error;err!=nil { t.Fatal(err) }
 	var got model.QuotaCreditLot
