@@ -72,8 +72,8 @@ func run(args []string) error {
 			return err
 		}
 	}
-	if *mode != "rollback" && *actorID <= 0 {
-		return errors.New("--actor-user-id must be a positive existing operator ID")
+	if *actorID <= 0 {
+		return errors.New("--actor-user-id must be a positive existing super administrator/panel owner ID")
 	}
 
 	if *mode == "rollback" {
@@ -83,6 +83,9 @@ func run(args []string) error {
 		}
 		defer closeDB(db)
 		if err := requireStageGTables(db); err != nil {
+			return err
+		}
+		if err := requireActor(db, *actorID); err != nil {
 			return err
 		}
 		if err := database.RollbackStageGMigration(db, *operationKey); err != nil {
