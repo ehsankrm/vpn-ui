@@ -377,3 +377,26 @@ func TestL2tpDnsAndMtuConflictRegardlessOfListenAddress(t *testing.T) {
 		})
 	}
 }
+
+func TestL2tpIpsecPeersPreserveLegacyMissingEnableDefault(t *testing.T) {
+	s := &L2tpService{}
+	legacy := &model.Inbound{
+		Id: 71, Protocol: model.L2TP, Enable: true,
+		Settings: `{"ipsecPsk":"legacy-shared-secret"}`,
+	}
+	peers := s.l2tpIpsecPeers([]*model.Inbound{legacy}, true)
+	if len(peers) != 1 || peers[0].psk != "legacy-shared-secret" {
+		t.Fatalf("legacy inbound with omitted ipsecEnable lost its IPsec peer: %+v", peers)
+	}
+	if body := s.buildL2tpSwanctlConn([]*model.Inbound{legacy}); !strings.Contains(body, `secret = "legacy-shared-secret"`) {
+		t.Fatalf("legacy L2TP/IPsec swanctl connection was not generated:\n%s", body)
+	}
+
+	explicitlyDisabled := &model.Inbound{
+		Id: 72, Protocol: model.L2TP, Enable: true,
+		Settings: `{"ipsecEnable":false,"ipsecPsk":"must-not-load"}`,
+	}
+	if got := s.l2tpIpsecPeers([]*model.Inbound{explicitlyDisabled}, true); len(got) != 0 {
+		t.Fatalf("explicitly disabled IPsec inbound unexpectedly generated peers: %+v", got)
+	}
+}
