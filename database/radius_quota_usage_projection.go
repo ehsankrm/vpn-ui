@@ -82,8 +82,10 @@ func prepareRadiusQuotaUsageProjection(tx *gorm.DB, events []QuotaBatchEvent) (*
 				observedAt = now
 			}
 			// A quota with explicit group scopes may be shared by several groups.
-			// In that mode allocation.GroupID=0 means the allocation is group-agnostic;
-			// the authenticated event group must still be present in the quota scope.
+			// The allocation is created on the first inbound, but its quota scope is
+			// authoritative for every later inbound membership of the same account.
+			// The authenticated event group must be present in that scope; requiring
+			// allocation.GroupID to equal it would reject valid shared allocations.
 			var scopeCount int64
 			if err := tx.Model(&model.QuotaGroupScope{}).Where("quota_id = ?", quota.Id).Count(&scopeCount).Error; err != nil {
 				return nil, fmt.Errorf("%w: event %d quota scopes: %v", ErrRadiusQuotaUsageProjection, i, err)
