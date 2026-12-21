@@ -37,6 +37,18 @@ fault-injection tests before any collector is enabled for financial accounting.
   retains the origin/parent chain; historical grant amounts are not rewritten.
 - `QuotaAllocation` is unique per (quota, account); one account may belong to
   multiple different quotas. Renewal counters and expiry are allocation-scoped.
+- `QuotaAllocationSource` stores the exact byte slice funded from each
+  `QuotaCreditLot` into an allocation. `AssignedBytes`, `ConsumedBytes`, and
+  `ReturnedBytes` are updated transactionally; the sum of source assignments
+  minus returns must equal the allocation assignment, and source consumption must
+  equal allocation consumption.
+- Core, RADIUS, and NFT usage must debit the original source slice(s). A reduction
+  or release returns only the unused amount to those same source lots. Funding and
+  refund slices also receive append-only ledger evidence.
+- Missing or incomplete source provenance is not reconstructed from the oldest
+  currently-active lot. Such usage remains unmapped, and a refund is rejected until
+  the exact source history is established. Stage G writes source slices for the
+  allocations it migrates because that migration creates a known source lot.
 - `QuotaLedgerEntry` is append-only. Every financial effect has a stable unique
   `IdempotencyKey`; retries must return the existing effect rather than append again.
 - `QuotaOperation` is the idempotency envelope for grant/revoke/transfer/renewal/
