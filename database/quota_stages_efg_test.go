@@ -1412,3 +1412,33 @@ func TestCoreQuotaExplicitGroupScopesAreAuthoritative(t *testing.T) {
 		t.Fatalf("unexpected credit lot projection: available=%d consumed=%d", gotLot.AvailableBytes, gotLot.ConsumedBytes)
 	}
 }
+
+func TestFindOwnerQuotaForInboundTxExplicitScopesOverrideLegacyGroupID(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	owner := model.User{Id: 92, Username: "scope-lookup-owner", IsReseller: true}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	explicit := model.Quota{Id: 920, OwnerUserID: owner.Id, Name: "explicit", GroupID: 9201, State: model.QuotaStateActive}
+	legacy := model.Quota{Id: 921, OwnerUserID: owner.Id, Name: "legacy", GroupID: 9201, State: model.QuotaStateActive}
+	if err := db.Create(&explicit).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&legacy).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: explicit.Id, GroupID: 9202}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := FindOwnerQuotaForInboundTx(db, owner.Id, 9201); err != nil {
+		t.Fatalf("lookup outside explicit scope: %v", err)
+	} else if got == nil || got.Id != legacy.Id {
+		t.Fatalf("expected legacy quota only for group 9201; got %+v", got)
+	}
+	if got, err := FindOwnerQuotaForInboundTx(db, owner.Id, 9202); err != nil {
+		t.Fatalf("lookup inside explicit scope: %v", err)
+	} else if got == nil || got.Id != explicit.Id {
+		t.Fatalf("expected explicitly-scoped quota for group 9202; got %+v", got)
+	}
+}
