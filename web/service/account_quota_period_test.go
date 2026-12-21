@@ -1,0 +1,118 @@
+package service
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"testing"
+
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+func TestQuotaPeriodSuspensionIsPerMembershipAndPreservesManualDisable(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "quota-membership.db")), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(
+		&model.Account{},
+		&model.AccountInbound{},
+		&model.Inbound{},
+		&model.Quota{},
+		&model.QuotaAllocation{},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	account := model.Account{Id: 1, Email: "period@test", UUID: "00000000-0000-4000-8000-000000000001", Enable: true}
+	if err := db.Create(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	manualOff := false
+	for _, inboundID := range []int{11, 12, 13} {
+		settings := map[string]any{"clients": []map[string]any{{
+			"email": account.Email, "id": account.UUID, "enable": true,
+		}}}
+		raw, _ := json.Marshal(settings)
+		inbound := model.Inbound{
+			Id: inboundID, Tag: "quota-group-" + string(rune('0'+inboundID-10)),
+			Protocol: model.VLESS, Settings: string(raw),
+			StreamSettings: `{"network":"tcp","security":"tls"}`,
+		}
+		if err := db.Create(&inbound).Error; err != nil {
+			t.Fatal(err)
+		}
+		membership := model.AccountInbound{AccountId: account.Id, InboundId: inboundID}
+		if inboundID == 13 {
+			membership.Enable = &manualOff
+		}
+		if err := db.Create(&membership).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	allocations := []model.QuotaAllocation{
+		{QuotaID: 101, AccountID: account.Id, AccountEmail: account.Email, GroupID: 11, State: "period_suspended", AssignedBytes: 100},
+		{QuotaID: 102, AccountID: account.Id, AccountEmail: account.Email, GroupID: 12, State: model.QuotaAllocationActive, AssignedBytes: 100},
+	}
+	if err := db.Create(&allocations).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	accountService := &AccountService{}
+	var suspended map[int]map[string]bool
+	var changed bool
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		var reconcileErr error
+		suspended, changed, reconcileErr = accountService.ReconcileQuotaPeriodMemberships(tx)
+		return reconcileErr
+	}); err != nil {
+		t.Fatalf("reconcile period memberships: %v", err)
+	}
+	if !changed || !suspended[11]["period@test"] || suspended[12]["period@test"] {
+		t.Fatalf("unexpected group-scoped suspension: changed=%v suspended=%v", changed, suspended)
+	}
+
+	assertClientEnabled := func(inboundID int, want bool) {
+		t.Helper()
+		var inbound model.Inbound
+		if err := db.First(&inbound, inboundID).Error; err != nil {
+			t.Fatal(err)
+		}
+		var settings struct {
+			Clients []struct {
+				Email  string `json:"email"`
+				Enable bool   `json:"enable"`
+			} `json:"clients"`
+		}
+		if err := json.Unmarshal([]byte(inbound.Settings), &settings); err != nil {
+			t.Fatal(err)
+		}
+		if len(settings.Clients) != 1 || settings.Clients[0].Email != account.Email || settings.Clients[0].Enable != want {
+			t.Fatalf("inbound %d client projection = %+v, want enable=%v", inboundID, settings.Clients, want)
+		}
+	}
+	assertClientEnabled(11, false)
+	assertClientEnabled(12, true)
+	assertClientEnabled(13, false)
+
+	// A period rollover clears only the system-owned gate. The manual membership
+	// switch remains false and is not accidentally re-enabled by projection.
+	if err := db.Model(&model.QuotaAllocation{}).Where("quota_id = ?", 101).
+		Update("state", model.QuotaAllocationActive).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		_, _, reconcileErr := accountService.ReconcileQuotaPeriodMemberships(tx)
+		return reconcileErr
+	}); err != nil {
+		t.Fatalf("reconcile after rollover: %v", err)
+	}
+	assertClientEnabled(11, true)
+	assertClientEnabled(12, true)
+	assertClientEnabled(13, false)
+}
