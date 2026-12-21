@@ -1354,7 +1354,7 @@ func TestCoreQuotaExplicitGroupScopesAreAuthoritative(t *testing.T) {
 	}
 	lot := model.QuotaCreditLot{
 		LotKey: "scope-lot", QuotaID: quota.Id, OwnerUserID: owner.Id,
-		GrantedBytes: 1000, AvailableBytes: 1000, State: model.QuotaLotAvailable, CreatedAt: now,
+		GrantedBytes: 1000, AvailableBytes: 0, State: model.QuotaLotExhausted, CreatedAt: now,
 	}
 	if err := db.Create(&lot).Error; err != nil {
 		t.Fatal(err)
@@ -1408,8 +1408,8 @@ func TestCoreQuotaExplicitGroupScopesAreAuthoritative(t *testing.T) {
 	if err := db.First(&gotLot, lot.Id).Error; err != nil {
 		t.Fatal(err)
 	}
-	if gotLot.AvailableBytes != 900 || gotLot.ConsumedBytes != 100 {
-		t.Fatalf("unexpected credit lot projection: available=%d consumed=%d", gotLot.AvailableBytes, gotLot.ConsumedBytes)
+	if gotLot.AvailableBytes != 0 || gotLot.ConsumedBytes != 100 {
+		t.Fatalf("unexpected pre-funded credit lot projection: available=%d consumed=%d", gotLot.AvailableBytes, gotLot.ConsumedBytes)
 	}
 }
 
