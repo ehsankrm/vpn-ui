@@ -14,9 +14,10 @@ var ErrRadiusQuotaUsageProjection = errors.New("radius quota usage projection re
 
 type radiusQuotaUsageProjection struct {
 	allocations     map[int]int64
-	creditLots      map[int]int64
-	allocationSources map[int]int64
-	preDeductedLots map[int]bool
+	creditLots          map[int]int64
+	allocationSources   map[int]int64
+	preDeductedLotUsage map[int]int64
+	unallocatedLotUsage map[int]int64
 }
 
 // prepareRadiusQuotaUsageProjection validates exact allocation/lot attribution while
@@ -26,9 +27,10 @@ type radiusQuotaUsageProjection struct {
 func prepareRadiusQuotaUsageProjection(tx *gorm.DB, events []QuotaBatchEvent) (*radiusQuotaUsageProjection, error) {
 	projection := &radiusQuotaUsageProjection{
 		allocations:     make(map[int]int64),
-		creditLots:      make(map[int]int64),
-		allocationSources: make(map[int]int64),
-		preDeductedLots: make(map[int]bool),
+		creditLots:          make(map[int]int64),
+		allocationSources:   make(map[int]int64),
+		preDeductedLotUsage: make(map[int]int64),
+		unallocatedLotUsage: make(map[int]int64),
 	}
 	hasLedgerTable := tx.Migrator().HasTable(&model.QuotaLedgerEntry{})
 	allocations := make(map[int]model.QuotaAllocation)
@@ -123,7 +125,7 @@ func prepareRadiusQuotaUsageProjection(tx *gorm.DB, events []QuotaBatchEvent) (*
 					return nil, fmt.Errorf("%w: event %d source slice usage overflows int64", ErrRadiusQuotaUsageProjection, i)
 				}
 				projection.allocationSources[source.Id] += debitBytes
-				projection.preDeductedLots[ledger.CreditLotID] = true
+				projection.preDeductedLotUsage[ledger.CreditLotID] += debitBytes
 			}
 			lotStateOK := lot.State == model.QuotaLotAvailable
 			if isPreDeducted {
@@ -148,6 +150,9 @@ func prepareRadiusQuotaUsageProjection(tx *gorm.DB, events []QuotaBatchEvent) (*
 			}
 			projection.allocations[ledger.AllocationID] += debitBytes
 			projection.creditLots[ledger.CreditLotID] += debitBytes
+			if !isPreDeducted {
+				projection.unallocatedLotUsage[ledger.CreditLotID] += debitBytes
+			}
 		}
 		hasOverageOrUnmapped := false
 		for _, ledger := range quotaBatchEventEffects(event) {
@@ -179,7 +184,7 @@ func prepareRadiusQuotaUsageProjection(tx *gorm.DB, events []QuotaBatchEvent) (*
 		if err := tx.First(&lot, id).Error; err != nil {
 			return nil, fmt.Errorf("%w: credit lot %d: %v", ErrRadiusQuotaUsageProjection, id, err)
 		}
-		if !projection.preDeductedLots[id] && lot.AvailableBytes < amount {
+		if lot.AvailableBytes < projection.unallocatedLotUsage[id] {
 			return nil, fmt.Errorf("%w: credit lot %d has insufficient available bytes", ErrRadiusQuotaUsageProjection, id)
 		}
 		if lot.ConsumedBytes > int64(^uint64(0)>>1)-amount {
@@ -218,30 +223,16 @@ func applyRadiusQuotaUsageProjection(tx *gorm.DB, projection *radiusQuotaUsagePr
 		}
 	}
 	for id, amount := range projection.creditLots {
-		if projection.preDeductedLots[id] {
-			result := tx.Model(&model.QuotaCreditLot{}).
-				Where("id = ? AND granted_bytes >= 0 AND reserved_bytes >= 0 AND consumed_bytes >= 0 AND revoked_bytes >= 0", id).
-				Update("consumed_bytes", gorm.Expr("consumed_bytes + ?", amount))
-			if result.Error != nil {
-				return result.Error
-			}
-			if result.RowsAffected != 1 {
-				return fmt.Errorf("%w: credit lot %d changed during commit", ErrRadiusQuotaUsageProjection, id)
-			}
-			continue
-		}
+		unallocated := projection.unallocatedLotUsage[id]
 		result := tx.Model(&model.QuotaCreditLot{}).
-			Where("id = ? AND state = ? AND available_bytes >= ? AND granted_bytes >= 0 AND reserved_bytes >= 0 AND consumed_bytes >= 0 AND revoked_bytes >= 0",
-				id, "available", amount).
+			Where("id = ? AND available_bytes >= ? AND granted_bytes >= 0 AND reserved_bytes >= 0 AND consumed_bytes >= 0 AND revoked_bytes >= 0",
+				id, unallocated).
 			Updates(map[string]any{
-				"available_bytes": gorm.Expr("available_bytes - ?", amount),
+				"available_bytes": gorm.Expr("available_bytes - ?", unallocated),
 				"consumed_bytes":  gorm.Expr("consumed_bytes + ?", amount),
-				"state": gorm.Expr("CASE WHEN available_bytes - ? = 0 THEN ? ELSE state END",
-					amount, model.QuotaLotExhausted),
+				"state": gorm.Expr("CASE WHEN available_bytes - ? = 0 THEN ? ELSE state END", unallocated, model.QuotaLotExhausted),
 			})
-		if result.Error != nil {
-			return result.Error
-		}
+		if result.Error != nil { return result.Error }
 		if result.RowsAffected != 1 {
 			return fmt.Errorf("%w: credit lot %d changed during commit", ErrRadiusQuotaUsageProjection, id)
 		}
