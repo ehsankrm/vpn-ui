@@ -335,3 +335,62 @@ func TestAccountRenewDerivedTimeCannotBypassPackagePrice(t *testing.T) {
 		})
 	}
 }
+
+
+func TestManualRenewalOfQuotaManagedResellerAccountDoesNotDoubleChargeLegacyBalance(t *testing.T) {
+	svc := newAccountsDB(t)
+	account := renewFixture(t, svc, 10*gb, testNow-dayMillis, 30*dayMillis, false)
+	db := database.GetDB()
+	user := model.User{Username: "quota-managed-representative", Enable: true, IsReseller: true}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	profile := model.ResellerProfile{UserId: user.Id, ConsumptionBased: true, AllowanceBytes: 100 * gb, SpentBytes: 20 * gb}
+	if err := db.Create(&profile).Error; err != nil {
+		t.Fatal(err)
+	}
+	owner := model.ResellerClient{Email: account.Email, UserId: user.Id, AllTimeBase: 0, ChargedBytes: 20 * gb}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	quota := model.Quota{OwnerUserID: user.Id, Name: "gold", State: model.QuotaStateActive}
+	if err := db.Create(&quota).Error; err != nil {
+		t.Fatal(err)
+	}
+	allocation := model.QuotaAllocation{
+		QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email,
+		AssignedBytes: 10 * gb, ConsumedBytes: 5 * gb, PackageQuotaBytes: 10 * gb,
+		State: model.QuotaAllocationActive, ExpiresAt: testNow + 30*dayMillis/1000,
+	}
+	if err := db.Create(&allocation).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.RenewAccount(&user, account.Email, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&profile, profile.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&owner, owner.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if profile.SpentBytes != 20*gb || owner.ChargedBytes != 20*gb {
+		t.Fatalf("quota-managed renewal also charged legacy reseller balance: profile=%+v owner=%+v", profile, owner)
+	}
+	var got model.QuotaAllocation
+	if err := db.First(&got, allocation.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.AssignedBytes != allocation.AssignedBytes || got.ConsumedBytes != allocation.ConsumedBytes ||
+		got.ExpiresAt != allocation.ExpiresAt || got.State != allocation.State {
+		t.Fatalf("manual account renewal changed independent quota allocation period: before=%+v after=%+v", allocation, got)
+	}
+	var ledgerCount int64
+	if err := db.Model(&model.QuotaLedgerEntry{}).Where("allocation_id = ?", allocation.Id).Count(&ledgerCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if ledgerCount != 0 {
+		t.Fatalf("manual account renewal must not create quota ledger movements, got %d", ledgerCount)
+	}
+}

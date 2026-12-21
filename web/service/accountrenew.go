@@ -204,6 +204,23 @@ func chargeAccountRenewal(tx *gorm.DB, user *model.User, account *model.Account,
 	if !user.IsReseller {
 		return nil
 	}
+	// A quota-managed allocation is already funded through its owner's named
+	// quota lots and ledger. Manual account renewal changes the account's own
+	// validity/reset window only; charging the legacy reseller balance as well
+	// would bill the same customer through two independent accounting systems.
+	if tx.Migrator().HasTable(&model.QuotaAllocation{}) && tx.Migrator().HasTable(&model.Quota{}) {
+		var managed int64
+		if err := tx.Table("quota_allocations AS qa").
+			Joins("JOIN quotas AS q ON q.id = qa.quota_id").
+			Where("qa.account_id = ? AND q.owner_user_id = ? AND qa.state <> ?",
+				account.Id, user.Id, model.QuotaAllocationReleased).
+			Count(&managed).Error; err != nil {
+			return err
+		}
+		if managed > 0 {
+			return nil
+		}
+	}
 	var owner model.ResellerClient
 	if err := tx.Where("LOWER(TRIM(email)) = ? AND user_id = ?", accountKey(account.Email), user.Id).First(&owner).Error; err != nil {
 		return ErrResetNotOwned
