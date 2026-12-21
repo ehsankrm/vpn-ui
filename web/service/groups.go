@@ -398,7 +398,11 @@ func enforceNewGroupQuotaMembershipsTx(tx *gorm.DB, actor *model.User, account *
 			return err
 		}
 	}
-	return nil
+	// Quota enforcement may clamp the account's speed overrides or apply a
+	// default allocation. Re-project after those writes so every newly selected
+	// group receives the same authoritative account values before daemon reload.
+	_, err = (&AccountService{}).ProjectAccount(tx, account.Id)
+	return err
 }
 
 func (s *GroupService) Save(user *model.User, id int, name string, inboundIDs []int, disabled ...bool) (*GroupView, []int, error) {
