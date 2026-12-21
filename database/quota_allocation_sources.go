@@ -65,3 +65,43 @@ func loadQuotaAllocationSourcesTx(tx *gorm.DB, allocationID int) ([]model.QuotaA
 	}
 	return sources, nil
 }
+
+func refundQuotaAllocationSourcesTx(tx *gorm.DB, allocation model.QuotaAllocation, quota model.Quota, amount int64, operationKey, reason string, now int64) error {
+	if amount < 0 || allocation.Id <= 0 || quota.Id <= 0 { return ErrQuotaAllocationSource }
+	if amount == 0 { return nil }
+	sources, err := loadQuotaAllocationSourcesTx(tx, allocation.Id)
+	if err != nil { return err }
+	remaining := amount
+	for _, source := range sources {
+		if remaining <= 0 { break }
+		available := source.AssignedBytes-source.ConsumedBytes-source.ReturnedBytes
+		if available <= 0 { continue }
+		take := remaining
+		if take > available { take = available }
+		var lot model.QuotaCreditLot
+		if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).
+			Where("id = ? AND quota_id = ? AND owner_user_id = ?",source.CreditLotID,quota.Id,quota.OwnerUserID).
+			First(&lot).Error; err != nil { return fmt.Errorf("%w: source lot %d: %v",ErrQuotaAllocationSource,source.CreditLotID,err) }
+			if lot.AvailableBytes > int64(^uint64(0)>>1)-take { return ErrQuotaAllocationSource }
+			key := fmt.Sprintf("allocation-source-refund:%s:%d:%d",operationKey,allocation.Id,source.Id)
+			entry := model.QuotaLedgerEntry{IdempotencyKey:key,OwnerUserID:quota.OwnerUserID,QuotaID:quota.Id,
+				CreditLotID:lot.Id,AllocationID:allocation.Id,AccountID:allocation.AccountID,
+				EntryType:"allocation_source_refund",DeltaBytes:0,
+				MetadataJSON:fmt.Sprintf(`{"returnedBytes":%d,"reason":%q,"sourceSliceId":%d}`,take,reason,source.Id),CreatedAt:now}
+			res := tx.Clauses(clause.OnConflict{Columns:[]clause.Column{{Name:"idempotency_key"}},DoNothing:true}).Create(&entry)
+			if res.Error != nil { return res.Error }
+			if res.RowsAffected == 0 { remaining -= take; continue }
+			sr := tx.Model(&model.QuotaAllocationSource{}).
+				Where("id = ? AND assigned_bytes - consumed_bytes - returned_bytes >= ?",source.Id,take).
+				Update("returned_bytes",gorm.Expr("returned_bytes + ?",take))
+			if sr.Error != nil { return sr.Error }
+			if sr.RowsAffected != 1 { return fmt.Errorf("%w: source slice %d changed during refund",ErrQuotaAllocationSource,source.Id) }
+			lr := tx.Model(&model.QuotaCreditLot{}).Where("id = ?",lot.Id).
+				Update("available_bytes",gorm.Expr("available_bytes + ?",take))
+			if lr.Error != nil { return lr.Error }
+			if lr.RowsAffected != 1 { return fmt.Errorf("%w: credit lot %d changed during refund",ErrQuotaAllocationSource,lot.Id) }
+			remaining -= take
+	}
+	if remaining != 0 { return fmt.Errorf("%w: allocation %d source slices cannot refund %d bytes",ErrQuotaAllocationSource,allocation.Id,remaining) }
+	return nil
+}

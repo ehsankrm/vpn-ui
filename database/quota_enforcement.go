@@ -293,27 +293,7 @@ func RefundQuotaClientAllocationTx(tx *gorm.DB, quotaID int, accountEmail string
 		return 0, nil // idempotent: already refunded
 	}
 
-	var lot model.QuotaCreditLot
-	if err := tx.Where("quota_id = ? AND state IN ?", qt.Id, []string{"available", "active"}).Order("id ASC").First(&lot).Error; err != nil {
-		if err != gorm.ErrRecordNotFound {
-			return 0, err
-		}
-		lot = model.QuotaCreditLot{
-			LotKey:         fmt.Sprintf("refund:%s:%d", operationKey, alloc.Id),
-			QuotaID:        qt.Id,
-			OwnerUserID:    qt.OwnerUserID,
-			GrantedBytes:   0,
-			AvailableBytes: unused,
-			State:          "available",
-			CreatedAt:      now,
-		}
-		if err := tx.Create(&lot).Error; err != nil {
-			return 0, err
-		}
-		return unused, nil
-	}
-	if err := tx.Model(&model.QuotaCreditLot{}).Where("id = ?", lot.Id).
-		Update("available_bytes", gorm.Expr("available_bytes + ?", unused)).Error; err != nil {
+	if err := refundQuotaAllocationSourcesTx(tx, alloc, qt, unused, operationKey, refundReason, now); err != nil {
 		return 0, err
 	}
 	return unused, nil
@@ -512,29 +492,8 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 				}).Error; err != nil {
 					return err
 				}
-				var lot model.QuotaCreditLot
-				err := tx.Where("quota_id = ? AND state IN ?", qt.Id, []string{"available", "active"}).Order("id ASC").First(&lot).Error
-				if err != nil {
-					if !errors.Is(err, gorm.ErrRecordNotFound) {
-						return err
-					}
-					lot = model.QuotaCreditLot{
-						LotKey:         fmt.Sprintf("reduce-refund:%s:%d", operationKey, alloc.Id),
-						QuotaID:        qt.Id,
-						OwnerUserID:    qt.OwnerUserID,
-						GrantedBytes:   0,
-						AvailableBytes: refund,
-						State:          "available",
-						CreatedAt:      now,
-					}
-					if err := tx.Create(&lot).Error; err != nil {
-						return err
-					}
-				} else {
-					if err := tx.Model(&model.QuotaCreditLot{}).Where("id = ?", lot.Id).
-						Update("available_bytes", gorm.Expr("available_bytes + ?", refund)).Error; err != nil {
-						return err
-					}
+				if err := refundQuotaAllocationSourcesTx(tx, alloc, qt, refund, operationKey, "client_reduce", now); err != nil {
+					return err
 				}
 			}
 		}
