@@ -1324,3 +1324,91 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 		t.Fatalf("rollback must revoke unallocated and reserved bytes but preserve consumed history: %+v", lot)
 	}
 }
+
+func TestCoreQuotaExplicitGroupScopesAreAuthoritative(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	if err := db.AutoMigrate(&model.Inbound{}); err != nil {
+		t.Fatalf("automigrate Inbound: %v", err)
+	}
+	now := time.Now().Unix()
+	owner := model.User{Id: 91, Username: "scope-owner", IsReseller: true}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, inbound := range []model.Inbound{
+		{Id: 901, UserId: owner.Id, Tag: "scope-base", Port: 20901, Protocol: model.VLESS, Enable: true},
+		{Id: 902, UserId: owner.Id, Tag: "scope-shared", Port: 20902, Protocol: model.VLESS, Enable: true},
+	} {
+		if err := db.Create(&inbound).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	quota := model.Quota{Id: 91, OwnerUserID: owner.Id, Name: "scoped", GroupID: 901, State: model.QuotaStateActive, CreatedAt: now}
+	if err := db.Create(&quota).Error; err != nil {
+		t.Fatal(err)
+	}
+	// The explicit scope contains ONLY group 902. The old GroupID=901 is
+	// retained for legacy compatibility but must not authorize group 901.
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: 902}).Error; err != nil {
+		t.Fatal(err)
+	}
+	lot := model.QuotaCreditLot{
+		LotKey: "scope-lot", QuotaID: quota.Id, OwnerUserID: owner.Id,
+		GrantedBytes: 1000, AvailableBytes: 1000, State: model.QuotaLotAvailable, CreatedAt: now,
+	}
+	if err := db.Create(&lot).Error; err != nil {
+		t.Fatal(err)
+	}
+	account := model.Account{Id: 91, Email: "scope-client@test", OwnerAdminID: owner.Id, Enable: true}
+	if err := db.Create(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	allocation := model.QuotaAllocation{
+		QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email,
+		GroupID: 901, AssignedBytes: 1000, State: model.QuotaAllocationActive, CreatedAt: now,
+	}
+	if err := db.Create(&allocation).Error; err != nil {
+		t.Fatal(err)
+	}
+	seedQuotaAllocationSourceForTest(t, db, allocation, lot)
+
+	// A traffic event on the legacy/base GroupID is outside the explicit scope
+	// and must not consume this quota.
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		return RecordCoreQuotaLedgerTx(tx, "scope-outside", []*xray.ClientTraffic{{
+			Email: account.Email, InboundId: 901, Up: 100, CheckpointSource: "xray",
+		}})
+	}); err != nil {
+		t.Fatalf("out-of-scope Core event: %v", err)
+	}
+	var gotAllocation model.QuotaAllocation
+	if err := db.First(&gotAllocation, allocation.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotAllocation.ConsumedBytes != 0 {
+		t.Fatalf("out-of-scope group consumed quota: got %d bytes", gotAllocation.ConsumedBytes)
+	}
+
+	// The same allocation IS shared with explicitly-scoped group 902, even
+	// though allocation.GroupID remains 901.
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		return RecordCoreQuotaLedgerTx(tx, "scope-inside", []*xray.ClientTraffic{{
+			Email: account.Email, InboundId: 902, Up: 100, CheckpointSource: "xray",
+		}})
+	}); err != nil {
+		t.Fatalf("in-scope Core event: %v", err)
+	}
+	if err := db.First(&gotAllocation, allocation.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotAllocation.ConsumedBytes != 100 {
+		t.Fatalf("explicitly-scoped group should consume shared allocation: got %d want 100", gotAllocation.ConsumedBytes)
+	}
+	var gotLot model.QuotaCreditLot
+	if err := db.First(&gotLot, lot.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotLot.AvailableBytes != 900 || gotLot.ConsumedBytes != 100 {
+		t.Fatalf("unexpected credit lot projection: available=%d consumed=%d", gotLot.AvailableBytes, gotLot.ConsumedBytes)
+	}
+}
