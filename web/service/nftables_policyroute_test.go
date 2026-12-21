@@ -314,3 +314,32 @@ func TestEnsureVpnPolicyRouteReturnsCommandFailures(t *testing.T) {
 		}
 	})
 }
+
+
+func TestRunRequiredNetworkCommandsStopsOnFirstFailure(t *testing.T) {
+	sentinel := fmt.Errorf("injected prerequisite failure")
+	var calls int
+	err := runRequiredNetworkCommands(func(name string, args ...string) error {
+		calls++
+		if name == "modprobe" {
+			return sentinel
+		}
+		return nil
+	},
+		[]string{"sysctl", "-w", "net.ipv4.ip_forward=1"},
+		[]string{"modprobe", "tun"},
+		[]string{"modprobe", "xfrm_user"},
+	)
+	if !errors.Is(err, sentinel) || calls != 2 {
+		t.Fatalf("err=%v calls=%d, want wrapped failure and stop after second command", err, calls)
+	}
+}
+
+func TestRunRequiredNetworkCommandsRejectsMissingRunnerAndEmptyCommand(t *testing.T) {
+	if err := runRequiredNetworkCommands(nil, []string{"sysctl"}); err == nil {
+		t.Fatal("missing runner must fail")
+	}
+	if err := runRequiredNetworkCommands(func(string, ...string) error { return nil }, []string{}); err == nil {
+		t.Fatal("empty command must fail")
+	}
+}

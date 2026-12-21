@@ -338,6 +338,23 @@ func vpnPolicyRulePrefsFromJSON(out []byte, tokens map[string]bool) []int {
 	return prefs
 }
 
+// runRequiredNetworkCommands runs setup prerequisites in order and fails
+// immediately when the host cannot apply one of them.
+func runRequiredNetworkCommands(run func(name string, args ...string) error, commands ...[]string) error {
+	if run == nil {
+		return fmt.Errorf("network setup command runner is unavailable")
+	}
+	for _, command := range commands {
+		if len(command) == 0 || strings.TrimSpace(command[0]) == "" {
+			return fmt.Errorf("network setup contains an empty command")
+		}
+		if err := run(command[0], command[1:]...); err != nil {
+			return fmt.Errorf("%s failed: %w", command[0], err)
+		}
+	}
+	return nil
+}
+
 // ensureVpnPolicyRoute installs the shared `fwmark 1 lookup 100` policy rule and
 // the local default route in that table, collapsing any pile of duplicate rules
 // an older build left behind. Every protocol's SetupRouting calls this instead of

@@ -424,12 +424,17 @@ func validateIpsecCertPath(raw string) (string, error) {
 }
 
 func (s *IpsecService) SetupRouting() error {
-	_ = exec.Command("sysctl", "-w", "net.ipv4.ip_forward=1").Run()
-	_ = exec.Command("modprobe", "esp4").Run()
-	_ = exec.Command("modprobe", "xfrm_user").Run()
-	if err := ensureVpnPolicyRoute(func(name string, args ...string) error {
+	run := func(name string, args ...string) error {
 		return exec.Command(name, args...).Run()
-	}); err != nil {
+	}
+	if err := runRequiredNetworkCommands(run,
+		[]string{"sysctl", "-w", "net.ipv4.ip_forward=1"},
+		[]string{"modprobe", "esp4"},
+		[]string{"modprobe", "xfrm_user"},
+	); err != nil {
+		return fmt.Errorf("IPsec prerequisites: %w", err)
+	}
+	if err := ensureVpnPolicyRoute(run); err != nil {
 		return fmt.Errorf("IPsec policy routing: %w", err)
 	}
 	return s.nftService.ApplyNftRules()

@@ -1143,9 +1143,15 @@ func (s *GreService) publishDynamic(dynamic map[string]greDynamicPeer) {
 // protocols. ip_gre is loaded for the netdevs and fou before any encap device is created,
 // because a FOU LinkAdd against an unloaded module fails EINVAL rather than degrading.
 func (s *GreService) SetupRouting() error {
-	s.runCmd("sysctl", "-w", "net.ipv4.ip_forward=1")
-	s.runCmd("modprobe", greModule)
-	s.runCmd("modprobe", greFouModule)
+	if err := runRequiredNetworkCommands(s.runCmd,
+		[]string{"sysctl", "-w", "net.ipv4.ip_forward=1"},
+		[]string{"modprobe", greModule},
+	); err != nil {
+		return fmt.Errorf("GRE prerequisites: %w", err)
+	}
+	// FOU is optional for plain GRE and is loaded only as a best-effort
+	// capability; the required GRE module above must load successfully.
+	_ = s.runCmd("modprobe", greFouModule)
 
 	if err := ensureVpnPolicyRoute(s.runCmd); err != nil {
 		return fmt.Errorf("GRE policy routing: %w", err)
