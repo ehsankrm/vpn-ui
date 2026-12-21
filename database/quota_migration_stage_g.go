@@ -804,19 +804,14 @@ func migrateLegacyOwnerAccountsQuotaTx(
 			if groupID > 0 { groupSet[groupID] = true }
 		}
 	}
-	var additionalInboundIDs []int
-	if owner.IsSuperAdmin || owner.IsPanelOwner {
+if owner.IsSuperAdmin || owner.IsPanelOwner {
+		var additionalInboundIDs []int
 		if err := tx.Model(&model.Inbound{}).Order("id ASC").Pluck("id", &additionalInboundIDs).Error; err != nil {
 			return err
 		}
-	} else {
-		if err := tx.Model(&model.Inbound{}).Where("user_id = ?", owner.Id).
-			Order("id ASC").Pluck("id", &additionalInboundIDs).Error; err != nil {
-			return err
+		for _, groupID := range additionalInboundIDs {
+			if groupID > 0 { groupSet[groupID] = true }
 		}
-	}
-	for _, groupID := range additionalInboundIDs {
-		if groupID > 0 { groupSet[groupID] = true }
 	}
 	for _, account := range accounts {
 		if len(groupsByAccount[account.Id]) == 0 {
