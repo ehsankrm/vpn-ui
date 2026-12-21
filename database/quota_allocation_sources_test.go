@@ -60,3 +60,23 @@ func TestLoadQuotaAllocationSourcesRejectsLegacyUnknownProvenance(t *testing.T) 
 		t.Fatal("legacy allocation without source slices must not be assigned guessed provenance")
 	}
 }
+
+func TestFundQuotaAllocationMergesRepeatedFundingFromSameLot(t *testing.T) {
+	db:=quotaAllocationSourceTestDB(t)
+	quota:=model.Quota{OwnerUserID:7,Name:"repeat",State:model.QuotaStateActive}
+	if err:=db.Create(&quota).Error;err!=nil { t.Fatal(err) }
+	allocation:=model.QuotaAllocation{QuotaID:quota.Id,AccountID:10,AssignedBytes:60,State:model.QuotaAllocationActive}
+	if err:=db.Create(&allocation).Error;err!=nil { t.Fatal(err) }
+	lot:=model.QuotaCreditLot{LotKey:"repeat-lot",QuotaID:quota.Id,OwnerUserID:7,GrantedBytes:100,AvailableBytes:100,State:model.QuotaLotAvailable}
+	if err:=db.Create(&lot).Error;err!=nil { t.Fatal(err) }
+	lots:=[]model.QuotaCreditLot{lot}
+	if err:=fundQuotaAllocationSourcesTx(db,allocation.Id,quota.Id,7,40,lots,100);err!=nil { t.Fatal(err) }
+	if err:=fundQuotaAllocationSourcesTx(db,allocation.Id,quota.Id,7,20,lots,101);err!=nil { t.Fatal(err) }
+	var source model.QuotaAllocationSource
+	if err:=db.Where("allocation_id = ? AND credit_lot_id = ?",allocation.Id,lot.Id).First(&source).Error;err!=nil { t.Fatal(err) }
+	var got model.QuotaCreditLot
+	if err:=db.First(&got,lot.Id).Error;err!=nil { t.Fatal(err) }
+	if source.AssignedBytes!=60 || got.AvailableBytes!=40 {
+		t.Fatalf("repeated source funding was not merged: source=%d available=%d",source.AssignedBytes,got.AvailableBytes)
+	}
+}

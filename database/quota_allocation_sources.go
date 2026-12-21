@@ -38,7 +38,13 @@ func fundQuotaAllocationSourcesTx(tx *gorm.DB, allocationID, quotaID, ownerID in
 		if res.RowsAffected != 1 { return fmt.Errorf("%w: credit lot %d changed during allocation", ErrQuotaAllocationSource, lot.Id) }
 		source := model.QuotaAllocationSource{AllocationID: allocationID, CreditLotID: lot.Id,
 			AssignedBytes: take, CreatedAt: now, UpdatedAt: now}
-		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name:"allocation_id"},{Name:"credit_lot_id"}}, DoNothing:true}).Create(&source).Error; err != nil {
+		if err := tx.Clauses(clause.OnConflict{
+			Columns: []clause.Column{{Name:"allocation_id"},{Name:"credit_lot_id"}},
+			DoUpdates: clause.Assignments(map[string]any{
+				"assigned_bytes": gorm.Expr("assigned_bytes + ?", take),
+				"updated_at": now,
+			}),
+		}).Create(&source).Error; err != nil {
 			return err
 		}
 		lots[i].AvailableBytes -= take
