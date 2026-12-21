@@ -169,8 +169,6 @@ func TestStageFRadiusHandleAcctDedupFailClosedAndReplay(t *testing.T) {
 	if _, stillExists := s.sessions[sidKey]; !stillExists {
 		t.Fatalf("expected duplicate Acct-Stop not to re-execute and delete sentinel session")
 	}
-	_ = addAcctCalls
-	_ = foldCalls
 
 	// 4. Write failure leaves dedup in 'processing' (NOT 'acked'), so startup reclaim allows retry.
 	var auth4 [16]byte
