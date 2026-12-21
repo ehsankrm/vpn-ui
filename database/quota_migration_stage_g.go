@@ -623,7 +623,7 @@ func RollbackStageGMigration(db *gorm.DB, operationKey string) error {
 			// Ensure no post-migration ledger entries exist outside this operationKey.
 			var extraCount int64
 			if err := tx.Model(&model.QuotaLedgerEntry{}).
-				Where("quota_id IN ? AND idempotency_key NOT LIKE ?", res.CreatedQuotaIDs, operationKey+":%").
+				Where("quota_id IN ? AND SUBSTR(idempotency_key, 1, ?) <> ?", res.CreatedQuotaIDs, len(operationKey)+1, operationKey+":").
 				Count(&extraCount).Error; err != nil {
 				return err
 			}
