@@ -486,13 +486,13 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 				return res.Error
 			}
 			if res.RowsAffected == 1 {
+				if err := refundQuotaAllocationSourcesTx(tx, alloc, *qt, refund, operationKey, "client_reduce", now); err != nil {
+					return err
+				}
 				if err := tx.Model(&model.QuotaAllocation{}).Where("id = ?", alloc.Id).Updates(map[string]any{
 					"assigned_bytes": gorm.Expr("assigned_bytes - ?", refund),
 					"updated_at":     now,
 				}).Error; err != nil {
-					return err
-				}
-				if err := refundQuotaAllocationSourcesTx(tx, alloc, *qt, refund, operationKey, "client_reduce", now); err != nil {
 					return err
 				}
 			}
