@@ -471,6 +471,15 @@ func (s *AccountService) SyncInboundAccounts(tx *gorm.DB, inboundId int, creator
 				Where("inbound_id = ?", inboundId).Distinct().Pluck("account_id", &orphaned).Error; derr != nil {
 				return derr
 			}
+			var orphanAccounts []model.Account
+			if len(orphaned) > 0 {
+				if err := tx.Where("id IN ?", orphaned).Find(&orphanAccounts).Error; err != nil { return err }
+			}
+			for i := range orphanAccounts {
+				if err := refundRemovedInboundQuotaMembershipsTx(tx, &orphanAccounts[i], []int{inboundId}, "orphaned_inbound_membership_removed"); err != nil {
+					return err
+				}
+			}
 			if err := deleteLastTrashClients(tx, inboundId, orphaned); err != nil {
 				return err
 			}
@@ -520,6 +529,15 @@ func (s *AccountService) SyncInboundAccounts(tx *gorm.DB, inboundId int, creator
 			continue
 		}
 		dropped = append(dropped, membership.AccountId)
+	}
+	if len(dropped) > 0 {
+		var droppedAccounts []model.Account
+		if err := tx.Where("id IN ?", dropped).Find(&droppedAccounts).Error; err != nil { return err }
+		for i := range droppedAccounts {
+			if err := refundRemovedInboundQuotaMembershipsTx(tx, &droppedAccounts[i], []int{inboundId}, "inbound_sync_membership_removed"); err != nil {
+				return err
+			}
+		}
 	}
 	if err := deleteLastTrashClients(tx, inboundId, dropped); err != nil {
 		return err
