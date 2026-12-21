@@ -396,3 +396,35 @@ func TestRenewQuotaCreditOperationKeyCannotReplayTransfer(t *testing.T) {
 		t.Fatalf("cross-operation replay moved source credit again: %+v", parent)
 	}
 }
+
+
+func TestTransferQuotaCreditRejectsOrdinaryAndRepresentativeDestinations(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		updates map[string]any
+	}{
+		{name: "ordinary customer", updates: map[string]any{"is_reseller": false}},
+		{name: "representative", updates: map[string]any{"is_reseller": false, "representative_role_id": 7}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := quotaCreditTransferDB(t)
+			source, destination, lot := seedQuotaCreditTransfer(t, db, true)
+			if err := db.Model(&model.User{}).Where("id = ?", destination.OwnerUserID).Updates(tc.updates).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Where("user_id = ?", destination.OwnerUserID).Delete(&model.ResellerProfile{}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if _, err := TransferQuotaCredit(db, transferRequest(source, destination, lot)); !errors.Is(err, ErrQuotaCreditTransfer) {
+				t.Fatalf("transfer to non-admin destination accepted: %v", err)
+			}
+			var parent model.QuotaCreditLot
+			if err := db.First(&parent, lot.Id).Error; err != nil {
+				t.Fatal(err)
+			}
+			if parent.AvailableBytes != 1000 || parent.RevokedBytes != 0 {
+				t.Fatalf("rejected destination changed source lot: %+v", parent)
+			}
+		})
+	}
+}

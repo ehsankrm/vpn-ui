@@ -152,8 +152,26 @@ func applyQuotaCreditMovement(db *gorm.DB, req QuotaCreditTransferRequest, opera
 			if !actor.CanManageAdmins() && (!actor.Can(model.PermManageResellers) || profile.CreatedBy != actor.Id) {
 				return fmt.Errorf("%w: actor does not manage destination reseller", ErrQuotaCreditTransfer)
 			}
-		} else if !actor.CanManageAdmins() {
-			return fmt.Errorf("%w: only an admin manager may grant an admin", ErrQuotaCreditTransfer)
+		} else {
+			// A quota owner must be an actual administrator, not an ordinary client
+			// or imported representative. A super-admin actor must not be able to
+			// create a quota balance for an account that has no admin identity.
+			isAdminDestination := destinationUser.IsPanelOwner || destinationUser.IsSuperAdmin
+			if destinationUser.AdminRoleID > 0 {
+				var role model.AdminRole
+				if err := tx.First(&role, destinationUser.AdminRoleID).Error; err != nil {
+					return fmt.Errorf("%w: destination admin role unavailable", ErrQuotaCreditTransfer)
+				}
+				isAdminDestination = true
+			} else if destinationUser.Permissions != 0 {
+				isAdminDestination = true
+			}
+			if !isAdminDestination || destinationUser.IsRepresentativeAccount() {
+				return fmt.Errorf("%w: destination account is not an administrator or reseller", ErrQuotaCreditTransfer)
+			}
+			if !actor.CanManageAdmins() {
+				return fmt.Errorf("%w: only an admin manager may grant an admin", ErrQuotaCreditTransfer)
+			}
 		}
 		sourceGroups, err := quotaEffectiveGroupScope(tx, sourceQuota)
 		if err != nil {
