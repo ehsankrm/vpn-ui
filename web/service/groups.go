@@ -340,8 +340,29 @@ func projectGroups(tx *gorm.DB, accountID int) ([]int, error) {
 // enforceNewGroupQuotaMembershipsTx makes group membership changes participate in
 // the quota ledger. One allocation is created per matching quota/account pair;
 // additional inbound memberships covered by the same quota reuse that allocation.
-func enforceNewGroupQuotaMembershipsTx(tx *gorm.DB, actor *model.User, account *model.Account, addedGroupIDs []int) error {
-	if tx == nil || actor == nil || account == nil || len(addedGroupIDs) == 0 {
+func accountInboundIDsTx(tx *gorm.DB, accountID int) ([]int, error) {
+	var ids []int
+	if tx == nil || accountID <= 0 {
+		return ids, nil
+	}
+	err := tx.Model(&model.AccountInbound{}).Where("account_id = ?", accountID).
+		Order("inbound_id ASC").Pluck("inbound_id", &ids).Error
+	return ids, err
+}
+
+func addedInboundIDs(before, after []int) []int {
+	seen := make(map[int]bool, len(before))
+	for _, id := range before { seen[id] = true }
+	out := make([]int, 0)
+	for _, id := range after {
+		if !seen[id] { out = append(out, id) }
+	}
+	sort.Ints(out)
+	return out
+}
+
+func enforceNewInboundQuotaMembershipsTx(tx *gorm.DB, actor *model.User, account *model.Account, addedInboundIDs []int) error {
+	if tx == nil || actor == nil || account == nil || len(addedInboundIDs) == 0 {
 		return nil
 	}
 
@@ -372,11 +393,8 @@ func enforceNewGroupQuotaMembershipsTx(tx *gorm.DB, actor *model.User, account *
 		return nil
 	}
 
-	var inboundIDs []int
-	if err := tx.Model(&model.GroupInbound{}).Where("group_id IN ?", uniqueGroupIDs(addedGroupIDs)).
-		Distinct().Order("inbound_id").Pluck("inbound_id", &inboundIDs).Error; err != nil {
-		return err
-	}
+	inboundIDs := uniqueGroupIDs(addedInboundIDs)
+	sort.Ints(inboundIDs)
 
 	client := model.Client{
 		Email: account.Email, TotalGB: account.TotalGB, ExpiryTime: account.ExpiryTime,
@@ -523,8 +541,23 @@ func (s *GroupService) Save(user *model.User, id int, name string, inboundIDs []
 		// Project sequentially in the transaction, so capacity checks see earlier
 		// members and a full pool rolls back the definition and every affected user.
 		for _, aid := range ids {
+			var account model.Account
+			if err := tx.First(&account, aid).Error; err != nil {
+				return err
+			}
+			beforeInboundIDs, err := accountInboundIDsTx(tx, aid)
+			if err != nil {
+				return err
+			}
 			changed, err := projectGroups(tx, aid)
 			if err != nil {
+				return err
+			}
+			afterInboundIDs, err := accountInboundIDsTx(tx, aid)
+			if err != nil {
+				return err
+			}
+			if err := enforceNewInboundQuotaMembershipsTx(tx, user, &account, addedInboundIDs(beforeInboundIDs, afterInboundIDs)); err != nil {
 				return err
 			}
 			touched = unionGroupIDs(touched, changed)
@@ -700,6 +733,10 @@ func (s *GroupService) Apply(user *model.User, email string, anchor int, groupID
 		if account == nil {
 			return errors.New("account not found")
 		}
+		beforeInboundIDs, err := accountInboundIDsTx(tx, account.Id)
+		if err != nil {
+			return err
+		}
 		var existing []model.AccountGroup
 		if err := tx.Where("account_id = ?", account.Id).Find(&existing).Error; err != nil {
 			return err
@@ -734,7 +771,11 @@ func (s *GroupService) Apply(user *model.User, email string, anchor int, groupID
 		if err != nil {
 			return err
 		}
-		return enforceNewGroupQuotaMembershipsTx(tx, user, account, addedGroupIDs)
+		afterInboundIDs, err := accountInboundIDsTx(tx, account.Id)
+		if err != nil {
+			return err
+		}
+		return enforceNewInboundQuotaMembershipsTx(tx, user, account, addedInboundIDs(beforeInboundIDs, afterInboundIDs))
 	}, operation...)
 	return touched, err
 }
@@ -758,6 +799,14 @@ func (s *GroupService) MoveMembers(user *model.User, source, destination int) (i
 			return err
 		}
 		for _, id := range members {
+			var account model.Account
+			if err := tx.First(&account, id).Error; err != nil {
+				return err
+			}
+			beforeInboundIDs, err := accountInboundIDsTx(tx, id)
+			if err != nil {
+				return err
+			}
 			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
 				Create(&model.AccountGroup{AccountID: id, GroupID: destination}).Error; err != nil {
 				return err
@@ -767,6 +816,13 @@ func (s *GroupService) MoveMembers(user *model.User, source, destination int) (i
 			}
 			changed, err := projectGroups(tx, id)
 			if err != nil {
+				return err
+			}
+			afterInboundIDs, err := accountInboundIDsTx(tx, id)
+			if err != nil {
+				return err
+			}
+			if err := enforceNewInboundQuotaMembershipsTx(tx, user, &account, addedInboundIDs(beforeInboundIDs, afterInboundIDs)); err != nil {
 				return err
 			}
 			touched = append(touched, changed...)
