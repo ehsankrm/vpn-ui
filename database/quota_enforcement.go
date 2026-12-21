@@ -419,6 +419,9 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 	}
 	delta := newTotal - alloc.AssignedBytes
 	if delta > 0 {
+		idemKey := fmt.Sprintf("alloc-inc:%s:%d", operationKey, alloc.Id)
+		metadata := fmt.Sprintf(`{"deltaBytes":%d,"inboundId":%d}`, delta, inboundID)
+		if applied, err := quotaMutationAlreadyAppliedTx(tx, idemKey, "client_allocate", metadata); err != nil { return err } else if applied { return nil }
 		var lots []model.QuotaCreditLot
 		if err := tx.Where("quota_id = ? AND state IN ? AND available_bytes > 0", qt.Id, []string{"available", "active"}).
 			Order("id ASC").Find(&lots).Error; err != nil {
@@ -440,9 +443,6 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 		}).Error; err != nil {
 			return err
 		}
-		idemKey := fmt.Sprintf("alloc-inc:%s:%d", operationKey, alloc.Id)
-		metadata := fmt.Sprintf(`{"deltaBytes":%d,"inboundId":%d}`, delta, inboundID)
-		if applied, err := quotaMutationAlreadyAppliedTx(tx, idemKey, "client_allocate", metadata); err != nil { return err } else if applied { return nil }
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "idempotency_key"}},
 			DoNothing: true,
