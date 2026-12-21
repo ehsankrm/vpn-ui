@@ -1255,9 +1255,9 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 	if err := db.First(&allocation, result.CreatedAllocIDs[0]).Error; err != nil {
 		t.Fatal(err)
 	}
-	if allocation.GroupID != inboundID || allocation.AssignedBytes != threeGiB || allocation.ReservedBytes != twoGiB ||
+	if allocation.GroupID != inboundID || allocation.AssignedBytes != threeGiB || allocation.ReservedBytes != 0 ||
 		allocation.ConsumedBytes != oneGiB {
-		t.Fatalf("migrated active allocation must preserve unconsumed reservation; got %+v", allocation)
+		t.Fatalf("migrated active allocation must keep historical client remainder usable, not mark it as a pending reservation; got %+v", allocation)
 	}
 	var source model.QuotaAllocationSource
 	if err := db.Where("allocation_id = ? AND credit_lot_id = ?", allocation.Id, lot.Id).First(&source).Error; err != nil {
@@ -1268,8 +1268,10 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 	}
 	dashboard, err := GetQuotaDashboard(db, &model.User{Id: ownerID, IsSuperAdmin: true}, 0, false, 10)
 	if err != nil || len(dashboard.Quotas) != 1 || !dashboard.Quotas[0].AccountingBalanced ||
-		dashboard.Quotas[0].TotalBalanceBytes != 9*oneGiB {
-		t.Fatalf("migrated active allocation must reconcile without double-counting lot and allocation reservations: %+v err=%v", dashboard, err)
+		dashboard.Quotas[0].TotalBalanceBytes != 9*oneGiB ||
+		dashboard.Quotas[0].ClientRealRemainingBytes != 2*oneGiB ||
+		dashboard.Quotas[0].ReservedBytes != 0 {
+		t.Fatalf("migrated active allocation must expose its 2 GiB client remainder as usable, without double-counting it as a reservation: %+v err=%v", dashboard, err)
 	}
 
 	if err := RollbackStageGMigration(db, "stage-g-active-reservation"); err != nil {
