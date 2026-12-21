@@ -1992,11 +1992,11 @@ func (s *AccountService) DropMembership(tx *gorm.DB, inboundId int, email string
 			return errors.New("remove the client from its group membership instead of deleting a single inbound membership")
 		}
 	}
-	if err := deleteLastTrashClients(tx, inboundId, []int{account.Id}); err != nil {
-		return err
-	}
 	if err := tx.Where("account_id = ? AND inbound_id = ?", account.Id, inboundId).Delete(&model.AccountInbound{}).Error; err != nil {
 		return err
 	}
-	return refundRemovedInboundQuotaMembershipsTx(tx, &account, []int{inboundId}, "account_membership_dropped")
+	if err := refundRemovedInboundQuotaMembershipsTx(tx, &account, []int{inboundId}, "account_membership_dropped"); err != nil {
+		return err
+	}
+	return deleteLastTrashClients(tx, inboundId, []int{account.Id})
 }
