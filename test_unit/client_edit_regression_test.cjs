@@ -175,7 +175,7 @@ function parseThemeColor(value) {
     if (hex.length === 3) hex = [...hex].map(ch => ch + ch).join('');
     return [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16)).concat(1);
   }
-  const match = value.match(/rgba?\\(([^)]+)\\)/);
+  const match = value.match(/rgba?\(([^)]+)\)/);
   assert.ok(match, 'unsupported theme color: ' + value);
   const parts = match[1].split(',').map(Number);
   return [parts[0], parts[1], parts[2], parts.length > 3 ? parts[3] : 1];
@@ -194,7 +194,7 @@ function themeContrast(foreground, background) {
   const b = themeLuminance(background, background);
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
-const lightTheme = themeBlock(':root {');
+const lightTheme = themeBlock('2. Semantic colour - LIGHT');
 const darkTheme = themeBlock('body.dark {');
 const ultraTheme = themeBlock("html[data-theme='ultra-dark'] body.dark {");
 for (const [name, block, surface] of [
