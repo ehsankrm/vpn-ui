@@ -33,6 +33,7 @@ func registerQuotaDashboardRoutes(api *gin.RouterGroup) {
 	g.GET("", getQuotaDashboard)
 	g.GET("/:id/details", getQuotaDashboardDetails)
 	g.GET("/:id/ledger", listQuotaDashboardLedger)
+	g.POST("/:id/allocations/:allocationId/auto-renew", configureQuotaAllocationAutoRenew)
 
 	mig := api.Group("/quota/migration", requirePanelOwner())
 	mig.POST("/stage-g", runStageGMigrationController)
@@ -378,4 +379,49 @@ func runStageGMigrationController(c *gin.Context) {
 		DryRun:       dryRun,
 	})
 	jsonObj(c, res, err)
+}
+
+
+// configureQuotaAllocationAutoRenew configures one allocation without exposing
+// another owner's quota or allowing the client to choose an allocation by email.
+func configureQuotaAllocationAutoRenew(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	quotaID, err := strconv.Atoi(c.Param("id"))
+	if err != nil || quotaID <= 0 {
+		jsonObj(c, nil, errors.New("invalid quotaId"))
+		return
+	}
+	allocationID, err := strconv.Atoi(c.Param("allocationId"))
+	if err != nil || allocationID <= 0 {
+		jsonObj(c, nil, errors.New("invalid allocationId"))
+		return
+	}
+	var req struct {
+		Enabled              bool   `json:"enabled"`
+		Limit                *int   `json:"limit"`
+		QuotaBytes           *int64 `json:"quotaBytes"`
+		Duration             *int64 `json:"duration"`
+		ClearPackageOverride bool   `json:"clearPackageOverride"`
+		ResetCount           bool   `json:"resetCount"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	err = database.ConfigureQuotaAllocationAutoRenew(db, session.GetLoginUser(c),
+		quotaID, allocationID, req.Enabled, req.Limit, req.QuotaBytes, req.Duration,
+		req.ClearPackageOverride, req.ResetCount)
+	if errors.Is(err, database.ErrQuotaDashboardAccessDenied) {
+		deny(c, http.StatusForbidden, "pages.admins.ownerOnly", landingPath(c))
+		return
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "msg": "quota allocation not found"})
+		return
+	}
+	jsonObj(c, gin.H{"updated": err == nil}, err)
 }
