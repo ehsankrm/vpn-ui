@@ -180,9 +180,34 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				continue
 			}
 			allowanceBytes := prof.AllowanceBytes
+			if allowanceBytes == 0 && prof.SpentBytes == 0 {
+				// No prepaid owner balance exists. If no legacy client reservation
+				// remains either, migrate the finite current client quotas exactly as
+				// for an admin; never infer or mint an owner balance.
+				if !tx.Migrator().HasTable(&model.ResellerClient{}) {
+					out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+						Entity: "reseller_profile", ID: u.Id, Reason: "missing reseller client ownership table",
+					})
+					continue
+				}
+				var chargedCount int64
+				if err := tx.Model(&model.ResellerClient{}).Where("user_id = ? AND charged_bytes > 0", u.Id).Count(&chargedCount).Error; err != nil {
+					return err
+				}
+				if chargedCount > 0 {
+					out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+						Entity: "reseller_profile", ID: u.Id, Reason: "zero owner allowance conflicts with active prepaid client charges",
+					})
+					continue
+				}
+				if err := migrateLegacyOwnerAccountsQuotaTx(tx, u, resellerAccountOwnerSQL+" = ?", opts, now, out); err != nil {
+					return err
+				}
+				continue
+			}
 			if allowanceBytes <= 0 {
 				out.Skipped = append(out.Skipped, StageGMigrationSkipped{
-					Entity: "reseller_profile", ID: u.Id, Reason: "zero allowance (no auto-grant)",
+					Entity: "reseller_profile", ID: u.Id, Reason: "zero allowance with nonzero historical spend is ambiguous",
 				})
 				continue
 			}
