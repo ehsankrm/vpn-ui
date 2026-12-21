@@ -1769,12 +1769,15 @@ func TestStageGMigrationCreatesNonExpiringAdminInitialQuota(t *testing.T) {
 	for _, u := range []model.User{root, admin} {
 		if err := db.Create(&u).Error; err != nil { t.Fatal(err) }
 	}
+	if err := db.AutoMigrate(&model.InboundAccess{}); err != nil { t.Fatal(err) }
 	for _, in := range []model.Inbound{
 		{Id: 81, UserId: admin.Id, Tag: "admin-group-a", Port: 2081, Protocol: model.VLESS, Enable: true},
 		{Id: 82, UserId: admin.Id, Tag: "admin-group-b", Port: 2082, Protocol: model.VLESS, Enable: true},
+		{Id: 83, UserId: root.Id, Tag: "admin-authorized-extra-group", Port: 2083, Protocol: model.VLESS, Enable: true},
 	} {
 		if err := db.Create(&in).Error; err != nil { t.Fatal(err) }
 	}
+	if err := db.Create(&model.InboundAccess{UserId: admin.Id, InboundId: 83}).Error; err != nil { t.Fatal(err) }
 	account := model.Account{
 		Id: 88, Email: "admin-legacy@example.test", OwnerAdminID: admin.Id,
 		OwnerConfirmed: true, TotalGB: tenGiB, RenewalDuration: 86400000,
@@ -1801,8 +1804,8 @@ func TestStageGMigrationCreatesNonExpiringAdminInitialQuota(t *testing.T) {
 	}
 	var scopes []model.QuotaGroupScope
 	if err := db.Where("quota_id = ?", quota.Id).Order("group_id").Find(&scopes).Error; err != nil { t.Fatal(err) }
-	if len(scopes) != 2 || scopes[0].GroupID != 81 || scopes[1].GroupID != 82 {
-		t.Fatalf("admin initial quota did not preserve all groups: %+v", scopes)
+	if len(scopes) != 3 || scopes[0].GroupID != 81 || scopes[1].GroupID != 82 || scopes[2].GroupID != 83 {
+		t.Fatalf("admin initial quota did not preserve client and separately granted groups: %+v", scopes)
 	}
 	var lot model.QuotaCreditLot
 	if err := db.First(&lot, result.CreatedLotIDs[0]).Error; err != nil { t.Fatal(err) }
