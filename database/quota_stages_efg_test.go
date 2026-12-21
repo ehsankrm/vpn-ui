@@ -718,7 +718,7 @@ func TestStageGMigrationPreservesActiveClientChargedBytesAndHistory(t *testing.T
 		t.Fatal(err)
 	}
 	if err := db.Create(&xray.ClientTraffic{
-		Email: "active@example.test", InboundId: 1, Up: 1 * giB, Down: 2 * giB, Enable: true,
+		Email: "active@example.test", InboundId: 1, Up: 1 * giB, Down: 2 * giB, AllTime: 3 * giB, Enable: true,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
