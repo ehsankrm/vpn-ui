@@ -431,7 +431,10 @@ func RecordCoreQuotaLedgerTx(tx *gorm.DB, sourceKey string, records []*xray.Clie
 				if err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Where("id = ? AND quota_id = ? AND owner_user_id = ?",source.CreditLotID,qt.Id,qt.OwnerUserID).First(&lot).Error; err != nil {
 					return fmt.Errorf("quota allocation %d source lot %d: %w",ma.Id,source.CreditLotID,err)
 				}
-				if lot.ExpiresAt != 0 && lot.ExpiresAt <= now { continue }
+				if lot.State == model.QuotaLotRevoked || (lot.ExpiresAt != 0 && lot.ExpiresAt <= now) { continue }
+				if lot.ConsumedBytes < 0 || lot.ConsumedBytes > int64(^uint64(0)>>1)-take {
+					return fmt.Errorf("quota credit lot %d has invalid consumed balance",lot.Id)
+				}
 				sourceKey := fmt.Sprintf("%s:source:%d",idemKey,source.Id)
 				res := tx.Clauses(clause.OnConflict{Columns:[]clause.Column{{Name:"idempotency_key"}},DoNothing:true}).Create(&model.QuotaLedgerEntry{
 					IdempotencyKey:sourceKey,OwnerUserID:qt.OwnerUserID,QuotaID:qt.Id,CreditLotID:lot.Id,
