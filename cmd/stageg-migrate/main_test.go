@@ -4,6 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 func TestValidateExistingDBRequiresAbsoluteRegularFile(t *testing.T) {
@@ -67,5 +70,41 @@ func TestValidateBackupRequiresSeparateNonEmptyFile(t *testing.T) {
 	}
 	if err := validateBackup("relative-backup.db", dbPath); err == nil {
 		t.Fatal("relative backup path must be rejected")
+	}
+}
+
+func TestRequireActorNeedsSuperAdminOrPanelOwner(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqlDB.Close()
+
+	if err := db.Exec(`CREATE TABLE users (
+		id INTEGER PRIMARY KEY,
+		is_super_admin BOOLEAN NOT NULL DEFAULT 0,
+		is_panel_owner BOOLEAN NOT NULL DEFAULT 0
+	)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO users (id, is_super_admin, is_panel_owner) VALUES
+		(1, 0, 0), (2, 1, 0), (3, 0, 1)`).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := requireActor(db, 1); err == nil {
+		t.Fatal("ordinary user must not be allowed to run Stage G migration")
+	}
+	if err := requireActor(db, 99); err == nil {
+		t.Fatal("missing user must not be allowed to run Stage G migration")
+	}
+	for _, id := range []int{2, 3} {
+		if err := requireActor(db, id); err != nil {
+			t.Fatalf("privileged actor %d rejected: %v", id, err)
+		}
 	}
 }
