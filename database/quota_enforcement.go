@@ -497,6 +497,9 @@ type quotaSpeedCapRow struct {
 // through different groups, so checking only the quota for the edited inbound
 // would let an edit raise speed above another group's limit.
 func effectiveQuotaSpeedCapsTx(tx *gorm.DB, accountID int, accountEmail string, now int64, current *model.Quota) (float64, float64, error) {
+	if tx == nil || !tx.Migrator().HasTable(&model.Quota{}) || !tx.Migrator().HasTable(&model.QuotaAllocation{}) {
+		return 0, 0, nil
+	}
 	var mismatched int64
 	if err := tx.Model(&model.QuotaAllocation{}).
 		Where("account_id = ? AND state <> ? AND LOWER(TRIM(account_email)) <> ?", accountID, model.QuotaAllocationReleased, strings.ToLower(strings.TrimSpace(accountEmail))).
