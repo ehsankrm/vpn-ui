@@ -39,6 +39,7 @@ func TestCoreTrafficRealConcurrentProtocols(t *testing.T) {
 	}
 	defer tcpEcho.Close()
 	var tcpEchoAccepted atomic.Int64
+	var tcpEchoBytes atomic.Int64
 	go func() {
 		for {
 			c, err := tcpEcho.Accept()
@@ -46,7 +47,7 @@ func TestCoreTrafficRealConcurrentProtocols(t *testing.T) {
 				return
 			}
 			tcpEchoAccepted.Add(1)
-			go func() { defer c.Close(); _, _ = io.Copy(c, c) }()
+			go func() { defer c.Close(); n, _ := io.Copy(c, c); tcpEchoBytes.Add(n) }()
 		}
 	}()
 	var udpEchoPackets atomic.Int64
@@ -112,7 +113,7 @@ func TestCoreTrafficRealConcurrentProtocols(t *testing.T) {
 	vmessListener := inbound(vmess.Tag, "vmess", vmessPort, map[string]any{"clients": []any{map[string]any{"id": uuid, "email": email}}})
 	vmessListener["sniffing"] = map[string]any{"enabled": true, "destOverride": []string{"http"}, "routeOnly": true}
 	server := map[string]any{
-		"log": map[string]any{"loglevel": "debug", "access": "none", "error": "none"}, "stats": map[string]any{},
+		"log": map[string]any{"loglevel": "debug"}, "stats": map[string]any{},
 		"policy": map[string]any{"levels": map[string]any{"0": map[string]any{"statsUserUplink": true, "statsUserDownlink": true}}, "system": map[string]any{"statsInboundUplink": true, "statsInboundDownlink": true}},
 		"api":    map[string]any{"tag": "api", "services": []string{"StatsService"}},
 		"inbounds": []any{
@@ -140,7 +141,7 @@ func TestCoreTrafficRealConcurrentProtocols(t *testing.T) {
 		rules = append(rules, map[string]any{"type": "field", "inboundTag": []string{name}, "outboundTag": out})
 	}
 	client := map[string]any{
-		"log": map[string]any{"loglevel": "warning"}, "inbounds": ins, "routing": map[string]any{"rules": rules},
+		"log": map[string]any{"loglevel": "debug"}, "inbounds": ins, "routing": map[string]any{"rules": rules},
 		"outbounds": []any{
 			map[string]any{"tag": "vmess-out", "protocol": "vmess", "settings": map[string]any{"vnext": []any{map[string]any{"address": "127.0.0.1", "port": vmessPort, "users": []any{map[string]any{"id": uuid, "security": "aes-128-gcm"}}}}}},
 			map[string]any{"tag": "ss-out", "protocol": "shadowsocks", "settings": map[string]any{"servers": []any{map[string]any{"address": "127.0.0.1", "port": ssPort, "method": "chacha20-ietf-poly1305", "password": "integration-secret"}}}},
@@ -287,7 +288,7 @@ func TestCoreTrafficRealConcurrentProtocols(t *testing.T) {
 		t.Error(err)
 	}
 	if t.Failed() {
-		t.Logf("echo diagnostics: tcp_accepts=%d udp_packets=%d", tcpEchoAccepted.Load(), udpEchoPackets.Load())
+		t.Logf("echo diagnostics: tcp_accepts=%d tcp_echo_bytes=%d udp_packets=%d", tcpEchoAccepted.Load(), tcpEchoBytes.Load(), udpEchoPackets.Load())
 		return
 	}
 	// A final snapshot drains bytes written since the last mid-transfer reset.
