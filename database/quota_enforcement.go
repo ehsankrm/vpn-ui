@@ -496,7 +496,16 @@ type quotaSpeedCapRow struct {
 // live quota allocations for an account. A client can belong to several quotas
 // through different groups, so checking only the quota for the edited inbound
 // would let an edit raise speed above another group's limit.
-func effectiveQuotaSpeedCapsTx(tx *gorm.DB, accountID int, now int64, current *model.Quota) (float64, float64, error) {
+func effectiveQuotaSpeedCapsTx(tx *gorm.DB, accountID int, accountEmail string, now int64, current *model.Quota) (float64, float64, error) {
+	var mismatched int64
+	if err := tx.Model(&model.QuotaAllocation{}).
+		Where("account_id = ? AND state <> ? AND LOWER(TRIM(account_email)) <> ?", accountID, model.QuotaAllocationReleased, strings.ToLower(strings.TrimSpace(accountEmail))).
+		Count(&mismatched).Error; err != nil {
+		return 0, 0, err
+	}
+	if mismatched > 0 {
+		return 0, 0, fmt.Errorf("%w: account %d has active quota allocations for a different email identity", ErrQuotaAllocationSource, accountID)
+	}
 	var rows []quotaSpeedCapRow
 	err := tx.Table("quota_allocations AS qa").
 		Select("q.speed_limit_down_bytes_per_second AS down_bytes, q.speed_limit_up_bytes_per_second AS up_bytes").
@@ -579,7 +588,7 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 	}
 
 	now := time.Now().Unix()
-	downCap, upCap, err := effectiveQuotaSpeedCapsTx(tx, acc.Id, now, qt)
+	downCap, upCap, err := effectiveQuotaSpeedCapsTx(tx, acc.Id, acc.Email, now, qt)
 	if err != nil {
 		return err
 	}
