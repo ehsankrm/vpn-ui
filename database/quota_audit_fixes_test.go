@@ -581,3 +581,12 @@ func TestReleasedQuotaAllocationCannotBeReusedForDifferentEmailIdentity(t *testi
 	if err := db.Model(&model.QuotaLedgerEntry{}).Where("quota_id = ?", quota.Id).Count(&ledgerCount).Error; err != nil { t.Fatal(err) }
 	if ledgerCount != 0 { t.Fatalf("identity mismatch must not create ledger entries: %d", ledgerCount) }
 }
+
+
+func TestEffectiveQuotaSpeedCapsKeepsUnmigratedLegacySchemaWorking(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil { t.Fatal(err) }
+	down, up, err := effectiveQuotaSpeedCapsTx(db, 1, "legacy@test", time.Now().Unix(), nil)
+	if err != nil { t.Fatalf("legacy schema without quota tables should remain usable: %v", err) }
+	if down != 0 || up != 0 { t.Fatalf("legacy schema must not invent quota speed caps: down=%v up=%v", down, up) }
+}
