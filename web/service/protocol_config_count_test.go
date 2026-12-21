@@ -316,7 +316,7 @@ func TestUpdateInboundAndDelInboundEnforceAndRefundQuota(t *testing.T) {
 func TestDelInboundMultiQuotaPartialRefundAndConcurrentSafety(t *testing.T) {
 	newAccountsDB(t)
 	db := database.GetDB()
-	if err := db.AutoMigrate(&model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaCreditLot{}, &model.QuotaAllocation{}, &model.QuotaLedgerEntry{}); err != nil {
+	if err := db.AutoMigrate(&model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaCreditLot{}, &model.QuotaAllocation{}, &model.QuotaAllocationSource{}, &model.QuotaLedgerEntry{}); err != nil {
 		t.Fatal(err)
 	}
 	const oneGiB int64 = 1024 * 1024 * 1024
