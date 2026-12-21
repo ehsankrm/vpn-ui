@@ -506,6 +506,18 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 		}
 	}
 
+	// Keep the renewal package and its own expiry independent from cumulative
+	// allocation counters. Auto-renew must never infer a period from a moving
+	// expiry or from bytes accumulated across prior packages.
+	if err := tx.Model(&model.QuotaAllocation{}).Where("id = ?", alloc.Id).Updates(map[string]any{
+		"package_quota_bytes": newTotal,
+		"renewal_duration":    newClient.RenewalDuration,
+		"expires_at":          newClient.ExpiryTime,
+		"updated_at":          now,
+	}).Error; err != nil {
+		return err
+	}
+
 	if newEmail := strings.TrimSpace(newClient.Email); newEmail != "" && !strings.EqualFold(newEmail, alloc.AccountEmail) {
 		if err := tx.Model(&model.QuotaAllocation{}).Where("id = ?", alloc.Id).Updates(map[string]any{
 			"account_email": newEmail,
