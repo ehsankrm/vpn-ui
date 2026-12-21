@@ -943,3 +943,53 @@ func TestStageGMigrationApplyRequiresOperationKeyAtServiceBoundary(t *testing.T)
 		t.Fatalf("rejected Apply must not create quota operations, got %d", operations)
 	}
 }
+
+
+func TestStageGMigrationRejectsReusedForeignPendingAndRolledBackOperationKeys(t *testing.T) {
+	cases := []struct {
+		name string
+		op   model.QuotaOperation
+	}{
+		{
+			name: "foreign operation type",
+			op: model.QuotaOperation{
+				OperationKey: "foreign-key", OperationType: "credit_transfer",
+				State: model.QuotaOperationCompleted, ResultJSON: `{}`,
+			},
+		},
+		{
+			name: "pending operation",
+			op: model.QuotaOperation{
+				OperationKey: "pending-key", OperationType: stageGMigrationOperationType,
+				State: model.QuotaOperationPending,
+			},
+		},
+		{
+			name: "rolled back operation",
+			op: model.QuotaOperation{
+				OperationKey: "rolled-back-key", OperationType: stageGMigrationOperationType,
+				State: model.QuotaOperationFailed,
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := openStagesEFGTestDB(t)
+			if err := db.Create(&tc.op).Error; err != nil {
+				t.Fatal(err)
+			}
+			if _, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{
+				OperationKey: tc.op.OperationKey, ActorUserID: 1,
+			}); err == nil {
+				t.Fatal("expected reused operation key to be rejected")
+			}
+			var count int64
+			if err := db.Model(&model.Quota{}).Count(&count).Error; err != nil {
+				t.Fatal(err)
+			}
+			if count != 0 {
+				t.Fatalf("rejected operation key must not create quotas, got %d", count)
+			}
+		})
+	}
+}

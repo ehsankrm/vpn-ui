@@ -73,18 +73,30 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 		DryRun:       opts.DryRun,
 	}
 
-	// Idempotency guard: if this migration operation already completed, return the
-	// recorded result without migrating again.
-	if db.Migrator().HasTable(&model.QuotaOperation{}) {
+	// Idempotency guard applies only to writes. Dry-runs are read-only and must
+	// always inspect the current legacy data, even if an operation key was used before.
+	if !opts.DryRun && db.Migrator().HasTable(&model.QuotaOperation{}) {
 		var existing model.QuotaOperation
 		err := db.Where("operation_key = ?", opKey).First(&existing).Error
-		if err == nil && existing.State == model.QuotaOperationCompleted {
-			var prev StageGMigrationResult
-			if existing.ResultJSON != "" {
-				_ = json.Unmarshal([]byte(existing.ResultJSON), &prev)
+		if err == nil {
+			if existing.OperationType != stageGMigrationOperationType {
+				return nil, fmt.Errorf("operation key %q is already used by operation type %q", opKey, existing.OperationType)
 			}
-			prev.AlreadyApplied = true
-			return &prev, nil
+			switch existing.State {
+			case model.QuotaOperationCompleted:
+				var prev StageGMigrationResult
+				if existing.ResultJSON != "" {
+					if err := json.Unmarshal([]byte(existing.ResultJSON), &prev); err != nil {
+						return nil, fmt.Errorf("decode completed Stage G result for %q: %w", opKey, err)
+					}
+				}
+				prev.AlreadyApplied = true
+				return &prev, nil
+			case model.QuotaOperationFailed:
+				return nil, fmt.Errorf("Stage G migration %q was already rolled back; use a new operation key", opKey)
+			default:
+				return nil, fmt.Errorf("Stage G migration %q already exists in state %q; refusing to resume implicitly", opKey, existing.State)
+			}
 		}
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, err
@@ -118,8 +130,11 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				State:         model.QuotaOperationPending,
 				CreatedAt:     now,
 			}
-			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&op).Error; err != nil {
-				return err
+			// Do not ignore a uniqueness conflict here: another invocation may have
+			// won the same operation key after the preflight read. Continuing would let
+			// this invocation overwrite its result and make rollback incomplete.
+			if err := tx.Create(&op).Error; err != nil {
+				return fmt.Errorf("reserve Stage G operation key %q: %w", opKey, err)
 			}
 		}
 
