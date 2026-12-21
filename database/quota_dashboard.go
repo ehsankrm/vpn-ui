@@ -168,101 +168,163 @@ type quotaLedgerSummary struct {
 // summarizeQuotaLedger reads immutable ledger rows in bounded keyset batches.
 // Financial totals still cover the complete ledger; only recent display rows
 // are retained in memory when requested.
-func summarizeQuotaLedger(db *gorm.DB, quotaID int, includeHistory bool, historyLimit int) (quotaLedgerSummary, error) {
-	out := quotaLedgerSummary{consumedByAlloc: make(map[int]int64)}
+func newQuotaLedgerSummary(includeHistory bool, historyLimit int) *quotaLedgerSummary {
+	if historyLimit < 0 {
+		historyLimit = 0
+	}
+	out := &quotaLedgerSummary{consumedByAlloc: make(map[int]int64)}
 	if includeHistory {
 		out.recent = make([]QuotaLedgerHistoryEntry, 0, historyLimit)
+	}
+	return out
+}
+
+func accumulateQuotaLedgerEntry(out *quotaLedgerSummary, e model.QuotaLedgerEntry, includeHistory bool, historyLimit int) {
+	out.history.TotalEntries++
+	cat := ClassifyQuotaLedgerEntry(e.EntryType)
+	if e.AllocationID > 0 && cat == "consumption" {
+		out.consumedByAlloc[e.AllocationID] += absInt64(e.DeltaBytes)
+	}
+	switch cat {
+	case "grants":
+		if e.DeltaBytes > 0 {
+			out.grants += e.DeltaBytes
+		}
+		lower := strings.ToLower(e.EntryType)
+		if strings.Contains(lower, "transfer_in") || strings.Contains(lower, "renew_in") || strings.Contains(lower, "renewal_in") {
+			out.history.TransferInBytes += absInt64(e.DeltaBytes)
+		}
+		out.netBalance += e.DeltaBytes
+	case "transfers_out":
+		out.history.TransferOutBytes += absInt64(e.DeltaBytes)
+		out.netBalance += e.DeltaBytes
+	case "allocations":
+		amt := absInt64(e.DeltaBytes)
+		if amt == 0 && e.MetadataJSON != "" {
+			var meta struct {
+				AssignedBytes int64 `json:"assignedBytes"`
+			}
+			if json.Unmarshal([]byte(e.MetadataJSON), &meta) == nil && meta.AssignedBytes > 0 {
+				amt = meta.AssignedBytes
+			}
+		}
+		out.history.AllocationsBytes += amt
+	case "reductions":
+		amt := absInt64(e.DeltaBytes)
+		if amt == 0 && e.MetadataJSON != "" {
+			var meta struct {
+				RefundedBytes int64 `json:"refundedBytes"`
+			}
+			if json.Unmarshal([]byte(e.MetadataJSON), &meta) == nil && meta.RefundedBytes > 0 {
+				amt = meta.RefundedBytes
+			}
+		}
+		out.history.ReductionsBytes += amt
+		if strings.Contains(strings.ToLower(e.EntryType), "revoke") {
+			out.history.RevokedBytes += absInt64(e.DeltaBytes)
+			out.netBalance += e.DeltaBytes
+		}
+	case "deletions":
+		amt := absInt64(e.DeltaBytes)
+		if amt == 0 && e.MetadataJSON != "" {
+			var meta struct {
+				RefundedBytes int64 `json:"refundedBytes"`
+			}
+			if json.Unmarshal([]byte(e.MetadataJSON), &meta) == nil && meta.RefundedBytes > 0 {
+				amt = meta.RefundedBytes
+			}
+		}
+		out.history.DeletionsBytes += amt
+	case "unmapped":
+		if e.MetadataJSON != "" {
+			var meta struct {
+				UnmappedBytes int64 `json:"unmappedBytes"`
+			}
+			if json.Unmarshal([]byte(e.MetadataJSON), &meta) == nil && meta.UnmappedBytes > 0 {
+				out.history.UnmappedBytes += meta.UnmappedBytes
+			}
+		}
+	case "consumption":
+		if strings.EqualFold(e.EntryType, "usage_overage") && e.MetadataJSON != "" {
+			var meta struct {
+				OverageBytes int64 `json:"overageBytes"`
+			}
+			if json.Unmarshal([]byte(e.MetadataJSON), &meta) == nil && meta.OverageBytes > 0 {
+				out.history.OverageBytes += meta.OverageBytes
+			}
+		}
+		amt := absInt64(e.DeltaBytes)
+		out.history.ConsumptionBytes += amt
+		out.netBalance -= amt
+	case "refunds":
+		amt := absInt64(e.DeltaBytes)
+		out.history.RefundsBytes += amt
+		out.netBalance += amt
+	case "adjustments":
+		out.history.AdjustmentsBytes += e.DeltaBytes
+		out.netBalance += e.DeltaBytes
+	}
+	if includeHistory && len(out.recent) < historyLimit {
+		out.recent = append(out.recent, QuotaLedgerHistoryEntry{
+			Id: e.Id, EntryType: e.EntryType, Category: cat, DeltaBytes: e.DeltaBytes,
+			OwnerUserID: e.OwnerUserID, QuotaID: e.QuotaID, CreditLotID: e.CreditLotID,
+			RelatedCreditLotID: e.RelatedCreditLotID, AllocationID: e.AllocationID,
+			AccountID: e.AccountID, OperationID: e.OperationID, SourceEventID: e.SourceEventID,
+			MetadataJSON: e.MetadataJSON, CreatedAt: e.CreatedAt,
+		})
+	}
+}
+
+// summarizeQuotaLedgers scans all requested quotas in bounded keyset batches.
+// It avoids one full ledger scan per quota while retaining exact per-quota
+// totals and a bounded recent-history projection.
+func summarizeQuotaLedgers(db *gorm.DB, quotaIDs []int, includeHistory bool, historyLimit int) (map[int]quotaLedgerSummary, error) {
+	out := make(map[int]quotaLedgerSummary, len(quotaIDs))
+	if len(quotaIDs) == 0 {
+		return out, nil
+	}
+	summaries := make(map[int]*quotaLedgerSummary, len(quotaIDs))
+	for _, quotaID := range quotaIDs {
+		summaries[quotaID] = newQuotaLedgerSummary(includeHistory, historyLimit)
 	}
 	beforeID := 0
 	for {
 		var batch []model.QuotaLedgerEntry
-		q := db.Model(&model.QuotaLedgerEntry{}).Where("quota_id = ?", quotaID)
+		q := db.Model(&model.QuotaLedgerEntry{}).Where("quota_id IN ?", quotaIDs)
 		if beforeID > 0 {
 			q = q.Where("id < ?", beforeID)
 		}
 		if err := q.Select("id, entry_type, delta_bytes, owner_user_id, quota_id, credit_lot_id, related_credit_lot_id, allocation_id, account_id, operation_id, source_event_id, metadata_json, created_at").Order("id DESC").Limit(quotaLedgerSummaryBatchSize).Find(&batch).Error; err != nil {
-			return quotaLedgerSummary{}, err
+			return nil, err
 		}
 		if len(batch) == 0 {
 			break
 		}
-		for _, e := range batch {
-			out.history.TotalEntries++
-			cat := ClassifyQuotaLedgerEntry(e.EntryType)
-			if e.AllocationID > 0 && cat == "consumption" {
-				out.consumedByAlloc[e.AllocationID] += absInt64(e.DeltaBytes)
+		for _, entry := range batch {
+			summary := summaries[entry.QuotaID]
+			if summary == nil {
+				continue
 			}
-			switch cat {
-			case "grants":
-				if e.DeltaBytes > 0 { out.grants += e.DeltaBytes }
-				lower := strings.ToLower(e.EntryType)
-				if strings.Contains(lower, "transfer_in") || strings.Contains(lower, "renew_in") || strings.Contains(lower, "renewal_in") {
-					out.history.TransferInBytes += absInt64(e.DeltaBytes)
-				}
-				out.netBalance += e.DeltaBytes
-			case "transfers_out":
-				out.history.TransferOutBytes += absInt64(e.DeltaBytes)
-				out.netBalance += e.DeltaBytes
-			case "allocations":
-				amt := absInt64(e.DeltaBytes)
-				if amt == 0 && e.MetadataJSON != "" {
-					var meta struct { AssignedBytes int64 `json:"assignedBytes"` }
-					if json.Unmarshal([]byte(e.MetadataJSON), &meta) == nil && meta.AssignedBytes > 0 { amt = meta.AssignedBytes }
-				}
-				out.history.AllocationsBytes += amt
-			case "reductions":
-				amt := absInt64(e.DeltaBytes)
-				if amt == 0 && e.MetadataJSON != "" {
-					var meta struct { RefundedBytes int64 `json:"refundedBytes"` }
-					if json.Unmarshal([]byte(e.MetadataJSON), &meta) == nil && meta.RefundedBytes > 0 { amt = meta.RefundedBytes }
-				}
-				out.history.ReductionsBytes += amt
-				if strings.Contains(strings.ToLower(e.EntryType), "revoke") {
-					out.history.RevokedBytes += absInt64(e.DeltaBytes)
-					out.netBalance += e.DeltaBytes
-				}
-			case "deletions":
-				amt := absInt64(e.DeltaBytes)
-				if amt == 0 && e.MetadataJSON != "" {
-					var meta struct { RefundedBytes int64 `json:"refundedBytes"` }
-					if json.Unmarshal([]byte(e.MetadataJSON), &meta) == nil && meta.RefundedBytes > 0 { amt = meta.RefundedBytes }
-				}
-				out.history.DeletionsBytes += amt
-			case "unmapped":
-				if e.MetadataJSON != "" {
-					var meta struct { UnmappedBytes int64 `json:"unmappedBytes"` }
-					if json.Unmarshal([]byte(e.MetadataJSON), &meta) == nil && meta.UnmappedBytes > 0 { out.history.UnmappedBytes += meta.UnmappedBytes }
-				}
-			case "consumption":
-				if strings.EqualFold(e.EntryType, "usage_overage") && e.MetadataJSON != "" {
-					var meta struct { OverageBytes int64 `json:"overageBytes"` }
-					if json.Unmarshal([]byte(e.MetadataJSON), &meta) == nil && meta.OverageBytes > 0 { out.history.OverageBytes += meta.OverageBytes }
-				}
-				amt := absInt64(e.DeltaBytes)
-				out.history.ConsumptionBytes += amt
-				out.netBalance -= amt
-			case "refunds":
-				amt := absInt64(e.DeltaBytes)
-				out.history.RefundsBytes += amt
-				out.netBalance += amt
-			case "adjustments":
-				out.history.AdjustmentsBytes += e.DeltaBytes
-				out.netBalance += e.DeltaBytes
-			}
-			if includeHistory && len(out.recent) < historyLimit {
-				out.recent = append(out.recent, QuotaLedgerHistoryEntry{
-					Id:e.Id, EntryType:e.EntryType, Category:cat, DeltaBytes:e.DeltaBytes,
-					OwnerUserID:e.OwnerUserID, QuotaID:e.QuotaID, CreditLotID:e.CreditLotID,
-					RelatedCreditLotID:e.RelatedCreditLotID, AllocationID:e.AllocationID,
-					AccountID:e.AccountID, OperationID:e.OperationID, SourceEventID:e.SourceEventID,
-					MetadataJSON:e.MetadataJSON, CreatedAt:e.CreatedAt,
-				})
-			}
+			accumulateQuotaLedgerEntry(summary, entry, includeHistory, historyLimit)
 		}
 		beforeID = batch[len(batch)-1].Id
-		if len(batch) < quotaLedgerSummaryBatchSize { break }
+		if len(batch) < quotaLedgerSummaryBatchSize {
+			break
+		}
+	}
+	for quotaID, summary := range summaries {
+		out[quotaID] = *summary
 	}
 	return out, nil
+}
+
+// summarizeQuotaLedger preserves the single-quota helper for focused callers/tests.
+func summarizeQuotaLedger(db *gorm.DB, quotaID int, includeHistory bool, historyLimit int) (quotaLedgerSummary, error) {
+	summaries, err := summarizeQuotaLedgers(db, []int{quotaID}, includeHistory, historyLimit)
+	if err != nil {
+		return quotaLedgerSummary{}, err
+	}
+	return summaries[quotaID], nil
 }
 
 // GetQuotaDashboard computes per-quota and per-owner financial metrics directly
@@ -358,6 +420,14 @@ func GetQuotaDashboard(db *gorm.DB, caller *model.User, ownerUserIDFilter int, i
 	}
 
 	ledgerAvailable := db.Migrator().HasTable(&model.QuotaLedgerEntry{})
+	ledgerSummaries := make(map[int]quotaLedgerSummary, len(quotaIDs))
+	if ledgerAvailable {
+		var err error
+		ledgerSummaries, err = summarizeQuotaLedgers(db, quotaIDs, includeHistory, historyLimit)
+		if err != nil {
+			return nil, fmt.Errorf("summarize quota ledgers: %w", err)
+		}
+	}
 
 	rows := make([]QuotaDashboardRow, 0, len(quotas))
 	ownerAgg := make(map[int]*QuotaOwnerSummary)
@@ -390,14 +460,7 @@ func GetQuotaDashboard(db *gorm.DB, caller *model.User, ownerUserIDFilter int, i
 			startsAt = qt.CreatedAt
 		}
 
-		ledgerSummary := quotaLedgerSummary{}
-		if ledgerAvailable {
-			var err error
-			ledgerSummary, err = summarizeQuotaLedger(db, qt.Id, includeHistory, historyLimit)
-			if err != nil {
-				return nil, fmt.Errorf("summarize ledger for quota %d: %w", qt.Id, err)
-			}
-		}
+		ledgerSummary := ledgerSummaries[qt.Id]
 		consumedByAlloc := ledgerSummary.consumedByAlloc
 
 		var clientAssigned, clientRemaining, allocReserved int64

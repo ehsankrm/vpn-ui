@@ -1896,3 +1896,59 @@ func TestStageGMigrationUsesClientQuotaWhenPrepaidRepresentativeBalanceIsZero(t 
 		t.Fatalf("expected finite client remainder without invented owner balance: %+v", lot)
 	}
 }
+
+
+func TestSummarizeQuotaLedgersBatchesAcrossQuotasAndKeepsPerQuotaTotals(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	ownerID := 77
+	quotas := []model.Quota{
+		{OwnerUserID: ownerID, Name: "batch-a", State: model.QuotaStateActive},
+		{OwnerUserID: ownerID, Name: "batch-b", State: model.QuotaStateActive},
+	}
+	if err := db.Create(&quotas).Error; err != nil {
+		t.Fatal(err)
+	}
+	entries := make([]model.QuotaLedgerEntry, 0, quotaLedgerSummaryBatchSize+3)
+	for i := 0; i < quotaLedgerSummaryBatchSize+1; i++ {
+		entries = append(entries, model.QuotaLedgerEntry{
+			IdempotencyKey: fmt.Sprintf("batch-a-%04d", i), OwnerUserID: ownerID,
+			QuotaID: quotas[0].Id, AllocationID: 9001, EntryType: "usage", DeltaBytes: -2,
+		})
+	}
+	entries = append(entries,
+		model.QuotaLedgerEntry{IdempotencyKey: "batch-b-grant-1", OwnerUserID: ownerID, QuotaID: quotas[1].Id, EntryType: "quota_grant", DeltaBytes: 100},
+		model.QuotaLedgerEntry{IdempotencyKey: "batch-b-grant-2", OwnerUserID: ownerID, QuotaID: quotas[1].Id, EntryType: "quota_grant", DeltaBytes: 200},
+	)
+	if err := db.Create(&entries).Error; err != nil {
+		t.Fatal(err)
+	}
+	summaries, err := summarizeQuotaLedgers(db, []int{quotas[0].Id, quotas[1].Id}, true, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, ok := summaries[quotas[0].Id]
+	if !ok {
+		t.Fatal("missing summary for first quota")
+	}
+	if a.history.TotalEntries != quotaLedgerSummaryBatchSize+1 || a.history.ConsumptionBytes != 2*(quotaLedgerSummaryBatchSize+1) {
+		t.Fatalf("first quota totals mismatch: %+v", a.history)
+	}
+	if a.netBalance != -2*(quotaLedgerSummaryBatchSize+1) || a.consumedByAlloc[9001] != 2*(quotaLedgerSummaryBatchSize+1) {
+		t.Fatalf("first quota ledger balances mismatch: %+v", a)
+	}
+	if len(a.recent) != 2 || a.recent[0].QuotaID != quotas[0].Id || a.recent[1].QuotaID != quotas[0].Id {
+		t.Fatalf("first quota recent history crossed quota boundary: %+v", a.recent)
+	}
+	b, ok := summaries[quotas[1].Id]
+	if !ok {
+		t.Fatal("missing summary for second quota")
+	}
+	if b.history.TotalEntries != 2 || b.grants != 300 || b.netBalance != 300 || len(b.recent) != 2 {
+		t.Fatalf("second quota totals mismatch: %+v", b)
+	}
+	for _, entry := range b.recent {
+		if entry.QuotaID != quotas[1].Id {
+			t.Fatalf("second quota recent history crossed quota boundary: %+v", b.recent)
+		}
+	}
+}
