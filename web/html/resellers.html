@@ -287,7 +287,7 @@
                       <a-tab-pane key="allocs" :tab="'Clients (' + (quotaDetails.data.allocations || []).length + ')'">
                         <div v-for="a in (quotaDetails.data.allocations || [])" :key="'al-' + a.id" style="font-size:12px; padding:8px 0; border-bottom:1px solid var(--border, rgba(128,128,128,0.2));">
                           <div><b>[[ a.accountEmail ]]</b> ([[ a.state ]]) — Assigned: [[ fmtBytes(a.assignedBytes) ]] | Consumed: [[ fmtBytes(a.consumedBytes) ]] | Reserved: [[ fmtBytes(a.reservedBytes) ]]</div>
-                          <div class="bo-muted">Package: [[ fmtBytes(a.packageQuotaBytes) ]] | Expires: [[ fmtUnix(a.expiresAt) ]] | Auto-Renew: [[ a.autoRenewEnabled ? ('ON (' + a.autoRenewCount + '/' + (a.autoRenewLimit || '∞') + ')') : 'OFF' ]]</div>
+                          <div class="bo-muted">Package: [[ fmtBytes(a.packageQuotaBytes) ]] | Expires: [[ fmtUnix(Math.floor((Number(a.expiresAt) || 0) / 1000)) ]] | Auto-Renew: [[ a.autoRenewEnabled ? ('ON (' + a.autoRenewCount + '/' + (a.autoRenewLimit || '∞') + ')') : 'OFF' ]]</div>
                           <div style="margin-top:4px;"><a-button size="small" @click="openAllocationAutoRenew(quotaDetails.data.quota, a)">Configure Auto-Renew</a-button></div>
                         </div>
                       </a-tab-pane>
