@@ -1755,3 +1755,69 @@ func TestStageGMigrationSupportsOneClientAcrossMultipleGroups(t *testing.T) {
 }
 
 const eightGiB = int64(8) * 1024 * 1024 * 1024
+
+
+func TestStageGMigrationCreatesNonExpiringAdminInitialQuota(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	const oneGiB = int64(1024 * 1024 * 1024)
+	const twoGiB = 2 * oneGiB
+	const threeGiB = 3 * oneGiB
+	const tenGiB = 10 * oneGiB
+
+	root := model.User{Id: 1, Username: "panel-owner", IsSuperAdmin: true, IsPanelOwner: true}
+	admin := model.User{Id: 2, Username: "legacy-admin", Enable: true}
+	for _, u := range []model.User{root, admin} {
+		if err := db.Create(&u).Error; err != nil { t.Fatal(err) }
+	}
+	for _, in := range []model.Inbound{
+		{Id: 81, UserId: admin.Id, Tag: "admin-group-a", Port: 2081, Protocol: model.VLESS, Enable: true},
+		{Id: 82, UserId: admin.Id, Tag: "admin-group-b", Port: 2082, Protocol: model.VLESS, Enable: true},
+	} {
+		if err := db.Create(&in).Error; err != nil { t.Fatal(err) }
+	}
+	account := model.Account{
+		Id: 88, Email: "admin-legacy@example.test", OwnerAdminID: admin.Id,
+		OwnerConfirmed: true, TotalGB: tenGiB, RenewalDuration: 86400000,
+	}
+	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
+	for _, inboundID := range []int{81, 82} {
+		if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: inboundID}).Error; err != nil { t.Fatal(err) }
+	}
+	if err := db.Create(&xray.ClientTraffic{
+		Email: account.Email, InboundId: 81, Total: tenGiB, Up: oneGiB, Down: twoGiB, Enable: true,
+	}).Error; err != nil { t.Fatal(err) }
+
+	result, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{
+		OperationKey: "admin-owner-initial", ActorUserID: root.Id,
+	})
+	if err != nil { t.Fatal(err) }
+	if result.MigratedQuotas != 1 || result.MigratedLots != 1 || result.MigratedAllocations != 1 || len(result.Skipped) != 0 {
+		t.Fatalf("admin initial quota migration failed: %+v", result)
+	}
+	var quota model.Quota
+	if err := db.First(&quota, result.CreatedQuotaIDs[0]).Error; err != nil { t.Fatal(err) }
+	if quota.OwnerUserID != admin.Id || quota.MaxClients != 1 || quota.SpeedLimitUpBytesPerSecond != 0 || quota.SpeedLimitDownBytesPerSecond != 0 {
+		t.Fatalf("admin initial quota should be one unlimited-speed client slot: %+v", quota)
+	}
+	var scopes []model.QuotaGroupScope
+	if err := db.Where("quota_id = ?", quota.Id).Order("group_id").Find(&scopes).Error; err != nil { t.Fatal(err) }
+	if len(scopes) != 2 || scopes[0].GroupID != 81 || scopes[1].GroupID != 82 {
+		t.Fatalf("admin initial quota did not preserve all groups: %+v", scopes)
+	}
+	var lot model.QuotaCreditLot
+	if err := db.First(&lot, result.CreatedLotIDs[0]).Error; err != nil { t.Fatal(err) }
+	if lot.GrantedBytes != tenGiB || lot.ConsumedBytes != threeGiB || lot.AvailableBytes != 0 || lot.ExpiresAt != 0 {
+		t.Fatalf("admin initial lot should preserve remaining client volume and never expire: %+v", lot)
+	}
+	var allocation model.QuotaAllocation
+	if err := db.Where("quota_id = ? AND account_id = ?", quota.Id, account.Id).First(&allocation).Error; err != nil { t.Fatal(err) }
+	if allocation.GroupID != 0 || allocation.AssignedBytes != tenGiB || allocation.ConsumedBytes != threeGiB || allocation.ExpiresAt != 0 {
+		t.Fatalf("admin legacy client allocation was not migrated as a shared multi-group allocation: %+v", allocation)
+	}
+	replay, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{
+		OperationKey: "admin-owner-initial", ActorUserID: root.Id,
+	})
+	if err != nil || !replay.AlreadyApplied {
+		t.Fatalf("admin owner migration must be idempotent: %+v err=%v", replay, err)
+	}
+}
