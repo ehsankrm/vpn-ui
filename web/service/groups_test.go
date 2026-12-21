@@ -640,3 +640,20 @@ func TestBulkMoveMembersEnforcesDestinationGroupQuota(t *testing.T) {
 		t.Fatalf("bulk group move bypassed or duplicated quota allocation: %+v", allocations)
 	}
 }
+
+
+func TestGroupApplyDoesNotChargeActorQuotaForUnownedLegacyAccount(t *testing.T) {
+	gs, root, account, groupA, groupB, grant := setupQuotaScopedGroupApply(t, true)
+	if err := database.GetDB().Model(&model.Account{}).Where("id = ?", account.Id).Update("owner_admin_id", 0).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gs.Apply(root, account.Email, 0, []int{groupA, groupB}); err != nil {
+		t.Fatalf("legacy unowned account should remain manageable without guessing its quota owner: %v", err)
+	}
+	var allocations int64
+	if err := database.GetDB().Model(&model.QuotaAllocation{}).Count(&allocations).Error; err != nil { t.Fatal(err) }
+	if allocations != 0 { t.Fatalf("unowned account was charged against the acting administrator's quota: %d allocations", allocations) }
+	var lot model.QuotaCreditLot
+	if err := database.GetDB().Where("lot_key = ?", "multi-group-lot").First(&lot).Error; err != nil { t.Fatal(err) }
+	if lot.AvailableBytes != grant { t.Fatalf("unowned account consumed actor quota: available=%d want=%d", lot.AvailableBytes, grant) }
+}
