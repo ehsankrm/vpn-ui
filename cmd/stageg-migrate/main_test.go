@@ -7,7 +7,8 @@ import (
 )
 
 func TestValidateExistingDBRequiresAbsoluteRegularFile(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "staging")
+	if err := os.MkdirAll(dir, 0o700); err != nil { t.Fatal(err) }
 	dbPath := filepath.Join(dir, "staging.db")
 	if err := os.WriteFile(dbPath, []byte("sqlite-placeholder"), 0o600); err != nil {
 		t.Fatal(err)
@@ -32,7 +33,8 @@ func TestValidateExistingDBRequiresAbsoluteRegularFile(t *testing.T) {
 }
 
 func TestValidateExistingDBRejectsSymlink(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "staging")
+	if err := os.MkdirAll(dir, 0o700); err != nil { t.Fatal(err) }
 	target := filepath.Join(dir, "target.db")
 	if err := os.WriteFile(target, []byte("db"), 0o600); err != nil {
 		t.Fatal(err)
@@ -47,7 +49,8 @@ func TestValidateExistingDBRejectsSymlink(t *testing.T) {
 }
 
 func TestValidateBackupRequiresSeparateNonEmptyFile(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "staging")
+	if err := os.MkdirAll(dir, 0o700); err != nil { t.Fatal(err) }
 	dbPath := filepath.Join(dir, "staging.db")
 	backup := filepath.Join(dir, "backup.db")
 	if err := os.WriteFile(dbPath, []byte("db"), 0o600); err != nil {
