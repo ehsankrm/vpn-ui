@@ -392,7 +392,7 @@ func enforceAccountInboundQuotaCoverageTx(tx *gorm.DB, account *model.Account, i
 	// owner has quota records, every inbound currently serving this account must
 	// be covered, including the anchor inbound used when a new account is created.
 	var quotaCount int64
-	if err := tx.Model(&model.Quota{}).Where("owner_user_id = ? AND state <> ?", ownerID, model.QuotaStateClosed).Count(&quotaCount).Error; err != nil {
+	if err := tx.Model(&model.Quota{}).Where("owner_user_id = ?", ownerID).Count(&quotaCount).Error; err != nil {
 		return nil, err
 	}
 	if quotaCount == 0 {
