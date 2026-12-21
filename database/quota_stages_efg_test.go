@@ -1665,6 +1665,7 @@ func TestStageGMigrationRejectsInt64OverflowInLegacyCounters(t *testing.T) {
 		if err := db.Create(&model.Inbound{Id: 1, UserId: 2, Tag: "overflow-group", Port: 20001, Protocol: model.VLESS, Enable: true}).Error; err != nil { t.Fatal(err) }
 		emails := []string{"one@example.test", "two@example.test"}
 		for _, email := range emails {
+			if err := db.Create(&model.Account{Email: email}).Error; err != nil { t.Fatal(err) }
 			if err := db.Create(&model.ResellerClient{UserId: 2, Email: email, ChargedBytes: 0}).Error; err != nil { t.Fatal(err) }
 		}
 		traffic := []xray.ClientTraffic{
