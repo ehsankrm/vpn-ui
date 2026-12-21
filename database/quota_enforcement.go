@@ -492,7 +492,7 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 				}).Error; err != nil {
 					return err
 				}
-				if err := refundQuotaAllocationSourcesTx(tx, alloc, qt, refund, operationKey, "client_reduce", now); err != nil {
+				if err := refundQuotaAllocationSourcesTx(tx, alloc, *qt, refund, operationKey, "client_reduce", now); err != nil {
 					return err
 				}
 			}
