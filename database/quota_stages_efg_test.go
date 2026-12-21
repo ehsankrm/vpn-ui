@@ -248,7 +248,7 @@ func TestStageGMigrationIdempotentSkipsAmbiguousAndRollback(t *testing.T) {
 	}
 
 	// DryRun makes zero changes.
-	dryRes, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "mig-v113", ActorUserID: 1, DryRun: true})
+	dryRes, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "mig_v113", ActorUserID: 1, DryRun: true})
 	if err != nil || dryRes.MigratedQuotas != 1 || len(dryRes.Skipped) != 1 {
 		t.Fatalf("unexpected dry-run result: %+v err=%v", dryRes, err)
 	}
@@ -259,7 +259,7 @@ func TestStageGMigrationIdempotentSkipsAmbiguousAndRollback(t *testing.T) {
 	}
 
 	// Real migration.
-	res, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "mig-v113", ActorUserID: 1})
+	res, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "mig_v113", ActorUserID: 1})
 	if err != nil || res.MigratedQuotas != 1 || res.MigratedLots != 1 || len(res.Skipped) != 1 {
 		t.Fatalf("unexpected migration result: %+v err=%v", res, err)
 	}
@@ -272,13 +272,29 @@ func TestStageGMigrationIdempotentSkipsAmbiguousAndRollback(t *testing.T) {
 	}
 
 	// Re-running same OperationKey is idempotent (no duplicate migration).
-	replay, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "mig-v113", ActorUserID: 1})
+	replay, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "mig_v113", ActorUserID: 1})
 	if err != nil || !replay.AlreadyApplied {
 		t.Fatalf("expected AlreadyApplied=true on replay, got %+v err=%v", replay, err)
 	}
 
+	// A foreign key that matches the old SQL LIKE pattern through '_' wildcards
+	// must still be treated as post-migration activity and block rollback.
+	foreignEntry := model.QuotaLedgerEntry{
+		IdempotencyKey: "migXv113:foreign", OwnerUserID: 1, QuotaID: res.CreatedQuotaIDs[0],
+		EntryType: "adjustment", DeltaBytes: 0, MetadataJSON: "{}", CreatedAt: time.Now().Unix(),
+	}
+	if err := db.Create(&foreignEntry).Error; err != nil {
+		t.Fatalf("insert foreign ledger entry: %v", err)
+	}
+	if err := RollbackStageGMigration(db, "mig_v113"); err == nil {
+		t.Fatal("rollback must reject a foreign ledger key that only matches a LIKE wildcard pattern")
+	}
+	if err := db.Exec("DELETE FROM quota_ledger_entries WHERE id = ?", foreignEntry.Id).Error; err != nil {
+		t.Fatalf("remove test-only foreign ledger entry: %v", err)
+	}
+
 	// Rollback closes migrated quotas, zeroes lots, and appends immutable reversal ledger entries.
-	if err := RollbackStageGMigration(db, "mig-v113"); err != nil {
+	if err := RollbackStageGMigration(db, "mig_v113"); err != nil {
 		t.Fatalf("RollbackStageGMigration failed: %v", err)
 	}
 	if err := db.First(&lot, res.CreatedLotIDs[0]).Error; err != nil {
@@ -290,15 +306,15 @@ func TestStageGMigrationIdempotentSkipsAmbiguousAndRollback(t *testing.T) {
 	}
 	var reversalCountBefore int64
 	if err := db.Model(&model.QuotaLedgerEntry{}).
-		Where("idempotency_key LIKE ?", "mig-v113:rollback:%").Count(&reversalCountBefore).Error; err != nil {
+		Where("idempotency_key LIKE ?", "mig_v113:rollback:%").Count(&reversalCountBefore).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := RollbackStageGMigration(db, "mig-v113"); err != nil {
+	if err := RollbackStageGMigration(db, "mig_v113"); err != nil {
 		t.Fatalf("repeated RollbackStageGMigration must be idempotent: %v", err)
 	}
 	var reversalCountAfter int64
 	if err := db.Model(&model.QuotaLedgerEntry{}).
-		Where("idempotency_key LIKE ?", "mig-v113:rollback:%").Count(&reversalCountAfter).Error; err != nil {
+		Where("idempotency_key LIKE ?", "mig_v113:rollback:%").Count(&reversalCountAfter).Error; err != nil {
 		t.Fatal(err)
 	}
 	if reversalCountAfter != reversalCountBefore {
