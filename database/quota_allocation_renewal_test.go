@@ -93,7 +93,10 @@ func TestQuotaAllocationAutoRenewExpiryRefundsUnusedBeforeFundingNextPeriod(t *t
 	}
 	var prior model.QuotaCreditLot
 	if err := db.First(&prior, oldLot.Id).Error; err != nil { t.Fatal(err) }
-	if prior.AvailableBytes != 70 { t.Fatalf("expected 70 bytes returned to original lot, got %d", prior.AvailableBytes) }
+	if prior.AvailableBytes != 0 { t.Fatalf("returned credit should be re-used from its original lot for the new package, available=%d", prior.AvailableBytes) }
+	var nextPeriod model.QuotaCreditLot
+	if err := db.First(&nextPeriod, newLot.Id).Error; err != nil { t.Fatal(err) }
+	if nextPeriod.AvailableBytes != 70 { t.Fatalf("expected 70 bytes to remain in the next lot after reusing the original refund, got %d", nextPeriod.AvailableBytes) }
 	var sources []model.QuotaAllocationSource
 	if err := db.Where("allocation_id = ?", allocation.Id).Order("id ASC").Find(&sources).Error; err != nil { t.Fatal(err) }
 	var netAssigned, consumed int64
@@ -134,5 +137,36 @@ func TestConfigureQuotaAllocationAutoRenewIsOwnerScopedAndValidatesPlan(t *testi
 	if err := db.First(&got, allocation.Id).Error; err != nil { t.Fatal(err) }
 	if got.AutoRenewQuotaBytes != nil || got.AutoRenewDuration != nil || !got.AutoRenewEnabled {
 		t.Fatalf("clearing overrides should inherit the current package: %+v", got)
+	}
+}
+
+func TestQuotaAllocationTimeOnlyRenewalDoesNotImmediatelyRetriggerOnVolume(t *testing.T) {
+	db := quotaAutoRenewTestDB(t)
+	owner := model.User{Username: "time-only-owner", Enable: true}
+	if err := db.Create(&owner).Error; err != nil { t.Fatal(err) }
+	quota := model.Quota{OwnerUserID: owner.Id, Name: "time-only", State: model.QuotaStateActive}
+	if err := db.Create(&quota).Error; err != nil { t.Fatal(err) }
+	duration := int64(60000)
+	allocation := model.QuotaAllocation{
+		QuotaID: quota.Id, AccountID: 24, AccountEmail: "time-only@example.test",
+		AssignedBytes: 50, ConsumedBytes: 50, PackageQuotaBytes: 0,
+		RenewalDuration: duration, ExpiresAt: 999999, State: model.QuotaAllocationActive,
+		AutoRenewEnabled: true,
+	}
+	if err := db.Create(&allocation).Error; err != nil { t.Fatal(err) }
+	lot := model.QuotaCreditLot{LotKey: "time-only-spent", QuotaID: quota.Id, OwnerUserID: owner.Id,
+		GrantedBytes: 50, ConsumedBytes: 50, State: model.QuotaLotExhausted}
+	if err := db.Create(&lot).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.QuotaAllocationSource{AllocationID: allocation.Id, CreditLotID: lot.Id,
+		AssignedBytes: 50, ConsumedBytes: 50}).Error; err != nil { t.Fatal(err) }
+
+	renewed, err := RenewDueQuotaAllocations(db, 1000000)
+	if err != nil || len(renewed) != 1 { t.Fatalf("expected one time-only renewal, ids=%v err=%v", renewed, err) }
+	again, err := RenewDueQuotaAllocations(db, 1000001)
+	if err != nil || len(again) != 0 { t.Fatalf("time-only package must not immediately retrigger on exhausted historical bytes, ids=%v err=%v", again, err) }
+	var got model.QuotaAllocation
+	if err := db.First(&got, allocation.Id).Error; err != nil { t.Fatal(err) }
+	if got.PackageQuotaBytes != 0 || got.ExpiresAt != 1060000 || got.AutoRenewCount != 1 {
+		t.Fatalf("unexpected time-only package state: %+v", got)
 	}
 }
