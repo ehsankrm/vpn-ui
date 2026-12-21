@@ -190,14 +190,16 @@ type QuotaAllocation struct {
 	AutoRenewEnabled bool   `json:"autoRenewEnabled" gorm:"not null;default:false"`
 	AutoRenewLimit   int    `json:"autoRenewLimit" gorm:"not null;default:0"`
 	AutoRenewCount   int    `json:"autoRenewCount" gorm:"not null;default:0"`
-	// Auto-renewal package, matching Account.AutoRenewQuota/AutoRenewDuration:
-	// quota is bytes and duration is milliseconds. Zero quota is allowed only
-	// for time-only allocations; zero duration means unlimited validity.
-	AutoRenewQuotaBytes int64 `json:"autoRenewQuotaBytes" gorm:"not null;default:0"`
-	AutoRenewDuration   int64 `json:"autoRenewDuration" gorm:"not null;default:0"`
-	LastRenewedAt       int64 `json:"lastRenewedAt" gorm:"not null;default:0"`
-	LastRenewalAutomatic bool `json:"lastRenewalAutomatic" gorm:"not null;default:false"`
-	ExpiresAt        int64  `json:"expiresAt" gorm:"not null;default:0;index"`
+	// PackageQuotaBytes and RenewalDuration preserve the current package independently
+	// of cumulative AssignedBytes/ConsumedBytes. Renewal overrides are nullable:
+	// nil inherits the current package, matching Account.AutoRenewPlan semantics.
+	PackageQuotaBytes  int64  `json:"packageQuotaBytes" gorm:"not null;default:0"`
+	RenewalDuration    int64  `json:"renewalDuration" gorm:"not null;default:0"`
+	AutoRenewQuotaBytes *int64 `json:"autoRenewQuota" gorm:"column:auto_renew_quota_bytes"`
+	AutoRenewDuration   *int64 `json:"autoRenewDuration" gorm:"column:auto_renew_duration"`
+	LastRenewedAt       int64  `json:"lastRenewedAt" gorm:"not null;default:0"`
+	LastRenewalAutomatic bool  `json:"lastRenewalAutomatic" gorm:"not null;default:false"`
+	ExpiresAt           int64  `json:"expiresAt" gorm:"not null;default:0;index"`
 }
 
 // QuotaAllocationSource records the exact credit-lot slices that funded an allocation.
