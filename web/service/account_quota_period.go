@@ -36,11 +36,12 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 
 	active := tx.Table("quota_allocations AS active_allocations").
 		Select("1").
-		Joins("JOIN quotas AS active_quotas ON active_quotas.id = active_allocations.quota_id").
 		Where("active_allocations.account_id = suspended_allocations.account_id").
 		Where("active_allocations.group_id = suspended_allocations.group_id").
 		Where("active_allocations.state = ?", model.QuotaAllocationActive).
-		Where("active_quotas.state = ?", model.QuotaStateActive).
+		Where("EXISTS (?)", tx.Model(&model.Quota{}).Select("1").
+			Where("id = active_allocations.quota_id").
+			Where("state = ?", model.QuotaStateActive)).
 		Where("(active_allocations.expires_at = 0 OR active_allocations.expires_at > ?)", time.Now().Unix())
 
 	var candidates []quotaPeriodMembershipCandidate
