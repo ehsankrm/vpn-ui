@@ -77,19 +77,23 @@ func loadQuotaAllocationSourcesTx(tx *gorm.DB, allocationID int) ([]model.QuotaA
 	if len(sources) == 0 { return nil, fmt.Errorf("%w: allocation %d has no persisted source slices (legacy provenance is unknown)", ErrQuotaAllocationSource, allocationID) }
 	var allocation model.QuotaAllocation
 	if err := tx.First(&allocation, allocationID).Error; err != nil { return nil, err }
-	var netAssigned int64
+	var netAssigned, sourceConsumed int64
 	for _, source := range sources {
 		if source.AssignedBytes < 0 || source.ConsumedBytes < 0 || source.ReturnedBytes < 0 ||
 			source.ConsumedBytes > source.AssignedBytes || source.ReturnedBytes > source.AssignedBytes-source.ConsumedBytes {
 			return nil, fmt.Errorf("%w: allocation %d has inconsistent source slice %d", ErrQuotaAllocationSource, allocationID, source.Id)
 		}
-		if source.AssignedBytes-source.ReturnedBytes > int64(^uint64(0)>>1)-netAssigned {
-			return nil, fmt.Errorf("%w: allocation %d source total overflows", ErrQuotaAllocationSource, allocationID)
+		if source.AssignedBytes-source.ReturnedBytes > int64(^uint64(0)>>1)-netAssigned ||
+			source.ConsumedBytes > int64(^uint64(0)>>1)-sourceConsumed {
+			return nil, fmt.Errorf("%w: allocation %d source totals overflow", ErrQuotaAllocationSource, allocationID)
 		}
 		netAssigned += source.AssignedBytes-source.ReturnedBytes
+		sourceConsumed += source.ConsumedBytes
 	}
-	if allocation.AssignedBytes < 0 || netAssigned != allocation.AssignedBytes {
-		return nil, fmt.Errorf("%w: allocation %d source coverage=%d assigned=%d", ErrQuotaAllocationSource, allocationID, netAssigned, allocation.AssignedBytes)
+	if allocation.AssignedBytes < 0 || allocation.ConsumedBytes < 0 ||
+		netAssigned != allocation.AssignedBytes || sourceConsumed != allocation.ConsumedBytes {
+		return nil, fmt.Errorf("%w: allocation %d source projection assigned=%d/%d consumed=%d/%d",
+			ErrQuotaAllocationSource, allocationID, netAssigned, allocation.AssignedBytes, sourceConsumed, allocation.ConsumedBytes)
 	}
 	return sources, nil
 }
