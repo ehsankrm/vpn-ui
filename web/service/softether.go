@@ -260,9 +260,11 @@ func (s *SoftEtherService) GenerateAllConfigs() error {
 func (s *SoftEtherService) SetupRouting() error {
 	_ = exec.Command("sysctl", "-w", "net.ipv4.ip_forward=1").Run()
 	_ = exec.Command("modprobe", "tun").Run()
-	ensureVpnPolicyRoute(func(name string, args ...string) error {
+	if err := ensureVpnPolicyRoute(func(name string, args ...string) error {
 		return exec.Command(name, args...).Run()
-	})
+	}); err != nil {
+		return fmt.Errorf("SoftEther policy routing: %w", err)
+	}
 	return s.nftService.ApplyNftRules()
 }
 

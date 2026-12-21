@@ -1147,7 +1147,9 @@ func (s *GreService) SetupRouting() error {
 	s.runCmd("modprobe", greModule)
 	s.runCmd("modprobe", greFouModule)
 
-	ensureVpnPolicyRoute(s.runCmd)
+	if err := ensureVpnPolicyRoute(s.runCmd); err != nil {
+		return fmt.Errorf("GRE policy routing: %w", err)
+	}
 
 	// A GRE netdev is NOARP and the catch-all is fed by learned neighbour entries, so
 	// strict reverse-path filtering on it would drop perfectly good customer traffic.

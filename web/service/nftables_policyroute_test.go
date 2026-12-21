@@ -1,6 +1,8 @@
 package service
 
 import (
+	"errors"
+	"fmt"
 	"net"
 	"reflect"
 	"testing"
@@ -263,4 +265,52 @@ func TestVpnPolicyCollapseRepairsTheLeakedHost(t *testing.T) {
 	if add || keep != 0 || len(drop) != 194 {
 		t.Fatalf("keep=%d, dropped %d, add=%v; want keep=0, dropped 194, add=false", keep, len(drop), add)
 	}
+}
+
+
+func TestEnsureVpnPolicyRouteReturnsCommandFailures(t *testing.T) {
+	sentinel := fmt.Errorf("injected route command failure")
+	t.Run("policy rule", func(t *testing.T) {
+		var calls int
+		err := ensureVpnPolicyRouteWithState(func(name string, args ...string) error {
+			calls++
+			if name != "ip" || !reflect.DeepEqual(args, []string{"rule", "add", "fwmark", "1", "lookup", "100"}) {
+				t.Fatalf("unexpected command: %s %v", name, args)
+			}
+			return sentinel
+		}, false)
+		if !errors.Is(err, sentinel) || calls != 1 {
+			t.Fatalf("err=%v calls=%d, want wrapped command error and one call", err, calls)
+		}
+	})
+	t.Run("local route", func(t *testing.T) {
+		var calls int
+		err := ensureVpnPolicyRouteWithState(func(name string, args ...string) error {
+			calls++
+			if name != "ip" || !reflect.DeepEqual(args, []string{"route", "replace", "local", "0.0.0.0/0", "dev", "lo", "table", "100"}) {
+				t.Fatalf("unexpected command: %s %v", name, args)
+			}
+			return sentinel
+		}, true)
+		if !errors.Is(err, sentinel) || calls != 1 {
+			t.Fatalf("err=%v calls=%d, want wrapped command error and one call", err, calls)
+		}
+	})
+	t.Run("rule succeeds then route fails", func(t *testing.T) {
+		var calls int
+		err := ensureVpnPolicyRouteWithState(func(name string, args ...string) error {
+			calls++
+			if calls == 1 && !reflect.DeepEqual(args, []string{"rule", "add", "fwmark", "1", "lookup", "100"}) {
+				t.Fatalf("unexpected first command: %s %v", name, args)
+			}
+			if calls == 2 && !reflect.DeepEqual(args, []string{"route", "replace", "local", "0.0.0.0/0", "dev", "lo", "table", "100"}) {
+				t.Fatalf("unexpected second command: %s %v", name, args)
+			}
+			if calls == 2 { return sentinel }
+			return nil
+		}, false)
+		if !errors.Is(err, sentinel) || calls != 2 {
+			t.Fatalf("err=%v calls=%d, want wrapped route error after two calls", err, calls)
+		}
+	})
 }

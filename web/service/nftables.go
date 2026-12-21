@@ -346,11 +346,25 @@ func vpnPolicyRulePrefsFromJSON(out []byte, tokens map[string]bool) []int {
 //
 // run is the caller's runCmd, so the add is still logged against the protocol
 // that asked for it.
-func ensureVpnPolicyRoute(run func(name string, args ...string) error) {
-	if !collapseVpnPolicyRules(false) {
-		run("ip", "rule", "add", "fwmark", strconv.Itoa(vpnPolicyMark), "lookup", strconv.Itoa(vpnPolicyTable))
+func ensureVpnPolicyRoute(run func(name string, args ...string) error) error {
+	return ensureVpnPolicyRouteWithState(run, collapseVpnPolicyRules(false))
+}
+
+// ensureVpnPolicyRouteWithState keeps command failure handling testable without
+// touching the host routing table.
+func ensureVpnPolicyRouteWithState(run func(name string, args ...string) error, rulePresent bool) error {
+	if run == nil {
+		return fmt.Errorf("VPN policy route command runner is unavailable")
 	}
-	run("ip", "route", "replace", "local", "0.0.0.0/0", "dev", "lo", "table", strconv.Itoa(vpnPolicyTable))
+	if !rulePresent {
+		if err := run("ip", "rule", "add", "fwmark", strconv.Itoa(vpnPolicyMark), "lookup", strconv.Itoa(vpnPolicyTable)); err != nil {
+			return fmt.Errorf("install VPN fwmark policy rule: %w", err)
+		}
+	}
+	if err := run("ip", "route", "replace", "local", "0.0.0.0/0", "dev", "lo", "table", strconv.Itoa(vpnPolicyTable)); err != nil {
+		return fmt.Errorf("install VPN local policy route: %w", err)
+	}
+	return nil
 }
 
 // collapseVpnPolicyRules reduces the host to at most one policy rule and reports

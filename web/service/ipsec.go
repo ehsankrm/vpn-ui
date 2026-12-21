@@ -427,9 +427,11 @@ func (s *IpsecService) SetupRouting() error {
 	_ = exec.Command("sysctl", "-w", "net.ipv4.ip_forward=1").Run()
 	_ = exec.Command("modprobe", "esp4").Run()
 	_ = exec.Command("modprobe", "xfrm_user").Run()
-	ensureVpnPolicyRoute(func(name string, args ...string) error {
+	if err := ensureVpnPolicyRoute(func(name string, args ...string) error {
 		return exec.Command(name, args...).Run()
-	})
+	}); err != nil {
+		return fmt.Errorf("IPsec policy routing: %w", err)
+	}
 	return s.nftService.ApplyNftRules()
 }
 
