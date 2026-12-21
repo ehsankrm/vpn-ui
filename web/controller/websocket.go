@@ -216,8 +216,7 @@ func filterSocketMessage(user *model.User, message []byte) ([]byte, bool) {
 	var envelope struct {
 		Type    websocket.MessageType `json:"type"`
 		Payload json.RawMessage       `json:"payload"`
-		Time    int64                 `json:"time"
- "github.com/mhsanaei/3x-ui/v2/database"`
+		Time    int64                 `json:"time"`
 	}
 	if json.Unmarshal(message, &envelope) != nil {
 		return message, true
