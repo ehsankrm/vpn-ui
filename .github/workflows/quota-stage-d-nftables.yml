@@ -228,4 +228,4 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends openvpn wireguard-tools iproute2 iputils-ping openssl
       - name: Establish real WireGuard, OpenVPN UDP/TLS, and GRE tunnels
-        run: bash test_unit/protocol_runtime_smoke.sh
+        run: sudo bash test_unit/protocol_runtime_smoke.sh
