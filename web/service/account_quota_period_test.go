@@ -130,3 +130,36 @@ func TestQuotaPeriodSuspensionIsPerMembershipAndPreservesManualDisable(t *testin
 	assertClientEnabled(12, true)
 	assertClientEnabled(13, false)
 }
+
+func TestQuotaPeriodSuspensionFailsClosedForUnmappableGroup(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "quota-unmappable.db")), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Account{}, &model.AccountInbound{}, &model.Quota{}, &model.QuotaAllocation{}); err != nil {
+		t.Fatal(err)
+	}
+	account := model.Account{Id: 21, Email: "unmapped@test", Enable: true}
+	quota := model.Quota{Id: 22, OwnerUserID: 1, Name: "unmapped", State: model.QuotaStateActive}
+	if err := db.Create(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&quota).Error; err != nil {
+		t.Fatal(err)
+	}
+	allocation := model.QuotaAllocation{
+		QuotaID: quota.Id, AccountID: account.Id, AccountEmail: "",
+		GroupID: 0, State: database.QuotaAllocationPeriodSuspended,
+	}
+	if err := db.Create(&allocation).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		_, _, reconcileErr := (&AccountService{}).ReconcileQuotaPeriodMemberships(tx)
+		return reconcileErr
+	}); err == nil {
+		t.Fatal("expected unmappable period-suspended allocation to fail closed")
+	}
+}
