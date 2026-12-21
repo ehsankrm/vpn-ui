@@ -126,7 +126,8 @@ assert.equal(fairUse.upUnit, 'Mbps');
 assert.equal(fairUse.showOnSub, true);
 console.log('Fair-use unit conversion, independent rates, persistence metadata and legacy Mbps defaults passed');
 const fairUseMarkup = source.slice(source.indexOf('fairUse.enabled">'), source.indexOf('fairUse.showOnSub'));
-assert.ok((fairUseMarkup.match(/:xs="24"/g) || []).length >= 3, 'Fair Usage controls must stack on narrow screens');
+assert.ok((fairUseMarkup.match(/:xs="24"/g) || []).length >= 2, 'download and upload controls must each stack on narrow screens');
+assert.ok(fairUseMarkup.includes('<a-col :span="24">'), 'the threshold control must remain full width at every breakpoint');
 assert.ok(fairUseMarkup.includes("setFairUseUnit('down', unit)") && fairUseMarkup.includes("setFairUseUnit('up', unit)"),
   'download and upload need independent unit selectors');
 assert.ok(fairUseMarkup.includes('value="MB/s"') && fairUseMarkup.includes('value="Mbps"'));
