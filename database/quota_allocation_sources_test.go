@@ -43,17 +43,21 @@ func TestFundAndRefundQuotaAllocationPreservesOriginalLotSlices(t *testing.T) {
 	if err:=db.Model(&model.QuotaCreditLot{}).Where("id = ?",lots[0].Id).Update("state",model.QuotaLotExhausted).Error;err!=nil { t.Fatal(err) }
 	if err:=db.Model(&model.QuotaCreditLot{}).Where("id = ?",lots[0].Id).Update("consumed_bytes",10).Error; err!=nil { t.Fatal(err) }
 	if err:=db.Model(&model.QuotaAllocation{}).Where("id = ?",allocation.Id).Update("consumed_bytes",10).Error;err!=nil { t.Fatal(err) }
-	if err:=refundQuotaAllocationSourcesTx(db,allocation,quota,30,"reduce-1","test",200); err!=nil { t.Fatal(err) }
-	if err:=db.Model(&model.QuotaAllocation{}).Where("id = ?",allocation.Id).Update("assigned_bytes",70).Error;err!=nil { t.Fatal(err) }
+	if err:=refundQuotaAllocationSourcesTx(db,allocation,quota,50,"reduce-1","test",200); err!=nil { t.Fatal(err) }
+	if err:=db.Model(&model.QuotaAllocation{}).Where("id = ?",allocation.Id).Update("assigned_bytes",50).Error;err!=nil { t.Fatal(err) }
 	var gotA,gotB model.QuotaCreditLot
 	if err:=db.First(&gotA,lots[0].Id).Error; err!=nil { t.Fatal(err) }
 	if err:=db.First(&gotB,lots[1].Id).Error; err!=nil { t.Fatal(err) }
-	if gotA.AvailableBytes!=30 || gotB.AvailableBytes!=0 || gotA.State!=model.QuotaLotAvailable {
-		t.Fatalf("refund did not restore original exhausted lot: A=%d/%s B=%d",gotA.AvailableBytes,gotA.State,gotB.AvailableBytes)
+	if gotA.AvailableBytes!=30 || gotB.AvailableBytes!=20 || gotA.State!=model.QuotaLotAvailable {
+		t.Fatalf("refund did not return across original source lots: A=%d/%s B=%d",gotA.AvailableBytes,gotA.State,gotB.AvailableBytes)
 	}
 	if err:=db.First(&sources[0],sources[0].Id).Error; err!=nil { t.Fatal(err) }
 	if sources[0].ConsumedBytes!=10 || sources[0].ReturnedBytes!=30 {
 		t.Fatalf("source slice projection mismatch: %+v",sources[0])
+	}
+	if err:=db.First(&sources[1],sources[1].Id).Error;err!=nil { t.Fatal(err) }
+	if sources[1].ReturnedBytes!=20 || sources[1].ConsumedBytes!=0 {
+		t.Fatalf("second source slice was not partially refunded: %+v",sources[1])
 	}
 }
 

@@ -253,3 +253,49 @@ func TestRadiusQuotaEventMapperThroughCollectorEngine(t *testing.T) {
 		t.Fatalf("replay duplicated ledger effects: %d", replayLedgers)
 	}
 }
+
+func TestRadiusQuotaEventMapperDebitsPersistedMultiLotAllocationSources(t *testing.T) {
+	db:=radiusQuotaMapperTestDB(t)
+	now:=time.Unix(23000,0)
+	account:=model.Account{Email:"multi-lot-radius@example.test"}
+	if err:=db.Create(&account).Error;err!=nil { t.Fatal(err) }
+	quota:=model.Quota{OwnerUserID:51,Name:"radius-multi-lot",GroupID:18,State:model.QuotaStateActive,CreatedAt:10}
+	if err:=db.Create(&quota).Error;err!=nil { t.Fatal(err) }
+	allocation:=model.QuotaAllocation{QuotaID:quota.Id,AccountID:account.Id,AccountEmail:account.Email,GroupID:18,AssignedBytes:100,State:model.QuotaAllocationActive}
+	if err:=db.Create(&allocation).Error;err!=nil { t.Fatal(err) }
+	lots:=[]model.QuotaCreditLot{
+		{LotKey:"radius-source-a",QuotaID:quota.Id,OwnerUserID:51,GrantedBytes:40,AvailableBytes:0,State:model.QuotaLotAvailable,CreatedAt:10},
+		{LotKey:"radius-source-b",QuotaID:quota.Id,OwnerUserID:51,GrantedBytes:60,AvailableBytes:0,State:model.QuotaLotAvailable,CreatedAt:20},
+	}
+	for i:=range lots { if err:=db.Create(&lots[i]).Error;err!=nil { t.Fatal(err) } }
+	for _,slice:=range []model.QuotaAllocationSource{
+		{AllocationID:allocation.Id,CreditLotID:lots[0].Id,AssignedBytes:40},
+		{AllocationID:allocation.Id,CreditLotID:lots[1].Id,AssignedBytes:60},
+	} { if err:=db.Create(&slice).Error;err!=nil { t.Fatal(err) } }
+	if err:=db.Create(&model.QuotaLedgerEntry{IdempotencyKey:"radius-multi-lot-allocation",OwnerUserID:51,QuotaID:quota.Id,
+		AllocationID:allocation.Id,AccountID:account.Id,EntryType:"client_allocate",DeltaBytes:0,CreatedAt:now.Unix()}).Error;err!=nil { t.Fatal(err) }
+	batch:=model.CollectorBatch{BatchKey:"radius-multi-lot-batch",SourceID:18,GenerationID:1,StreamKey:"radius-multi-lot",
+		FirstSequence:1,LastSequence:1,EventCount:1,CreatedAt:now.Unix()}
+	checkpoint:=model.CollectorCheckpoint{SourceID:18,GenerationID:1,StreamKey:"radius-multi-lot",LastSequence:1,
+		SnapshotJSON:`{"version":1,"clients":[]}`,UpdatedAt:now.Unix()}
+	journal:=model.CollectorJournal{SourceID:18,GenerationID:1,EventKey:"radius-multi-lot-event",StreamKey:"radius-multi-lot",
+		Sequence:1,ClientIdentity:account.Email,GroupID:18,Direction:"up",Bytes:70,ObservedAt:now.Unix(),PayloadHash:"radius-multi-lot-hash"}
+	mapper:=RadiusQuotaEventMapper{DB:db,Now:func()time.Time{return now}}
+	commit,err:=mapper.MapBatch(context.Background(),CollectorSourceDescriptor{SourceKey:"radius:multi-lot"},
+		CollectorSourceBatch{Batch:batch,Checkpoint:checkpoint,Events:[]model.CollectorJournal{journal}})
+	if err!=nil { t.Fatal(err) }
+	if len(commit.Events)!=1 || len(commit.Events[0].Effects)!=2 { t.Fatalf("expected two source-lot effects: %+v",commit.Events) }
+	if commit.Events[0].Effects[0].CreditLotID!=lots[0].Id || commit.Events[0].Effects[0].DeltaBytes!=-40 ||
+		commit.Events[0].Effects[1].CreditLotID!=lots[1].Id || commit.Events[0].Effects[1].DeltaBytes!=-30 {
+		t.Fatalf("RADIUS debit did not follow original funding slices: %+v",commit.Events[0].Effects)
+	}
+	if err:=CommitQuotaBatch(db,commit);err!=nil { t.Fatal(err) }
+	var gotAlloc model.QuotaAllocation
+	if err:=db.First(&gotAlloc,allocation.Id).Error;err!=nil { t.Fatal(err) }
+	if gotAlloc.ConsumedBytes!=70 { t.Fatalf("allocation consumed=%d want 70",gotAlloc.ConsumedBytes) }
+	var sources []model.QuotaAllocationSource
+	if err:=db.Where("allocation_id = ?",allocation.Id).Order("id ASC").Find(&sources).Error;err!=nil { t.Fatal(err) }
+	if len(sources)!=2 || sources[0].ConsumedBytes!=40 || sources[1].ConsumedBytes!=30 {
+		t.Fatalf("RADIUS source slices were not updated: %+v",sources)
+	}
+}
