@@ -137,3 +137,32 @@ func TestFundQuotaAllocationSkipsExpiredCreditLots(t *testing.T) {
 	if err:=db.Model(&model.QuotaAllocationSource{}).Where("allocation_id = ?",allocation.Id).Count(&count).Error;err!=nil { t.Fatal(err) }
 	if count!=0 { t.Fatalf("expired lot created %d funding source rows",count) }
 }
+
+func TestFundQuotaAllocationSourcesIsIdempotentByOperationKey(t *testing.T) {
+	db:=quotaAllocationSourceTestDB(t)
+	quota:=model.Quota{OwnerUserID:7,Name:"fund-replay",State:model.QuotaStateActive}
+	if err:=db.Create(&quota).Error;err!=nil { t.Fatal(err) }
+	allocation:=model.QuotaAllocation{QuotaID:quota.Id,AccountID:11,AssignedBytes:100,State:model.QuotaAllocationActive}
+	if err:=db.Create(&allocation).Error;err!=nil { t.Fatal(err) }
+	lots:=[]model.QuotaCreditLot{
+		{LotKey:"replay-a",QuotaID:quota.Id,OwnerUserID:7,GrantedBytes:40,AvailableBytes:40,State:model.QuotaLotAvailable},
+		{LotKey:"replay-b",QuotaID:quota.Id,OwnerUserID:7,GrantedBytes:60,AvailableBytes:60,State:model.QuotaLotAvailable},
+	}
+	if err:=db.Create(&lots).Error;err!=nil { t.Fatal(err) }
+	if err:=fundQuotaAllocationSourcesTx(db,allocation.Id,quota.Id,7,100,lots,"fund-replay-op",100);err!=nil { t.Fatal(err) }
+	var before []model.QuotaCreditLot
+	if err:=db.Where("quota_id = ?",quota.Id).Order("id ASC").Find(&before).Error;err!=nil { t.Fatal(err) }
+	retryLots:=append([]model.QuotaCreditLot(nil),before...)
+	if err:=fundQuotaAllocationSourcesTx(db,allocation.Id,quota.Id,7,100,retryLots,"fund-replay-op",101);err!=nil { t.Fatalf("exact replay failed: %v",err) }
+	var after []model.QuotaCreditLot
+	if err:=db.Where("quota_id = ?",quota.Id).Order("id ASC").Find(&after).Error;err!=nil { t.Fatal(err) }
+	for i:=range before { if before[i].AvailableBytes!=after[i].AvailableBytes { t.Fatalf("replay changed lot %d available: %d -> %d",before[i].Id,before[i].AvailableBytes,after[i].AvailableBytes) } }
+	var sources []model.QuotaAllocationSource
+	if err:=db.Where("allocation_id = ?",allocation.Id).Find(&sources).Error;err!=nil { t.Fatal(err) }
+	var assigned int64
+	for _,source:=range sources { assigned+=source.AssignedBytes }
+	if assigned!=100 { t.Fatalf("replay duplicated source funding: assigned=%d",assigned) }
+	if err:=fundQuotaAllocationSourcesTx(db,allocation.Id,quota.Id,7,90,retryLots,"fund-replay-op",102);err==nil {
+		t.Fatal("same operation key with a different funding amount must fail")
+	}
+}

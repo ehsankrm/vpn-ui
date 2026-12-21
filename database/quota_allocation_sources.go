@@ -1,6 +1,7 @@
 package database
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -22,6 +23,31 @@ func fundQuotaAllocationSourcesTx(tx *gorm.DB, allocationID, quotaID, ownerID in
 	}
 	if amount == 0 { return nil }
 	if now <= 0 { now = time.Now().Unix() }
+	// Detect a durable replay before changing any lot or source balance.
+	if operationKey = strings.TrimSpace(operationKey); operationKey != "" && tx.Migrator().HasTable(&model.QuotaLedgerEntry{}) {
+		var prior []model.QuotaLedgerEntry
+		if err := tx.Where("allocation_id = ? AND entry_type = ?", allocationID, "client_allocate_source").Find(&prior).Error; err != nil { return err }
+		var replayed int64
+		for _, entry := range prior {
+			prefix := fmt.Sprintf("allocation-source-fund:%s:%d:", operationKey, allocationID)
+			if !strings.HasPrefix(entry.IdempotencyKey, prefix) { continue }
+			var meta map[string]int64
+			if err := json.Unmarshal([]byte(entry.MetadataJSON), &meta); err != nil || meta["assignedSliceBytes"] <= 0 || meta["cumulativeSourceBytes"] < meta["assignedSliceBytes"] {
+				return fmt.Errorf("%w: malformed funding replay ledger for allocation %d", ErrQuotaAllocationSource, allocationID)
+			}
+			var source model.QuotaAllocationSource
+			if err := tx.Where("allocation_id = ? AND credit_lot_id = ?", allocationID, entry.CreditLotID).First(&source).Error; err != nil {
+				return fmt.Errorf("%w: funding replay source lot %d is missing", ErrQuotaAllocationSource, entry.CreditLotID)
+			}
+			if source.AssignedBytes < meta["cumulativeSourceBytes"] { return fmt.Errorf("%w: funding replay source lot %d is inconsistent", ErrQuotaAllocationSource, entry.CreditLotID) }
+			if meta["assignedSliceBytes"] > int64(^uint64(0)>>1)-replayed { return ErrQuotaAllocationSource }
+			replayed += meta["assignedSliceBytes"]
+		}
+		if replayed > 0 {
+			if replayed != amount { return fmt.Errorf("%w: funding operation %q replay amount %d differs from original %d", ErrQuotaAllocationSource, operationKey, amount, replayed) }
+			return nil
+		}
+	}
 	var allocation model.QuotaAllocation
 	if err := tx.First(&allocation, allocationID).Error; err != nil { return err }
 	if allocation.QuotaID != quotaID { return ErrQuotaAllocationSource }
