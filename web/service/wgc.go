@@ -601,7 +601,9 @@ func (s *WgcService) SetupRouting() error {
 	s.runCmd("sysctl", "-w", "net.ipv4.ip_forward=1")
 	s.runCmd("modprobe", wgKernelModule)
 
-	ensureVpnPolicyRoute(s.runCmd)
+	if err := ensureVpnPolicyRoute(s.runCmd); err != nil {
+		return fmt.Errorf("WireGuard policy routing: %w", err)
+	}
 	return s.nftService.ApplyNftRules()
 }
 

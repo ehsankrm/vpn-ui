@@ -519,7 +519,9 @@ func (s *SstpService) SetupRouting() error {
 	s.runCmd("modprobe", "ppp_generic")
 	s.runCmd("modprobe", "nf_tproxy_ipv4")
 
-	ensureVpnPolicyRoute(s.runCmd)
+	if err := ensureVpnPolicyRoute(s.runCmd); err != nil {
+		return fmt.Errorf("SSTP policy routing: %w", err)
+	}
 
 	return s.nftService.ApplyNftRules()
 }

@@ -890,7 +890,9 @@ func (s *Ikev2Service) SetupRouting() error {
 	s.runCmd("modprobe", "esp4")
 	s.runCmd("modprobe", "xfrm_user")
 
-	ensureVpnPolicyRoute(s.runCmd)
+	if err := ensureVpnPolicyRoute(s.runCmd); err != nil {
+		return fmt.Errorf("IKEv2 policy routing: %w", err)
+	}
 	return s.nftService.ApplyNftRules()
 }
 
