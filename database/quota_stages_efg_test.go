@@ -1584,3 +1584,62 @@ func TestRefundQuotaClientByEmailIgnoresLegacyGroupOutsideExplicitScope(t *testi
 		t.Fatalf("unallocated balance after refund=%d want=%d", lot.AvailableBytes, 10*giB)
 	}
 }
+
+
+func TestStageGMigrationRejectsInt64OverflowInLegacyCounters(t *testing.T) {
+	const maxInt64 int64 = 1<<63 - 1
+
+	t.Run("charged bytes", func(t *testing.T) {
+		db := openStagesEFGTestDB(t)
+		if err := db.Create(&model.User{Id: 1, Username: "admin", IsSuperAdmin: true}).Error; err != nil { t.Fatal(err) }
+		if err := db.Create(&model.User{Id: 2, Username: "reseller", IsReseller: true}).Error; err != nil { t.Fatal(err) }
+		if err := db.Create(&model.ResellerProfile{UserId: 2, AllowanceBytes: maxInt64, CreatedBy: 1}).Error; err != nil { t.Fatal(err) }
+		rows := []model.ResellerClient{
+			{UserId: 2, Email: "one@example.test", ChargedBytes: maxInt64},
+			{UserId: 2, Email: "two@example.test", ChargedBytes: 1},
+		}
+		for _, row := range rows {
+			if err := db.Create(&row).Error; err != nil { t.Fatal(err) }
+		}
+		res, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "overflow-charged", ActorUserID: 1})
+		if err != nil { t.Fatalf("migration should safely skip overflowed reseller: %v", err) }
+		if res.MigratedQuotas != 0 || len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0].Reason, "overflows int64") {
+			t.Fatalf("expected fail-closed charged-byte overflow skip, got %+v", res)
+		}
+		var count int64
+		if err := db.Model(&model.Quota{}).Count(&count).Error; err != nil || count != 0 {
+			t.Fatalf("overflow must not create quota: count=%d err=%v", count, err)
+		}
+	})
+
+	t.Run("traffic counters", func(t *testing.T) {
+		db := openStagesEFGTestDB(t)
+		if err := db.Create(&model.User{Id: 1, Username: "admin", IsSuperAdmin: true}).Error; err != nil { t.Fatal(err) }
+		if err := db.Create(&model.User{Id: 2, Username: "reseller", IsReseller: true}).Error; err != nil { t.Fatal(err) }
+		if err := db.Create(&model.ResellerProfile{UserId: 2, AllowanceBytes: maxInt64, CreatedBy: 1}).Error; err != nil { t.Fatal(err) }
+		if err := db.Create(&model.Inbound{Id: 1, UserId: 2, Tag: "overflow-group", Port: 20001, Protocol: model.VLESS, Enable: true}).Error; err != nil { t.Fatal(err) }
+		emails := []string{"one@example.test", "two@example.test"}
+		for i, email := range emails {
+			accountID := 10 + i
+			if err := db.Create(&model.Account{Id: accountID, Email: email, OwnerAdminID: 2}).Error; err != nil { t.Fatal(err) }
+			if err := db.Create(&model.AccountInbound{AccountId: accountID, InboundId: 1}).Error; err != nil { t.Fatal(err) }
+			if err := db.Create(&model.ResellerClient{UserId: 2, Email: email, ChargedBytes: 1}).Error; err != nil { t.Fatal(err) }
+		}
+		traffic := []xray.ClientTraffic{
+			{Email: emails[0], InboundId: 1, AllTime: maxInt64, Enable: true},
+			{Email: emails[1], InboundId: 1, AllTime: 1, Enable: true},
+		}
+		for _, row := range traffic {
+			if err := db.Create(&row).Error; err != nil { t.Fatal(err) }
+		}
+		res, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "overflow-traffic", ActorUserID: 1})
+		if err != nil { t.Fatalf("migration should safely skip overflowed reseller: %v", err) }
+		if res.MigratedQuotas != 0 || len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0].Reason, "overflows int64") {
+			t.Fatalf("expected fail-closed traffic overflow skip, got %+v", res)
+		}
+		var count int64
+		if err := db.Model(&model.Quota{}).Count(&count).Error; err != nil || count != 0 {
+			t.Fatalf("overflow must not create quota: count=%d err=%v", count, err)
+		}
+	})
+}
