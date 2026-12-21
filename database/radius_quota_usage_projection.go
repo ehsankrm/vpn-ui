@@ -98,8 +98,8 @@ func prepareRadiusQuotaUsageProjection(tx *gorm.DB, events []QuotaBatchEvent) (*
 				}
 				groupMatches = matchingScope == 1
 			} else {
-				groupMatches = allocation.GroupID > 0 && allocation.GroupID == event.Journal.GroupID &&
-					quota.GroupID == allocation.GroupID
+				groupMatches = (allocation.GroupID == event.Journal.GroupID || allocation.GroupID == 0) &&
+					quota.GroupID == event.Journal.GroupID
 			}
 			isPreDeducted := false
 			if hasLedgerTable {
