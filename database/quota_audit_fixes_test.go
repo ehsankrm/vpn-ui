@@ -434,8 +434,15 @@ func TestQuotaClientDeleteRefundResolvesRepresentativeOwner(t *testing.T) {
 		var err error
 		refunded, err = RefundQuotaClientByEmailTx(tx, 17, account.Email, "delete", "rep-delete-1")
 		return err
+	}); err != nil { t.Fatal(err) }
+	if refunded != 0 { t.Fatalf("refund must not run while the inbound membership still exists: %d", refunded) }
+	if err := db.Where("account_id = ? AND inbound_id = ?", account.Id, 17).Delete(&model.AccountInbound{}).Error; err != nil { t.Fatal(err) }
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		refunded, err = RefundQuotaClientByEmailTx(tx, 17, account.Email, "delete", "rep-delete-1")
+		return err
 	}); err != nil {
-		t.Fatalf("representative allocation refund failed: %v", err)
+		t.Fatalf("representative allocation refund after membership removal failed: %v", err)
 	}
 	if refunded != 600 { t.Fatalf("expected 600 unused bytes refunded to representative, got %d", refunded) }
 	var got model.QuotaAllocation
