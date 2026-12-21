@@ -1126,3 +1126,91 @@ func TestStageECoreQuotaDebitsOldestQuotaBeforeAllocationPriority(t *testing.T) 
 		t.Fatalf("core usage must debit oldest quota first, independent of priority: older=%d newer=%d", gotOld.ConsumedBytes, gotNew.ConsumedBytes)
 	}
 }
+
+
+func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	const (
+		ownerID = 1
+		resellerID = 2
+		accountID = 50
+		inboundID = 7
+		oneGiB = int64(1024 * 1024 * 1024)
+		twoGiB = 2 * oneGiB
+		threeGiB = 3 * oneGiB
+		tenGiB = 10 * oneGiB
+	)
+	for _, user := range []model.User{
+		{Id: ownerID, Username: "owner", IsSuperAdmin: true},
+		{Id: resellerID, Username: "res-active", IsReseller: true},
+	} {
+		if err := db.Create(&user).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	profile := model.ResellerProfile{
+		UserId: resellerID, AllowanceBytes: tenGiB, SpentBytes: twoGiB,
+		CreatedBy: ownerID,
+	}
+	if err := db.Create(&profile).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Inbound{
+		Id: inboundID, UserId: resellerID, Tag: "legacy-group", Port: 20007,
+		Protocol: model.VLESS, Enable: true,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	account := model.Account{Id: accountID, Email: "active-reseller-client@example.test"}
+	if err := db.Create(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ResellerClient{
+		UserId: resellerID, Email: account.Email, ChargedBytes: threeGiB,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&xray.ClientTraffic{
+		Email: account.Email, InboundId: inboundID, Up: oneGiB, Down: 0, Enable: true,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{
+		OperationKey: "stage-g-active-reservation", ActorUserID: ownerID,
+	})
+	if err != nil {
+		t.Fatalf("Stage G migration failed: %v", err)
+	}
+	if result.MigratedQuotas != 1 || result.MigratedLots != 1 || result.MigratedAllocations != 1 {
+		t.Fatalf("expected one quota, lot and allocation, got %+v", result)
+	}
+
+	var lot model.QuotaCreditLot
+	if err := db.First(&lot, result.CreatedLotIDs[0]).Error; err != nil {
+		t.Fatal(err)
+	}
+	if lot.GrantedBytes != tenGiB || lot.AvailableBytes != 7*oneGiB ||
+		lot.ReservedBytes != twoGiB || lot.ConsumedBytes != oneGiB {
+		t.Fatalf("migrated lot must conserve grant across available/reserved/consumed; got %+v", lot)
+	}
+	if lot.AvailableBytes+lot.ReservedBytes+lot.ConsumedBytes != lot.GrantedBytes {
+		t.Fatalf("migrated lot balance does not reconcile: %+v", lot)
+	}
+
+	var allocation model.QuotaAllocation
+	if err := db.First(&allocation, result.CreatedAllocIDs[0]).Error; err != nil {
+		t.Fatal(err)
+	}
+	if allocation.AssignedBytes != threeGiB || allocation.ReservedBytes != twoGiB ||
+		allocation.ConsumedBytes != oneGiB {
+		t.Fatalf("migrated active allocation must preserve unconsumed reservation; got %+v", allocation)
+	}
+	var source model.QuotaAllocationSource
+	if err := db.Where("allocation_id = ? AND credit_lot_id = ?", allocation.Id, lot.Id).First(&source).Error; err != nil {
+		t.Fatal(err)
+	}
+	if source.AssignedBytes != threeGiB || source.ConsumedBytes != oneGiB {
+		t.Fatalf("unexpected allocation source provenance: %+v", source)
+	}
+}
