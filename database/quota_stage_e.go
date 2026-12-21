@@ -361,7 +361,7 @@ func RecordCoreQuotaLedgerTx(tx *gorm.DB, sourceKey string, records []*xray.Clie
 					}
 					groupAllowed = matchingScope > 0
 				} else {
-					groupAllowed = a.GroupID > 0 && a.GroupID == rec.InboundId && qt.GroupID == a.GroupID
+					groupAllowed = a.GroupID == rec.InboundId || qt.GroupID == rec.InboundId
 				}
 			} else {
 				groupAllowed = a.GroupID > 0 && a.GroupID == rec.InboundId && qt.GroupID == a.GroupID
