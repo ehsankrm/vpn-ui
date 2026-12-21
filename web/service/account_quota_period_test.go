@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -55,8 +56,19 @@ func TestQuotaPeriodSuspensionIsPerMembershipAndPreservesManualDisable(t *testin
 		}
 	}
 
+	quotas := []model.Quota{
+		{Id: 101, OwnerUserID: 1, Name: "period quota", State: model.QuotaStateActive},
+		{Id: 102, OwnerUserID: 1, Name: "active quota", State: model.QuotaStateActive},
+		{Id: 103, OwnerUserID: 1, Name: "suspended parent quota", State: model.QuotaStateSuspended},
+	}
+	if err := db.Create(&quotas).Error; err != nil {
+		t.Fatal(err)
+	}
 	allocations := []model.QuotaAllocation{
-		{QuotaID: 101, AccountID: account.Id, AccountEmail: account.Email, GroupID: 11, State: "period_suspended", AssignedBytes: 100},
+		{QuotaID: 101, AccountID: account.Id, AccountEmail: account.Email, GroupID: 11, State: database.QuotaAllocationPeriodSuspended, AssignedBytes: 100},
+		// An allocation marked active under a suspended parent quota is not a
+		// valid entitlement and must not keep this group enabled.
+		{QuotaID: 103, AccountID: account.Id, AccountEmail: account.Email, GroupID: 11, State: model.QuotaAllocationActive, AssignedBytes: 100},
 		{QuotaID: 102, AccountID: account.Id, AccountEmail: account.Email, GroupID: 12, State: model.QuotaAllocationActive, AssignedBytes: 100},
 	}
 	if err := db.Create(&allocations).Error; err != nil {
