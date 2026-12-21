@@ -17,7 +17,7 @@ func quotaCreditTransferDB(t *testing.T) *gorm.DB {
 		t.Fatal(err)
 	}
 	if err := db.AutoMigrate(&model.AdminRole{}, &model.User{}, &model.ResellerProfile{}, &model.Quota{}, &model.QuotaGroupScope{},
-		&model.QuotaCreditLot{}, &model.QuotaOperation{}, &model.QuotaLedgerEntry{}, &model.TelegramManager{}, &model.QuotaRenewalNotice{}); err != nil {
+		&model.QuotaCreditLot{}, &model.QuotaAllocation{}, &model.QuotaAllocationSource{}, &model.QuotaOperation{}, &model.QuotaLedgerEntry{}, &model.TelegramManager{}, &model.QuotaRenewalNotice{}); err != nil {
 		t.Fatal(err)
 	}
 	return db

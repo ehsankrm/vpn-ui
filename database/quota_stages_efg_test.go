@@ -37,6 +37,7 @@ func openStagesEFGTestDB(t *testing.T) *gorm.DB {
 		&model.QuotaGroupScope{},
 		&model.QuotaCreditLot{},
 		&model.QuotaAllocation{},
+		&model.QuotaAllocationSource{},
 		&model.QuotaOperation{},
 		&model.QuotaLedgerEntry{},
 		&model.CollectorSource{},
