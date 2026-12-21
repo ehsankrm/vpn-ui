@@ -21,7 +21,7 @@ func radiusQuotaAttributionTestDB(t *testing.T) *gorm.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.Account{}, &model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaAllocation{}); err != nil {
+	if err := db.AutoMigrate(&model.Account{}, &model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaAllocation{}, &model.QuotaAllocationSource{}); err != nil {
 		t.Fatal(err)
 	}
 	return db

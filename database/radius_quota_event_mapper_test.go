@@ -23,7 +23,7 @@ func radiusQuotaMapperTestDB(t *testing.T) *gorm.DB {
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(&model.Account{}, &model.Quota{}, &model.QuotaGroupScope{},
-		&model.QuotaAllocation{}, &model.QuotaCreditLot{}, &model.CollectorBatch{}, &model.CollectorJournal{}, &model.CollectorCheckpoint{}, &model.QuotaLedgerEntry{}, &model.CollectorSource{}, &model.CollectorGeneration{}); err != nil {
+		&model.QuotaAllocation{}, &model.QuotaAllocationSource{}, &model.QuotaCreditLot{}, &model.CollectorBatch{}, &model.CollectorJournal{}, &model.CollectorCheckpoint{}, &model.QuotaLedgerEntry{}, &model.CollectorSource{}, &model.CollectorGeneration{}); err != nil {
 		t.Fatal(err)
 	}
 	return db

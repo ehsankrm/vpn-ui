@@ -34,6 +34,7 @@ func openQuotaScenarioDB(t *testing.T) (*gorm.DB, string) {
 		&model.QuotaGroupScope{},
 		&model.QuotaCreditLot{},
 		&model.QuotaAllocation{},
+		&model.QuotaAllocationSource{},
 		&model.QuotaOperation{},
 		&model.QuotaLedgerEntry{},
 		&model.CollectorSource{},
@@ -320,7 +321,7 @@ func TestQuotaEndToEndFinancialAndRecoveryScenarios(t *testing.T) {
 	if sqlDB, err := dbReopened.DB(); err == nil {
 		defer sqlDB.Close()
 	}
-	if err := dbReopened.AutoMigrate(&model.Quota{}, &model.QuotaCreditLot{}, &model.QuotaAllocation{}, &model.QuotaLedgerEntry{}); err != nil {
+	if err := dbReopened.AutoMigrate(&model.Quota{}, &model.QuotaCreditLot{}, &model.QuotaAllocation{}, &model.QuotaAllocationSource{}, &model.QuotaLedgerEntry{}); err != nil {
 		t.Fatalf("re-automigrate after restore/restart failed: %v", err)
 	}
 
