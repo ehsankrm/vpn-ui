@@ -267,7 +267,7 @@ func TestEstimatedCpuMhzFallsWhenTheCpuIsContended(t *testing.T) {
 				case <-stop:
 					return
 				default:
-					cpuSpinSink += spinXorshift(200_000)
+					cpuSpinSink.Add(spinXorshift(200_000))
 				}
 			}
 		}()
