@@ -195,7 +195,7 @@ jobs:
           go test -race ./nodeagent/... -count=1 -timeout 5m
 
   runner-protocol-capability-probe:
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-24.04
     steps:
       - name: Probe kernel modules, root, netns, and VPN daemon capabilities
