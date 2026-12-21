@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -593,6 +594,31 @@ func (m *sshManager) enforce(svc *SshService, disabled map[string]bool) {
 	m.mu.Unlock()
 	for _, s := range toClose {
 		s.conn.Close()
+	}
+}
+
+// enforceMemberships closes only sessions whose exact inbound/account pair
+// is period-suspended. The global disabled-email set remains reserved for
+// account-wide expiry, volume exhaustion, and manual disable.
+func (m *sshManager) enforceMemberships(memberships map[int]map[string]bool) {
+	if len(memberships) == 0 {
+		return
+	}
+	var toClose []*sshSession
+	m.mu.Lock()
+	for _, set := range m.sessions {
+		for sess := range set {
+			emails := memberships[sess.inboundId]
+			if emails[strings.ToLower(strings.TrimSpace(sess.email))] {
+				toClose = append(toClose, sess)
+			}
+		}
+	}
+	m.mu.Unlock()
+	for _, sess := range toClose {
+		if sess.conn != nil {
+			_ = sess.conn.Close()
+		}
 	}
 }
 
