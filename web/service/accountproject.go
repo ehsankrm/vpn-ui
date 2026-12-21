@@ -475,6 +475,9 @@ func (s *AccountService) SyncInboundAccounts(tx *gorm.DB, inboundId int, creator
 			if len(orphaned) > 0 {
 				if err := tx.Where("id IN ?", orphaned).Find(&orphanAccounts).Error; err != nil { return err }
 			}
+			if derr := tx.Where("inbound_id = ?", inboundId).Delete(&model.AccountInbound{}).Error; derr != nil {
+				return derr
+			}
 			for i := range orphanAccounts {
 				if err := refundRemovedInboundQuotaMembershipsTx(tx, &orphanAccounts[i], []int{inboundId}, "orphaned_inbound_membership_removed"); err != nil {
 					return err
@@ -482,9 +485,6 @@ func (s *AccountService) SyncInboundAccounts(tx *gorm.DB, inboundId int, creator
 			}
 			if err := deleteLastTrashClients(tx, inboundId, orphaned); err != nil {
 				return err
-			}
-			if derr := tx.Where("inbound_id = ?", inboundId).Delete(&model.AccountInbound{}).Error; derr != nil {
-				return derr
 			}
 			// But an account whose LAST membership was on that inbound is now
 			// served by nothing, and returning here without pruning left it
@@ -544,6 +544,12 @@ func (s *AccountService) SyncInboundAccounts(tx *gorm.DB, inboundId int, creator
 					return errors.New("group-managed account membership must be changed through group operations")
 				}
 			}
+		}
+		if err := tx.Where("account_id IN ? AND inbound_id = ?", dropped, inboundId).
+			Delete(&model.AccountInbound{}).Error; err != nil {
+			return err
+		}
+		for i := range droppedAccounts {
 			if err := refundRemovedInboundQuotaMembershipsTx(tx, &droppedAccounts[i], []int{inboundId}, "inbound_sync_membership_removed"); err != nil {
 				return err
 			}
@@ -551,12 +557,6 @@ func (s *AccountService) SyncInboundAccounts(tx *gorm.DB, inboundId int, creator
 	}
 	if err := deleteLastTrashClients(tx, inboundId, dropped); err != nil {
 		return err
-	}
-	if len(dropped) > 0 {
-		if err := tx.Where("account_id IN ? AND inbound_id = ?", dropped, inboundId).
-			Delete(&model.AccountInbound{}).Error; err != nil {
-			return err
-		}
 	}
 	return nil
 }
