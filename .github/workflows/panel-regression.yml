@@ -11,7 +11,7 @@ concurrency:
 jobs:
   panel:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,8 +23,14 @@ jobs:
           cache: true
       - name: Apply pinned Xray security dependency patch
         run: bash build/core/apply-security.sh
+      - name: Verify Go static analysis
+        run: go vet ./...
+      - name: Verify all Go packages build
+        run: go build ./...
       - name: Verify complete functional, API, account and subscription suite
         run: go test -p 2 ./... -count=1 -timeout 10m
+      - name: Verify Go suite with race detector
+        run: go test -race -p 2 ./... -count=1 -timeout 25m
       - name: Install browser test runtime
         run: |
           npm install --prefix /tmp/vpn-ui-browser-tests playwright@1.62.1 --no-audit --no-fund
