@@ -1176,6 +1176,20 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	dryRun, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{
+		OperationKey: "stage-g-active-reservation", ActorUserID: ownerID, DryRun: true,
+	})
+	if err != nil || dryRun.MigratedQuotas != 1 || dryRun.MigratedLots != 1 || dryRun.MigratedAllocations != 1 {
+		t.Fatalf("DryRun must report the active allocation without writing: result=%+v err=%v", dryRun, err)
+	}
+	var preApplyQuotaCount int64
+	if err := db.Model(&model.Quota{}).Count(&preApplyQuotaCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if preApplyQuotaCount != 0 {
+		t.Fatalf("DryRun must not create quotas, got %d", preApplyQuotaCount)
+	}
+
 	result, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{
 		OperationKey: "stage-g-active-reservation", ActorUserID: ownerID,
 	})
