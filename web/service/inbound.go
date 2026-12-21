@@ -1548,12 +1548,6 @@ func (s *InboundService) DelInbound(id int, audit ...database.AccountAudit) (boo
 	hasEnabledTag := db.Model(model.Inbound{}).Select("tag").Where("id = ? and enable = ? AND node_id = 0", id, true).First(&tag).Error == nil
 
 	if err := database.AccountAuditTransaction(db, func(tx *gorm.DB) error {
-		for _, client := range clients {
-			if _, rerr := database.RefundQuotaClientByEmailTx(tx, id, client.Email, "inbound_deleted", fmt.Sprintf("del-inbound:%d:%s", id, accountKey(client.Email))); rerr != nil {
-				return rerr
-			}
-		}
-
 		// A traffic row belongs to the account, not its historical home inbound.
 		// Move surviving accounts to another membership (or park them at zero).
 		if err := tx.Exec(`UPDATE client_traffics SET inbound_id = COALESCE(
@@ -1575,6 +1569,11 @@ func (s *InboundService) DelInbound(id int, audit ...database.AccountAudit) (boo
 		// deleted inbound keeps its bytes out of the Xray-native remainder for good.
 		if err := tx.Where("inbound_id = ?", id).Delete(&model.AccountInbound{}).Error; err != nil {
 			return err
+		}
+		for _, client := range clients {
+			if _, rerr := database.RefundQuotaClientByEmailTx(tx, id, client.Email, "inbound_deleted", fmt.Sprintf("del-inbound:%d:%s", id, accountKey(client.Email))); rerr != nil {
+				return rerr
+			}
 		}
 		for _, client := range clients {
 			served, err := s.emailServedOutside(tx, id, client.Email)
