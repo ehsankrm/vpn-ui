@@ -647,9 +647,12 @@ func (t *Tgbot) OnReceive() {
 					return nil
 				}
 			}
-			session := *t
-			session.draft, session.userStates, session.userSelections = draft, states, selections
-			session.answerCallback(&query, isAdmin)
+			previousDraft, previousStates, previousSelections := t.draft, t.userStates, t.userSelections
+			t.draft, t.userStates, t.userSelections = draft, states, selections
+			defer func() {
+				t.draft, t.userStates, t.userSelections = previousDraft, previousStates, previousSelections
+			}()
+			t.answerCallback(&query, isAdmin)
 			if decoded == "add_client_cancel" || (draft != nil && len(draft.groupIDs) == 0 && decoded != "add_client" && !strings.HasPrefix(decoded, "add_client_group ")) {
 				delete(drafts, chat.ID)
 			}
@@ -665,9 +668,11 @@ func (t *Tgbot) OnReceive() {
 			if t.receiveCampaignPickerMessage(message, campaignPickers) || !checkAdmin(message.From.ID) {
 				return nil
 			}
-			session := *t
-			session.draft, session.userStates = drafts[message.Chat.ID], states
-			t := &session
+			previousDraft, previousStates := t.draft, t.userStates
+			t.draft, t.userStates = drafts[message.Chat.ID], states
+			defer func() {
+				t.draft, t.userStates = previousDraft, previousStates
+			}()
 			if state := states[message.Chat.ID]; state != "" && t.draft != nil && message.Text != "" {
 				t.receiveClientDraftInput(message.Chat.ID, state, message.Text)
 				return nil
