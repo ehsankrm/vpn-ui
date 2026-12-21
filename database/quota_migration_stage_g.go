@@ -368,7 +368,6 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				historicalDeletedUsage = totalSpent
 			}
 			var activeConsumedSum int64
-			var activeReservedSum int64
 			for _, rc := range rcRows {
 				if rc.ChargedBytes <= 0 {
 					continue
@@ -378,7 +377,6 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 					used = rc.ChargedBytes
 				}
 				activeConsumedSum += used
-				activeReservedSum += rc.ChargedBytes - used
 			}
 			totalConsumed := historicalDeletedUsage + activeConsumedSum
 
