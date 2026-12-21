@@ -334,12 +334,18 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 					}
 					used := tr.AllTime - base
 					trafficByEmail[key] = used
-					var sumOK bool
-					activeTrafficSum, sumOK = checkedAddNonNegativeInt64(activeTrafficSum, used)
-					if !sumOK {
-						out.Skipped = append(out.Skipped, StageGMigrationSkipped{Entity: "reseller_profile", ID: u.Id, Reason: "historical client traffic total overflows int64"})
-						trafficByEmail = nil
-						break
+					// The aggregate is only needed for the legacy no-charge case.
+					// When active charges exist, per-client traffic is consumed below
+					// with a per-allocation cap; summing unrelated/inactive counters
+					// could overflow and incorrectly reject an otherwise provable migration.
+					if activeChargedSum == 0 {
+						var sumOK bool
+						activeTrafficSum, sumOK = checkedAddNonNegativeInt64(activeTrafficSum, used)
+						if !sumOK {
+							out.Skipped = append(out.Skipped, StageGMigrationSkipped{Entity: "reseller_profile", ID: u.Id, Reason: "historical client traffic total overflows int64"})
+							trafficByEmail = nil
+							break
+						}
 					}
 				}
 				if trafficByEmail == nil {
