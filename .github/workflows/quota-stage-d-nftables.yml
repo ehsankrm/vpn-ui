@@ -195,7 +195,7 @@ jobs:
           go test -race ./nodeagent/... -count=1 -timeout 5m
 
   runner-protocol-capability-probe:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     steps:
       - name: Probe kernel modules, root, netns, and VPN daemon capabilities
@@ -212,6 +212,6 @@ jobs:
           sudo ip xfrm state >/dev/null 2>&1 && echo "xfrm_user=OK" || echo "xfrm_user=UNSUPPORTED"
           sudo modprobe ppp_generic 2>/dev/null || true
           test -c /dev/ppp && echo "ppp_generic=OK" || echo "ppp_generic=UNSUPPORTED"
-          for bin in openvpn swanctl wg awg ocserv occtl pppd xl2tpd telemt; do
+          for bin in openvpn swanctl strongswan charon-systemd wg awg ocserv occtl pppd pptpd xl2tpd sstpd accel-ppp telemt sing-box naive hysteria tuic-server xray; do
             command -v "$bin" >/dev/null 2>&1 && echo "$bin=PRESENT" || echo "$bin=MISSING"
           done
