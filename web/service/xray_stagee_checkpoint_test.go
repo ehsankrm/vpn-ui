@@ -102,6 +102,7 @@ func TestStageEXrayAttachCheckpointsAndConcurrentSafety(t *testing.T) {
 	wg.Wait()
 }
 
+// This integration test funds its allocation from a concrete lot so the ledger path is exercised, not treated as legacy provenance.
 func TestStageEXrayRealCoreNonDestructiveAndCrashRecovery(t *testing.T) {
 	binary := os.Getenv("XRAY_TRAFFIC_BINARY")
 	if binary == "" {
