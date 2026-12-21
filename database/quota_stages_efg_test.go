@@ -1671,3 +1671,70 @@ func TestStageGMigrationRejectsInt64OverflowInLegacyCounters(t *testing.T) {
 		}
 	})
 }
+
+
+// A single legacy client can be served by multiple groups. Stage G must preserve
+// one shared allocation and rely on the quota's explicit multi-group scope.
+func TestStageGMigrationSupportsOneClientAcrossMultipleGroups(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	const oneGiB = int64(1024 * 1024 * 1024)
+	const twoGiB = 2 * oneGiB
+	const tenGiB = 10 * oneGiB
+
+	root := model.User{Id: 1, Username: "owner", IsSuperAdmin: true}
+	reseller := model.User{Id: 2, Username: "multi-group-reseller", IsReseller: true}
+	for _, u := range []model.User{root, reseller} {
+		if err := db.Create(&u).Error; err != nil { t.Fatal(err) }
+	}
+	if err := db.Create(&model.ResellerProfile{
+		UserId: reseller.Id, AllowanceBytes: tenGiB, SpentBytes: twoGiB, CreatedBy: root.Id,
+	}).Error; err != nil { t.Fatal(err) }
+
+	account := model.Account{Id: 77, Email: "multi-group@example.test"}
+	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
+	for _, in := range []model.Inbound{
+		{Id: 71, UserId: reseller.Id, Tag: "group-a", Port: 2071, Protocol: model.VLESS, Enable: true},
+		{Id: 72, UserId: reseller.Id, Tag: "group-b", Port: 2072, Protocol: model.VLESS, Enable: true},
+	} {
+		if err := db.Create(&in).Error; err != nil { t.Fatal(err) }
+	}
+	for _, inboundID := range []int{71, 72} {
+		if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: inboundID}).Error; err != nil { t.Fatal(err) }
+	}
+	if err := db.Create(&model.ResellerClient{
+		Email: account.Email, UserId: reseller.Id, InboundId: 71,
+		ChargedBytes: twoGiB, AllTimeBase: 0,
+	}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&xray.ClientTraffic{
+		Email: account.Email, InboundId: 71, AllTime: oneGiB, Enable: true,
+	}).Error; err != nil { t.Fatal(err) }
+
+	result, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{
+		OperationKey: "mig-multi-group", ActorUserID: root.Id,
+	})
+	if err != nil { t.Fatal(err) }
+	if result.MigratedQuotas != 1 || result.MigratedLots != 1 || result.MigratedAllocations != 1 || len(result.Skipped) != 0 {
+		t.Fatalf("multi-group migration was not completed cleanly: %+v", result)
+	}
+
+	var quota model.Quota
+	if err := db.First(&quota, result.CreatedQuotaIDs[0]).Error; err != nil { t.Fatal(err) }
+	var scopes []model.QuotaGroupScope
+	if err := db.Where("quota_id = ?", quota.Id).Order("group_id").Find(&scopes).Error; err != nil { t.Fatal(err) }
+	if len(scopes) != 2 || scopes[0].GroupID != 71 || scopes[1].GroupID != 72 {
+		t.Fatalf("expected explicit scope for both groups, got %+v", scopes)
+	}
+
+	var allocation model.QuotaAllocation
+	if err := db.Where("quota_id = ? AND account_id = ?", quota.Id, account.Id).First(&allocation).Error; err != nil { t.Fatal(err) }
+	if allocation.GroupID != 0 || allocation.AssignedBytes != twoGiB || allocation.ConsumedBytes != oneGiB {
+		t.Fatalf("expected one shared multi-group allocation with correct consumption, got %+v", allocation)
+	}
+	var lot model.QuotaCreditLot
+	if err := db.First(&lot, result.CreatedLotIDs[0]).Error; err != nil { t.Fatal(err) }
+	if lot.GrantedBytes != tenGiB || lot.ConsumedBytes != oneGiB || lot.AvailableBytes != eightGiB {
+		t.Fatalf("unexpected owner/client remaining balance: %+v", lot)
+	}
+}
+
+const eightGiB = int64(8) * 1024 * 1024 * 1024
