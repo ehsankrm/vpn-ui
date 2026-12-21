@@ -564,8 +564,12 @@ func (s *AwgService) removeStaleLinks(keep map[string]bool) {
 // SetupRouting shares the fwmark policy route + nftables regeneration with the other VPN
 // protocols; best-effort modprobe of the amneziawg module.
 func (s *AwgService) SetupRouting() error {
-	s.runCmd("sysctl", "-w", "net.ipv4.ip_forward=1")
-	s.runCmd("modprobe", amneziawgModule)
+	if err := runRequiredNetworkCommands(s.runCmd,
+			[]string{"sysctl", "-w", "net.ipv4.ip_forward=1"},
+			[]string{"modprobe", amneziawgModule},
+		); err != nil {
+			return fmt.Errorf("AmneziaWG prerequisites: %w", err)
+		}
 
 	if err := ensureVpnPolicyRoute(s.runCmd); err != nil {
 		return fmt.Errorf("AmneziaWG policy routing: %w", err)

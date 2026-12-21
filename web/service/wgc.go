@@ -598,8 +598,12 @@ func isNotSupported(err error) bool {
 // Xray. Shares the fwmark policy route + nftables regeneration with the other VPN
 // protocols; loads the wireguard module (best-effort, autoloads on interface create anyway).
 func (s *WgcService) SetupRouting() error {
-	s.runCmd("sysctl", "-w", "net.ipv4.ip_forward=1")
-	s.runCmd("modprobe", wgKernelModule)
+	if err := runRequiredNetworkCommands(s.runCmd,
+			[]string{"sysctl", "-w", "net.ipv4.ip_forward=1"},
+			[]string{"modprobe", wgKernelModule},
+		); err != nil {
+			return fmt.Errorf("WireGuard prerequisites: %w", err)
+		}
 
 	if err := ensureVpnPolicyRoute(s.runCmd); err != nil {
 		return fmt.Errorf("WireGuard policy routing: %w", err)

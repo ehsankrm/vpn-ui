@@ -885,10 +885,14 @@ func (s *Ikev2Service) buildConnConf(inbound *model.Inbound, settings *ikev2Sett
 // protocols. The IPsec ESP data plane needs the XFRM kernel stack (built-in on target
 // kernels, same as the L2TP/IPsec path).
 func (s *Ikev2Service) SetupRouting() error {
-	s.runCmd("sysctl", "-w", "net.ipv4.ip_forward=1")
-	// Best-effort XFRM/ESP module preload (built-in on most kernels).
-	s.runCmd("modprobe", "esp4")
-	s.runCmd("modprobe", "xfrm_user")
+	if err := runRequiredNetworkCommands(s.runCmd,
+			[]string{"sysctl", "-w", "net.ipv4.ip_forward=1"},
+		); err != nil {
+			return fmt.Errorf("IKEv2 prerequisites: %w", err)
+		}
+		// Best-effort XFRM/ESP module preload (built-in on most kernels).
+		s.runCmd("modprobe", "esp4")
+		s.runCmd("modprobe", "xfrm_user")
 
 	if err := ensureVpnPolicyRoute(s.runCmd); err != nil {
 		return fmt.Errorf("IKEv2 policy routing: %w", err)

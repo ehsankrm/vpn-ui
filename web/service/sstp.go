@@ -514,10 +514,13 @@ func (s *SstpService) writeCertFiles(inbound *model.Inbound) error {
 // nftables regeneration with the other VPN protocols. SSTP is PPP-family, so it
 // needs ppp_generic (already provisioned for l2tp/pptp).
 func (s *SstpService) SetupRouting() error {
-	s.runCmd("sysctl", "-w", "net.ipv4.ip_forward=1")
-
-	s.runCmd("modprobe", "ppp_generic")
-	s.runCmd("modprobe", "nf_tproxy_ipv4")
+	if err := runRequiredNetworkCommands(s.runCmd,
+			[]string{"sysctl", "-w", "net.ipv4.ip_forward=1"},
+			[]string{"modprobe", "ppp_generic"},
+			[]string{"modprobe", "nf_tproxy_ipv4"},
+		); err != nil {
+			return fmt.Errorf("SSTP prerequisites: %w", err)
+		}
 
 	if err := ensureVpnPolicyRoute(s.runCmd); err != nil {
 		return fmt.Errorf("SSTP policy routing: %w", err)
