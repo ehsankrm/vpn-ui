@@ -73,6 +73,21 @@ func fundQuotaAllocationSourcesTx(tx *gorm.DB, allocationID, quotaID, ownerID in
 	return nil
 }
 
+
+func quotaMutationAlreadyAppliedTx(tx *gorm.DB, key, entryType, metadata string) (bool, error) {
+	if tx == nil || strings.TrimSpace(key) == "" || !tx.Migrator().HasTable(&model.QuotaLedgerEntry{}) {
+		return false, nil
+	}
+	var existing model.QuotaLedgerEntry
+	err := tx.Where("idempotency_key = ?", key).First(&existing).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) { return false, nil }
+	if err != nil { return false, err }
+	if existing.EntryType != entryType || existing.MetadataJSON != metadata {
+		return false, fmt.Errorf("quota idempotency key %q was reused with a different mutation payload", key)
+	}
+	return true, nil
+}
+
 // loadQuotaAllocationSourcesTx rejects legacy allocations whose original funding
 // lots cannot be proven. It never substitutes an arbitrary currently-active lot.
 func loadQuotaAllocationSourcesTx(tx *gorm.DB, allocationID int) ([]model.QuotaAllocationSource, error) {

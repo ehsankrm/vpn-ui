@@ -441,6 +441,8 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 			return err
 		}
 		idemKey := fmt.Sprintf("alloc-inc:%s:%d", operationKey, alloc.Id)
+		metadata := fmt.Sprintf(`{"deltaBytes":%d,"inboundId":%d}`, delta, inboundID)
+		if applied, err := quotaMutationAlreadyAppliedTx(tx, idemKey, "client_allocate", metadata); err != nil { return err } else if applied { return nil }
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "idempotency_key"}},
 			DoNothing: true,
@@ -452,7 +454,7 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 			AccountID:      acc.Id,
 			EntryType:      "client_allocate",
 			DeltaBytes:     0,
-			MetadataJSON:   fmt.Sprintf(`{"deltaBytes":%d,"inboundId":%d}`, delta, inboundID),
+			MetadataJSON:   metadata,
 			CreatedAt:      now,
 		}).Error; err != nil {
 			return err
@@ -468,6 +470,8 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 		}
 		if refund > 0 {
 			idemKey := fmt.Sprintf("reduce-refund:%s:%d", operationKey, alloc.Id)
+			metadata := fmt.Sprintf(`{"refundedBytes":%d,"inboundId":%d}`, refund, inboundID)
+			if applied, err := quotaMutationAlreadyAppliedTx(tx, idemKey, "client_reduce_refund", metadata); err != nil { return err } else if applied { return nil }
 			res := tx.Clauses(clause.OnConflict{
 				Columns:   []clause.Column{{Name: "idempotency_key"}},
 				DoNothing: true,
@@ -479,7 +483,7 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 				AccountID:      acc.Id,
 				EntryType:      "client_reduce_refund",
 				DeltaBytes:     0,
-				MetadataJSON:   fmt.Sprintf(`{"refundedBytes":%d,"inboundId":%d}`, refund, inboundID),
+				MetadataJSON:   metadata,
 				CreatedAt:      now,
 			})
 			if res.Error != nil {

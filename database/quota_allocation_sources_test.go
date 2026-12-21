@@ -101,3 +101,18 @@ func TestRefundQuotaAllocationRejectsPartialLegacySourceCoverage(t *testing.T) {
 		t.Fatal("partial source coverage must not be treated as complete funding provenance")
 	}
 }
+
+func TestQuotaMutationIdempotencyRejectsDuplicateAndConflictingPayload(t *testing.T) {
+	db:=quotaAllocationSourceTestDB(t)
+	entry:=model.QuotaLedgerEntry{IdempotencyKey:"client-update:op-1:42",EntryType:"client_allocate",
+		MetadataJSON:`{"deltaBytes":25,"inboundId":9}`}
+	if err:=db.Create(&entry).Error;err!=nil { t.Fatal(err) }
+	applied,err:=quotaMutationAlreadyAppliedTx(db,entry.IdempotencyKey,entry.EntryType,entry.MetadataJSON)
+	if err!=nil || !applied { t.Fatalf("exact replay should be recognized: applied=%v err=%v",applied,err) }
+	if _,err:=quotaMutationAlreadyAppliedTx(db,entry.IdempotencyKey,entry.EntryType,`{"deltaBytes":50,"inboundId":9}`);err==nil {
+		t.Fatal("same idempotency key with a different financial amount must be rejected")
+	}
+	if _,err:=quotaMutationAlreadyAppliedTx(db,"new-operation","client_allocate",`{"deltaBytes":1}`);err!=nil {
+		t.Fatalf("new operation should be allowed: %v",err)
+	}
+}
