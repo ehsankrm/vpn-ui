@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"gorm.io/gorm"
 )
 
 func quotaAutoRenewTestDB(t *testing.T) *gorm.DB {
