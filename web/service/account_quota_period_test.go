@@ -60,6 +60,7 @@ func TestQuotaPeriodSuspensionIsPerMembershipAndPreservesManualDisable(t *testin
 		{Id: 101, OwnerUserID: 1, Name: "period quota", State: model.QuotaStateActive},
 		{Id: 102, OwnerUserID: 1, Name: "active quota", State: model.QuotaStateActive},
 		{Id: 103, OwnerUserID: 1, Name: "suspended parent quota", State: model.QuotaStateSuspended},
+		{Id: 104, OwnerUserID: 1, Name: "expired allocation quota", State: model.QuotaStateActive},
 	}
 	if err := db.Create(&quotas).Error; err != nil {
 		t.Fatal(err)
@@ -69,6 +70,7 @@ func TestQuotaPeriodSuspensionIsPerMembershipAndPreservesManualDisable(t *testin
 		// An allocation marked active under a suspended parent quota is not a
 		// valid entitlement and must not keep this group enabled.
 		{QuotaID: 103, AccountID: account.Id, AccountEmail: account.Email, GroupID: 11, State: model.QuotaAllocationActive, AssignedBytes: 100},
+		{QuotaID: 104, AccountID: account.Id, AccountEmail: account.Email, GroupID: 11, State: model.QuotaAllocationActive, AssignedBytes: 100, ExpiresAt: 1},
 		{QuotaID: 102, AccountID: account.Id, AccountEmail: account.Email, GroupID: 12, State: model.QuotaAllocationActive, AssignedBytes: 100},
 	}
 	if err := db.Create(&allocations).Error; err != nil {
