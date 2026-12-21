@@ -183,6 +183,7 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				return err
 			}
 			rcEmails := make([]string, 0, len(rcRows))
+			activeEmails := make([]string, 0, len(rcRows))
 			allTimeBaseByEmail := make(map[string]int64, len(rcRows))
 			var activeChargedSum int64
 			for _, rc := range rcRows {
@@ -196,14 +197,48 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 					break
 				}
 				activeChargedSum += rc.ChargedBytes
+				if rc.ChargedBytes > 0 && strings.TrimSpace(rc.Email) == "" {
+					out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+						Entity: "reseller_client", ID: rc.Id,
+						Reason: "active reseller client has blank email",
+					})
+					rcEmails = nil
+					activeChargedSum = -1
+					break
+				}
 				if strings.TrimSpace(rc.Email) != "" {
 					emailKey := strings.ToLower(strings.TrimSpace(rc.Email))
 					rcEmails = append(rcEmails, emailKey)
 					allTimeBaseByEmail[emailKey] = rc.AllTimeBase
+					if rc.ChargedBytes > 0 {
+						activeEmails = append(activeEmails, emailKey)
+					}
 				}
 			}
 			if activeChargedSum < 0 {
 				continue
+			}
+			if len(activeEmails) > 0 {
+				if !tx.Migrator().HasTable(&model.Account{}) {
+					out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+						Entity: "reseller_profile", ID: u.Id,
+						Reason: "missing accounts table for active reseller allocations",
+					})
+					continue
+				}
+				var accountCount int64
+				if err := tx.Model(&model.Account{}).
+					Where("LOWER(TRIM(email)) IN ?", activeEmails).
+					Count(&accountCount).Error; err != nil {
+					return err
+				}
+				if accountCount != int64(len(activeEmails)) {
+					out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+						Entity: "reseller_profile", ID: u.Id,
+						Reason: "one or more active reseller clients have no matching account row",
+					})
+					continue
+				}
 			}
 
 			trafficByEmail := make(map[string]int64, len(rcEmails))
@@ -295,7 +330,7 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 			}
 			totalConsumed := historicalDeletedUsage + activeConsumedSum
 
-			// Collect provable inbound/group scopes from ResellerClient -> ClientTraffic / AccountInbound.
+			// Collect provable inbound/group scopes from explicit AccountInbound membership and reseller-owned inbounds.
 			groupSet := make(map[int]bool)
 			var provableGroups []int
 			addGroup := func(gid int) {
