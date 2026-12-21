@@ -22,8 +22,11 @@ func TestGenerateRadiusClientConfigFilesWritesRequiredFiles(t *testing.T) {
 		t.Fatalf("unexpected servers file %q err=%v", servers, err)
 	}
 	info, err := os.Stat(filepath.Join(dir, "servers"))
-	if err != nil || info.Mode().Perm() != 0600 {
-		t.Fatalf("servers file must be mode 0600, mode=%v err=%v", info.Mode().Perm(), err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("servers file must be mode 0600, got mode=%v", info.Mode().Perm())
 	}
 	config, err := os.ReadFile(filepath.Join(dir, "l2tp.conf"))
 	if err != nil || !strings.Contains(string(config), "nas_identifier\tl2tp") {
