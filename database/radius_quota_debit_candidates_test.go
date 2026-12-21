@@ -22,7 +22,7 @@ func radiusDebitCandidatesDB(t *testing.T) *gorm.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.Quota{}, &model.QuotaCreditLot{}); err != nil {
+	if err := db.AutoMigrate(&model.Quota{}, &model.QuotaCreditLot{}, &model.QuotaAllocationSource{}); err != nil {
 		t.Fatal(err)
 	}
 	return db

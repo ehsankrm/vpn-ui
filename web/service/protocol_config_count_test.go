@@ -207,7 +207,7 @@ func TestProtocolConfigCountRejectsZeroNegativeAndAbove64(t *testing.T) {
 func TestUpdateInboundAndDelInboundEnforceAndRefundQuota(t *testing.T) {
 	newAccountsDB(t)
 	db := database.GetDB()
-	if err := db.AutoMigrate(&model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaCreditLot{}, &model.QuotaAllocation{}, &model.QuotaLedgerEntry{}); err != nil {
+	if err := db.AutoMigrate(&model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaCreditLot{}, &model.QuotaAllocation{}, &model.QuotaAllocationSource{}, &model.QuotaLedgerEntry{}); err != nil {
 		t.Fatal(err)
 	}
 	const oneGiB int64 = 1024 * 1024 * 1024
@@ -385,6 +385,10 @@ func TestDelInboundMultiQuotaPartialRefundAndConcurrentSafety(t *testing.T) {
 	if err := db.Model(&model.QuotaAllocation{}).Where("quota_id = ? AND account_email = ?", qA.Id, "qa@test").Update("consumed_bytes", oneGiB).Error; err != nil {
 		t.Fatal(err)
 	}
+	var qaAllocation model.QuotaAllocation
+	if err := db.Where("quota_id = ? AND account_email = ?", qA.Id, "qa@test").First(&qaAllocation).Error; err != nil { t.Fatal(err) }
+	if err := db.Model(&model.QuotaAllocationSource{}).Where("allocation_id = ?", qaAllocation.Id).Update("consumed_bytes", oneGiB).Error; err != nil { t.Fatal(err) }
+
 	if err := db.Create(&model.QuotaLedgerEntry{
 		IdempotencyKey: "consume-qa-1",
 		OwnerUserID:    ownerA.Id,

@@ -40,6 +40,7 @@ func TestDailyMonthlyYearlyLimitsAndDefaultAllocation(t *testing.T) {
 		&model.QuotaGroupScope{},
 		&model.QuotaCreditLot{},
 		&model.QuotaAllocation{},
+		&model.QuotaAllocationSource{},
 		&model.QuotaOperation{},
 		&model.QuotaLedgerEntry{},
 		&model.CollectorSource{},

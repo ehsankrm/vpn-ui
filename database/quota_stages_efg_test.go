@@ -50,6 +50,17 @@ func openStagesEFGTestDB(t *testing.T) *gorm.DB {
 	return db
 }
 
+
+func seedQuotaAllocationSourceForTest(t *testing.T, db *gorm.DB, allocation model.QuotaAllocation, lot model.QuotaCreditLot) {
+	t.Helper()
+	if lot.Id == 0 { t.Fatal("source lot must be persisted") }
+	if err := db.Create(&model.QuotaAllocationSource{
+		AllocationID: allocation.Id, CreditLotID: lot.Id,
+		AssignedBytes: allocation.AssignedBytes, ConsumedBytes: allocation.ConsumedBytes,
+		CreatedAt: time.Now().Unix(), UpdatedAt: time.Now().Unix(),
+	}).Error; err != nil { t.Fatal(err) }
+}
+
 func TestStageEMtprotoCheckpointPreventsPanelRestartDoubleCount(t *testing.T) {
 	db := openStagesEFGTestDB(t)
 
@@ -100,6 +111,9 @@ func TestStageECoreQuotaLedgerTxDebitsAndPreservesLegacy(t *testing.T) {
 	if err := db.Create(&alloc).Error; err != nil {
 		t.Fatal(err)
 	}
+	coreLot := model.QuotaCreditLot{LotKey:"core-pool-lot",QuotaID:qt.Id,OwnerUserID:qt.OwnerUserID,GrantedBytes:5000,AvailableBytes:0,State:model.QuotaLotAvailable,CreatedAt:now}
+	if err := db.Create(&coreLot).Error; err != nil { t.Fatal(err) }
+	seedQuotaAllocationSourceForTest(t,db,alloc,coreLot)
 
 	records := []*xray.ClientTraffic{
 		{Email: accQuota.Email, InboundId: 5, Up: 400, Down: 600},
@@ -311,6 +325,9 @@ func TestStageEMtprotoPeekAndTxAtomicRollbackAndNoDoubleCount(t *testing.T) {
 	if err := db.Create(&alloc).Error; err != nil {
 		t.Fatal(err)
 	}
+	mtpLot := model.QuotaCreditLot{LotKey:"mtp-pool-lot",QuotaID:qt.Id,OwnerUserID:qt.OwnerUserID,GrantedBytes:10000,AvailableBytes:0,State:model.QuotaLotAvailable,CreatedAt:now}
+	if err := db.Create(&mtpLot).Error; err != nil { t.Fatal(err) }
+	seedQuotaAllocationSourceForTest(t,db,alloc,mtpLot)
 
 	// Peek does NOT advance the checkpoint in SQLite.
 	du, dd, ok := PeekMtprotoCounterDelta(db, "15/mtp@example.test", 1000, 2000)
@@ -471,6 +488,9 @@ func TestStageEXrayPeekAndTxAtomicRollbackAndRestart(t *testing.T) {
 	if err := db.Create(&alloc).Error; err != nil {
 		t.Fatal(err)
 	}
+	xrayLot := model.QuotaCreditLot{LotKey:"xray-pool-lot",QuotaID:qt.Id,OwnerUserID:qt.OwnerUserID,GrantedBytes:20000,AvailableBytes:0,State:model.QuotaLotAvailable,CreatedAt:now}
+	if err := db.Create(&xrayLot).Error; err != nil { t.Fatal(err) }
+	seedQuotaAllocationSourceForTest(t,db,alloc,xrayLot)
 
 	streamKey := "xray:client:" + acc.Email
 	// 1. Peek does NOT advance checkpoint in SQLite.
@@ -879,6 +899,7 @@ func TestRecordCoreQuotaLedgerNoOverdrawOnLastAllocation(t *testing.T) {
 	if err := db.Create(&alloc).Error; err != nil {
 		t.Fatal(err)
 	}
+	seedQuotaAllocationSourceForTest(t,db,alloc,lot)
 
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		du, dd, seq, ok, err := RecordXrayCounterCheckpointTx(tx, "xray:client:over@test", 2*giB, 0)
@@ -1080,10 +1101,14 @@ func TestStageECoreQuotaDebitsOldestQuotaBeforeAllocationPriority(t *testing.T) 
 		Id: 905, QuotaID: newer.Id, AccountID: account.Id, AccountEmail: account.Email,
 		GroupID: 45, Priority: -999, AssignedBytes: 1000, State: model.QuotaAllocationActive,
 	}
+	oldLot := model.QuotaCreditLot{LotKey:"oldest-core-lot",QuotaID:older.Id,OwnerUserID:older.OwnerUserID,GrantedBytes:1000,AvailableBytes:0,State:model.QuotaLotAvailable,CreatedAt:100}
+	newLot := model.QuotaCreditLot{LotKey:"newest-core-lot",QuotaID:newer.Id,OwnerUserID:newer.OwnerUserID,GrantedBytes:1000,AvailableBytes:0,State:model.QuotaLotAvailable,CreatedAt:200}
+	if err := db.Create(&oldLot).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&newLot).Error; err != nil { t.Fatal(err) }
 	for _, a := range []model.QuotaAllocation{oldAlloc, newAlloc} {
-		if err := db.Create(&a).Error; err != nil {
-			t.Fatal(err)
-		}
+		if err := db.Create(&a).Error; err != nil { t.Fatal(err) }
+		if a.Id == 0 { t.Fatal("allocation ID was not assigned") }
+		if a.QuotaID == older.Id { seedQuotaAllocationSourceForTest(t,db,a,oldLot) } else { seedQuotaAllocationSourceForTest(t,db,a,newLot) }
 	}
 	if err := RecordCoreQuotaLedgerTx(db, "quota-age-core", []*xray.ClientTraffic{{
 		Email: account.Email, InboundId: 45, Up: 150, Down: 0,
