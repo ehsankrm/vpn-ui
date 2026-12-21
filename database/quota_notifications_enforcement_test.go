@@ -2,6 +2,7 @@ package database
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"strings"
@@ -684,5 +685,44 @@ func TestEvaluateQuotaThresholdAlertsReturnsOutboxInsertErrors(t *testing.T) {
 	enqueued, err := EvaluateQuotaThresholdAlerts(db, now)
 	if err == nil || !strings.Contains(err.Error(), "enqueue volume alert for quota 880") {
 		t.Fatalf("expected surfaced volume outbox error, enqueued=%d err=%v", enqueued, err)
+	}
+}
+
+
+func TestQuotaDashboardLedgerSummaryUsesBoundedBatches(t *testing.T) {
+	db := openNotificationsEnforcementTestDB(t)
+	now := time.Now().Unix()
+	const entryCount = quotaLedgerSummaryBatchSize*2 + 17
+	owner := model.User{Id: 991, Username: "ledger-batch-owner", IsReseller: true}
+	if err := db.Create(&owner).Error; err != nil { t.Fatal(err) }
+	qt := model.Quota{Id: 991, OwnerUserID: owner.Id, Name: "BatchLedger", GroupID: 1, State: model.QuotaStateActive, CreatedAt: now}
+	if err := db.Create(&qt).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.QuotaCreditLot{LotKey:"batch-ledger-lot", QuotaID:qt.Id, OwnerUserID:owner.Id, GrantedBytes:entryCount, AvailableBytes:entryCount, State:"available", CreatedAt:now}).Error; err != nil { t.Fatal(err) }
+	entries := make([]model.QuotaLedgerEntry, entryCount)
+	for i := range entries {
+		entries[i] = model.QuotaLedgerEntry{
+			IdempotencyKey: fmt.Sprintf("batch-ledger-%d", i+1), OwnerUserID:owner.Id, QuotaID:qt.Id,
+			EntryType:"grant", DeltaBytes:1, CreatedAt:now+int64(i),
+		}
+	}
+	if err := db.CreateInBatches(&entries, 200).Error; err != nil { t.Fatal(err) }
+
+	withoutHistory, err := GetQuotaDashboard(db, &model.User{Id:1, IsSuperAdmin:true}, 0, false, 7)
+	if err != nil { t.Fatal(err) }
+	if len(withoutHistory.Quotas)!=1 { t.Fatalf("expected one quota, got %d",len(withoutHistory.Quotas)) }
+	row := withoutHistory.Quotas[0]
+	if row.History.TotalEntries != entryCount || row.TotalBalanceBytes != entryCount || !row.AccountingBalanced {
+		t.Fatalf("full ledger accounting lost across batches: entries=%d balance=%d balanced=%v",row.History.TotalEntries,row.TotalBalanceBytes,row.AccountingBalanced)
+	}
+	if len(row.RecentEntries)!=0 { t.Fatalf("history disabled must not retain recent entries, got %d",len(row.RecentEntries)) }
+
+	withHistory, err := GetQuotaDashboard(db, &model.User{Id:1, IsSuperAdmin:true}, 0, true, 7)
+	if err != nil { t.Fatal(err) }
+	row = withHistory.Quotas[0]
+	if row.History.TotalEntries != entryCount || len(row.RecentEntries)!=7 {
+		t.Fatalf("expected complete summary and 7 recent entries, got total=%d recent=%d",row.History.TotalEntries,len(row.RecentEntries))
+	}
+	if row.RecentEntries[0].Id <= row.RecentEntries[6].Id {
+		t.Fatalf("recent entries must remain newest-first: first=%d last=%d",row.RecentEntries[0].Id,row.RecentEntries[6].Id)
 	}
 }
