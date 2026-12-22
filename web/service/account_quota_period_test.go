@@ -289,7 +289,11 @@ func TestExhaustedAllocationWithStaleActiveStateDoesNotPreserveMembership(t *tes
 		raw, _ := json.Marshal(map[string]any{"clients": []map[string]any{{
 			"email": account.Email, "id": account.UUID, "enable": true,
 		}}})
-		inbound := model.Inbound{Id: groupID, Tag: fmt.Sprintf("stale-group-%d", groupID),
+		tag := "stale-group-41"
+		if groupID == 42 {
+			tag = "stale-group-42"
+		}
+		inbound := model.Inbound{Id: groupID, Tag: tag,
 			Protocol: model.VLESS, Settings: string(raw),
 			StreamSettings: `{"network":"tcp","security":"tls"}`}
 		if err := db.Create(&inbound).Error; err != nil {
