@@ -3624,6 +3624,38 @@ func (a *InboundController) applyClientMemberships(c *gin.Context, email string,
 	var changed []int
 	if present {
 		changed, err = (&service.GroupService{}).Apply(session.GetLoginUser(c), email, anchorInboundId, groups, clientAuditOperation(c))
+	} else if service.GroupsMigrated(database.GetDB()) {
+		// AccountInbound is only the runtime projection after group migration.
+		// When an edit does not post a new group selection, preserve the account's
+		// existing visible group memberships and re-project through GroupService.
+		user := session.GetLoginUser(c)
+		choices, listErr := (&service.GroupService{}).List(user, false)
+		if listErr != nil {
+			return nil, listErr
+		}
+		visible := make(map[int]bool, len(choices))
+		for _, group := range choices {
+			visible[group.ID] = true
+		}
+		account, accountErr := accountService.GetAccountByEmailTx(database.GetDB(), email)
+		if accountErr != nil {
+			return nil, accountErr
+		}
+		if account == nil {
+			return nil, nil
+		}
+		var currentGroupIDs []int
+		if err := database.GetDB().Model(&model.AccountGroup{}).
+			Where("account_id = ?", account.Id).Order("group_id ASC").Pluck("group_id", &currentGroupIDs).Error; err != nil {
+			return nil, err
+		}
+		visibleGroupIDs := make([]int, 0, len(currentGroupIDs))
+		for _, groupID := range currentGroupIDs {
+			if visible[groupID] {
+				visibleGroupIDs = append(visibleGroupIDs, groupID)
+			}
+		}
+		changed, err = (&service.GroupService{}).Apply(user, email, anchorInboundId, visibleGroupIDs, clientAuditOperation(c))
 	} else {
 		changed, err = accountService.ApplyMembershipsFrom(email, anchorInboundId, inboundIds, removable, explicit, clientAuditOperation(c))
 	}
