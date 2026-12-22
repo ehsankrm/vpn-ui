@@ -52,7 +52,11 @@ func charonNeeded() (bool, error) {
 	if db == nil {
 		return false, fmt.Errorf("database unavailable while checking shared charon requirements")
 	}
-	if vpnOutboundNeedsCharon() {
+	outboundNeeded, err := vpnOutboundNeedsCharon()
+	if err != nil {
+		return false, fmt.Errorf("check client-side VPN outbound requirements: %w", err)
+	}
+	if outboundNeeded {
 		return true, nil
 	}
 	var ikev2Count int64
@@ -96,45 +100,46 @@ func charonNeeded() (bool, error) {
 // Read off the stored tunnel list rather than asked of the drivers, because the answer
 // is needed while deciding whether to STOP charon, which is exactly when a driver may
 // already have been torn down and would report nothing.
-func vpnOutboundNeedsCharon() bool {
-	var svc VpnOutboundService
-	// listRaw, not List: List masks driver-declared secrets for the panel, and the psk
-	// below is exactly such a secret. Reading it through the masked view would find
-	// nothing, answer "no IPsec outbound", and stop charon under a live tunnel.
-	for _, c := range svc.listRaw() {
+func vpnOutboundNeedsCharon() (bool, error) {
+	// Read the setting directly so a database read failure cannot look like an empty
+	// tunnel list and stop the shared daemon under a live outbound.
+	var settings SettingService
+	raw, err := settings.getString(vpnOutboundsSettingKey)
+	if err != nil {
+		return false, fmt.Errorf("read %s setting: %w", vpnOutboundsSettingKey, err)
+	}
+	var tunnels []VpnOutboundConfig
+	if strings.TrimSpace(raw) != "" {
+		if err := json.Unmarshal([]byte(raw), &tunnels); err != nil {
+			return false, fmt.Errorf("decode %s setting: %w", vpnOutboundsSettingKey, err)
+		}
+	}
+	// Use raw settings, not the panel's masked view: the L2TP PSK below is a
+	// driver-declared secret, and masking it would stop charon under a live tunnel.
+	for _, c := range tunnels {
 		if !c.Enable {
 			continue
 		}
 		switch c.Kind {
 		case VpnOutIKEv2:
-			return true
+			return true, nil
 		case VpnOutL2TP:
-			// The settings blob is the driver's shape, so this looks only for the one
-			// field that decides it rather than unmarshalling something this file
-			// would then have to keep in step.
-			//
-			// The tag has to match l2tpOutSettings.IpsecPsk exactly. A near miss here
-			// does not fail loudly: the branch simply never fires, and the symptom is
-			// a live L2TP/IPsec tunnel dropping when somebody saves an unrelated
-			// inbound, which points nowhere near this line.
 			var s struct {
 				IpsecPsk string `json:"ipsecPsk"`
 			}
 			if len(c.Settings) > 0 && json.Unmarshal(c.Settings, &s) == nil && s.IpsecPsk != "" {
-				return true
+				return true, nil
 			}
 		case VpnOutGre:
-			// GRE-over-IPsec is ESP transport on this same daemon, exactly as the GRE
-			// INBOUND clause above already accounts for.
 			var s struct {
 				IpsecEnable bool `json:"ipsecEnable"`
 			}
 			if len(c.Settings) > 0 && json.Unmarshal(c.Settings, &s) == nil && s.IpsecEnable {
-				return true
+				return true, nil
 			}
 		}
 	}
-	return false
+	return false, nil
 }
 
 // l2tpInboundHasIpsec reports whether an l2tp inbound has IPsec enabled (ipsecEnable
