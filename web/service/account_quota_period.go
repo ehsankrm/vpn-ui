@@ -13,18 +13,24 @@ import (
 
 type quotaPeriodMembershipKey struct {
 	accountID int
+	groupID   int
+}
+type quotaPeriodInboundKey struct {
+	accountID int
 	inboundID int
 }
 
-// ReconcileQuotaPeriodMemberships projects exhausted and period-limited
-// allocations onto the exact account/inbound membership. Explicit quota group
-// scopes are authoritative, and another active quota can keep the same
-// membership online. QuotaSuspended remains separate from AccountInbound.Enable
+// ReconcileQuotaPeriodMemberships evaluates quota entitlements by account/group.
+// AccountInbound is only the technical projection of AccountGroup through
+// GroupInbound; it is never used as a quota scope. Another active quota can keep
+// the same group online. QuotaSuspended remains separate from AccountInbound.Enable
 // so automatic recovery never undoes an operator's manual disable.
 func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]map[string]bool, bool, error) {
 	if tx == nil || !tx.Migrator().HasTable(&model.QuotaAllocation{}) ||
 		!tx.Migrator().HasTable(&model.Quota{}) ||
 		!tx.Migrator().HasTable(&model.AccountInbound{}) ||
+		!tx.Migrator().HasTable(&model.AccountGroup{}) ||
+		!tx.Migrator().HasTable(&model.GroupInbound{}) ||
 		!tx.Migrator().HasTable(&model.Account{}) {
 		return nil, false, nil
 	}
@@ -105,8 +111,8 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 		}
 	}
 
-	// QuotaGroupScope describes where a quota may be used, not every group
-	// an account belongs to. Project only onto actual account/inbound rows.
+	// QuotaGroupScope describes eligible groups. Actual entitlement is the
+	// intersection with AccountGroup; AccountInbound is only the runtime projection.
 	var memberships []model.AccountInbound
 	membershipQuery := tx
 	if len(accountIDs) > 0 {
@@ -117,9 +123,28 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 	if err := membershipQuery.Find(&memberships).Error; err != nil {
 		return nil, false, err
 	}
-	membershipExists := make(map[quotaPeriodMembershipKey]bool, len(memberships))
-	for _, membership := range memberships {
-		membershipExists[quotaPeriodMembershipKey{accountID: membership.AccountId, inboundID: membership.InboundId}] = true
+	accountGroupRows := []model.AccountGroup{}
+	groupQuery := tx.Model(&model.AccountGroup{})
+	if len(accountIDs) > 0 {
+		groupQuery = groupQuery.Where("account_id IN ?", accountIDs)
+	}
+	if err := groupQuery.Order("account_id ASC, group_id ASC").Find(&accountGroupRows).Error; err != nil {
+		return nil, false, err
+	}
+	accountGroups := make(map[quotaPeriodMembershipKey]bool, len(accountGroupRows))
+	for _, membership := range accountGroupRows {
+		accountGroups[quotaPeriodMembershipKey{accountID: membership.AccountID, groupID: membership.GroupID}] = true
+	}
+	inboundGroups := make(map[int]int)
+	var groupLinks []model.GroupInbound
+	if err := tx.Order("inbound_id ASC, group_id ASC").Find(&groupLinks).Error; err != nil {
+		return nil, false, err
+	}
+	for _, link := range groupLinks {
+		if previous := inboundGroups[link.InboundID]; previous != 0 && previous != link.GroupID {
+			return nil, false, fmt.Errorf("inbound %d is assigned to multiple groups (%d and %d)", link.InboundID, previous, link.GroupID)
+		}
+		inboundGroups[link.InboundID] = link.GroupID
 	}
 	groupIDsFor := func(accountID int, allocation model.QuotaAllocation) ([]int, error) {
 		quota, ok := quotaByID[allocation.QuotaID]
@@ -139,14 +164,14 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 		}
 		actual := make([]int, 0, len(groups))
 		for _, groupID := range groups {
-			if membershipExists[quotaPeriodMembershipKey{accountID: accountID, inboundID: groupID}] {
+			if accountGroups[quotaPeriodMembershipKey{accountID: accountID, groupID: groupID}] {
 				actual = append(actual, groupID)
 			}
 		}
 		return actual, nil
 	}
 
-	activeByMembership := make(map[quotaPeriodMembershipKey]bool)
+	activeByGroup := make(map[quotaPeriodMembershipKey]bool)
 	for _, allocation := range activeAllocations {
 		quota, ok := quotaByID[allocation.QuotaID]
 		if !ok || quota.State != model.QuotaStateActive {
@@ -157,11 +182,11 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 			return nil, false, err
 		}
 		for _, groupID := range groups {
-			activeByMembership[quotaPeriodMembershipKey{accountID: allocation.AccountID, inboundID: groupID}] = true
+			activeByGroup[quotaPeriodMembershipKey{accountID: allocation.AccountID, groupID: groupID}] = true
 		}
 	}
 
-	desired := make(map[quotaPeriodMembershipKey]string)
+	desiredGroups := make(map[quotaPeriodMembershipKey]string)
 	for _, allocation := range suspendedAllocations {
 		account, ok := accountByID[allocation.AccountID]
 		if !ok {
@@ -176,19 +201,37 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 			return nil, false, err
 		}
 		for _, groupID := range groups {
-			key := quotaPeriodMembershipKey{accountID: account.Id, inboundID: groupID}
-			if !activeByMembership[key] {
-				desired[key] = email
+			key := quotaPeriodMembershipKey{accountID: account.Id, groupID: groupID}
+			if !activeByGroup[key] {
+				desiredGroups[key] = email
 			}
 		}
 	}
 
+	// Translate the group decision to every technical inbound membership in
+	// that group. One inbound must resolve to exactly one group; ambiguous legacy
+	// mappings fail closed rather than suspending the wrong service.
+	desired := make(map[quotaPeriodInboundKey]string)
 	suspendedByInbound := make(map[int]map[string]bool)
-	for key, email := range desired {
-		if suspendedByInbound[key.inboundID] == nil {
-			suspendedByInbound[key.inboundID] = make(map[string]bool)
+	for _, membership := range memberships {
+		groupID := inboundGroups[membership.InboundId]
+		if groupID == 0 {
+			if membership.QuotaSuspended {
+				return nil, false, fmt.Errorf("quota-suspended inbound %d has no group mapping", membership.InboundId)
+			}
+			continue
 		}
-		suspendedByInbound[key.inboundID][email] = true
+		key := quotaPeriodMembershipKey{accountID: membership.AccountId, groupID: groupID}
+		email, shouldSuspend := desiredGroups[key]
+		if !shouldSuspend {
+			continue
+		}
+		membershipKey := quotaPeriodInboundKey{accountID: membership.AccountId, inboundID: membership.InboundId}
+		desired[membershipKey] = email
+		if suspendedByInbound[membership.InboundId] == nil {
+			suspendedByInbound[membership.InboundId] = make(map[string]bool)
+		}
+		suspendedByInbound[membership.InboundId][email] = true
 	}
 
 	// Reconcile the previously loaded memberships for candidate accounts and
@@ -196,7 +239,7 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 	changedAccounts := make(map[int]bool)
 	changed := false
 	for _, membership := range memberships {
-		key := quotaPeriodMembershipKey{accountID: membership.AccountId, inboundID: membership.InboundId}
+		key := quotaPeriodInboundKey{accountID: membership.AccountId, inboundID: membership.InboundId}
 		_, shouldSuspend := desired[key]
 		if membership.QuotaSuspended == shouldSuspend {
 			continue
