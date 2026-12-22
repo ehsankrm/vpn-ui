@@ -546,12 +546,20 @@ func (s *CoreService) ipsecStatus() CoreStatus {
 		switch {
 		case procMgr.IsRunning(ikev2ProcName):
 			cs.State = CoreRunning
-		case !charonNeeded():
-			cs.State = CoreIdle
 		default:
-			cs.State = CoreStopped
-			if !ok {
-				cs.Detail = detail
+			needed, needErr := charonNeeded()
+			if needErr != nil {
+				cs.State = CoreStopped
+				cs.Detail = "could not determine shared charon requirements: " + needErr.Error()
+				cs.HealthOK = false
+				cs.HealthDetail = cs.Detail
+			} else if !needed {
+				cs.State = CoreIdle
+			} else {
+				cs.State = CoreStopped
+				if !ok {
+					cs.Detail = detail
+				}
 			}
 		}
 		return cs
