@@ -1207,6 +1207,9 @@ func shadowsocksUserKey(inbound *model.Inbound) string {
 // an account off every inbound it has - has to name it, and calls
 // ApplyMembershipsFrom directly.
 func (s *AccountService) ApplyMemberships(email string, wanted []int, removable []int, explicit bool) ([]int, error) {
+	if GroupsMigrated(database.GetDB()) {
+		return nil, errors.New("direct inbound membership changes are disabled; manage client membership through groups")
+	}
 	anchor := 0
 	if len(wanted) > 0 {
 		anchor = wanted[0]
