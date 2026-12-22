@@ -742,6 +742,97 @@ func (s *GroupService) Delete(user *model.User, id int) error {
 	}, database.AccountAudit{ActorID: user.Id})
 }
 
+// Reproject refreshes the technical AccountInbound/settings.clients projection
+// for an existing group-managed account without changing AccountGroup membership.
+// It is used by ordinary client edits that did not submit a new group selection.
+func (s *GroupService) Reproject(user *model.User, email string, anchor int, operation ...database.AccountAudit) ([]int, error) {
+	if user == nil || strings.TrimSpace(email) == "" {
+		return nil, errors.New("invalid group-managed account")
+	}
+	if !user.IsSuperAdmin {
+		if user.IsRepresentativeAccount() {
+			owns, err := (&ResellerService{}).OwnsClientEmail(email, user.Id)
+			if err != nil {
+				return nil, err
+			}
+			if !owns {
+				return nil, errors.New("not found")
+			}
+		} else {
+			current, err := (&AccountService{}).InboundIdsForEmail(email)
+			if err != nil {
+				return nil, err
+			}
+			visible, err := (&AccountService{}).AssignableInboundsFor(user)
+			if err != nil {
+				return nil, err
+			}
+			hasAccess := false
+			for _, id := range current {
+				for _, inbound := range visible {
+					if inbound.InboundId == id {
+						hasAccess = true
+						break
+					}
+				}
+			}
+			if !hasAccess && anchor > 0 {
+				for _, inbound := range visible {
+					if inbound.InboundId != anchor {
+						continue
+					}
+					var row model.Inbound
+					if err := database.GetDB().First(&row, anchor).Error; err != nil {
+						return nil, err
+					}
+					clients, err := (&InboundService{}).GetClients(&row)
+					if err != nil {
+						return nil, err
+					}
+					for _, client := range clients {
+						if sameEmail(client.Email, email) {
+							hasAccess = true
+						}
+					}
+				}
+			}
+			if !hasAccess {
+				return nil, errors.New("not found")
+			}
+		}
+	}
+	if len(operation) == 0 {
+		operation = []database.AccountAudit{{ActorID: user.Id}}
+	}
+	var touched []int
+	err := database.AccountAuditTransaction(database.GetDB(), func(tx *gorm.DB) error {
+		accounts := &AccountService{}
+		if anchor > 0 {
+			if err := accounts.syncClientOnInbound(tx, anchor, email, 0); err != nil {
+				return err
+			}
+		}
+		account, err := accounts.GetAccountByEmailTx(tx, email)
+		if err != nil {
+			return err
+		}
+		if account == nil {
+			return errors.New("account not found")
+		}
+		touched, err = projectGroups(tx, account.Id)
+		if err != nil {
+			return err
+		}
+		quotaTouched, err := enforceAccountInboundQuotaCoverageTx(tx, account, touched)
+		if err != nil {
+			return err
+		}
+		touched = unionGroupIDs(touched, quotaTouched)
+		return nil
+	}, operation...)
+	return touched, err
+}
+
 // Apply writes account-to-group links and their inbound union in one transaction.
 // Invisible existing groups are retained for delegated editors.
 func (s *GroupService) Apply(user *model.User, email string, anchor int, groupIDs []int, operation ...database.AccountAudit) ([]int, error) {
