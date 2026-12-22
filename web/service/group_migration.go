@@ -17,6 +17,58 @@ const importedGroupsMigrationKey = "representativeGroupsMigrationV2"
 // V2 is additive: restore original names/structure next to compatibility groups,
 // then replace representatives' fixed inbound scope with an equal group union.
 // Customer group links, credentials, traffic and quotas are never rewritten.
+
+func (s *GroupService) normalizeGroupInboundOwnership() error {
+	return database.GetDB().Transaction(func(tx *gorm.DB) error {
+		var links []model.GroupInbound
+		if err := tx.Order("inbound_id ASC, group_id ASC").Find(&links).Error; err != nil { return err }
+		type groupInfo struct { row model.ClientGroup; inbounds []int }
+		groups := map[int]*groupInfo{}
+		byInbound := map[int][]int{}
+		for _, link := range links {
+			info := groups[link.GroupID]
+			if info == nil {
+				var row model.ClientGroup
+				if err := tx.First(&row, link.GroupID).Error; err != nil { return err }
+				info = &groupInfo{row: row}
+				groups[link.GroupID] = info
+			}
+			info.inbounds = append(info.inbounds, link.InboundID)
+			byInbound[link.InboundID] = append(byInbound[link.InboundID], link.GroupID)
+		}
+		for inboundID, groupIDs := range byInbound {
+			if len(groupIDs) <= 1 { continue }
+			imported := []int{}
+			for _, groupID := range groupIDs {
+				if groups[groupID].row.PasarGuardID != nil { imported = append(imported, groupID) }
+			}
+			if len(imported) != 1 {
+				return fmt.Errorf("inbound %d has ambiguous group ownership %v; resolve duplicate group assignments before startup", inboundID, groupIDs)
+			}
+			targetID := imported[0]
+			for _, oldID := range groupIDs {
+				if oldID == targetID { continue }
+				old := groups[oldID]
+				if old.row.PasarGuardID != nil || len(old.inbounds) != 1 || old.inbounds[0] != inboundID {
+					return fmt.Errorf("inbound %d conflicts with non-compatibility group %d; refusing automatic reassignment", inboundID, oldID)
+				}
+				var accountIDs []int
+				if err := tx.Model(&model.AccountGroup{}).Where("group_id = ?", oldID).Order("account_id").Pluck("account_id", &accountIDs).Error; err != nil { return err }
+				for _, accountID := range accountIDs {
+					var count int64
+					if err := tx.Model(&model.AccountGroup{}).Where("account_id = ? AND group_id = ?", accountID, targetID).Count(&count).Error; err != nil { return err }
+					if count == 0 {
+						if err := tx.Create(&model.AccountGroup{AccountID: accountID, GroupID: targetID}).Error; err != nil { return err }
+					}
+				}
+				if err := tx.Where("group_id = ?", oldID).Delete(&model.AccountGroup{}).Error; err != nil { return err }
+				if err := tx.Where("group_id = ? AND inbound_id = ?", oldID, inboundID).Delete(&model.GroupInbound{}).Error; err != nil { return err }
+			}
+		}
+		return nil
+	})
+}
+
 func (s *GroupService) migrateImportedGroupsAndGrants() error {
 	return database.GetDB().Transaction(func(tx *gorm.DB) error {
 		var marker model.Setting

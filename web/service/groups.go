@@ -43,6 +43,9 @@ func (s *GroupService) Migrate() error {
 	if err := s.migrateImportedGroupsAndGrants(); err != nil {
 		return err
 	}
+	if err := s.normalizeGroupInboundOwnership(); err != nil {
+		return err
+	}
 	// Enforce the one-group-per-inbound invariant before migrating admin grants.
 	// This prevents a partial permission migration if legacy group links are ambiguous.
 	if err := ensureSingleGroupPerInbound(database.GetDB()); err != nil {
@@ -529,20 +532,14 @@ func (s *GroupService) Save(user *model.User, id int, name string, inboundIDs []
 			return nil, nil, errors.New("not found")
 		}
 	}
-	if id > 0 {
-		rows, err := s.List(user, true)
-		if err != nil {
-			return nil, nil, err
-		}
-		found := false
-		for _, g := range rows {
-			if g.ID == id {
-				found = true
-			}
-		}
-		if !found {
-			return nil, nil, errors.New("not found")
-		}
+	rows, err := s.List(user, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	editableGroups := make(map[int]bool, len(rows))
+	for _, g := range rows { editableGroups[g.ID] = true }
+	if id > 0 && !editableGroups[id] {
+		return nil, nil, errors.New("not found")
 	}
 	if len(inboundIDs) == 0 && !user.IsSuperAdmin && !user.GroupAccess {
 		return nil, nil, errors.New("only a super administrator can create or empty an unserved group")
@@ -575,48 +572,39 @@ func (s *GroupService) Save(user *model.User, id int, name string, inboundIDs []
 				return err
 			}
 		}
-		if len(inboundIDs) > 0 {
-			var conflict model.GroupInbound
-			err := tx.Where("inbound_id IN ? AND group_id <> ?", uniqueGroupIDs(inboundIDs), group.ID).
-				Order("inbound_id ASC").First(&conflict).Error
-			if err == nil {
-				return fmt.Errorf("inbound %d already belongs to group %d", conflict.InboundID, conflict.GroupID)
-			}
-			if !errors.Is(err, gorm.ErrRecordNotFound) {
-				return err
-			}
-		}
-		if id > 0 {
-			previous := []int{}
-			if err := tx.Model(&model.GroupInbound{}).Where("group_id = ?", group.ID).Pluck("inbound_id", &previous).Error; err != nil {
-				return err
-			}
-			wanted := map[int]bool{}
-			for _, ib := range inboundIDs {
-				wanted[ib] = true
-			}
-			same := len(previous) == len(wanted)
-			for _, ib := range previous {
-				if !wanted[ib] {
-					same = false
-				}
-			}
-			if same && oldDisabled == group.Disabled {
-				return nil
-			} // Renaming does not rewrite customer settings.
-		}
-		if err := tx.Where("group_id = ?", group.ID).Delete(&model.GroupInbound{}).Error; err != nil {
+		wantedInboundIDs := uniqueGroupIDs(inboundIDs)
+		var previous []int
+		if err := tx.Model(&model.GroupInbound{}).Where("group_id = ?", group.ID).Pluck("inbound_id", &previous).Error; err != nil {
 			return err
 		}
-		seen := map[int]bool{}
-		for _, ib := range inboundIDs {
-			if seen[ib] {
-				continue
-			}
-			seen[ib] = true
-			if err := tx.Create(&model.GroupInbound{GroupID: group.ID, InboundID: ib}).Error; err != nil {
-				return err
-			}
+		same := len(previous) == len(wantedInboundIDs)
+		previousSet := make(map[int]bool, len(previous))
+		for _, inboundID := range previous { previousSet[inboundID] = true }
+		for _, inboundID := range wantedInboundIDs { if !previousSet[inboundID] { same = false } }
+		if same && oldDisabled == group.Disabled {
+			return nil // Renaming does not rewrite customer settings.
+		}
+
+		// Moving an Inbound between groups is the normal way to build a multi-Inbound
+		// group after the safe singleton-group bootstrap. The source group must also
+		// be editable by this caller; no implicit cross-owner reassignment is allowed.
+		var existingLinks []model.GroupInbound
+		if len(wantedInboundIDs) > 0 {
+			if err := tx.Where("inbound_id IN ?", wantedInboundIDs).Order("inbound_id ASC").Find(&existingLinks).Error; err != nil { return err }
+		}
+		affectedGroupIDs := []int{group.ID}
+		for _, link := range existingLinks {
+			if link.GroupID == group.ID { continue }
+			if !editableGroups[link.GroupID] { return errors.New("not found") }
+			affectedGroupIDs = append(affectedGroupIDs, link.GroupID)
+		}
+		affectedGroupIDs = uniqueGroupIDs(affectedGroupIDs)
+		if len(wantedInboundIDs) > 0 {
+			if err := tx.Where("inbound_id IN ? AND group_id <> ?", wantedInboundIDs, group.ID).Delete(&model.GroupInbound{}).Error; err != nil { return err }
+		}
+		if err := tx.Where("group_id = ?", group.ID).Delete(&model.GroupInbound{}).Error; err != nil { return err }
+		for _, inboundID := range wantedInboundIDs {
+			if err := tx.Create(&model.GroupInbound{GroupID: group.ID, InboundID: inboundID}).Error; err != nil { return err }
 		}
 		if len(inboundIDs) > 0 {
 			if err := tx.Where("pending_group = ? AND inbound_id IN ?", true, inboundIDs).Delete(&model.InboundAccess{}).Error; err != nil {
@@ -624,9 +612,10 @@ func (s *GroupService) Save(user *model.User, id int, name string, inboundIDs []
 			}
 		}
 		ids := []int{}
-		if err := tx.Model(&model.AccountGroup{}).Where("group_id = ?", group.ID).Order("account_id").Pluck("account_id", &ids).Error; err != nil {
+		if err := tx.Model(&model.AccountGroup{}).Where("group_id IN ?", affectedGroupIDs).Distinct().Order("account_id").Pluck("account_id", &ids).Error; err != nil {
 			return err
 		}
+		touched = unionGroupIDs(touched, uniqueGroupIDs(append(previous, wantedInboundIDs...)))
 		// Project sequentially in the transaction, so capacity checks see earlier
 		// members and a full pool rolls back the definition and every affected user.
 		for _, aid := range ids {
@@ -646,7 +635,7 @@ func (s *GroupService) Save(user *model.User, id int, name string, inboundIDs []
 		}
 		return nil
 	}, database.GroupDefinitionAudit(user.Id))
-	return &GroupView{ClientGroup: group, InboundIDs: inboundIDs}, touched, err
+	return &GroupView{ClientGroup: group, InboundIDs: uniqueGroupIDs(inboundIDs)}, touched, err
 }
 func unionGroupIDs(a, b []int) []int {
 	seen := map[int]bool{}
