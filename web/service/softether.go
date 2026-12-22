@@ -583,16 +583,18 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 	enabledHubs := make(map[string]bool)
 	enabledPorts := make(map[int]bool)
 	for _, candidate := range inbounds {
-		if !candidate.Enable {
-			continue
-		}
-		if candidate.Port > 0 {
+		if candidate.Enable && candidate.Port > 0 {
 			enabledPorts[candidate.Port] = true
 		}
-		if candidateSettings, parseErr := s.parseSettings(candidate); parseErr == nil {
-			enabledHubs[candidateSettings.effectiveHub(candidate.Id)] = true
-		} else {
+		candidateSettings, parseErr := s.parseSettings(candidate)
+		if parseErr != nil {
+			// Hub/listener ownership cannot be inferred safely while ANY inbound
+			// has unreadable settings. Defer all destructive runtime cleanup.
 			cleanupSafe = false
+			continue
+		}
+		if candidate.Enable {
+			enabledHubs[candidateSettings.effectiveHub(candidate.Id)] = true
 		}
 	}
 	for _, ib := range inbounds {
@@ -604,14 +606,15 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 		}
 		hub := st.effectiveHub(ib.Id)
 		if !ib.Enable {
-			// Only delete a generated per-inbound hub. A custom HubName may refer
-			// to a manually managed/shared hub, so its ownership is not assumed.
-			if strings.TrimSpace(st.HubName) == "" && !enabledHubs[hub] {
+			// Only delete generated per-inbound resources when every inbound's
+			// settings parsed successfully. Otherwise a malformed enabled/shared
+			// inbound could hide a HubName that aliases this generated hub.
+			if cleanupSafe && strings.TrimSpace(st.HubName) == "" && !enabledHubs[hub] {
 				if err := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "HubDelete", hub).Run(); err != nil {
 					recordErr(fmt.Errorf("delete generated SoftEther hub %s: %w", hub, err))
 				}
 			}
-			if ib.Port > 0 && !enabledPorts[ib.Port] {
+			if cleanupSafe && ib.Port > 0 && !enabledPorts[ib.Port] {
 				if err := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "ListenerDelete", strconv.Itoa(ib.Port)).Run(); err != nil {
 					recordErr(fmt.Errorf("delete SoftEther listener %d: %w", ib.Port, err))
 				}

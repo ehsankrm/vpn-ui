@@ -674,3 +674,44 @@ func TestCharonNeededFailsClosedWhenVpnOutboundSettingsAreUnreadable(t *testing.
 		t.Fatal("buildCharonConf() must return the RADIUS setting read error")
 	}
 }
+
+
+// A malformed enabled inbound can hide a custom HubName that aliases a generated
+// hub scheduled for retirement. Runtime cleanup must fail closed rather than delete
+// a hub/listener based on an incomplete view of the configured inbounds.
+func TestSoftEtherInvalidInboundSettingsPreventDestructiveCleanup(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "se_cleanup.db")); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+	tmp := t.TempDir()
+	logFile := filepath.Join(tmp, "vpncmd.log")
+	vpncmdPath := filepath.Join(tmp, "vpncmd")
+	script := "#!/bin/sh\necho \"$*\" >> " + logFile + "\nexit 0\n"
+	if err := os.WriteFile(vpncmdPath, []byte(script), 0o755); err != nil {
+		t.Fatalf("write mock vpncmd: %v", err)
+	}
+	t.Setenv("PATH", tmp+":"+os.Getenv("PATH"))
+	var settingService SettingService
+	if err := settingService.SetRadiusSecret("test-radius-secret"); err != nil {
+		t.Fatalf("set test RADIUS secret: %v", err)
+	}
+
+	disabledSettings, _ := json.Marshal(softetherSettings{})
+	inbounds := []*model.Inbound{
+		{Id: 77, Protocol: model.SOFTETHER, Port: 5555, Enable: false, Settings: string(disabledSettings)},
+		// If this inbound were readable, its custom HubName could be VPN_77.
+		{Id: 78, Protocol: model.SOFTETHER, Port: 5556, Enable: true, Settings: "{invalid-json"},
+	}
+	if err := (&SoftEtherService{}).syncRuntimeHubs(inbounds); err == nil {
+		t.Fatal("expected invalid enabled inbound settings to fail reconciliation")
+	}
+	if raw, err := os.ReadFile(logFile); err == nil {
+		out := string(raw)
+		if strings.Contains(out, "HubDelete") || strings.Contains(out, "ListenerDelete") {
+			t.Fatalf("destructive cleanup ran with an incomplete inbound view:\n%s", out)
+		}
+	} else if !os.IsNotExist(err) {
+		t.Fatalf("read vpncmd log: %v", err)
+	}
+}
