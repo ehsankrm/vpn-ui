@@ -35,6 +35,7 @@ func initModels() error {
 		&model.TrustedDevice{},
 		&model.TrustedDevicePolicy{},
 		&model.TrustedDevicePreference{},
+		&model.QuotaDashboardPreference{},
 		&model.AdminRole{},
 		&model.Inbound{},
 		&model.InboundAccess{},

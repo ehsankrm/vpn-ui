@@ -33,6 +33,9 @@ func registerQuotaDashboardRoutes(api *gin.RouterGroup) {
 	g.GET("", getQuotaDashboard)
 	g.GET("/:id/details", getQuotaDashboardDetails)
 	g.GET("/:id/ledger", listQuotaDashboardLedger)
+	g.GET("/preferences", getQuotaDashboardPreference)
+	g.GET("/preferences/:userId", getQuotaDashboardPreference)
+	g.PUT("/preferences/:userId", saveQuotaDashboardPreference)
 	g.POST("/:id/allocations/:allocationId/auto-renew", configureQuotaAllocationAutoRenew)
 
 	policies := api.Group("/quota/policies", requireQuotaDashboardCaller())
@@ -64,6 +67,74 @@ func requireQuotaDashboardCaller() gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+
+func defaultQuotaDashboardPreference(userID int) model.QuotaDashboardPreference {
+	return model.QuotaDashboardPreference{UserID:userID, Summary:true, Consumption:true, ClientCapacity:true, LimitsSpeed:true, History:true, AutoRenew:true}
+}
+
+func loadQuotaDashboardPreference(db *gorm.DB, userID int) (model.QuotaDashboardPreference, error) {
+	pref := defaultQuotaDashboardPreference(userID)
+	err := db.Where("user_id = ?", userID).First(&pref).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) { return pref, nil }
+	return pref, err
+}
+
+func getQuotaDashboardPreference(c *gin.Context) {
+	caller := session.GetLoginUser(c)
+	if caller == nil || database.GetDB() == nil { jsonObj(c,nil,errors.New("database unavailable")); return }
+	targetID := caller.Id
+	if raw := strings.TrimSpace(c.Param("userId")); raw != "" {
+		id, err := strconv.Atoi(raw)
+		if err != nil || id <= 0 { jsonObj(c,nil,errors.New("invalid userId")); return }
+		targetID = id
+	}
+	if targetID != caller.Id && !caller.IsSuperAdmin { deny(c,http.StatusForbidden,"pages.admins.ownerOnly",landingPath(c)); return }
+	var target model.User
+	if err := database.GetDB().Select("id","is_super_admin","is_reseller").First(&target,targetID).Error; err != nil { jsonObj(c,nil,err); return }
+	if target.IsSuperAdmin { jsonObj(c,defaultQuotaDashboardPreference(targetID),nil); return }
+	pref,err := loadQuotaDashboardPreference(database.GetDB(),targetID)
+	jsonObj(c,pref,err)
+}
+
+func saveQuotaDashboardPreference(c *gin.Context) {
+	caller := session.GetLoginUser(c)
+	if caller == nil || !caller.IsSuperAdmin { deny(c,http.StatusForbidden,"pages.admins.ownerOnly",landingPath(c)); return }
+	db := database.GetDB()
+	if db == nil { jsonObj(c,nil,errors.New("database unavailable")); return }
+	targetID,err := strconv.Atoi(c.Param("userId"))
+	if err != nil || targetID <= 0 { jsonObj(c,nil,errors.New("invalid userId")); return }
+	var target model.User
+	if err := db.Select("id","is_super_admin").First(&target,targetID).Error; err != nil { jsonObj(c,nil,err); return }
+	if target.IsSuperAdmin { jsonObj(c,nil,errors.New("main admin dashboard visibility is immutable")); return }
+	var pref model.QuotaDashboardPreference
+	if err := c.ShouldBindJSON(&pref); err != nil { jsonObj(c,nil,err); return }
+	pref.UserID = targetID
+	err = db.Save(&pref).Error
+	jsonObj(c,pref,err)
+}
+
+func applyQuotaDashboardPreference(resp *database.QuotaDashboardResponse, pref model.QuotaDashboardPreference) {
+	if resp == nil { return }
+	for i := range resp.Quotas {
+		q := &resp.Quotas[i]
+		if !pref.Summary {
+			q.InitialCreditBytes=0; q.TotalBalanceBytes=0; q.UnallocatedBalanceBytes=0; q.AccountingBalanced=false; q.InvariantDeltaBytes=0
+		}
+		if !pref.Consumption {
+			q.ConsumedBytes=0; q.OverageBytes=0; q.UnmappedBytes=0; q.RefundedBytes=0; q.AdjustmentBytes=0
+		}
+		if !pref.ClientCapacity {
+			q.ClientAssignedBytes=0; q.ClientRealRemainingBytes=0; q.ReservedBytes=0; q.ClientCount=0; q.MaxClients=0; q.DefaultAllocationBytes=0; q.RemainingClientCapacity=0
+		}
+		if !pref.LimitsSpeed {
+			q.SpeedLimitUpBytesPerSecond=0; q.SpeedLimitDownBytesPerSecond=0; q.DailyLimitBytes=0; q.MonthlyLimitBytes=0; q.YearlyLimitBytes=0; q.AllowedGroupIDs=[]int{}; q.StartsAt=0; q.ExpiresAt=0
+		}
+		if !pref.History { q.History=database.QuotaLedgerHistorySummary{}; q.RecentEntries=[]database.QuotaLedgerHistoryEntry{} }
+		if !pref.AutoRenew { q.AutoRenewEnabled=false; q.AutoRenewCount=0; q.AutoRenewLimit=0 }
+	}
+	if !pref.Summary { resp.Owners=[]database.QuotaOwnerSummary{} }
 }
 
 func getQuotaDashboard(c *gin.Context) {
@@ -99,6 +170,11 @@ func getQuotaDashboard(c *gin.Context) {
 	if errors.Is(err, database.ErrQuotaDashboardAccessDenied) {
 		deny(c, http.StatusForbidden, "pages.admins.ownerOnly", landingPath(c))
 		return
+	}
+	if err == nil && caller != nil && !caller.IsSuperAdmin {
+		pref, prefErr := loadQuotaDashboardPreference(db, caller.Id)
+		if prefErr != nil { jsonObj(c,nil,prefErr); return }
+		applyQuotaDashboardPreference(resp,pref)
 	}
 	jsonObj(c, resp, err)
 }
@@ -140,6 +216,11 @@ func listQuotaDashboardLedger(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "msg": "quota not found"})
 		return
 	}
+	if err == nil && caller != nil && !caller.IsSuperAdmin {
+		pref, prefErr := loadQuotaDashboardPreference(db, caller.Id)
+		if prefErr != nil { jsonObj(c,nil,prefErr); return }
+		if !pref.History { deny(c,http.StatusForbidden,"pages.admins.ownerOnly",landingPath(c)); return }
+	}
 	jsonObj(c, resp, err)
 }
 
@@ -163,6 +244,14 @@ func getQuotaDashboardDetails(c *gin.Context) {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "msg": "quota not found"})
 		return
+	}
+	if err == nil && caller != nil && !caller.IsSuperAdmin {
+		pref, prefErr := loadQuotaDashboardPreference(db, caller.Id)
+		if prefErr != nil { jsonObj(c,nil,prefErr); return }
+		if !pref.ClientCapacity && !pref.History { resp.Allocations=nil; resp.Lots=nil; resp.Operations=nil; resp.Ledger=nil }
+		if !pref.ClientCapacity { resp.Allocations=nil; resp.Lots=nil }
+		if !pref.History { resp.Operations=nil; resp.Ledger=nil }
+		applyQuotaDashboardPreference(&database.QuotaDashboardResponse{Quotas:[]database.QuotaDashboardRow{resp.Quota}},pref)
 	}
 	jsonObj(c, resp, err)
 }
