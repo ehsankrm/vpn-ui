@@ -213,7 +213,7 @@
                       <div v-if="quotaVisibility.limitsSpeed" class="bo-muted">Start: [[ fmtUnix(q.startsAt) ]] | Expires: [[ fmtUnix(q.expiresAt) ]]</div>
                     </div>
                     <div :style="{ marginTop: '10px', display: 'flex', justifyContent: 'flex-end', gap: '8px' }">
-                      <a-button size="small" icon="eye" v-if="quotaVisibility.clientCapacity || quotaVisibility.history" @click="openQuotaDetails(q)">Details</a-button>
+                      <a-button size="small" icon="eye" v-if="quotaVisibility.summary || quotaVisibility.clientCapacity || quotaVisibility.history || quotaVisibility.limitsSpeed || quotaVisibility.autoRenew" @click="openQuotaDetails(q)">Details</a-button>
                       <a-button size="small" icon="unordered-list" v-if="quotaVisibility.history" @click="openQuotaLedger(q)">Ledger History ([[ q.history ? q.history.totalEntries : 0 ]])</a-button>
                     </div>
                   </div>
@@ -287,19 +287,19 @@
                       Speed: [[ fmtMbps(quotaDetails.data.quota.speedLimitDownBytesPerSecond) ]]
                     </div>
                     <a-tabs default-active-key="allocs" size="small">
-                      <a-tab-pane key="allocs" :tab="'Clients (' + (quotaDetails.data.allocations || []).length + ')'">
+                      <a-tab-pane v-if="quotaVisibility.clientCapacity" key="allocs" :tab="'Clients (' + (quotaDetails.data.allocations || []).length + ')'">
                         <div v-for="a in (quotaDetails.data.allocations || [])" :key="'al-' + a.id" style="font-size:12px; padding:8px 0; border-bottom:1px solid var(--border, rgba(128,128,128,0.2));">
                           <div><b>[[ a.accountEmail ]]</b> ([[ a.state ]]) — Assigned: [[ fmtBytes(a.assignedBytes) ]] | Consumed: [[ fmtBytes(a.consumedBytes) ]] | Reserved: [[ fmtBytes(a.reservedBytes) ]]</div>
                           <div class="bo-muted">Package: [[ fmtBytes(a.packageQuotaBytes) ]] | Expires: [[ fmtUnix(a.expiresAt) ]] | Auto-Renew: [[ a.autoRenewEnabled ? ('ON (' + a.autoRenewCount + '/' + (a.autoRenewLimit || '∞') + ')') : 'OFF' ]]</div>
-                          <div style="margin-top:4px;"><a-button size="small" @click="openAllocationAutoRenew(quotaDetails.data.quota, a)">Configure Auto-Renew</a-button></div>
+                          <div style="margin-top:4px;"><a-button v-if="quotaVisibility.autoRenew" size="small" @click="openAllocationAutoRenew(quotaDetails.data.quota, a)">Configure Auto-Renew</a-button></div>
                         </div>
                       </a-tab-pane>
-                      <a-tab-pane key="lots" :tab="'Lots &amp; Renewals (' + (quotaDetails.data.lots || []).length + ')'">
+                      <a-tab-pane v-if="quotaVisibility.summary" key="lots" :tab="'Lots &amp; Renewals (' + (quotaDetails.data.lots || []).length + ')'">
                         <div v-for="l in (quotaDetails.data.lots || [])" :key="'lt-' + l.id" style="font-size:12px; padding:4px 0; border-bottom:1px solid var(--border, rgba(128,128,128,0.2));">
                           Lot #[[ l.id ]] ([[ l.lotKey ]] / [[ l.state ]]) — Granted: [[ fmtBytes(l.grantedBytes) ]] | Available: [[ fmtBytes(l.availableBytes) ]] | Reserved: [[ fmtBytes(l.reservedBytes) ]]
                         </div>
                       </a-tab-pane>
-                      <a-tab-pane key="ops" :tab="'Operations (' + (quotaDetails.data.operations || []).length + ')'">
+                      <a-tab-pane v-if="quotaVisibility.history" key="ops" :tab="'Operations (' + (quotaDetails.data.operations || []).length + ')'">
                         <div v-for="op in (quotaDetails.data.operations || [])" :key="'op-' + op.id" style="font-size:12px; padding:4px 0; border-bottom:1px solid var(--border, rgba(128,128,128,0.2));">
                           #[[ op.id ]] [[ op.operationType ]] ([[ op.state ]]) — [[ fmtUnix(op.createdAt) ]]
                         </div>

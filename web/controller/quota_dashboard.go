@@ -255,9 +255,16 @@ func getQuotaDashboardDetails(c *gin.Context) {
 	if err == nil && caller != nil && !caller.IsSuperAdmin {
 		pref, prefErr := loadQuotaDashboardPreference(db, caller.Id)
 		if prefErr != nil { jsonObj(c,nil,prefErr); return }
-		if !pref.ClientCapacity && !pref.History { resp.Allocations=nil; resp.Lots=nil; resp.Operations=nil; resp.Ledger=nil }
-		if !pref.ClientCapacity { resp.Allocations=nil; resp.Lots=nil }
-		if !pref.History { resp.Operations=nil; resp.Ledger=nil }
+		if !pref.ClientCapacity { resp.Allocations = nil }
+		if !pref.Summary { resp.Lots = nil }
+		if !pref.History { resp.Operations = nil; resp.Ledger = nil }
+		if !pref.AutoRenew {
+			for i := range resp.Allocations {
+				resp.Allocations[i].AutoRenewEnabled = false
+				resp.Allocations[i].AutoRenewCount = 0
+				resp.Allocations[i].AutoRenewLimit = 0
+			}
+		}
 		tmp := &database.QuotaDashboardResponse{Quotas: []database.QuotaDashboardRow{resp.Quota}}
 		applyQuotaDashboardPreference(tmp, pref)
 		resp.Quota = tmp.Quotas[0]
