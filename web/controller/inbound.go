@@ -3379,13 +3379,26 @@ func softEtherClientIDForEmail(inbound *model.Inbound, email string) (string, er
 		return "", fmt.Errorf("parse SoftEther inbound %d settings before delete: %w", inbound.Id, err)
 	}
 	wanted := strings.TrimSpace(email)
-	if wanted == "" { return "", fmt.Errorf("empty client email") }
+	if wanted == "" {
+		return "", fmt.Errorf("empty client email")
+	}
+	identities := make(map[string]struct{})
 	for _, client := range settings.Clients {
-		if strings.EqualFold(strings.TrimSpace(client.Email), wanted) && strings.TrimSpace(client.ID) != "" {
-			return strings.TrimSpace(client.ID), nil
+		id := strings.TrimSpace(client.ID)
+		if strings.EqualFold(strings.TrimSpace(client.Email), wanted) && id != "" {
+			identities[id] = struct{}{}
 		}
 	}
-	return "", fmt.Errorf("SoftEther client %q not found in inbound %d", email, inbound.Id)
+	if len(identities) == 0 {
+		return "", fmt.Errorf("SoftEther client %q not found in inbound %d", email, inbound.Id)
+	}
+	if len(identities) > 1 {
+		return "", fmt.Errorf("SoftEther client email %q maps to multiple runtime identities in inbound %d", email, inbound.Id)
+	}
+	for id := range identities {
+		return id, nil
+	}
+	return "", fmt.Errorf("SoftEther client %q has no runtime identity in inbound %d", email, inbound.Id)
 }
 
 // callerOwnsInbound reports whether the logged-in admin may act on this inbound.
