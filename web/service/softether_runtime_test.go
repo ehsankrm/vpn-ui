@@ -6,6 +6,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/mhsanaei/3x-ui/v2/database"
+	"github.com/mhsanaei/3x-ui/v2/database/model"
 )
 
 func TestParseSoftEtherUserList(t *testing.T) {
@@ -117,5 +120,57 @@ func TestEnsureSoftEtherUserManaged(t *testing.T) {
 				t.Fatalf("ensureSoftEtherUserManaged managed=%v wantManaged=%v", managed, tc.wantManaged)
 			}
 		})
+	}
+}
+
+func TestSoftEtherInfrastructureOwnershipIsDurableAndFailClosed(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "ownership.db")); err != nil {
+		t.Fatalf("init ownership db: %v", err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+
+	tmp := t.TempDir()
+	vpncmd := filepath.Join(tmp, "vpncmd")
+	createScript := "#!/bin/sh\nexit 0\n"
+	if err := os.WriteFile(vpncmd, []byte(createScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	managed, err := ensureSoftEtherResourceOwned(vpncmd, "hub", "PANEL_HUB", 10, "localhost", "/SERVER", "/CMD", "HubCreate", "PANEL_HUB", "/PASSWORD:")
+	if err != nil || !managed {
+		t.Fatalf("newly-created hub ownership managed=%v err=%v", managed, err)
+	}
+	var ownership model.SoftEtherResourceOwnership
+	if err := database.GetDB().Where("resource_type = ? AND resource_key = ?", "hub", "PANEL_HUB").First(&ownership).Error; err != nil {
+		t.Fatalf("durable hub ownership missing: %v", err)
+	}
+	var bindings int64
+	if err := database.GetDB().Model(&model.SoftEtherResourceBinding{}).Where("resource_id = ?", ownership.Id).Count(&bindings).Error; err != nil || bindings != 1 {
+		t.Fatalf("first inbound binding count=%d err=%v", bindings, err)
+	}
+
+	// An existing resource without a DB ownership marker is not auto-adopted.
+	manualScript := "#!/bin/sh\nprintf 'The specified hub already exists.\\n'\nexit 1\n"
+	if err := os.WriteFile(vpncmd, []byte(manualScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	managed, err = ensureSoftEtherResourceOwned(vpncmd, "hub", "MANUAL_HUB", 11, "localhost", "/SERVER", "/CMD", "HubCreate", "MANUAL_HUB", "/PASSWORD:")
+	if err != nil || managed {
+		t.Fatalf("unowned existing hub must remain unmanaged; managed=%v err=%v", managed, err)
+	}
+
+	// A second inbound may intentionally share a panel-owned hub; the binding is
+	// persisted independently instead of assuming one inbound owns the resource.
+	managed, err = ensureSoftEtherResourceOwned(vpncmd, "hub", "PANEL_HUB", 12, "localhost", "/SERVER", "/CMD", "HubCreate", "PANEL_HUB", "/PASSWORD:")
+	if err != nil || !managed {
+		t.Fatalf("shared managed hub was not recognized; managed=%v err=%v", managed, err)
+	}
+	if err := database.GetDB().Model(&model.SoftEtherResourceBinding{}).Where("resource_id = ?", ownership.Id).Count(&bindings).Error; err != nil || bindings != 2 {
+		t.Fatalf("shared hub binding count=%d err=%v, want 2", bindings, err)
+	}
+	if ok, err := softEtherResourceIsOwned(database.GetDB(), "hub", "PANEL_HUB", 12); err != nil || !ok {
+		t.Fatalf("second inbound ownership check=%v err=%v", ok, err)
+	}
+	if ok, err := softEtherResourceIsOwned(database.GetDB(), "hub", "PANEL_HUB", 99); err != nil || ok {
+		t.Fatalf("unbound inbound unexpectedly owns shared hub: %v err=%v", ok, err)
 	}
 }

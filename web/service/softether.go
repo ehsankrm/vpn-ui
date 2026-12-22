@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -26,6 +27,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/util/json_util"
 	"github.com/mhsanaei/3x-ui/v2/web/service/rbridge"
 	"github.com/mhsanaei/3x-ui/v2/xray"
+	"gorm.io/gorm"
 )
 
 const (
@@ -314,6 +316,9 @@ func (s *SoftEtherService) DeleteRuntimeClient(inbound *model.Inbound, clientID 
 		return fmt.Errorf("parse SoftEther inbound %d settings: %w", inbound.Id, err)
 	}
 	hub := settings.effectiveHub(inbound.Id)
+	managedHub, ownershipErr := softEtherResourceIsOwned(database.GetDB(), "hub", hub, inbound.Id)
+	if ownershipErr != nil { return ownershipErr }
+	if !managedHub { return fmt.Errorf("refusing to delete client from unowned SoftEther hub %q", hub) }
 	listOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserList").CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("list SoftEther users in hub %s before deleting %q: %w: %s", hub, clientID, err, sanitizeSecretLog(strings.TrimSpace(string(listOut))))
@@ -372,6 +377,17 @@ func (s *SoftEtherService) syncRuntimeHubClients(inbounds []*model.Inbound) erro
 			continue
 		}
 		hub := st.effectiveHub(ib.Id)
+		managedHub, ownershipErr := softEtherResourceIsOwned(database.GetDB(), "hub", hub, ib.Id)
+		if ownershipErr != nil {
+			recordErr(ownershipErr)
+			cleanupSafe = false
+			continue
+		}
+		if !managedHub {
+			recordErr(fmt.Errorf("refusing to reconcile clients in unowned SoftEther hub %q", hub))
+			cleanupSafe = false
+			continue
+		}
 		if desiredByHub[hub] == nil {
 			desiredByHub[hub] = make(map[string]bool)
 		}
@@ -597,6 +613,69 @@ func deleteStaleVpnUIUsers(vpncmd, hub string, desired map[string]bool) error {
 	return firstErr
 }
 
+
+// ensureSoftEtherResourceOwned creates a SoftEther resource only through vpncmd and
+// persists durable ownership before any dependent settings are changed. An
+// already-existing resource is manageable only when this database has a matching
+// ownership record; names and ports alone are never evidence of ownership.
+func ensureSoftEtherResourceOwned(vpncmd, resourceType, resourceKey string, inboundID int, args ...string) (bool, error) {
+	db := database.GetDB()
+	if db == nil { return false, fmt.Errorf("SoftEther ownership database unavailable") }
+	out, commandErr := exec.Command(vpncmd, args...).CombinedOutput()
+	if commandErr == nil {
+		if err := persistSoftEtherResourceOwnership(db, resourceType, resourceKey, inboundID); err != nil {
+			return false, fmt.Errorf("persist ownership for newly-created SoftEther %s %q: %w", resourceType, resourceKey, err)
+		}
+		return true, nil
+	}
+	message := sanitizeSecretLog(strings.TrimSpace(string(out)))
+	if !strings.Contains(strings.ToLower(message), "already exists") {
+		if message != "" { return false, fmt.Errorf("create SoftEther %s %q: %w: %s", resourceType, resourceKey, commandErr, message) }
+		return false, fmt.Errorf("create SoftEther %s %q: %w", resourceType, resourceKey, commandErr)
+	}
+	var owned model.SoftEtherResourceOwnership
+	if err := db.Where("resource_type = ? AND resource_key = ?", resourceType, resourceKey).First(&owned).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) { return false, nil }
+		return false, fmt.Errorf("read SoftEther ownership for %s %q: %w", resourceType, resourceKey, err)
+	}
+	if err := persistSoftEtherResourceBinding(db, owned.Id, inboundID); err != nil {
+		return false, fmt.Errorf("bind existing managed SoftEther %s %q to inbound %d: %w", resourceType, resourceKey, inboundID, err)
+	}
+	return true, nil
+}
+
+func persistSoftEtherResourceOwnership(db *gorm.DB, resourceType, resourceKey string, inboundID int) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		var owned model.SoftEtherResourceOwnership
+		err := tx.Where("resource_type = ? AND resource_key = ?", resourceType, resourceKey).First(&owned).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			owned = model.SoftEtherResourceOwnership{ResourceType: resourceType, ResourceKey: resourceKey, CreatedAt: time.Now().Unix()}
+			if err := tx.Create(&owned).Error; err != nil { return err }
+		} else if err != nil { return err }
+		return persistSoftEtherResourceBinding(tx, owned.Id, inboundID)
+	})
+}
+
+func persistSoftEtherResourceBinding(tx *gorm.DB, resourceID, inboundID int) error {
+	var binding model.SoftEtherResourceBinding
+	err := tx.Where("resource_id = ? AND inbound_id = ?", resourceID, inboundID).First(&binding).Error
+	if err == nil { return nil }
+	if !errors.Is(err, gorm.ErrRecordNotFound) { return err }
+	return tx.Create(&model.SoftEtherResourceBinding{ResourceID: resourceID, InboundID: inboundID, CreatedAt: time.Now().Unix()}).Error
+}
+
+func softEtherResourceIsOwned(db *gorm.DB, resourceType, resourceKey string, inboundID int) (bool, error) {
+	if db == nil { return false, fmt.Errorf("SoftEther ownership database unavailable") }
+	var owned model.SoftEtherResourceOwnership
+	if err := db.Where("resource_type = ? AND resource_key = ?", resourceType, resourceKey).First(&owned).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) { return false, nil }
+		return false, err
+	}
+	var count int64
+	if err := db.Model(&model.SoftEtherResourceBinding{}).Where("resource_id = ? AND inbound_id = ?", owned.Id, inboundID).Count(&count).Error; err != nil { return false, err }
+	return count == 1, nil
+}
+
 func runVpncmdChecked(vpncmd string, allowAlreadyExists bool, args ...string) error {
 	out, err := exec.Command(vpncmd, args...).CombinedOutput()
 	if err == nil {
@@ -658,9 +737,22 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 			// infrastructure. Cleanup can be re-enabled once ownership is persisted.
 			continue
 		}
-		recordErr(runVpncmdChecked(vpncmd, true, "localhost", "/SERVER", "/CMD", "HubCreate", hub, "/PASSWORD:"))
+		hubManaged, hubErr := ensureSoftEtherResourceOwned(vpncmd, "hub", hub, ib.Id, "localhost", "/SERVER", "/CMD", "HubCreate", hub, "/PASSWORD:")
+		if hubErr != nil {
+			recordErr(hubErr)
+			continue
+		}
+		if !hubManaged {
+			recordErr(fmt.Errorf("refusing to modify unowned SoftEther hub %q; explicit owner adoption is required", hub))
+			continue
+		}
 		if ib.Port > 0 {
-			recordErr(runVpncmdChecked(vpncmd, true, "localhost", "/SERVER", "/CMD", "ListenerCreate", strconv.Itoa(ib.Port)))
+			listenerManaged, listenerErr := ensureSoftEtherResourceOwned(vpncmd, "listener", strconv.Itoa(ib.Port), ib.Id, "localhost", "/SERVER", "/CMD", "ListenerCreate", strconv.Itoa(ib.Port))
+			if listenerErr != nil {
+				recordErr(listenerErr)
+			} else if !listenerManaged {
+				recordErr(fmt.Errorf("SoftEther listener %d already exists without a panel ownership record; leaving it untouched", ib.Port))
+			}
 		}
 		if st.authMode() == "radius" && radiusSecret != "" {
 			recordErr(runVpncmdScript(vpncmd, "/HUB:"+hub, "RadiusServerSet 127.0.0.1:1812 /SECRET:"+radiusSecret+" /RETRY_INTERVAL:500\n"))
@@ -687,15 +779,22 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 				tapDev := fmt.Sprintf("se%d", ib.Id)
 				kernelTap := "tap_" + tapDev
 				vhIP := fmt.Sprintf("%d.%d.%d.254", ip4[0], ip4[1], ip4[2])
-				recordErr(runVpncmdChecked(vpncmd, true, "localhost", "/SERVER", "/CMD", "BridgeCreate", hub, "/DEVICE:"+tapDev, "/TAP:yes"))
-				_ = exec.Command("ip", "addr", "replace", fmt.Sprintf("%s/%d", gw, prefix), "dev", kernelTap).Run()
-				_ = exec.Command("ip", "link", "set", kernelTap, "up").Run()
-				recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "SecureNatEnable"))
-				recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "SecureNatHostSet", "/MAC:none", "/IP:"+vhIP, "/MASK:"+maskStr))
-				recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "NatDisable"))
-				recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "DhcpSet",
-					"/START:"+startIP, "/END:"+endIP, "/MASK:"+maskStr, "/EXPIRE:7200",
-					"/GW:"+gw, "/DNS:"+dns1, "/DNS2:"+dns2, "/DOMAIN:none", "/LOG:no"))
+				bridgeKey := hub + "/" + tapDev
+				bridgeManaged, bridgeErr := ensureSoftEtherResourceOwned(vpncmd, "bridge", bridgeKey, ib.Id, "localhost", "/SERVER", "/CMD", "BridgeCreate", hub, "/DEVICE:"+tapDev, "/TAP:yes")
+				if bridgeErr != nil {
+					recordErr(bridgeErr)
+				} else if !bridgeManaged {
+					recordErr(fmt.Errorf("SoftEther bridge %q already exists without a panel ownership record; leaving TAP and Hub networking settings untouched", bridgeKey))
+				} else {
+					if err := exec.Command("ip", "addr", "replace", fmt.Sprintf("%s/%d", gw, prefix), "dev", kernelTap).Run(); err != nil { recordErr(fmt.Errorf("configure SoftEther TAP address %s: %w", kernelTap, err)) }
+					if err := exec.Command("ip", "link", "set", kernelTap, "up").Run(); err != nil { recordErr(fmt.Errorf("activate SoftEther TAP %s: %w", kernelTap, err)) }
+					recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "SecureNatEnable"))
+					recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "SecureNatHostSet", "/MAC:none", "/IP:"+vhIP, "/MASK:"+maskStr))
+					recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "NatDisable"))
+					recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "DhcpSet",
+						"/START:"+startIP, "/END:"+endIP, "/MASK:"+maskStr, "/EXPIRE:7200",
+						"/GW:"+gw, "/DNS:"+dns1, "/DNS2:"+dns2, "/DOMAIN:none", "/LOG:no"))
+				}
 			}
 		}
 		if desiredByHub[hub] == nil {

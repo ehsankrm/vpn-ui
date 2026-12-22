@@ -112,6 +112,8 @@ func initModels() error {
 		&model.RadiusRequestDedup{},
 		&model.QuotaAlertSetting{},
 		&model.QuotaNotification{},
+		&model.SoftEtherResourceOwnership{},
+		&model.SoftEtherResourceBinding{},
 	}
 	for _, model := range models {
 		if err := db.AutoMigrate(model); err != nil {
