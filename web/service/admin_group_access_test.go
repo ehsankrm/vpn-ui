@@ -75,8 +75,9 @@ func TestGroupsAdministratorUpgradePreservesScopeAndIndependentPermissions(t *te
 	if err != nil || len(assigned) != 1 {
 		t.Fatal(assigned, err)
 	}
-	if assigned[0] == groups[0].ID {
-		t.Fatal("partial old grant was widened to the expanded group")
+	assignedInboundIDs, err := groupInboundIDs(db, assigned)
+	if err != nil || !reflect.DeepEqual(assignedInboundIDs, []int{a.Id}) {
+		t.Fatal("legacy inbound-only grant was not mapped to its exact group", assignedInboundIDs, err)
 	}
 	// Move b out of its original group before adding it to a's group. An
 	// inbound cannot be attached to two groups, even when expanding admin scope.
