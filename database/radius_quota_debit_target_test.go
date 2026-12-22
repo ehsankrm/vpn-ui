@@ -141,6 +141,21 @@ func TestInspectRadiusQuotaDebitTargetAcceptsExplicitMultiGroupScope(t *testing.
 	}
 }
 
+func TestInspectRadiusQuotaDebitTargetAcceptsSharedScopeWithAnchorAllocationGroup(t *testing.T) {
+	db, allocation, lot := radiusDebitTargetDB(t)
+	// The allocation keeps its first group as a legacy anchor while the quota
+	// explicitly covers a second group. Both group memberships share one allocation.
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: allocation.QuotaID, GroupID: 8}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: allocation.QuotaID, GroupID: 9}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InspectRadiusQuotaDebitTarget(db, allocation.Id, 42, 9, lot.Id, 1, time.Unix(300, 0)); err != nil {
+		t.Fatalf("explicit scope must authorize the second group despite the allocation anchor: %v", err)
+	}
+}
+
 func TestInspectRadiusQuotaDebitTargetReturnsAuthenticatedGroupForSharedScope(t *testing.T) {
 	db, allocation, lot := radiusDebitTargetDB(t)
 	if err := db.Model(&model.Quota{}).Where("id = ?", allocation.QuotaID).Update("group_id", 0).Error; err != nil {
