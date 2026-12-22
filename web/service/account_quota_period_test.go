@@ -302,6 +302,7 @@ func TestExhaustedAllocationWithStaleActiveStateDoesNotPreserveMembership(t *tes
 	}
 	if err := db.AutoMigrate(
 		&model.Account{}, &model.AccountInbound{}, &model.Inbound{},
+		&model.ClientGroup{}, &model.GroupInbound{}, &model.AccountGroup{},
 		&model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaAllocation{},
 	); err != nil {
 		t.Fatal(err)
@@ -310,37 +311,31 @@ func TestExhaustedAllocationWithStaleActiveStateDoesNotPreserveMembership(t *tes
 	if err := db.Create(&account).Error; err != nil {
 		t.Fatal(err)
 	}
-	for _, groupID := range []int{41, 42} {
+	for _, pair := range []struct{ inboundID, groupID int }{{41, 141}, {42, 142}} {
 		raw, _ := json.Marshal(map[string]any{"clients": []map[string]any{{
 			"email": account.Email, "id": account.UUID, "enable": true,
 		}}})
 		tag := "stale-group-41"
-		if groupID == 42 {
-			tag = "stale-group-42"
-		}
-		inbound := model.Inbound{Id: groupID, Tag: tag,
+		if pair.inboundID == 42 { tag = "stale-group-42" }
+		inbound := model.Inbound{Id: pair.inboundID, Tag: tag,
 			Protocol: model.VLESS, Settings: string(raw),
 			StreamSettings: `{"network":"tcp","security":"tls"}`}
-		if err := db.Create(&inbound).Error; err != nil {
-			t.Fatal(err)
-		}
-		if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: groupID}).Error; err != nil {
-			t.Fatal(err)
-		}
-		seedQuotaPeriodGroupMembership(t, db, account.Id, groupID, groupID)
+		if err := db.Create(&inbound).Error; err != nil { t.Fatal(err) }
+		if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: pair.inboundID}).Error; err != nil { t.Fatal(err) }
+		seedQuotaPeriodGroupMembership(t, db, account.Id, pair.inboundID, pair.groupID)
 	}
 	exhaustedQuota := model.Quota{Id: 401, OwnerUserID: 1, Name: "exhausted", State: model.QuotaStateActive}
-	staleQuota := model.Quota{Id: 402, OwnerUserID: 1, Name: "stale-active", GroupID: 42, State: model.QuotaStateActive}
+	staleQuota := model.Quota{Id: 402, OwnerUserID: 1, Name: "stale-active", GroupID: 142, State: model.QuotaStateActive}
 	if err := db.Create(&exhaustedQuota).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&staleQuota).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.QuotaGroupScope{QuotaID: exhaustedQuota.Id, GroupID: 41}).Error; err != nil {
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: exhaustedQuota.Id, GroupID: 141}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.QuotaGroupScope{QuotaID: exhaustedQuota.Id, GroupID: 42}).Error; err != nil {
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: exhaustedQuota.Id, GroupID: 142}).Error; err != nil {
 		t.Fatal(err)
 	}
 	exhausted := model.QuotaAllocation{
@@ -349,7 +344,7 @@ func TestExhaustedAllocationWithStaleActiveStateDoesNotPreserveMembership(t *tes
 	}
 	staleActive := model.QuotaAllocation{
 		QuotaID: staleQuota.Id, AccountID: account.Id, AccountEmail: account.Email,
-		GroupID: 42, AssignedBytes: 100, ConsumedBytes: 100, State: model.QuotaAllocationActive,
+		GroupID: 142, AssignedBytes: 100, ConsumedBytes: 100, State: model.QuotaAllocationActive,
 	}
 	if err := db.Create(&exhausted).Error; err != nil {
 		t.Fatal(err)
@@ -365,7 +360,7 @@ func TestExhaustedAllocationWithStaleActiveStateDoesNotPreserveMembership(t *tes
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if !suspended[41]["stale-active@test"] || !suspended[42]["stale-active@test"] {
+	if !suspended[141]["stale-active@test"] || !suspended[142]["stale-active@test"] {
 		t.Fatalf("zero-balance active allocation must not preserve either group: %+v", suspended)
 	}
 	for _, groupID := range []int{41, 42} {
@@ -388,6 +383,7 @@ func TestExhaustedSharedQuotaOnlyProjectsOntoExistingAccountGroups(t *testing.T)
 	}
 	if err := db.AutoMigrate(
 		&model.Account{}, &model.AccountInbound{}, &model.Inbound{},
+		&model.ClientGroup{}, &model.GroupInbound{}, &model.AccountGroup{},
 		&model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaAllocation{},
 	); err != nil {
 		t.Fatal(err)
@@ -407,7 +403,7 @@ func TestExhaustedSharedQuotaOnlyProjectsOntoExistingAccountGroups(t *testing.T)
 	if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: inbound.Id}).Error; err != nil {
 		t.Fatal(err)
 	}
-	seedQuotaPeriodGroupMembership(t, db, account.Id, inbound.Id, inbound.Id)
+	seedQuotaPeriodGroupMembership(t, db, account.Id, inbound.Id, 161)
 	quota := model.Quota{Id: 501, OwnerUserID: 1, Name: "multi-group-scope", State: model.QuotaStateActive}
 	if err := db.Create(&quota).Error; err != nil {
 		t.Fatal(err)
@@ -419,7 +415,7 @@ func TestExhaustedSharedQuotaOnlyProjectsOntoExistingAccountGroups(t *testing.T)
 	}
 	allocation := model.QuotaAllocation{
 		QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email,
-		GroupID: 51, AssignedBytes: 100, ConsumedBytes: 100,
+		GroupID: 151, AssignedBytes: 100, ConsumedBytes: 100,
 		State: model.QuotaAllocationExhausted,
 	}
 	if err := db.Create(&allocation).Error; err != nil {
@@ -434,7 +430,7 @@ func TestExhaustedSharedQuotaOnlyProjectsOntoExistingAccountGroups(t *testing.T)
 	}); err != nil {
 		t.Fatalf("shared quota with an optional group lacking this account must reconcile: %v", err)
 	}
-	if !suspended[51]["sparse-scope@test"] || len(suspended) != 1 {
+	if !suspended[151]["sparse-scope@test"] || len(suspended) != 1 {
 		t.Fatalf("only the account's actual group should be suspended, got %+v", suspended)
 	}
 	var membership model.AccountInbound
@@ -455,6 +451,7 @@ func TestStaleActiveZeroBalanceAllocationCannotKeepMembershipOnline(t *testing.T
 	}
 	if err := db.AutoMigrate(
 		&model.Account{}, &model.AccountInbound{}, &model.Inbound{},
+		&model.ClientGroup{}, &model.GroupInbound{}, &model.AccountGroup{},
 		&model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaAllocation{},
 	); err != nil {
 		t.Fatal(err)
@@ -479,12 +476,12 @@ func TestStaleActiveZeroBalanceAllocationCannotKeepMembershipOnline(t *testing.T
 	if err := db.Create(&quota).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: inbound.Id}).Error; err != nil {
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: 161}).Error; err != nil {
 		t.Fatal(err)
 	}
 	allocation := model.QuotaAllocation{
 		QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email,
-		GroupID: inbound.Id, AssignedBytes: 100, ConsumedBytes: 100,
+		GroupID: 161, AssignedBytes: 100, ConsumedBytes: 100,
 		State: model.QuotaAllocationActive,
 	}
 	if err := db.Create(&allocation).Error; err != nil {
@@ -499,7 +496,7 @@ func TestStaleActiveZeroBalanceAllocationCannotKeepMembershipOnline(t *testing.T
 	}); err != nil {
 		t.Fatalf("stale active zero-balance allocation must reconcile safely: %v", err)
 	}
-	if !suspended[inbound.Id]["stale-only@test"] {
+	if !suspended[161]["stale-only@test"] {
 		t.Fatalf("zero-balance active allocation must not preserve membership: %+v", suspended)
 	}
 	var membership model.AccountInbound

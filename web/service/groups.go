@@ -596,6 +596,7 @@ func (s *GroupService) Save(user *model.User, id int, name string, inboundIDs []
 		for _, link := range existingLinks {
 			if link.GroupID == group.ID { continue }
 			if !editableGroups[link.GroupID] { return errors.New("not found") }
+			if !user.Can(model.PermEditGroup) { return errors.New("not allowed") }
 			affectedGroupIDs = append(affectedGroupIDs, link.GroupID)
 		}
 		affectedGroupIDs = uniqueGroupIDs(affectedGroupIDs)

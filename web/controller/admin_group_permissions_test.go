@@ -75,7 +75,7 @@ func TestGroupsAdministratorRoleControlsEachGroupOperation(t *testing.T) {
 		}
 	}
 	setPermissions(model.PermAccessGroups | model.PermCreateGroup)
-	create := url.Values{"name": {"Created by scoped operator"}, "inboundIds": {strconv.Itoa(ib.Id)}}
+	create := url.Values{"name": {"Created by scoped operator"}}
 	got := call("POST", "/save", create)
 	if got["success"] != true {
 		t.Fatal("create grant denied", got)

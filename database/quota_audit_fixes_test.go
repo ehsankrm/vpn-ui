@@ -446,7 +446,7 @@ func TestQuotaClientDeleteRefundResolvesRepresentativeOwner(t *testing.T) {
 	if err := db.Where("account_id = ? AND group_id = ?", account.Id, groupID).Delete(&model.AccountGroup{}).Error; err != nil { t.Fatal(err) }
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		var err error
-		refunded, err = RefundQuotaClientByEmailTx(tx, 17, account.Email, "delete", "rep-delete-1")
+		refunded, err = RefundQuotaClientByEmailTx(tx, groupID, account.Email, "delete", "rep-delete-1")
 		return err
 	}); err != nil {
 		t.Fatalf("representative allocation refund after membership removal failed: %v", err)

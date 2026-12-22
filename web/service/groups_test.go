@@ -161,8 +161,8 @@ func TestGroupsDynamicUnionAndEmptyGroupPreserveAccounts(t *testing.T) {
 	if _, err := gs.Apply(root, "a", 0, []int{g.ID, other.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := gs.Save(root, 0, "Invalid duplicate", []int{b.Id}); err == nil {
-		t.Fatal("an inbound already assigned to a group must not be attached to a second group")
+	if _, _, err := gs.Save(root, other.ID, "Merged group", []int{a.Id, b.Id}); err != nil {
+		t.Fatalf("moving an inbound into an existing group should succeed atomically: %v", err)
 	}
 	if _, _, err := gs.Save(root, g.ID, "Shared", []int{a.Id}); err != nil {
 		t.Fatal(err)
@@ -228,6 +228,40 @@ func TestGroupsDynamicUnionAndEmptyGroupPreserveAccounts(t *testing.T) {
 	if !reflect.DeepEqual(ids, []int{a.Id}) {
 		t.Fatal("re-enabled group lost its members", ids)
 	}
+}
+
+
+func TestGroupSaveReassignsInboundAndReprojectsBothGroups(t *testing.T) {
+	accounts := newAccountsDB(t)
+	inboundA := seedInboundWithClients(t, model.VLESS, 43231, []map[string]any{
+		{"email":"move-a", "id":"11111111-1111-4111-8111-111111111131", "enable":true},
+	})
+	inboundB := seedInboundWithClients(t, model.Trojan, 43232, []map[string]any{
+		{"email":"move-b", "password":"move-b-pass", "enable":true},
+	})
+	accounts.MigrationAccounts()
+	gs := &GroupService{}
+	if err := gs.Migrate(); err != nil { t.Fatal(err) }
+	root := groupRoot(t)
+	groups := mustGroups(t)
+	var groupA, groupB GroupView
+	for _, group := range groups {
+		if reflect.DeepEqual(group.InboundIDs, []int{inboundA.Id}) { groupA = group }
+		if reflect.DeepEqual(group.InboundIDs, []int{inboundB.Id}) { groupB = group }
+	}
+	if groupA.ID == 0 || groupB.ID == 0 { t.Fatalf("expected singleton groups: %+v", groups) }
+	if _, _, err := gs.Save(root, groupB.ID, "Combined", []int{inboundA.Id, inboundB.Id}); err != nil {
+		t.Fatalf("reassign inbound to destination group: %v", err)
+	}
+	var links []model.GroupInbound
+	if err := database.GetDB().Where("inbound_id = ?", inboundA.Id).Find(&links).Error; err != nil { t.Fatal(err) }
+	if len(links) != 1 || links[0].GroupID != groupB.ID { t.Fatalf("inbound must have exactly one destination group: %+v", links) }
+	idsA, err := accounts.InboundIdsForEmail("move-a")
+	if err != nil { t.Fatal(err) }
+	if len(idsA) != 0 { t.Fatalf("source-group member must not silently gain destination services: %v", idsA) }
+	idsB, err := accounts.InboundIdsForEmail("move-b")
+	if err != nil { t.Fatal(err) }
+	if !reflect.DeepEqual(idsB, []int{inboundA.Id, inboundB.Id}) { t.Fatalf("destination-group member should receive both inbounds: %v", idsB) }
 }
 
 func TestGroupsMutationRollsBackAllUsersOnAdmissionFailure(t *testing.T) {
