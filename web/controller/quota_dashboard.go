@@ -37,6 +37,7 @@ func registerQuotaDashboardRoutes(api *gin.RouterGroup) {
 
 	policies := api.Group("/quota/policies", requireQuotaDashboardCaller())
 	policies.GET("", listQuotaPolicies)
+	policies.GET("/groups", listQuotaPolicyGroups)
 	policies.POST("", createQuotaPolicy)
 	policies.PUT("/:id", updateQuotaPolicy)
 	policies.POST("/:id/update", updateQuotaPolicy)
@@ -625,4 +626,15 @@ func closeQuotaPolicy(c *gin.Context) {
 		return tx.Model(&model.Quota{}).Where("id = ? AND owner_user_id = ? AND state = ?", quotaID, quota.OwnerUserID, model.QuotaStateActive).Update("state", model.QuotaStateClosed).Error
 	})
 	jsonObj(c, gin.H{"quotaId": quotaID, "closed": err == nil}, err)
+}
+
+func listQuotaPolicyGroups(c *gin.Context) {
+	caller := session.GetLoginUser(c)
+	groups, err := (&service.GroupService{}).List(caller, false)
+	if err != nil { jsonObj(c, nil, err); return }
+	visible := make([]service.GroupView, 0, len(groups))
+	for _, group := range groups {
+		if !group.Disabled { visible = append(visible, group) }
+	}
+	jsonObj(c, visible, nil)
 }

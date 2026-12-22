@@ -143,6 +143,37 @@
                 </a-alert>
               </a-card>
 
+              <a-card v-if="canManageQuotaPolicies()" title="Quota policies" style="margin-bottom:16px">
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+                  <a-button type="primary" icon="plus" @click="openQuotaPolicy()">Create policy</a-button>
+                  <a-button icon="reload" @click="loadQuotaPolicies()">Refresh</a-button>
+                </div>
+                <a-table :data-source="quotaPolicies" :columns="quotaColumns" :row-key="r=>r.quotaId" :pagination="false" :scroll="{x:800}">
+                  <template slot="quotaGroups" slot-scope="text,row">
+                    <a-tag v-for="id in row.allowedGroupIds" :key="id">[[ quotaGroupName(id) ]]</a-tag>
+                  </template>
+                  <template slot="quotaActions" slot-scope="text,row">
+                    <a-button size="small" @click="openQuotaPolicy(row)">Edit</a-button>
+                    <a-button v-if="row.state === 'active'" size="small" type="danger" @click="closeQuotaPolicy(row)">Close</a-button>
+                  </template>
+                </a-table>
+              </a-card>
+              <a-modal v-model="quotaPolicyModal.visible" title="Quota policy" @ok="saveQuotaPolicy" :confirm-loading="quotaPolicyModal.loading" :mask-closable="false" :class="themeSwitcher.currentTheme">
+                <a-form-item label="Policy name"><a-input v-model.trim="quotaPolicyModal.name" :max-length="256"></a-input></a-form-item>
+                <a-form-item label="Groups">
+                  <a-select mode="multiple" v-model="quotaPolicyModal.groupIds" style="width:100%" placeholder="Select one or more groups">
+                    <a-select-option v-for="group in quotaPolicyGroups" :key="group.id" :value="group.id">[[ group.name ]] (# [[ group.id ]])</a-select-option>
+                  </a-select>
+                </a-form-item>
+                <a-form-item label="Default allocation (bytes)"><a-input-number v-model="quotaPolicyModal.defaultAllocationBytes" :min="0" :precision="0" style="width:100%"></a-input-number></a-form-item>
+                <a-form-item label="Maximum clients"><a-input-number v-model="quotaPolicyModal.maxClients" :min="0" :precision="0" style="width:100%"></a-input-number></a-form-item>
+                <a-form-item label="Daily limit (bytes)"><a-input-number v-model="quotaPolicyModal.dailyLimitBytes" :min="0" :precision="0" style="width:100%"></a-input-number></a-form-item>
+                <a-form-item label="Monthly limit (bytes)"><a-input-number v-model="quotaPolicyModal.monthlyLimitBytes" :min="0" :precision="0" style="width:100%"></a-input-number></a-form-item>
+                <a-form-item label="Yearly limit (bytes)"><a-input-number v-model="quotaPolicyModal.yearlyLimitBytes" :min="0" :precision="0" style="width:100%"></a-input-number></a-form-item>
+                <a-form-item label="Upload speed (bytes/s)"><a-input-number v-model="quotaPolicyModal.speedLimitUpBytesPerSecond" :min="0" :precision="0" style="width:100%"></a-input-number></a-form-item>
+                <a-form-item label="Download speed (bytes/s)"><a-input-number v-model="quotaPolicyModal.speedLimitDownBytesPerSecond" :min="0" :precision="0" style="width:100%"></a-input-number></a-form-item>
+              </a-modal>
+
               <a-card hoverable class="bo-lg" :class="{ 'bo-lg--compact': density === 'compact' }">
                 <div ref="clientsTopScroll" class="bo-clients-scroll-top" role="region" tabindex="0"
                   aria-label='{{ i18n "menu.clients" }}' aria-controls="clients-table" hidden>
@@ -566,6 +597,17 @@
       clients: [],
       commentOpen: {},
       clientCounts: { online: 0, enabled: 0, disabled: 0 },
+      quotaPolicies: [],
+      quotaPolicyGroups: [],
+      quotaColumns: [
+        {title:'Name',dataIndex:'name',width:140},
+        {title:'Groups',scopedSlots:{customRender:'quotaGroups'},width:180},
+        {title:'Default bytes',dataIndex:'defaultAllocationBytes',width:110},
+        {title:'Max clients',dataIndex:'maxClients',width:90},
+        {title:'State',dataIndex:'state',width:80},
+        {title:'',scopedSlots:{customRender:'quotaActions'},width:130},
+      ],
+      quotaPolicyModal: {visible:false,loading:false,id:0,name:'',groupIds:[],defaultAllocationBytes:0,maxClients:0,dailyLimitBytes:0,monthlyLimitBytes:0,yearlyLimitBytes:0,speedLimitUpBytesPerSecond:0,speedLimitDownBytesPerSecond:0},
       dbInbounds: [],
       statusPending: {},
       canEditAccount: !!PERMS.editClient,
@@ -940,6 +982,50 @@
         try { await Promise.all([this.loadOnlineState(), this.isRefreshEnabled ? Promise.resolve() : this.loadClients(true)]); }
         catch (error) { console.warn('Client live status refresh failed', error); }
         finally { this._liveStatePending = false; }
+      },
+      canManageQuotaPolicies() {
+        return !!(RESELLER.isReseller || PERMS.panelOwner || PERMS.superAdmin || PERMS.manageResellers);
+      },
+      async loadQuotaPolicies() {
+        if (!this.canManageQuotaPolicies()) return;
+        const [policies, groups] = await Promise.all([
+          HttpUtil.get('/panel/api/quota/policies'),
+          HttpUtil.get('/panel/api/quota/policies/groups'),
+        ]);
+        if (policies && policies.success) this.quotaPolicies = (policies.obj && policies.obj.quotas) || [];
+        if (groups && groups.success) this.quotaPolicyGroups = groups.obj || [];
+      },
+      quotaGroupName(id) {
+        const group=this.quotaPolicyGroups.find(g=>g.id===id);
+        return group ? group.name : ('Group '+id);
+      },
+      openQuotaPolicy(row) {
+        this.quotaPolicyModal = row ? {
+          visible:true,loading:false,id:row.quotaId,name:row.name,groupIds:(row.allowedGroupIds||[]).slice(),
+          defaultAllocationBytes:row.defaultAllocationBytes||0,maxClients:row.maxClients||0,
+          dailyLimitBytes:row.dailyLimitBytes||0,monthlyLimitBytes:row.monthlyLimitBytes||0,yearlyLimitBytes:row.yearlyLimitBytes||0,
+          speedLimitUpBytesPerSecond:row.speedLimitUpBytesPerSecond||0,speedLimitDownBytesPerSecond:row.speedLimitDownBytesPerSecond||0
+        } : {
+          visible:true,loading:false,id:0,name:'',groupIds:[],defaultAllocationBytes:0,maxClients:0,
+          dailyLimitBytes:0,monthlyLimitBytes:0,yearlyLimitBytes:0,speedLimitUpBytesPerSecond:0,speedLimitDownBytesPerSecond:0
+        };
+      },
+      async saveQuotaPolicy() {
+        const q=this.quotaPolicyModal;if(q.loading)return;q.loading=true;
+        const payload={name:q.name,groupIds:q.groupIds,defaultAllocationBytes:q.defaultAllocationBytes,maxClients:q.maxClients,
+          dailyLimitBytes:q.dailyLimitBytes,monthlyLimitBytes:q.monthlyLimitBytes,yearlyLimitBytes:q.yearlyLimitBytes,
+          speedLimitUpBytesPerSecond:q.speedLimitUpBytesPerSecond,speedLimitDownBytesPerSecond:q.speedLimitDownBytesPerSecond};
+        try {
+          const url=q.id ? '/panel/api/quota/policies/'+q.id+'/update' : '/panel/api/quota/policies';
+          const msg=await HttpUtil.post(url,payload);
+          if(msg && msg.success){q.visible=false;await this.loadQuotaPolicies();}
+        } finally {q.loading=false;}
+      },
+      closeQuotaPolicy(row) {
+        this.$confirm({title:'Close quota policy?',content:row.name,okText:'Close',cancelText:'Cancel',onOk:async()=>{
+          const msg=await HttpUtil.post('/panel/api/quota/policies/'+row.quotaId+'/close',{});
+          if(msg && msg.success) await this.loadQuotaPolicies();
+        }});
       },
       async refreshResellerBalance() {
         if (!RESELLER.isReseller) return;
@@ -1456,6 +1542,7 @@
       }, 10000);
       try {
         await Promise.all([this.getDefaultSettings(), this.reload(true)]);
+        if (this.canManageQuotaPolicies()) await this.loadQuotaPolicies();
       } catch (error) { console.warn('Client initial refresh failed', error); }
       finally { this.spinning = false; }
       if (this.isRefreshEnabled) this.startDataRefreshLoop();
