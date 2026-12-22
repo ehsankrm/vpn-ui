@@ -798,23 +798,22 @@ func RefundQuotaClientByEmailTx(tx *gorm.DB, groupID int, email, reason, operati
 	if err != nil || qt == nil {
 		return 0, err
 	}
-	if tx.Migrator().HasTable(&model.AccountInbound{}) {
-		// Refund only after the membership row is gone. Besides preventing stale
-		// retries from refunding a newly reactivated allocation, this makes the
-		// caller's membership transition the source of truth for refund eligibility.
+	if tx.Migrator().HasTable(&model.AccountGroup{}) {
+		// Refund only after the commercial account/group link is removed. Runtime
+		// AccountInbound rows are projections and must never determine quota ownership.
 		var currentMembershipCount int64
-		if err := tx.Model(&model.AccountInbound{}).
-			Where("account_id = ? AND inbound_id = ?", acc.Id, groupID).
+		if err := tx.Model(&model.AccountGroup{}).
+			Where("account_id = ? AND group_id = ?", acc.Id, groupID).
 			Count(&currentMembershipCount).Error; err != nil {
 			return 0, err
 		}
 		if currentMembershipCount > 0 {
 			return 0, nil
 		}
-		var otherInboundIDs []int
-		if err := tx.Model(&model.AccountInbound{}).
-			Where("account_id = ? AND inbound_id <> ?", acc.Id, groupID).
-			Pluck("inbound_id", &otherInboundIDs).Error; err != nil {
+		var otherGroupIDs []int
+		if err := tx.Model(&model.AccountGroup{}).
+			Where("account_id = ? AND group_id <> ?", acc.Id, groupID).
+			Order("group_id ASC").Pluck("group_id", &otherGroupIDs).Error; err != nil {
 			return 0, err
 		}
 		hasExplicitScope := false
@@ -825,22 +824,20 @@ func RefundQuotaClientByEmailTx(tx *gorm.DB, groupID int, email, reason, operati
 			}
 			hasExplicitScope = scopeCount > 0
 		}
-		for _, otherID := range otherInboundIDs {
+		for _, otherGroupID := range otherGroupIDs {
 			if hasExplicitScope {
-				// Once a quota has explicit scopes, its legacy GroupID is metadata
-				// only. Another account membership retains the allocation only when
-				// that group is also present in the authoritative scope.
+				// Explicit scope is authoritative; any remaining account membership
+				// in a group covered by this quota retains the shared allocation.
 				var matchingScope int64
 				if err := tx.Model(&model.QuotaGroupScope{}).
-					Where("quota_id = ? AND group_id = ?", qt.Id, otherID).
+					Where("quota_id = ? AND group_id = ?", qt.Id, otherGroupID).
 					Count(&matchingScope).Error; err != nil {
 					return 0, err
 				}
 				if matchingScope > 0 {
 					return 0, nil
 				}
-			} else if qt.GroupID == otherID {
-				// Legacy single-group quotas still use GroupID as their scope.
+			} else if qt.GroupID == otherGroupID {
 				return 0, nil
 			}
 		}
