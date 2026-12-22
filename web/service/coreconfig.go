@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -729,27 +730,38 @@ func (s *CoreService) SaveCoreConfigOverride(core string, inboundId int, file, m
 	// the daemon not installed) must not make every save look like it broke something.
 	wasUp := s.coreProcessUp(core, inboundId)
 
-	if err := s.ApplyCoreConfig(core); err != nil {
-		logger.Warning("core config: applying the override for", core, "reported:", err)
+	applyErr := s.ApplyCoreConfig(core)
+	if applyErr != nil {
+		logger.Warning("core config: applying the override for", core, "reported:", applyErr)
 	}
-	if clearing || !wasUp || s.coreStaysUp(core, inboundId) {
+	if applyErr == nil && (clearing || !wasUp || s.coreStaysUp(core, inboundId)) {
 		return &CoreConfigHealth{OK: true}, nil
 	}
 
-	// It went down. Put back exactly what was there and restart, then hand over the
-	// daemon's own output: otherwise the operator gets a green save and a dead core.
+	// A failed generator/restart is a failed save even when the old daemon process
+	// remains alive. Restore the exact previous override and re-apply the old config.
 	if hadPrevious {
 		overrides[key] = previous
 	} else {
 		delete(overrides, key)
 	}
+	var rollbackErr error
 	if err := setCoreConfigOverrides(overrides); err != nil {
+		rollbackErr = fmt.Errorf("restore override: %w", err)
 		logger.Warning("core config: could not revert the override:", err)
 	}
 	if err := s.ApplyCoreConfig(core); err != nil {
+		rollbackErr = errors.Join(rollbackErr, fmt.Errorf("re-apply previous config: %w", err))
 		logger.Warning("core config: reverting the override for", core, "reported:", err)
 	}
-	return &CoreConfigHealth{Reverted: true, Logs: s.CoreLogs(core)}, nil
+	logs := s.CoreLogs(core)
+	if applyErr != nil {
+		logs = fmt.Sprintf("Applying new config failed: %v\\n%s", applyErr, logs)
+	}
+	if rollbackErr != nil {
+		logs = fmt.Sprintf("Rollback also reported an error: %v\\n%s", rollbackErr, logs)
+	}
+	return &CoreConfigHealth{Reverted: true, Logs: logs}, nil
 }
 
 // ApplyCoreConfig regenerates a core's files from the database (which now carries the
@@ -782,8 +794,7 @@ func (s *CoreService) ApplyCoreConfig(core string) error {
 	case "ipsec":
 		// The shared charon. Restarting ikev2 runs syncCharon, which rewrites
 		// strongswan.conf and reloads every connection on it, l2tp's and gre's too.
-		genErr = writeCharonConf()
-		_ = s.ipsecService.GenerateAllConfigs()
+		genErr = errors.Join(writeCharonConf(), s.ipsecService.GenerateAllConfigs())
 		core = "ikev2"
 	case "softether":
 		genErr = s.softetherService.GenerateAllConfigs()

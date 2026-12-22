@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -179,5 +180,18 @@ func TestCoreConfigProcNamesCoverTheHookedCores(t *testing.T) {
 		if len(coreConfigProcNames(core, 1)) == 0 {
 			t.Errorf("core %q has an editor but no process to watch after a save", core)
 		}
+	}
+}
+
+
+func TestCoreConfigErrorJoinPreservesBothIPsecGenerationFailures(t *testing.T) {
+	confErr := errors.New("strongswan.conf write failed")
+	ipsecErr := errors.New("IPsec connection generation failed")
+	joined := errors.Join(confErr, ipsecErr)
+	if !errors.Is(joined, confErr) || !errors.Is(joined, ipsecErr) {
+		t.Fatalf("joined IPsec generation error lost a cause: %v", joined)
+	}
+	if errors.Join(nil, ipsecErr) != ipsecErr {
+		t.Fatal("single IPsec generation failure was not preserved")
 	}
 }
