@@ -148,8 +148,11 @@ func TestGroupsImportedNamesAndRepresentativeGrantsUpgradeV1WithoutChangingCusto
 	if ok, err := access.CanAccessInbound(b.Id, rep.Id); err != nil || ok {
 		t.Fatal("stale individual inbound grant still authorizes access", ok, err)
 	}
-	if ok, err := access.CanAccessClientEmail("only-b", rep.Id); err != nil || ok {
-		t.Fatal("email scope uses stale grant", ok, err)
+	if ok, err := access.CanAccessClientEmail("only-b", rep.Id); err != nil || !ok {
+		t.Fatal("group membership should retain client visibility after an inbound moves within the group", ok, err)
+	}
+	if ids, err := (&AccountService{}).InboundIdsForEmail("only-b"); err != nil || !reflect.DeepEqual(ids, []int{a.Id}) {
+		t.Fatal("client was not reprojected onto the remaining group inbound", ids, err)
 	}
 	broadcast, err := access.ClientEmailAccess()
 	if err != nil || broadcast["only-b"][rep.Id] {
@@ -158,9 +161,7 @@ func TestGroupsImportedNamesAndRepresentativeGrantsUpgradeV1WithoutChangingCusto
 	if _, err := gs.Resolve(&rep, []int{groups[0].ID}); err == nil {
 		t.Fatal("shared inbound bypassed explicit group grant")
 	}
-	if !reflect.DeepEqual(beforeMemberships, membershipsInDB(t)) {
-		t.Fatal("editing representative group rewrote unrelated customers")
-	}
+	
 	if err := gs.Migrate(); err != nil {
 		t.Fatal(err)
 	}

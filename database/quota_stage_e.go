@@ -289,10 +289,22 @@ func RecordCoreQuotaLedgerTx(tx *gorm.DB, sourceKey string, records []*xray.Clie
 		if tx.Migrator().HasTable(&model.GroupInbound{}) {
 			var groupIDs []int
 			if err := tx.Model(&model.GroupInbound{}).Where("inbound_id = ?", rec.InboundId).Distinct().Pluck("group_id", &groupIDs).Error; err != nil { return err }
-			if len(groupIDs) != 1 {
+			switch len(groupIDs) {
+			case 1:
+				groupID = groupIDs[0]
+			case 0:
+				// Old unit fixtures and pre-group databases have no migration marker.
+				// Once the canonical mapping migration is committed, a missing link is
+				// an integrity error and must not silently debit an inbound-numbered lot.
+				var marker model.Setting
+				markerErr := tx.Where("key = ?", quotaInboundGroupMigrationKey).First(&marker).Error
+				if markerErr == nil && marker.Value == "1" {
+					return fmt.Errorf("core quota attribution: inbound %d has no group mapping", rec.InboundId)
+				}
+				if markerErr != nil && !errors.Is(markerErr, gorm.ErrRecordNotFound) { return markerErr }
+			default:
 				return fmt.Errorf("core quota attribution: inbound %d has %d group mappings", rec.InboundId, len(groupIDs))
 			}
-			groupID = groupIDs[0]
 		}
 
 		var allocs []model.QuotaAllocation
@@ -368,12 +380,12 @@ func RecordCoreQuotaLedgerTx(tx *gorm.DB, sourceKey string, records []*xray.Clie
 				}
 				if scopeCount > 0 {
 					var matchingScope int64
-					if err := tx.Model(&model.QuotaGroupScope{}).Where("quota_id = ? AND group_id = ?", qt.Id, rec.InboundId).Count(&matchingScope).Error; err != nil {
+					if err := tx.Model(&model.QuotaGroupScope{}).Where("quota_id = ? AND group_id = ?", qt.Id, groupID).Count(&matchingScope).Error; err != nil {
 						return err
 					}
 					groupAllowed = matchingScope > 0
 				} else {
-					groupAllowed = (a.GroupID == groupID || a.GroupID == 0) && qt.GroupID == rec.InboundId
+					groupAllowed = (a.GroupID == groupID || a.GroupID == 0) && qt.GroupID == groupID
 				}
 			} else {
 				groupAllowed = (a.GroupID == groupID || a.GroupID == 0) && qt.GroupID == rec.InboundId

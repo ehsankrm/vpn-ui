@@ -408,7 +408,7 @@ func TestExhaustedSharedQuotaOnlyProjectsOntoExistingAccountGroups(t *testing.T)
 	if err := db.Create(&quota).Error; err != nil {
 		t.Fatal(err)
 	}
-	for _, groupID := range []int{51, 52} {
+	for _, groupID := range []int{151, 152} {
 		if err := db.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: groupID}).Error; err != nil {
 			t.Fatal(err)
 		}
