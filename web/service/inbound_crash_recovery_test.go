@@ -37,63 +37,25 @@ func seedCrashTestFixture(t *testing.T) (ownerID int, inboundID int, quotaID int
 	const oneGiB int64 = 1024 * 1024 * 1024
 
 	owner := model.User{Username: "crash-owner", Password: "x", Enable: true, IsReseller: true}
-	if err := db.Create(&owner).Error; err != nil {
-		t.Fatal(err)
-	}
+	if err := db.Create(&owner).Error; err != nil { t.Fatal(err) }
 	inb := model.Inbound{
-		UserId:   owner.Id,
-		Remark:   "crash-vless",
-		Enable:   true,
-		Listen:   "127.0.0.1",
-		Port:     42111,
-		Protocol: model.VLESS,
-		Tag:      "inbound-42111",
+		UserId: owner.Id, Remark: "crash-vless", Enable: true, Listen: "127.0.0.1",
+		Port: 42111, Protocol: model.VLESS, Tag: "inbound-42111",
 		Settings: `{"clients":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","email":"c1@crash.test","enable":true,"totalGB":3221225472}],"decryption":"none","fallbacks":[]}`,
 	}
-	if err := db.Create(&inb).Error; err != nil {
-		t.Fatal(err)
-	}
-	qt := model.Quota{
-		OwnerUserID: owner.Id,
-		Name:        "CrashQuota",
-		GroupID:     inb.Id,
-		MaxClients:  5,
-		State:       model.QuotaStateActive,
-	}
-	if err := db.Create(&qt).Error; err != nil {
-		t.Fatal(err)
-	}
-	lot := model.QuotaCreditLot{
-		LotKey:         "crash-lot-1",
-		QuotaID:        qt.Id,
-		OwnerUserID:    owner.Id,
-		GrantedBytes:   10 * oneGiB,
-		AvailableBytes: 10 * oneGiB,
-		State:          "available",
-	}
-	if err := db.Create(&lot).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&model.QuotaLedgerEntry{
-		IdempotencyKey: "crash-grant-1",
-		OwnerUserID:    owner.Id,
-		QuotaID:        qt.Id,
-		CreditLotID:    lot.Id,
-		EntryType:      "grant",
-		DeltaBytes:     10 * oneGiB,
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
+	if err := db.Create(&inb).Error; err != nil { t.Fatal(err) }
 	acctSvc := &AccountService{}
-	if err := acctSvc.SyncInboundAccounts(db, inb.Id, owner.Id); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Model(&model.Account{}).Where("LOWER(TRIM(email)) = ?", "c1@crash.test").Update("owner_admin_id", owner.Id).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := database.EnforceQuotaClientCreateTx(db, owner.Id, inb.Id, []model.Client{{Email: "c1@crash.test", TotalGB: 3 * oneGiB}}, "crash-init-c1"); err != nil {
-		t.Fatal(err)
-	}
+	if err := acctSvc.SyncInboundAccounts(db, inb.Id, owner.Id); err != nil { t.Fatal(err) }
+	if err := db.Model(&model.Account{}).Where("LOWER(TRIM(email)) = ?", "c1@crash.test").Update("owner_admin_id", owner.Id).Error; err != nil { t.Fatal(err) }
+	if err := (&GroupService{}).Migrate(); err != nil { t.Fatal(err) }
+	var groupLink model.GroupInbound
+	if err := db.Where("inbound_id = ?", inb.Id).First(&groupLink).Error; err != nil { t.Fatal(err) }
+	qt := model.Quota{OwnerUserID: owner.Id, Name: "CrashQuota", GroupID: groupLink.GroupID, MaxClients: 5, State: model.QuotaStateActive}
+	if err := db.Create(&qt).Error; err != nil { t.Fatal(err) }
+	lot := model.QuotaCreditLot{LotKey: "crash-lot-1", QuotaID: qt.Id, OwnerUserID: owner.Id, GrantedBytes: 10 * oneGiB, AvailableBytes: 10 * oneGiB, State: "available"}
+	if err := db.Create(&lot).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.QuotaLedgerEntry{IdempotencyKey: "crash-grant-1", OwnerUserID: owner.Id, QuotaID: qt.Id, CreditLotID: lot.Id, EntryType: "grant", DeltaBytes: 10 * oneGiB}).Error; err != nil { t.Fatal(err) }
+	if err := database.EnforceQuotaClientCreateForGroupTx(db, owner.Id, groupLink.GroupID, []model.Client{{Email: "c1@crash.test", TotalGB: 3 * oneGiB}}, "crash-init-c1"); err != nil { t.Fatal(err) }
 	return owner.Id, inb.Id, qt.Id
 }
 

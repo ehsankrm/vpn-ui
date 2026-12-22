@@ -2820,30 +2820,50 @@ func (s *InboundService) persistInboundClientRemoval(inbound *model.Inbound, set
 		if email == "" {
 			return updateSettings()
 		}
-		serving, err := servingInboundIds(tx, email)
-		if err != nil {
-			return err
-		}
 		var stats []xray.ClientTraffic
 		key := accountKey(email)
 		if err := tx.Select("enable").Where("LOWER(TRIM(email)) = ?", key).Limit(1).Find(&stats).Error; err != nil {
 			return err
 		}
 		notDepleted = len(stats) == 0 || stats[0].Enable
-		if err := (&AccountService{}).DropMembership(tx, inbound.Id, email); err != nil {
-			return err
-		}
-		if err := updateSettings(); err != nil {
-			return err
-		}
-		for _, id := range serving {
-			if id != inbound.Id {
-				return tx.Model(&xray.ClientTraffic{}).Where("LOWER(TRIM(email)) = ?", key).Update("inbound_id", id).Error
+		if GroupsMigrated(tx) {
+			var links []model.GroupInbound
+			if err := tx.Where("inbound_id = ?", inbound.Id).Find(&links).Error; err != nil { return err }
+			if len(links) != 1 { return fmt.Errorf("inbound %d must belong to exactly one group before client removal", inbound.Id) }
+			var account model.Account
+			if err := tx.Where("LOWER(TRIM(email)) = ?", key).First(&account).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					if err := updateSettings(); err != nil { return err }
+					if err := tx.Where("LOWER(TRIM(client_email)) = ?", key).Delete(&model.InboundClientIps{}).Error; err != nil { return err }
+					return tx.Where("LOWER(TRIM(email)) = ?", key).Delete(&xray.ClientTraffic{}).Error
+				}
+				return err
+			}
+			groupID := links[0].GroupID
+			var membershipCount int64
+			if err := tx.Model(&model.AccountGroup{}).Where("account_id = ? AND group_id = ?", account.Id, groupID).Count(&membershipCount).Error; err != nil { return err }
+			if membershipCount == 0 { return fmt.Errorf("account %d is not assigned to inbound %d's group %d", account.Id, inbound.Id, groupID) }
+			if err := updateSettings(); err != nil { return err }
+			if err := tx.Where("account_id = ? AND group_id = ?", account.Id, groupID).Delete(&model.AccountGroup{}).Error; err != nil { return err }
+			if err := refundRemovedGroupQuotaMembershipsTx(tx, &account, []int{groupID}, "client_deleted"); err != nil { return err }
+			touched, err := projectGroups(tx, account.Id)
+			if err != nil { return err }
+			quotaTouched, err := enforceAccountInboundQuotaCoverageTx(tx, &account, touched)
+			if err != nil { return err }
+			_ = quotaTouched
+			if err := deleteLastTrashClients(tx, inbound.Id, []int{account.Id}); err != nil { return err }
+		} else {
+			serving, err := servingInboundIds(tx, email)
+			if err != nil { return err }
+			if err := (&AccountService{}).DropMembership(tx, inbound.Id, email); err != nil { return err }
+			if err := updateSettings(); err != nil { return err }
+			for _, id := range serving {
+				if id != inbound.Id {
+					return tx.Model(&xray.ClientTraffic{}).Where("LOWER(TRIM(email)) = ?", key).Update("inbound_id", id).Error
+				}
 			}
 		}
-		if err := tx.Where("LOWER(TRIM(client_email)) = ?", key).Delete(&model.InboundClientIps{}).Error; err != nil {
-			return err
-		}
+		if err := tx.Where("LOWER(TRIM(client_email)) = ?", key).Delete(&model.InboundClientIps{}).Error; err != nil { return err }
 		return tx.Where("LOWER(TRIM(email)) = ?", key).Delete(&xray.ClientTraffic{}).Error
 	}, audit...)
 	return notDepleted, err
