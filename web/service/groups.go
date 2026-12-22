@@ -429,8 +429,10 @@ func enforceAccountInboundQuotaCoverageTx(tx *gorm.DB, account *model.Account, i
 	// Empty groups may retain account membership for administrative continuity,
 	// but they have no technical service and therefore no quota coverage to enforce.
 	servedGroups := []int{}
-	if err := tx.Model(&model.GroupInbound{}).Where("group_id IN ?", groupIDs).
-		Distinct().Order("group_id ASC").Pluck("group_id", &servedGroups).Error; err != nil {
+	if err := tx.Model(&model.GroupInbound{}).
+		Joins("JOIN client_groups cg ON cg.id = group_inbounds.group_id AND cg.disabled = ?", false).
+		Where("group_inbounds.group_id IN ?", groupIDs).
+		Distinct().Order("group_id ASC").Pluck("group_inbounds.group_id", &servedGroups).Error; err != nil {
 		return nil, err
 	}
 	groupIDs = servedGroups
