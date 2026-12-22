@@ -185,7 +185,7 @@ func TestInboundQuotaCrashRecoveryWithSIGKILL(t *testing.T) {
 			wantUnallocated:  7 * oneGiB,
 			wantClientRemain: 3 * oneGiB,
 			wantInboundCount: 0,
-			wantEmails:       []string{"c1@crash.test"},
+			absentEmails:     []string{"c1@crash.test"},
 		},
 		{
 			name:             "DelInboundClient_SIGKILL_after_commit",

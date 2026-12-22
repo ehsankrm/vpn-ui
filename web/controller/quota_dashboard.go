@@ -620,7 +620,7 @@ func closeQuotaPolicy(c *gin.Context) {
 	}
 	err = db.Transaction(func(tx *gorm.DB) error {
 		var active int64
-		if err := tx.Model(&model.QuotaAllocation{}).Where("quota_id = ? AND state <> ?", quotaID, model.QuotaAllocationReleased).Count(&active).Error; err != nil { return err }
+		if err := tx.Model(&model.QuotaAllocation{}).Where("quota_id = ? AND state IN ?", quotaID, []string{model.QuotaAllocationActive, model.QuotaAllocationExhausted}).Count(&active).Error; err != nil { return err }
 		if active > 0 { return errors.New("quota policy has live allocations; release or retire them before closing") }
 		return tx.Model(&model.Quota{}).Where("id = ? AND owner_user_id = ? AND state = ?", quotaID, quota.OwnerUserID, model.QuotaStateActive).Update("state", model.QuotaStateClosed).Error
 	})
