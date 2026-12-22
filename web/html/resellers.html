@@ -64,7 +64,10 @@
                         <a-icon @click="e => e.preventDefault()" type="more"
                           :style="{ fontSize: '16px', cursor: 'pointer' }"></a-icon>
                         <a-menu slot="overlay" :theme="themeSwitcher.currentTheme">
-                          {{ if .perms.superAdmin }}<a-menu-item @click="quotaVisibilityModal.show(reseller.id,reseller.username)">\n                            <a-icon type="eye"></a-icon><span>{{ i18n "pages.quotaDashboard.visibilityTitle" }}</span>\n                          </a-menu-item>{{ end }}\n                          <a-menu-item @click="openEdit(reseller)">
+                          {{ if .perms.superAdmin }}<a-menu-item @click="quotaVisibilityModal.show(reseller.id,reseller.username)">
+                            <a-icon type="eye"></a-icon><span>{{ i18n "pages.quotaDashboard.visibilityTitle" }}</span>
+                          </a-menu-item>{{ end }}
+                          <a-menu-item @click="openEdit(reseller)">
                             <a-icon type="edit"></a-icon>
                             <span>{{ i18n "edit" }}</span>
                           </a-menu-item>

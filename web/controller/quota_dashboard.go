@@ -258,7 +258,9 @@ func getQuotaDashboardDetails(c *gin.Context) {
 		if !pref.ClientCapacity && !pref.History { resp.Allocations=nil; resp.Lots=nil; resp.Operations=nil; resp.Ledger=nil }
 		if !pref.ClientCapacity { resp.Allocations=nil; resp.Lots=nil }
 		if !pref.History { resp.Operations=nil; resp.Ledger=nil }
-		tmp := &database.QuotaDashboardResponse{Quotas:[]database.QuotaDashboardRow{resp.Quota}}\n\t\tapplyQuotaDashboardPreference(tmp,pref)\n\t\tresp.Quota=tmp.Quotas[0]
+		tmp := &database.QuotaDashboardResponse{Quotas: []database.QuotaDashboardRow{resp.Quota}}
+		applyQuotaDashboardPreference(tmp, pref)
+		resp.Quota = tmp.Quotas[0]
 	}
 	jsonObj(c, resp, err)
 }
