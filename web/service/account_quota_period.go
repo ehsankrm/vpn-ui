@@ -30,7 +30,7 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 	}
 	nowUnix := time.Now().Unix()
 	var suspendedAllocations []model.QuotaAllocation
-	if err := tx.Where("state IN ?", []string{database.QuotaAllocationPeriodSuspended, model.QuotaAllocationExhausted}).
+	if err := tx.Where("state IN ? OR (state = ? AND assigned_bytes > 0 AND assigned_bytes - consumed_bytes - reserved_bytes <= 0)", []string{database.QuotaAllocationPeriodSuspended, model.QuotaAllocationExhausted}, model.QuotaAllocationActive).
 		Order("account_id ASC, quota_id ASC, id ASC").Find(&suspendedAllocations).Error; err != nil {
 		return nil, false, err
 	}
@@ -56,7 +56,7 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 	// every traffic tick would turn enforcement into an N+1 panel-wide scan.
 	var activeAllocations []model.QuotaAllocation
 	if len(accountIDs) > 0 {
-		if err := tx.Where("account_id IN ? AND state = ? AND (expires_at = 0 OR expires_at > ?) AND (assigned_bytes <= 0 OR assigned_bytes - consumed_bytes - reserved_bytes > 0)",
+		if err := tx.Where("account_id IN ? AND state = ? AND (expires_at = 0 OR expires_at > ?) AND (assigned_bytes = 0 OR (assigned_bytes > 0 AND assigned_bytes - consumed_bytes - reserved_bytes > 0))",
 			accountIDs, model.QuotaAllocationActive, nowUnix).
 			Order("account_id ASC, quota_id ASC, id ASC").Find(&activeAllocations).Error; err != nil {
 			return nil, false, err
