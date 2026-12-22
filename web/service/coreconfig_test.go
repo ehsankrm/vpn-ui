@@ -191,7 +191,7 @@ func TestCoreConfigErrorJoinPreservesBothIPsecGenerationFailures(t *testing.T) {
 	if !errors.Is(joined, confErr) || !errors.Is(joined, ipsecErr) {
 		t.Fatalf("joined IPsec generation error lost a cause: %v", joined)
 	}
-	if joinCoreConfigGenerationErrors(nil, ipsecErr) != ipsecErr {
+	if !errors.Is(joinCoreConfigGenerationErrors(nil, ipsecErr), ipsecErr) {
 		t.Fatal("single IPsec generation failure was not preserved")
 	}
 }

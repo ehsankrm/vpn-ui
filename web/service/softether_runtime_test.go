@@ -181,7 +181,7 @@ func TestSoftEtherInfrastructureOwnershipIsDurableAndFailClosed(t *testing.T) {
 func TestAdoptSoftEtherInboundResourcesRequiresConfirmationAndExactInventory(t *testing.T) {
 	if err := database.InitDB(filepath.Join(t.TempDir(), "adoption.db")); err != nil { t.Fatalf("init adoption db: %v", err) }
 	t.Cleanup(func() { _ = database.CloseDB() })
-	inbound := model.Inbound{Remark: "Legacy SoftEther", Port: 5555, Protocol: model.SOFTETHER, Enable: true, NodeID: 0, Settings: "{\"hubName\":\"LEGACY_HUB\",\"ipRanges\":[\"10.11.0.0/16\"]}"}
+	inbound := model.Inbound{Tag: "legacy-softether-adoption", Remark: "Legacy SoftEther", Port: 5555, Protocol: model.SOFTETHER, Enable: true, NodeID: 0, Settings: "{\"hubName\":\"LEGACY_HUB\",\"ipRanges\":[\"10.11.0.0/16\"]}"}
 	if err := database.GetDB().Create(&inbound).Error; err != nil { t.Fatal(err) }
 	vpncmd := filepath.Join(t.TempDir(), "vpncmd")
 	script := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in\n *HubList*) printf 'Item | Value\\n----------------+----------------\\nVirtual Hub Name | LEGACY_HUB\\nStatus | Online\\n' ;;\n *ListenerList*) printf 'Port Number | Status\\n------------+----------\\nTCP 5555 | Listening\\n' ;;\n *BridgeList*) printf 'Number|Virtual Hub Name|Network Adapter or Tap Device Name|Status\\n------+----------------+----------------------------------+--------\\n1|LEGACY_HUB|se%d|Operating\\n' ;;\n *) exit 2 ;;\nesac\nexit 0\n", inbound.Id)
@@ -192,7 +192,7 @@ func TestAdoptSoftEtherInboundResourcesRequiresConfirmationAndExactInventory(t *
 		ok, err := softEtherResourceIsOwned(database.GetDB(), item.kind, item.key, inbound.Id)
 		if err != nil || !ok { t.Fatalf("adopted %s %q ownership=%v err=%v", item.kind, item.key, ok, err) }
 	}
-	other := inbound; other.Id = 0; other.Remark = "Mismatched"; other.Port = 5556
+	other := inbound; other.Id = 0; other.Tag = "legacy-softether-mismatch"; other.Remark = "Mismatched"; other.Port = 5556
 	if err := database.GetDB().Create(&other).Error; err != nil { t.Fatal(err) }
 	if err := adoptSoftEtherInboundResources(database.GetDB(), vpncmd, other.Id, true); err == nil { t.Fatal("mismatched listener inventory must be rejected") }
 	var count int64
