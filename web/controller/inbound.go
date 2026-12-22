@@ -210,7 +210,12 @@ func (a *InboundController) l2tpChanged(clientOnly bool) {
 		service.ResetAllocations("l2tp")
 	}
 	a.l2tpService.KillDisabledSessions()
-	a.xrayService.SetToNeedRestart()
+	// Client-only changes are applied by this protocol's own live reconciliation;
+	// restarting Xray would disconnect unrelated users. Inbound-level changes may
+	// alter the Xray routing/config graph and still request a core restart.
+	if !clientOnly {
+		a.xrayService.SetToNeedRestart()
+	}
 }
 
 // onPptpChanged regenerates PPTP configs and restarts services when a PPTP inbound is modified.
@@ -233,7 +238,12 @@ func (a *InboundController) pptpChanged(clientOnly bool) {
 		service.ResetAllocations("pptp")
 	}
 	a.pptpService.KillDisabledSessions()
-	a.xrayService.SetToNeedRestart()
+	// Client-only changes are applied by this protocol's own live reconciliation;
+	// restarting Xray would disconnect unrelated users. Inbound-level changes may
+	// alter the Xray routing/config graph and still request a core restart.
+	if !clientOnly {
+		a.xrayService.SetToNeedRestart()
+	}
 }
 
 // onOpenVpnChanged regenerates OpenVPN configs and restarts services when an OpenVPN inbound is modified.
@@ -260,7 +270,12 @@ func (a *InboundController) openVpnChanged(clientOnly bool) {
 	}
 	a.openvpnService.KillDisabledSessions()
 	// OpenVPN routes through Xray via dokodemo-door, so Xray routing must refresh.
-	a.xrayService.SetToNeedRestart()
+	// Client-only changes are applied by this protocol's own live reconciliation;
+	// restarting Xray would disconnect unrelated users. Inbound-level changes may
+	// alter the Xray routing/config graph and still request a core restart.
+	if !clientOnly {
+		a.xrayService.SetToNeedRestart()
+	}
 }
 
 // onOcservChanged regenerates OpenConnect configs and restarts services when an
@@ -284,7 +299,12 @@ func (a *InboundController) ocservChanged(clientOnly bool) {
 		service.ResetAllocations("openconnect")
 	}
 	a.ocservService.KillDisabledSessions()
-	a.xrayService.SetToNeedRestart()
+	// Client-only changes are applied by this protocol's own live reconciliation;
+	// restarting Xray would disconnect unrelated users. Inbound-level changes may
+	// alter the Xray routing/config graph and still request a core restart.
+	if !clientOnly {
+		a.xrayService.SetToNeedRestart()
+	}
 }
 
 // onSstpChanged regenerates SSTP (accel-ppp) configs and restarts services when an
@@ -309,7 +329,12 @@ func (a *InboundController) sstpChanged(clientOnly bool) {
 		service.ResetAllocations("sstp")
 	}
 	a.sstpService.KillDisabledSessions()
-	a.xrayService.SetToNeedRestart()
+	// Client-only changes are applied by this protocol's own live reconciliation;
+	// restarting Xray would disconnect unrelated users. Inbound-level changes may
+	// alter the Xray routing/config graph and still request a core restart.
+	if !clientOnly {
+		a.xrayService.SetToNeedRestart()
+	}
 }
 
 // onIkev2Changed regenerates strongSwan config and reloads the shared charon when an
@@ -335,7 +360,12 @@ func (a *InboundController) ikev2Changed(clientOnly bool) {
 		service.ResetAllocations("ikev2")
 	}
 	a.ikev2Service.KillDisabledSessions()
-	a.xrayService.SetToNeedRestart()
+	// Client-only changes are applied by this protocol's own live reconciliation;
+	// restarting Xray would disconnect unrelated users. Inbound-level changes may
+	// alter the Xray routing/config graph and still request a core restart.
+	if !clientOnly {
+		a.xrayService.SetToNeedRestart()
+	}
 }
 
 func (a *InboundController) onIpsecChanged()       { a.ipsecChanged(false) }
@@ -354,7 +384,12 @@ func (a *InboundController) ipsecChanged(clientOnly bool) {
 	if !clientOnly || expanded {
 		service.ResetAllocations("ipsec")
 	}
-	a.xrayService.SetToNeedRestart()
+	// Client-only changes are applied by this protocol's own live reconciliation;
+	// restarting Xray would disconnect unrelated users. Inbound-level changes may
+	// alter the Xray routing/config graph and still request a core restart.
+	if !clientOnly {
+		a.xrayService.SetToNeedRestart()
+	}
 }
 
 func (a *InboundController) onSoftEtherChanged()       { a.softetherChanged(false) }
@@ -373,7 +408,12 @@ func (a *InboundController) softetherChanged(clientOnly bool) {
 	if !clientOnly || expanded {
 		service.ResetAllocations("softether")
 	}
-	a.xrayService.SetToNeedRestart()
+	// Client-only changes are applied by this protocol's own live reconciliation;
+	// restarting Xray would disconnect unrelated users. Inbound-level changes may
+	// alter the Xray routing/config graph and still request a core restart.
+	if !clientOnly {
+		a.xrayService.SetToNeedRestart()
+	}
 }
 
 // onMtprotoChanged regenerates the telemt config when an MTProto inbound is modified.
@@ -460,7 +500,12 @@ func (a *InboundController) wgcChanged(clientOnly bool) {
 		logger.Warning("WireGuard: routing setup failed:", err)
 	}
 	_ = expanded
-	a.xrayService.SetToNeedRestart()
+	// Client-only changes are applied by this protocol's own live reconciliation;
+	// restarting Xray would disconnect unrelated users. Inbound-level changes may
+	// alter the Xray routing/config graph and still request a core restart.
+	if !clientOnly {
+		a.xrayService.SetToNeedRestart()
+	}
 }
 
 // onAwgChanged / onAwgClientChanged reconcile AmneziaWG identically to wg-c (see wgcChanged):
@@ -478,7 +523,12 @@ func (a *InboundController) awgChanged(clientOnly bool) {
 		logger.Warning("AmneziaWG: routing setup failed:", err)
 	}
 	_ = expanded
-	a.xrayService.SetToNeedRestart()
+	// Client-only changes are applied by this protocol's own live reconciliation;
+	// restarting Xray would disconnect unrelated users. Inbound-level changes may
+	// alter the Xray routing/config graph and still request a core restart.
+	if !clientOnly {
+		a.xrayService.SetToNeedRestart()
+	}
 }
 
 // onGreChanged / onGreClientChanged reconcile GRE the same way (see awgChanged): grow the
@@ -498,7 +548,12 @@ func (a *InboundController) greChanged(clientOnly bool) {
 	}
 	_ = expanded
 	_ = clientOnly
-	a.xrayService.SetToNeedRestart()
+	// Client-only changes are applied by this protocol's own live reconciliation;
+	// restarting Xray would disconnect unrelated users. Inbound-level changes may
+	// alter the Xray routing/config graph and still request a core restart.
+	if !clientOnly {
+		a.xrayService.SetToNeedRestart()
+	}
 }
 
 type CopyInboundClientsRequest struct {
