@@ -403,7 +403,7 @@ func TestExhaustedSharedQuotaOnlyProjectsOntoExistingAccountGroups(t *testing.T)
 	if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: inbound.Id}).Error; err != nil {
 		t.Fatal(err)
 	}
-	seedQuotaPeriodGroupMembership(t, db, account.Id, inbound.Id, 161)
+	seedQuotaPeriodGroupMembership(t, db, account.Id, inbound.Id, 151)
 	quota := model.Quota{Id: 501, OwnerUserID: 1, Name: "multi-group-scope", State: model.QuotaStateActive}
 	if err := db.Create(&quota).Error; err != nil {
 		t.Fatal(err)
@@ -471,7 +471,7 @@ func TestStaleActiveZeroBalanceAllocationCannotKeepMembershipOnline(t *testing.T
 	if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: inbound.Id}).Error; err != nil {
 		t.Fatal(err)
 	}
-	seedQuotaPeriodGroupMembership(t, db, account.Id, inbound.Id, inbound.Id)
+	seedQuotaPeriodGroupMembership(t, db, account.Id, inbound.Id, 161)
 	quota := model.Quota{Id: 601, OwnerUserID: 1, Name: "stale-only", State: model.QuotaStateActive}
 	if err := db.Create(&quota).Error; err != nil {
 		t.Fatal(err)

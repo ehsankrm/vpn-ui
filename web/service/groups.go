@@ -430,6 +430,15 @@ func enforceAccountInboundQuotaCoverageTx(tx *gorm.DB, account *model.Account, i
 	}
 	groupIDs = uniqueGroupIDs(groupIDs)
 	if len(groupIDs) == 0 {
+		var remaining int64
+		if tx.Migrator().HasTable(&model.AccountInbound{}) {
+			if err := tx.Model(&model.AccountInbound{}).Where("account_id = ?", account.Id).Count(&remaining).Error; err != nil {
+				return nil, err
+			}
+		}
+		if remaining == 0 {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("account %d has inbound memberships but no group memberships", account.Id)
 	}
 	// Empty groups may retain account membership for administrative continuity,
