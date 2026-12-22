@@ -629,3 +629,28 @@ func TestSoftEtherSyncPropagatesVpncmdError(t *testing.T) {
 		t.Fatalf("expected syncRuntimeHubs to return error when vpncmd fails")
 	}
 }
+
+func TestCharonNeededFailsClosedWhenVpnOutboundSettingsAreUnreadable(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "charon_outbound_setting_error.db")); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+
+	var settings SettingService
+	if err := settings.setString(vpnOutboundsSettingKey, "{invalid"); err != nil {
+		t.Fatalf("write malformed vpn outbound setting: %v", err)
+	}
+	if needed, err := charonNeeded(); err == nil {
+		t.Fatalf("charonNeeded() = (%v, nil), want decode error for malformed vpn outbound settings", needed)
+	}
+
+	if err := settings.setString(vpnOutboundsSettingKey, ""); err != nil {
+		t.Fatalf("clear vpn outbound setting: %v", err)
+	}
+	if err := database.GetDB().Migrator().DropTable(&model.Setting{}); err != nil {
+		t.Fatalf("drop settings table: %v", err)
+	}
+	if needed, err := charonNeeded(); err == nil {
+		t.Fatalf("charonNeeded() = (%v, nil), want database error when vpn outbound settings are unreadable", needed)
+	}
+}
