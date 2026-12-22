@@ -1540,7 +1540,25 @@ func (a *InboundController) delInboundClient(c *gin.Context) {
 	// refund that ran before a delete which then failed would be balance paid out for
 	// an account still live and still selling. A no-op for a house-owned account.
 	a.refundDeletedClient(email, used, usedKnown)
+
+	// SoftEther has a separate live runtime. Do not report a successful deletion
+	// until the targeted vpncmd operation has completed. The database removal and
+	// quota refund above are already committed, so a runtime failure is reported as
+	// a partial failure rather than pretending the operation was fully successful.
+	var softEtherRuntimeErr error
+	if oldInbound != nil && oldInbound.Protocol == model.SOFTETHER {
+		softEtherRuntimeErr = a.softetherService.DeleteRuntimeClient(oldInbound, clientId)
+		if softEtherRuntimeErr != nil {
+			logger.Warning("SoftEther: explicit deleted-client reconciliation failed:", softEtherRuntimeErr)
+		}
+		a.onSoftEtherClientChanged()
+		if softEtherRuntimeErr != nil {
+			jsonMsg(c, "Client removed from panel, but SoftEther runtime cleanup failed", softEtherRuntimeErr)
+			return
+		}
+	}
 	jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.inboundClientDeleteSuccess"), nil)
+
 	if oldInbound != nil && oldInbound.Protocol == model.L2TP {
 		a.onL2tpChanged()
 	} else if oldInbound != nil && oldInbound.Protocol == model.PPTP {
@@ -1564,12 +1582,8 @@ func (a *InboundController) delInboundClient(c *gin.Context) {
 	} else if oldInbound != nil && oldInbound.Protocol == model.SSH {
 		a.onSshChanged()
 	} else if oldInbound != nil && oldInbound.Protocol == model.SOFTETHER {
-		// The persisted settings no longer contain this client, so use the identity
-		// captured from the pre-delete inbound for a targeted runtime deletion.
-		if err := a.softetherService.DeleteRuntimeClient(oldInbound, clientId); err != nil {
-			logger.Warning("SoftEther: explicit deleted-client reconciliation failed:", err)
-		}
-		a.onSoftEtherClientChanged()
+		// The targeted runtime deletion was completed and checked before the success
+		// response above; reconcile the remaining enabled clients without a restart.
 	} else if oldInbound != nil && oldInbound.Protocol == model.WireGuard {
 		// Xray-native, so it still wants the restart below, but its peers are built
 		// from key material that has to exist first.
