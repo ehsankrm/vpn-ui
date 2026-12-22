@@ -273,6 +273,23 @@ func (s *SoftEtherService) SetupRouting() error {
 	return s.nftService.ApplyNftRules()
 }
 
+// ReconcileClientChanges applies account-level changes to a running SoftEther server
+// through vpncmd. Restarting vpnserver here would disconnect every active tunnel.
+// If the daemon is down, fall back to the normal start path so the change is not lost.
+func (s *SoftEtherService) ReconcileClientChanges() error {
+	if !softetherInstalled() {
+		return fmt.Errorf("softether vpnserver is not installed")
+	}
+	inbounds, err := s.GetSoftEtherInbounds()
+	if err != nil {
+		return err
+	}
+	if !procMgr.IsRunning(softetherProcName) && !systemctlActive(softetherSystemdUnit) {
+		return s.RestartServices()
+	}
+	return s.syncRuntimeHubs(inbounds)
+}
+
 func (s *SoftEtherService) RestartServices() error {
 	if !softetherInstalled() {
 		return fmt.Errorf("softether vpnserver is not installed")
