@@ -290,6 +290,33 @@ func (s *SoftEtherService) ReconcileClientChanges() error {
 	return s.syncRuntimeHubClients(inbounds)
 }
 
+// DeleteRuntimeClient removes one explicitly identified account from its existing hub.
+// The caller supplies the identity captured before the database settings are rewritten;
+// this avoids a destructive UserList sweep and also handles clients removed entirely
+// from the persisted settings.
+func (s *SoftEtherService) DeleteRuntimeClient(inbound *model.Inbound, clientID string) error {
+	if inbound == nil {
+		return fmt.Errorf("softether inbound is nil")
+	}
+	clientID = strings.TrimSpace(clientID)
+	if clientID == "" || strings.ContainsAny(clientID, "\r\n\x00") {
+		return fmt.Errorf("invalid SoftEther client ID")
+	}
+	if !softetherInstalled() {
+		return fmt.Errorf("softether vpnserver is not installed")
+	}
+	vpncmd := softetherBin("vpncmd")
+	if vpncmd == "" {
+		return fmt.Errorf("softether vpncmd binary not found")
+	}
+	settings, err := s.parseSettings(inbound)
+	if err != nil {
+		return fmt.Errorf("parse SoftEther inbound %d settings: %w", inbound.Id, err)
+	}
+	hub := settings.effectiveHub(inbound.Id)
+	return runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserDelete", clientID)
+}
+
 // syncRuntimeHubClients updates only vpn-ui-managed users in already-existing,
 // enabled hubs. It deliberately does not create/delete hubs or listeners and does
 // not touch bridges, SecureNAT, DHCP, or network interfaces: those are inbound-level
