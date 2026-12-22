@@ -509,7 +509,9 @@ func (s *CoreService) greConfigTargets() []coreConfigTarget {
 	svc := &s.greService
 	var out []coreConfigTarget
 	for _, inbound := range inbounds {
-		if !greInboundHasIpsec(inbound) {
+		needsIPsec, err := greInboundHasIpsec(inbound)
+		if err != nil || !needsIPsec {
+			// Do not generate a config target from malformed or disabled GRE settings.
 			continue
 		}
 		settings, err := svc.parseSettings(inbound)
