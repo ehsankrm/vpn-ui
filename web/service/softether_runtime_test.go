@@ -93,10 +93,11 @@ func TestEnsureSoftEtherUserManaged(t *testing.T) {
 		name     string
 		userList string
 		userGet  string
-		wantErr  bool
+		wantErr     bool
+		wantManaged bool
 	}{
 		{name: "missing user may be created", userList: "", wantErr: false},
-		{name: "managed user may be updated", userList: "User Name | alice\n", userGet: "Note | vpn-ui\n", wantErr: false},
+		{name: "managed user may be updated", userList: "User Name | alice\n", userGet: "Note | vpn-ui\n", wantErr: false, wantManaged: true},
 		{name: "manual user is protected", userList: "User Name | alice\n", userGet: "Note | manual\n", wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -108,9 +109,12 @@ func TestEnsureSoftEtherUserManaged(t *testing.T) {
 			if err := os.WriteFile(vpncmd, []byte(script), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			err := ensureSoftEtherUserManaged(vpncmd, "VPN_TEST", "alice")
+			managed, err := ensureSoftEtherUserManaged(vpncmd, "VPN_TEST", "alice")
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("ensureSoftEtherUserManaged error=%v wantErr=%v", err, tc.wantErr)
+			}
+			if managed != tc.wantManaged {
+				t.Fatalf("ensureSoftEtherUserManaged managed=%v wantManaged=%v", managed, tc.wantManaged)
 			}
 		})
 	}
