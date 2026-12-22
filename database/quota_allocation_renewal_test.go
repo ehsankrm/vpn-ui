@@ -110,6 +110,76 @@ func TestQuotaAllocationAutoRenewExpiryRefundsUnusedBeforeFundingNextPeriod(t *t
 	}
 }
 
+
+func TestQuotaAllocationAutoRenewDoesNotBypassQuotaPeriodLimit(t *testing.T) {
+	db := quotaAutoRenewTestDB(t)
+	owner := model.User{Username: "period-owner", Enable: true}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	quota := model.Quota{OwnerUserID: owner.Id, Name: "period-gated", State: model.QuotaStateActive, DailyLimitBytes: 100}
+	if err := db.Create(&quota).Error; err != nil {
+		t.Fatal(err)
+	}
+	account := model.Account{Email: "period-gated@example.test", Enable: true}
+	if err := db.Create(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	allocation := model.QuotaAllocation{
+		QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email,
+		AssignedBytes: 100, ConsumedBytes: 100, PackageQuotaBytes: 100,
+		RenewalDuration: 60000, State: model.QuotaAllocationExhausted, AutoRenewEnabled: true,
+	}
+	if err := db.Create(&allocation).Error; err != nil {
+		t.Fatal(err)
+	}
+	oldLot := model.QuotaCreditLot{LotKey: "period-spent", QuotaID: quota.Id, OwnerUserID: owner.Id,
+		GrantedBytes: 100, ConsumedBytes: 100, State: model.QuotaLotExhausted}
+	newLot := model.QuotaCreditLot{LotKey: "period-next", QuotaID: quota.Id, OwnerUserID: owner.Id,
+		GrantedBytes: 100, AvailableBytes: 100, State: model.QuotaLotAvailable}
+	for _, lot := range []*model.QuotaCreditLot{&oldLot, &newLot} {
+		if err := db.Create(lot).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Create(&model.QuotaAllocationSource{AllocationID: allocation.Id, CreditLotID: oldLot.Id,
+		AssignedBytes: 100, ConsumedBytes: 100}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.QuotaLedgerEntry{
+		IdempotencyKey: "period-gate-usage", OwnerUserID: owner.Id, QuotaID: quota.Id,
+		AllocationID: allocation.Id, AccountID: account.Id, EntryType: "usage", DeltaBytes: -100, CreatedAt: 1000,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	renewed, err := RenewDueQuotaAllocations(db, 1000000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(renewed) != 0 {
+		t.Fatalf("daily quota limit must block auto-renew, got %v", renewed)
+	}
+	var got model.QuotaAllocation
+	if err := db.First(&got, allocation.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.State != model.QuotaAllocationExhausted || got.AssignedBytes != 100 || got.AutoRenewCount != 0 {
+		t.Fatalf("period limit was bypassed: %+v", got)
+	}
+
+	if err := db.Model(&model.Quota{}).Where("id = ?", quota.Id).Update("daily_limit_bytes", 200).Error; err != nil {
+		t.Fatal(err)
+	}
+	renewed, err = RenewDueQuotaAllocations(db, 1000000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(renewed) != 1 || renewed[0] != allocation.Id {
+		t.Fatalf("raising the period limit should allow the due renewal, got %v", renewed)
+	}
+}
+
 func TestConfigureQuotaAllocationAutoRenewIsOwnerScopedAndValidatesPlan(t *testing.T) {
 	db := quotaAutoRenewTestDB(t)
 	owner := model.User{Username: "policy-owner", Enable: true}
@@ -119,7 +189,7 @@ func TestConfigureQuotaAllocationAutoRenewIsOwnerScopedAndValidatesPlan(t *testi
 	quota := model.Quota{OwnerUserID: owner.Id, Name: "policy", State: model.QuotaStateActive}
 	if err := db.Create(&quota).Error; err != nil { t.Fatal(err) }
 	allocation := model.QuotaAllocation{QuotaID: quota.Id, AccountID: 31, AssignedBytes: 100,
-		PackageQuotaBytes: 100, State: model.QuotaAllocationActive}
+		PackageQuotaBytes: 100, State: model.QuotaAllocationExhausted}
 	if err := db.Create(&allocation).Error; err != nil { t.Fatal(err) }
 
 	limit, volume, duration := 3, int64(200), int64(86400000)

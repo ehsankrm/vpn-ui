@@ -94,6 +94,14 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 			if quota.State != model.QuotaStateActive || quota.OwnerUserID <= 0 {
 				return nil
 			}
+			// Period limits are a separate hard ceiling from the allocation's own
+			// package volume. Auto-renew must never bypass a daily/monthly/yearly
+			// quota suspension by moving an exhausted allocation back to active.
+			if period, _, _, err := CheckQuotaPeriodLimitsTx(tx, &quota, nowSeconds); err != nil {
+				return err
+			} else if period != "" {
+				return nil
+			}
 			var owner model.User
 			if err := tx.First(&owner, quota.OwnerUserID).Error; err != nil {
 				return err
@@ -294,8 +302,9 @@ func ConfigureQuotaAllocationAutoRenew(db *gorm.DB, caller *model.User, quotaID,
 			Where("id = ? AND quota_id = ?", allocationID, quotaID).First(&allocation).Error; err != nil {
 			return err
 		}
-		if allocation.State != model.QuotaAllocationActive || quota.State != model.QuotaStateActive {
-			return fmt.Errorf("%w: only active allocations in active quotas can auto-renew", ErrQuotaAllocationAutoRenew)
+		if (allocation.State != model.QuotaAllocationActive && allocation.State != model.QuotaAllocationExhausted) ||
+			quota.State != model.QuotaStateActive {
+			return fmt.Errorf("%w: only active or exhausted allocations in active quotas can auto-renew", ErrQuotaAllocationAutoRenew)
 		}
 		newLimit := allocation.AutoRenewLimit
 		if limit != nil {
