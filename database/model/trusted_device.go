@@ -35,11 +35,11 @@ type TrustedDevicePreference struct {
 // QuotaDashboardPreference controls which quota dashboard sections an account may
 // view. It is presentation-only: it never changes quota policy, accounting or RBAC.
 type QuotaDashboardPreference struct {
-	UserID        int  `gorm:"primaryKey;autoIncrement:false" json:"userId"`
-	Summary       bool `gorm:"not null;default:true" json:"summary"`
-	Consumption   bool `gorm:"not null;default:true" json:"consumption"`
+	UserID         int  `gorm:"primaryKey;autoIncrement:false" json:"userId"`
+	Summary        bool `gorm:"not null;default:true" json:"summary"`
+	Consumption    bool `gorm:"not null;default:true" json:"consumption"`
 	ClientCapacity bool `gorm:"not null;default:true" json:"clientCapacity"`
-	LimitsSpeed   bool `gorm:"not null;default:true" json:"limitsSpeed"`
+	LimitsSpeed    bool `gorm:"not null;default:true" json:"limitsSpeed"`
 	History       bool `gorm:"not null;default:true" json:"history"`
 	AutoRenew     bool `gorm:"not null;default:true" json:"autoRenew"`
 }

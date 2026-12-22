@@ -488,7 +488,13 @@ func configureQuotaAllocationAutoRenew(c *gin.Context) {
 		jsonObj(c, nil, errors.New("invalid quotaId"))
 		return
 	}
-	caller := session.GetLoginUser(c)\n\tif caller != nil && !caller.IsSuperAdmin {\n\t\tpref, prefErr := loadQuotaDashboardPreference(db,caller.Id)\n\t\tif prefErr != nil { jsonObj(c,nil,prefErr); return }\n\t\tif !pref.AutoRenew { deny(c,http.StatusForbidden,"pages.admins.ownerOnly",landingPath(c)); return }\n\t}\n\tallocationID, err := strconv.Atoi(c.Param("allocationId"))
+	caller := session.GetLoginUser(c)
+	if caller != nil && !caller.IsSuperAdmin {
+		pref, prefErr := loadQuotaDashboardPreference(db, caller.Id)
+		if prefErr != nil { jsonObj(c, nil, prefErr); return }
+		if !pref.AutoRenew { deny(c, http.StatusForbidden, "pages.admins.ownerOnly", landingPath(c)); return }
+	}
+	allocationID, err := strconv.Atoi(c.Param("allocationId"))
 	if err != nil || allocationID <= 0 {
 		jsonObj(c, nil, errors.New("invalid allocationId"))
 		return
