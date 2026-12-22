@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -29,10 +30,11 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 	if tx == nil || !tx.Migrator().HasTable(&model.QuotaAllocation{}) ||
 		!tx.Migrator().HasTable(&model.Quota{}) ||
 		!tx.Migrator().HasTable(&model.AccountInbound{}) ||
-		!tx.Migrator().HasTable(&model.AccountGroup{}) ||
-		!tx.Migrator().HasTable(&model.GroupInbound{}) ||
 		!tx.Migrator().HasTable(&model.Account{}) {
 		return nil, false, nil
+	}
+	if !tx.Migrator().HasTable(&model.AccountGroup{}) || !tx.Migrator().HasTable(&model.GroupInbound{}) {
+		return nil, false, errors.New("group membership tables unavailable; refusing inbound-based quota reconciliation")
 	}
 	nowUnix := time.Now().Unix()
 	var suspendedAllocations []model.QuotaAllocation
