@@ -48,6 +48,9 @@ func (s *GroupService) Migrate() error {
 	if err := ensureSingleGroupPerInbound(database.GetDB()); err != nil {
 		return err
 	}
+	if err := database.MigrateQuotaInboundScopesToGroups(database.GetDB()); err != nil {
+		return err
+	}
 	return s.migrateAdminGroups()
 }
 
