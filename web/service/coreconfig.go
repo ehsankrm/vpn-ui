@@ -566,9 +566,10 @@ func (s *CoreService) mtprotoConfigTargets() []coreConfigTarget {
 // swanctl connection files are listed under the protocol that owns them (l2tp, ikev2,
 // gre), because that is the card the operator went looking at.
 func (s *CoreService) ipsecConfigTargets() []coreConfigTarget {
-	if !charonNeeded() {
-		return nil
-	}
+	// The shared daemon config remains editable even with no currently enabled
+	// inbounds. Avoid making the editor's catalog depend on a best-effort DB probe;
+	// runtime reconciliation performs the authoritative requirement check and
+	// propagates its errors.
 	return []coreConfigTarget{
 		{
 			Core: "ipsec", File: "strongswan.conf", Label: "strongswan.conf (charon)",
