@@ -212,6 +212,13 @@ func TestGroupsMutationRollsBackAllUsersOnAdmissionFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := seedInboundWithClients(t, model.Trojan, 43302, []map[string]any{})
+	for _, candidate := range mustGroups(t) {
+		if reflect.DeepEqual(candidate.InboundIDs, []int{b.Id}) {
+			if _, _, err := gs.Save(groupRoot(t), candidate.ID, candidate.Name, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	before := snapshotUntouchedTables(t)
 	links := membershipsInDB(t)
 	// Failure after at least one account has been projected exercises rollback of
