@@ -944,13 +944,6 @@ func (a *InboundController) delInbound(c *gin.Context) {
 		a.onMtprotoChanged()
 	} else if oldInbound != nil && oldInbound.Protocol == model.SSH {
 		a.onSshChanged()
-	} else if oldInbound != nil && oldInbound.Protocol == model.SOFTETHER {
-		// The persisted settings no longer contain this client, so capture the old
-		// identity from the pre-delete inbound and remove it explicitly at runtime.
-		if err := a.softetherService.DeleteRuntimeClient(oldInbound, clientId); err != nil {
-			logger.Warning("SoftEther: explicit deleted-client reconciliation failed:", err)
-		}
-		a.onSoftEtherClientChanged()
 	} else if oldInbound != nil && oldInbound.Protocol == model.WireGuard {
 		// Xray-native, so it still wants the restart below, but its peers are built
 		// from key material that has to exist first.
@@ -1570,6 +1563,13 @@ func (a *InboundController) delInboundClient(c *gin.Context) {
 		a.onMtprotoChanged()
 	} else if oldInbound != nil && oldInbound.Protocol == model.SSH {
 		a.onSshChanged()
+	} else if oldInbound != nil && oldInbound.Protocol == model.SOFTETHER {
+		// The persisted settings no longer contain this client, so use the identity
+		// captured from the pre-delete inbound for a targeted runtime deletion.
+		if err := a.softetherService.DeleteRuntimeClient(oldInbound, clientId); err != nil {
+			logger.Warning("SoftEther: explicit deleted-client reconciliation failed:", err)
+		}
+		a.onSoftEtherClientChanged()
 	} else if oldInbound != nil && oldInbound.Protocol == model.WireGuard {
 		// Xray-native, so it still wants the restart below, but its peers are built
 		// from key material that has to exist first.
