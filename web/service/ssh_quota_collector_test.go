@@ -64,18 +64,14 @@ func sshQuotaTestEngine(gdb *gorm.DB, adapter database.CollectorAdapter) *databa
 			var existing model.GroupInbound
 			err := gdb.Where("inbound_id = ?", key.inboundId).First(&existing).Error
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				if err := gdb.Create(&model.Inbound{Id: key.inboundId, Tag: fmt.Sprintf("ssh-test-%d", key.inboundId)}).Error; err != nil {
-					panic(err)
-				}
-				if err := gdb.Create(&model.ClientGroup{ID: groupID, Name: fmt.Sprintf("ssh-group-%d", key.inboundId)}).Error; err != nil {
-					panic(err)
-				}
-				if err := gdb.Create(&model.GroupInbound{GroupID: groupID, InboundID: key.inboundId}).Error; err != nil {
-					panic(err)
-				}
-			} else if err != nil {
-				panic(err)
-			}
+				var inbound model.Inbound
+				inboundErr := gdb.First(&inbound, key.inboundId).Error
+				if errors.Is(inboundErr, gorm.ErrRecordNotFound) {
+					if err := gdb.Create(&model.Inbound{Id: key.inboundId, Tag: fmt.Sprintf("ssh-test-%d", key.inboundId)}).Error; err != nil { panic(err) }
+				} else if inboundErr != nil { panic(inboundErr) }
+				if err := gdb.Create(&model.ClientGroup{ID: groupID, Name: fmt.Sprintf("ssh-group-%d", key.inboundId)}).Error; err != nil { panic(err) }
+				if err := gdb.Create(&model.GroupInbound{GroupID: groupID, InboundID: key.inboundId}).Error; err != nil { panic(err) }
+			} else if err != nil { panic(err) }
 		}
 	}
 	// Test setup explicitly prepares the collector generation before ingestion.

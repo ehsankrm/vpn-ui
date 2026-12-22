@@ -360,7 +360,7 @@ func TestExhaustedAllocationWithStaleActiveStateDoesNotPreserveMembership(t *tes
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if !suspended[141]["stale-active@test"] || !suspended[142]["stale-active@test"] {
+	if !suspended[41]["stale-active@test"] || !suspended[42]["stale-active@test"] {
 		t.Fatalf("zero-balance active allocation must not preserve either group: %+v", suspended)
 	}
 	for _, groupID := range []int{41, 42} {
@@ -430,7 +430,7 @@ func TestExhaustedSharedQuotaOnlyProjectsOntoExistingAccountGroups(t *testing.T)
 	}); err != nil {
 		t.Fatalf("shared quota with an optional group lacking this account must reconcile: %v", err)
 	}
-	if !suspended[151]["sparse-scope@test"] || len(suspended) != 1 {
+	if !suspended[51]["sparse-scope@test"] || len(suspended) != 1 {
 		t.Fatalf("only the account's actual group should be suspended, got %+v", suspended)
 	}
 	var membership model.AccountInbound
@@ -496,7 +496,7 @@ func TestStaleActiveZeroBalanceAllocationCannotKeepMembershipOnline(t *testing.T
 	}); err != nil {
 		t.Fatalf("stale active zero-balance allocation must reconcile safely: %v", err)
 	}
-	if !suspended[161]["stale-only@test"] {
+	if !suspended[61]["stale-only@test"] {
 		t.Fatalf("zero-balance active allocation must not preserve membership: %+v", suspended)
 	}
 	var membership model.AccountInbound

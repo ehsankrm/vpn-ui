@@ -283,6 +283,18 @@ func RecordCoreQuotaLedgerTx(tx *gorm.DB, sourceKey string, records []*xray.Clie
 			return err
 		}
 
+		// Core counters identify a technical Inbound. Quota ownership is group-scoped,
+		// so resolve the one canonical group before looking up allocations or scopes.
+		groupID := rec.InboundId
+		if tx.Migrator().HasTable(&model.GroupInbound{}) {
+			var groupIDs []int
+			if err := tx.Model(&model.GroupInbound{}).Where("inbound_id = ?", rec.InboundId).Distinct().Pluck("group_id", &groupIDs).Error; err != nil { return err }
+			if len(groupIDs) != 1 {
+				return fmt.Errorf("core quota attribution: inbound %d has %d group mappings", rec.InboundId, len(groupIDs))
+			}
+			groupID = groupIDs[0]
+		}
+
 		var allocs []model.QuotaAllocation
 		if err := tx.Where("account_id = ? AND state = ? AND (expires_at = 0 OR expires_at > ?)", acc.Id, model.QuotaAllocationActive, now).
 			Order("priority ASC, id ASC").Find(&allocs).Error; err != nil {
@@ -361,10 +373,10 @@ func RecordCoreQuotaLedgerTx(tx *gorm.DB, sourceKey string, records []*xray.Clie
 					}
 					groupAllowed = matchingScope > 0
 				} else {
-					groupAllowed = (a.GroupID == rec.InboundId || a.GroupID == 0) && qt.GroupID == rec.InboundId
+					groupAllowed = (a.GroupID == groupID || a.GroupID == 0) && qt.GroupID == rec.InboundId
 				}
 			} else {
-				groupAllowed = (a.GroupID == rec.InboundId || a.GroupID == 0) && qt.GroupID == rec.InboundId
+				groupAllowed = (a.GroupID == groupID || a.GroupID == 0) && qt.GroupID == rec.InboundId
 			}
 			if groupAllowed {
 				matchedAllocs = append(matchedAllocs, a)
