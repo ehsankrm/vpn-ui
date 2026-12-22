@@ -543,6 +543,19 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 		}
 	}
 	desiredByHub := make(map[string]map[string]bool)
+	enabledHubs := make(map[string]bool)
+	enabledPorts := make(map[int]bool)
+	for _, candidate := range inbounds {
+		if !candidate.Enable {
+			continue
+		}
+		if candidate.Port > 0 {
+			enabledPorts[candidate.Port] = true
+		}
+		if candidateSettings, parseErr := s.parseSettings(candidate); parseErr == nil {
+			enabledHubs[candidateSettings.effectiveHub(candidate.Id)] = true
+		}
+	}
 	for _, ib := range inbounds {
 		st, err := s.parseSettings(ib)
 		if err != nil {
@@ -551,9 +564,17 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 		}
 		hub := st.effectiveHub(ib.Id)
 		if !ib.Enable {
-			_ = exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "HubDelete", hub).Run()
-			if ib.Port > 0 {
-				_ = exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "ListenerDelete", strconv.Itoa(ib.Port)).Run()
+			// Only delete a generated per-inbound hub. A custom HubName may refer
+			// to a manually managed/shared hub, so its ownership is not assumed.
+			if strings.TrimSpace(st.HubName) == "" && !enabledHubs[hub] {
+				if err := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "HubDelete", hub).Run(); err != nil {
+					recordErr(fmt.Errorf("delete generated SoftEther hub %s: %w", hub, err))
+				}
+			}
+			if ib.Port > 0 && !enabledPorts[ib.Port] {
+				if err := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "ListenerDelete", strconv.Itoa(ib.Port)).Run(); err != nil {
+					recordErr(fmt.Errorf("delete SoftEther listener %d: %w", ib.Port, err))
+				}
 			}
 			continue
 		}
