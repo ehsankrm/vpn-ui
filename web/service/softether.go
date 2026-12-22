@@ -645,6 +645,87 @@ func ensureSoftEtherResourceOwned(vpncmd, resourceType, resourceKey string, inbo
 	return true, nil
 }
 
+// AdoptInboundResources explicitly adopts pre-existing SoftEther infrastructure for
+// one enabled local inbound. It performs only read-only vpncmd inventory commands;
+// ownership markers are committed only after every required resource matches exactly.
+func (s *SoftEtherService) AdoptInboundResources(inboundID int, confirmed bool) error {
+	return adoptSoftEtherInboundResources(database.GetDB(), softetherBin("vpncmd"), inboundID, confirmed)
+}
+
+func adoptSoftEtherInboundResources(db *gorm.DB, vpncmd string, inboundID int, confirmed bool) error {
+	if !confirmed {
+		return fmt.Errorf("explicit adoption confirmation is required")
+	}
+	if db == nil {
+		return fmt.Errorf("SoftEther adoption database unavailable")
+	}
+	if strings.TrimSpace(vpncmd) == "" {
+		return fmt.Errorf("SoftEther vpncmd binary not found")
+	}
+	var inbound model.Inbound
+	if err := db.Where("id = ? AND node_id = 0 AND protocol = ?", inboundID, model.SOFTETHER).First(&inbound).Error; err != nil {
+		return fmt.Errorf("load local SoftEther inbound %d: %w", inboundID, err)
+	}
+	if !inbound.Enable {
+		return fmt.Errorf("only enabled SoftEther inbounds can adopt runtime resources")
+	}
+	settings, err := (&SoftEtherService{}).parseSettings(&inbound)
+	if err != nil {
+		return fmt.Errorf("SoftEther inbound %d settings invalid: %w", inboundID, err)
+	}
+	hub := settings.effectiveHub(inboundID)
+	type resource struct{ kind, key string }
+	resources := []resource{{kind: "hub", key: hub}}
+	hubOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "HubList").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("read SoftEther HubList: %w: %s", err, sanitizeSecretLog(strings.TrimSpace(string(hubOut))))
+	}
+	if !softEtherHubListContains(string(hubOut), hub) {
+		return fmt.Errorf("cannot adopt SoftEther Hub %q: exact HubList entry not found", hub)
+	}
+	if inbound.Port > 0 {
+		listenerOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "ListenerList").CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("read SoftEther ListenerList: %w: %s", err, sanitizeSecretLog(strings.TrimSpace(string(listenerOut))))
+		}
+		if !softEtherListenerListContains(string(listenerOut), inbound.Port) {
+			return fmt.Errorf("cannot adopt SoftEther listener %d: exact TCP listener not found", inbound.Port)
+		}
+		resources = append(resources, resource{kind: "listener", key: strconv.Itoa(inbound.Port)})
+	}
+	if netAddr, _ := softetherBlockFor(&inbound, settings); netAddr != nil && netAddr.To4() != nil {
+		device := fmt.Sprintf("se%d", inbound.Id)
+		bridgeOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "BridgeList").CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("read SoftEther BridgeList: %w: %s", err, sanitizeSecretLog(strings.TrimSpace(string(bridgeOut))))
+		}
+		if !softEtherBridgeListContains(string(bridgeOut), hub, device) {
+			return fmt.Errorf("cannot adopt SoftEther bridge %s/%s: exact Hub/device pair not found", hub, device)
+		}
+		resources = append(resources, resource{kind: "bridge", key: hub + "/" + device})
+	}
+	// All inventory checks have succeeded. Persist the complete ownership set and
+	// bindings atomically so a DB failure cannot leave a partially adopted inbound.
+	return db.Transaction(func(tx *gorm.DB) error {
+		for _, item := range resources {
+			var owned model.SoftEtherResourceOwnership
+			err := tx.Where("resource_type = ? AND resource_key = ?", item.kind, item.key).First(&owned).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				owned = model.SoftEtherResourceOwnership{ResourceType: item.kind, ResourceKey: item.key, CreatedAt: time.Now().Unix()}
+				if err := tx.Create(&owned).Error; err != nil {
+					return fmt.Errorf("record adopted SoftEther %s %q: %w", item.kind, item.key, err)
+				}
+			} else if err != nil {
+				return fmt.Errorf("read ownership for SoftEther %s %q: %w", item.kind, item.key, err)
+			}
+			if err := persistSoftEtherResourceBinding(tx, owned.Id, inboundID); err != nil {
+				return fmt.Errorf("bind adopted SoftEther %s %q to inbound %d: %w", item.kind, item.key, inboundID, err)
+			}
+		}
+		return nil
+	})
+}
+
 func persistSoftEtherResourceOwnership(db *gorm.DB, resourceType, resourceKey string, inboundID int) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		var owned model.SoftEtherResourceOwnership

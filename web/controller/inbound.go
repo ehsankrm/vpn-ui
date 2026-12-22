@@ -138,6 +138,8 @@ func (a *InboundController) initRouter(g *gin.RouterGroup) {
 	g.POST("/deleteExpiredAccounts", requirePerm(model.PermDeleteClient), a.deleteExpiredAccounts)
 	g.POST("/delDepletedClients/:id", requirePerm(model.PermDeleteClient), owns, a.delDepletedClients)
 	g.POST("/import", requirePerm(model.PermCreateInbound), a.importInbound)
+	// Legacy SoftEther resources are adopted only through an explicit Main Admin action.
+	g.POST("/softether/adopt/:id", requirePerm(model.PermEditInbound), a.adoptSoftEtherInboundResources)
 	g.POST("/onlines", read, a.onlines)
 	g.POST("/onlineMemberships", read, a.onlineMemberships)
 	g.POST("/lastOnline", read, a.lastOnline)
@@ -4019,4 +4021,34 @@ func (a *InboundController) renameUnservedAccount(c *gin.Context) {
 // protocol runtimes as a panel client edit.
 func ReconcileClientMemberships(ids []int) {
 	(&InboundController{}).reconcileForInbounds(ids, len(ids) > 0)
+}
+
+
+func (a *InboundController) adoptSoftEtherInboundResources(c *gin.Context) {
+	user := session.GetLoginUser(c)
+	if user == nil || !user.IsSuperAdmin {
+		jsonMsg(c, "Only the Main Admin may adopt legacy SoftEther resources", fmt.Errorf("not allowed"))
+		return
+	}
+	var req struct {
+		Confirm bool `json:"confirm" form:"confirm"`
+	}
+	if err := c.ShouldBind(&req); err != nil {
+		jsonMsg(c, "Invalid SoftEther adoption request", err)
+		return
+	}
+	if !req.Confirm {
+		jsonMsg(c, "Explicit confirmation is required before adopting SoftEther resources", fmt.Errorf("confirmation required"))
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		jsonMsg(c, "Invalid SoftEther inbound ID", fmt.Errorf("invalid inbound ID"))
+		return
+	}
+	if err := a.softetherService.AdoptInboundResources(id, true); err != nil {
+		jsonMsg(c, "SoftEther resource adoption failed", err)
+		return
+	}
+	jsonMsg(c, "Existing SoftEther resources were adopted after exact inventory verification", nil)
 }
