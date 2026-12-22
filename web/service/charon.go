@@ -303,7 +303,7 @@ func reloadCharon() error {
 		time.Sleep(time.Second)
 	}
 	logger.Warning("charon: swanctl --load-all:", err, strings.TrimSpace(string(out)))
-	return nil
+	return fmt.Errorf("swanctl --load-all failed after retries: %w", err)
 }
 
 // stopCharon stops the shared charon process.
