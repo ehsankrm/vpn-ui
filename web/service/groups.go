@@ -746,6 +746,7 @@ func (s *GroupService) Delete(user *model.User, id int) error {
 // for an existing group-managed account without changing AccountGroup membership.
 // It is used by ordinary client edits that did not submit a new group selection.
 func (s *GroupService) Reproject(user *model.User, email string, anchor int, operation ...database.AccountAudit) ([]int, error) {
+	defer database.LockQuotaMutation()()
 	if user == nil || strings.TrimSpace(email) == "" {
 		return nil, errors.New("invalid group-managed account")
 	}
