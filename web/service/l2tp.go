@@ -806,9 +806,11 @@ func (s *L2tpService) RestartServices() error {
 
 	// xl2tpd -D runs in the foreground reading /etc/xl2tpd/xl2tpd.conf; the panel
 	// supervises it and reaps its pppd children.
-	os.MkdirAll("/var/run/xl2tpd", 0755)
+	if err := os.MkdirAll("/var/run/xl2tpd", 0755); err != nil {
+		return fmt.Errorf("L2TP: create xl2tpd runtime directory: %w", err)
+	}
 	if err := procMgr.Start("xl2tpd", daemonBin("xl2tpd"), []string{"-D"}, pppdEnv(), ""); err != nil {
-		logger.Warning("L2TP: failed to start xl2tpd:", err)
+		return fmt.Errorf("L2TP: start xl2tpd: %w", err)
 	}
 
 	// IPsec layer.
@@ -823,13 +825,15 @@ func (s *L2tpService) RestartServices() error {
 		// ports, (re)write the l2tp swanctl conn (removed when no inbound needs IPsec), and
 		// sync charon (which stops it only if neither L2TP nor IKEv2 needs it).
 		if needIpsec {
-			_ = stopBundledPluto()
+			if err := stopBundledPluto(); err != nil {
+				return fmt.Errorf("L2TP: stop legacy bundled pluto before starting shared charon: %w", err)
+			}
 		}
 		if err := s.writeL2tpSwanctlConn(inbounds); err != nil {
-			logger.Warning("L2TP: failed to write l2tp swanctl conn:", err)
+			return fmt.Errorf("L2TP: write l2tp swanctl connection: %w", err)
 		}
 		if err := syncCharon(); err != nil {
-			logger.Warning("L2TP: failed to sync charon for l2tp/ipsec:", err)
+			return fmt.Errorf("L2TP: sync shared charon: %w", err)
 		}
 		return nil
 	}
@@ -837,20 +841,24 @@ func (s *L2tpService) RestartServices() error {
 	// FALLBACK (no strongSwan bundle, e.g. non-amd64): host libreswan/pluto.
 	if needIpsec {
 		if err := s.GenerateIPsecConfig(inbounds); err != nil {
-			logger.Warning("L2TP: failed to regenerate ipsec.conf:", err)
+			return fmt.Errorf("L2TP: regenerate ipsec.conf: %w", err)
 		}
 		if usingBundledIpsec() {
 			if err := startBundledPluto(); err != nil {
-				logger.Warning("L2TP: failed to start bundled pluto:", err)
+				return fmt.Errorf("L2TP: start bundled pluto: %w", err)
 			}
 		} else {
 			// Host libreswan: ensure the NSS db exists and the unit is enabled, then restart.
-			_, _ = initIpsecNSS()
+			if _, err := initIpsecNSS(); err != nil {
+				return fmt.Errorf("L2TP: initialize IPsec NSS database: %w", err)
+			}
 			if commandExists("systemctl") {
-				_ = exec.Command("systemctl", "enable", "ipsec").Run()
+				if err := exec.Command("systemctl", "enable", "ipsec").Run(); err != nil {
+					return fmt.Errorf("L2TP: enable host ipsec service: %w", err)
+				}
 			}
 			if out, err := restartIpsecService(); err != nil {
-				logger.Warning("L2TP: failed to restart ipsec:", err, strings.TrimSpace(out))
+				return fmt.Errorf("L2TP: restart host ipsec service: %w: %s", err, strings.TrimSpace(out))
 			}
 		}
 	}

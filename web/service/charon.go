@@ -80,7 +80,11 @@ func charonNeeded() (bool, error) {
 		return false, fmt.Errorf("load enabled GRE inbounds: %w", err)
 	}
 	for _, ib := range gres {
-		if greInboundHasIpsec(ib) {
+		needs, err := greInboundHasIpsec(ib)
+		if err != nil {
+			return false, fmt.Errorf("decode enabled GRE inbound %d settings: %w", ib.Id, err)
+		}
+		if needs {
 			return true, nil
 		}
 	}

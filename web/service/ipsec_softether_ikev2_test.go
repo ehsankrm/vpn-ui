@@ -197,6 +197,44 @@ func TestCharonNeededAndSharedRadiusForIpsecAndIkev2(t *testing.T) {
 	}
 }
 
+
+func TestCharonNeededFailsClosedOnMalformedGREInboundSettings(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "charon_gre_settings_error.db")); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+
+	if err := database.GetDB().Create(&model.Inbound{
+		Id: 710, Protocol: model.GRE, Tag: "gre-710", Enable: true, Settings: "{invalid-json",
+	}).Error; err != nil {
+		t.Fatalf("create malformed GRE inbound: %v", err)
+	}
+	if needed, err := charonNeeded(); err == nil {
+		t.Fatalf("charonNeeded() = (%v, nil), want malformed GRE settings error", needed)
+	}
+}
+
+func TestCharonNeededKeepsGRERequirementWhenPSKIsMissing(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "charon_gre_missing_psk.db")); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+
+	if err := database.GetDB().Create(&model.Inbound{
+		Id: 711, Protocol: model.GRE, Tag: "gre-711", Enable: true,
+		Settings: `{"ipsecEnable":true,"ipsecPsk":""}`,
+	}).Error; err != nil {
+		t.Fatalf("create GRE inbound: %v", err)
+	}
+	needed, err := charonNeeded()
+	if err != nil {
+		t.Fatalf("charonNeeded(): %v", err)
+	}
+	if !needed {
+		t.Fatal("charonNeeded() = false with GRE IPsec enabled but PSK missing; shared charon must remain required")
+	}
+}
+
 func TestMobileConfigXMLValidityAndContainment(t *testing.T) {
 	svc := &Ikev2Service{}
 	cert, key, ca, err := svc.GenerateSelfSignedCert("vpn.example.com")
