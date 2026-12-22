@@ -628,13 +628,9 @@ func (s *GroupService) Save(user *model.User, id int, name string, inboundIDs []
 				return err
 			}
 
-			beforeGroupIDs, err := accountGroupIDsTx(tx, aid)
-			if err != nil { return err }
 			changed, err := projectGroups(tx, aid)
 			if err != nil { return err }
-			afterGroupIDs, err := accountGroupIDsTx(tx, aid)
-			if err != nil { return err }
-			quotaTouched, err := enforceAccountInboundQuotaCoverageTx(tx, &account, afterInboundIDs)
+			quotaTouched, err := enforceAccountInboundQuotaCoverageTx(tx, &account, changed)
 			if err != nil {
 				return err
 			}
@@ -852,7 +848,7 @@ func (s *GroupService) Apply(user *model.User, email string, anchor int, groupID
 		afterGroupIDs, err := accountGroupIDsTx(tx, account.Id)
 		if err != nil { return err }
 		if err := refundRemovedGroupQuotaMembershipsTx(tx, account, removedGroupIDs(beforeGroupIDs, afterGroupIDs), "group_membership_removed"); err != nil { return err }
-		quotaTouched, err := enforceAccountInboundQuotaCoverageTx(tx, account, afterInboundIDs)
+		quotaTouched, err := enforceAccountInboundQuotaCoverageTx(tx, account, touched)
 		if err != nil {
 			return err
 		}
@@ -900,7 +896,7 @@ func (s *GroupService) MoveMembers(user *model.User, source, destination int) (i
 			afterGroupIDs, err := accountGroupIDsTx(tx, id)
 			if err != nil { return err }
 			if err := refundRemovedGroupQuotaMembershipsTx(tx, &account, removedGroupIDs(beforeGroupIDs, afterGroupIDs), "bulk_group_move"); err != nil { return err }
-			quotaTouched, err := enforceAccountInboundQuotaCoverageTx(tx, &account, afterInboundIDs)
+			quotaTouched, err := enforceAccountInboundQuotaCoverageTx(tx, &account, changed)
 			if err != nil {
 				return err
 			}
