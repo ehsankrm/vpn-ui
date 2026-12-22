@@ -3319,6 +3319,13 @@ func (a *InboundController) delInboundClientByEmail(c *gin.Context) {
 	}
 
 	email := c.Param("email")
+	// This route carries `owns` on :id but no ownsClient, because for an admin the
+	// two are the same question. For a reseller they are not; see delInboundClient.
+	if !a.callerMayTouchClient(c, email) {
+		jsonMsg(c, I18nWeb(c, "pages.inbounds.notFound"), errNotOwned)
+		return
+	}
+
 	oldInbound, err := a.inboundService.GetInbound(inboundId)
 	if err != nil {
 		jsonMsg(c, "Failed to load inbound before client deletion", err)
@@ -3332,13 +3339,6 @@ func (a *InboundController) delInboundClientByEmail(c *gin.Context) {
 			return
 		}
 	}
-	// This route carries `owns` on :id but no ownsClient, because for an admin the
-	// two are the same question. For a reseller they are not; see delInboundClient.
-	if !a.callerMayTouchClient(c, email) {
-		jsonMsg(c, I18nWeb(c, "pages.inbounds.notFound"), errNotOwned)
-		return
-	}
-
 	used, usedKnown := a.usageBeforeDelete(email)
 	needRestart, err := a.inboundService.DelInboundClientByEmail(inboundId, email, clientAuditOperation(c))
 	if err == nil {
