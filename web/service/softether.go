@@ -341,24 +341,9 @@ func (s *SoftEtherService) syncRuntimeHubClients(inbounds []*model.Inbound) erro
 				recordErr(runVpncmdScript(vpncmd, "/HUB:"+hub, "UserPasswordSet "+id+" /PASSWORD:"+cl.Password+"\\n"))
 			}
 		}
-		listOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserList").CombinedOutput()
-		if err != nil {
-			recordErr(fmt.Errorf("list users for hub %s: %w", hub, err))
-			continue
-		}
-		for _, ln := range strings.Split(string(listOut), "\\n") {
-			if !strings.Contains(ln, "User Name") {
-				continue
-			}
-			parts := strings.SplitN(ln, "|", 2)
-			if len(parts) != 2 {
-				continue
-			}
-			user := strings.TrimSpace(parts[1])
-			if user != "" && !desired[user] {
-				recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserDelete", user))
-			}
-		}
+		// Do not sweep unknown users from the hub here. UserList cannot reliably
+		// distinguish a manually managed user from a vpn-ui user, so deleting every
+		// user absent from this inbound's settings would be destructive.
 		if st.authMode() == "radius" && radiusSecret != "" {
 			recordErr(runVpncmdScript(vpncmd, "/HUB:"+hub, "RadiusServerSet 127.0.0.1:1812 /SECRET:"+radiusSecret+" /RETRY_INTERVAL:500\\n"))
 		}
