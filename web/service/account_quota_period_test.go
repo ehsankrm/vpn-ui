@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/mhsanaei/3x-ui/v2/database"
@@ -11,6 +12,20 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
+
+func seedQuotaPeriodGroupMembership(t *testing.T, db *gorm.DB, accountID, inboundID, groupID int) {
+	t.Helper()
+	group := model.ClientGroup{ID: groupID, Name: "group-" + strconv.Itoa(groupID)}
+	if err := db.Create(&group).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.GroupInbound{GroupID: groupID, InboundID: inboundID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.AccountGroup{AccountID: accountID, GroupID: groupID}).Error; err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestQuotaPeriodSuspensionIsPerMembershipAndPreservesManualDisable(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "quota-membership.db")), &gorm.Config{
@@ -22,6 +37,9 @@ func TestQuotaPeriodSuspensionIsPerMembershipAndPreservesManualDisable(t *testin
 	if err := db.AutoMigrate(
 		&model.Account{},
 		&model.AccountInbound{},
+		&model.AccountGroup{},
+		&model.GroupInbound{},
+		&model.ClientGroup{},
 		&model.Inbound{},
 		&model.Quota{},
 		&model.QuotaGroupScope{},
@@ -55,6 +73,7 @@ func TestQuotaPeriodSuspensionIsPerMembershipAndPreservesManualDisable(t *testin
 		if err := db.Create(&membership).Error; err != nil {
 			t.Fatal(err)
 		}
+		seedQuotaPeriodGroupMembership(t, db, account.Id, inboundID, inboundID)
 	}
 
 	quotas := []model.Quota{
@@ -139,7 +158,7 @@ func TestQuotaPeriodSuspensionFailsClosedForUnmappableGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Account{}, &model.AccountInbound{}, &model.Quota{}, &model.QuotaAllocation{}); err != nil {
+	if err := db.AutoMigrate(&model.Account{}, &model.AccountInbound{}, &model.AccountGroup{}, &model.GroupInbound{}, &model.ClientGroup{}, &model.Quota{}, &model.QuotaAllocation{}); err != nil {
 		t.Fatal(err)
 	}
 	account := model.Account{Id: 21, Email: "unmapped@test", Enable: true}
@@ -173,7 +192,7 @@ func TestExhaustedSharedQuotaSuspendsOnlyGroupsWithoutAnotherActiveQuota(t *test
 		t.Fatal(err)
 	}
 	if err := db.AutoMigrate(
-		&model.Account{}, &model.AccountInbound{}, &model.Inbound{},
+		&model.Account{}, &model.AccountInbound{}, &model.AccountGroup{}, &model.GroupInbound{}, &model.ClientGroup{}, &model.Inbound{},
 		&model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaAllocation{},
 	); err != nil {
 		t.Fatal(err)
@@ -197,6 +216,7 @@ func TestExhaustedSharedQuotaSuspendsOnlyGroupsWithoutAnotherActiveQuota(t *test
 		if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: groupID}).Error; err != nil {
 			t.Fatal(err)
 		}
+		seedQuotaPeriodGroupMembership(t, db, account.Id, groupID, groupID)
 	}
 	shared := model.Quota{Id: 301, OwnerUserID: 1, Name: "shared", State: model.QuotaStateActive}
 	other := model.Quota{Id: 302, OwnerUserID: 1, Name: "group-32", GroupID: 32, State: model.QuotaStateActive}
@@ -307,6 +327,7 @@ func TestExhaustedAllocationWithStaleActiveStateDoesNotPreserveMembership(t *tes
 		if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: groupID}).Error; err != nil {
 			t.Fatal(err)
 		}
+		seedQuotaPeriodGroupMembership(t, db, account.Id, groupID, groupID)
 	}
 	exhaustedQuota := model.Quota{Id: 401, OwnerUserID: 1, Name: "exhausted", State: model.QuotaStateActive}
 	staleQuota := model.Quota{Id: 402, OwnerUserID: 1, Name: "stale-active", GroupID: 42, State: model.QuotaStateActive}
@@ -386,6 +407,7 @@ func TestExhaustedSharedQuotaOnlyProjectsOntoExistingAccountGroups(t *testing.T)
 	if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: inbound.Id}).Error; err != nil {
 		t.Fatal(err)
 	}
+	seedQuotaPeriodGroupMembership(t, db, account.Id, inbound.Id, inbound.Id)
 	quota := model.Quota{Id: 501, OwnerUserID: 1, Name: "multi-group-scope", State: model.QuotaStateActive}
 	if err := db.Create(&quota).Error; err != nil {
 		t.Fatal(err)
@@ -452,6 +474,7 @@ func TestStaleActiveZeroBalanceAllocationCannotKeepMembershipOnline(t *testing.T
 	if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: inbound.Id}).Error; err != nil {
 		t.Fatal(err)
 	}
+	seedQuotaPeriodGroupMembership(t, db, account.Id, inbound.Id, inbound.Id)
 	quota := model.Quota{Id: 601, OwnerUserID: 1, Name: "stale-only", State: model.QuotaStateActive}
 	if err := db.Create(&quota).Error; err != nil {
 		t.Fatal(err)
