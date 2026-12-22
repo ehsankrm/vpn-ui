@@ -28,7 +28,7 @@ func TestQuotaAllocationAutoRenewOnVolumeExhaustionIsAtomicAndLimited(t *testing
 	allocation := model.QuotaAllocation{
 		QuotaID: quota.Id, AccountID: account.Id, AccountEmail: "client@example.test",
 		AssignedBytes: 100, ConsumedBytes: 100, PackageQuotaBytes: 100,
-		RenewalDuration: 60000, State: model.QuotaAllocationActive,
+		RenewalDuration: 60000, State: model.QuotaAllocationExhausted,
 		AutoRenewEnabled: true, AutoRenewLimit: 1,
 	}
 	if err := db.Create(&allocation).Error; err != nil { t.Fatal(err) }

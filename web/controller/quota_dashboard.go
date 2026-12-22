@@ -336,8 +336,7 @@ func runStageGMigrationController(c *gin.Context) {
 	}
 	var req struct {
 		OperationKey string `json:"operationKey"`
-		DryRun       *bool  `json:"dryRun"`
-		ConfirmApply bool   `json:"confirmApply"`
+		DryRun *bool `json:"dryRun"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonObj(c, nil, err)
@@ -347,21 +346,14 @@ func runStageGMigrationController(c *gin.Context) {
 	if req.DryRun != nil {
 		dryRun = *req.DryRun
 	}
-	if !dryRun && !req.ConfirmApply {
-		c.JSON(http.StatusBadRequest, gin.H{
+	if !dryRun {
+		c.JSON(http.StatusConflict, gin.H{
 			"success": false,
-			"msg":     "confirmApply=true is required to apply Stage G migration",
+			"msg": "Stage G Apply is disabled through the panel API. Use cmd/stageg-migrate against an isolated staging database with a verified backup and reviewed DryRun report.",
 		})
 		return
 	}
 	opKey := strings.TrimSpace(req.OperationKey)
-	if !dryRun && opKey == "" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"msg":     "operationKey is required when dryRun=false",
-		})
-		return
-	}
 	if opKey == "" {
 		opKey = "stage-g-dryrun"
 	}
@@ -369,9 +361,6 @@ func runStageGMigrationController(c *gin.Context) {
 	if db == nil {
 		jsonObj(c, nil, errors.New("database unavailable"))
 		return
-	}
-	if !dryRun {
-		defer database.LockQuotaMutation()()
 	}
 	res, err := database.MigrateLegacyQuotasToStageG(db, database.StageGMigrationOptions{
 		OperationKey: opKey,

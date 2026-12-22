@@ -24,6 +24,7 @@ func TestQuotaPeriodSuspensionIsPerMembershipAndPreservesManualDisable(t *testin
 		&model.AccountInbound{},
 		&model.Inbound{},
 		&model.Quota{},
+		&model.QuotaGroupScope{},
 		&model.QuotaAllocation{},
 	); err != nil {
 		t.Fatal(err)
@@ -161,5 +162,104 @@ func TestQuotaPeriodSuspensionFailsClosedForUnmappableGroup(t *testing.T) {
 		return reconcileErr
 	}); err == nil {
 		t.Fatal("expected unmappable period-suspended allocation to fail closed")
+	}
+}
+
+func TestExhaustedSharedQuotaSuspendsOnlyGroupsWithoutAnotherActiveQuota(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "quota-exhausted-membership.db")), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(
+		&model.Account{}, &model.AccountInbound{}, &model.Inbound{},
+		&model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaAllocation{},
+	); err != nil {
+		t.Fatal(err)
+	}
+	account := model.Account{Id: 31, Email: "exhausted@test", UUID: "00000000-0000-4000-8000-000000000031", Enable: true}
+	if err := db.Create(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, groupID := range []int{31, 32} {
+		raw, _ := json.Marshal(map[string]any{"clients": []map[string]any{{
+			"email": account.Email, "id": account.UUID, "enable": true,
+		}}})
+		inbound := model.Inbound{Id: groupID, Tag: "quota-group", Protocol: model.VLESS, Settings: string(raw)}
+		if err := db.Create(&inbound).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: groupID}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	shared := model.Quota{Id: 301, OwnerUserID: 1, Name: "shared", State: model.QuotaStateActive}
+	other := model.Quota{Id: 302, OwnerUserID: 1, Name: "group-32", GroupID: 32, State: model.QuotaStateActive}
+	if err := db.Create(&shared).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&other).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, groupID := range []int{31, 32} {
+		if err := db.Create(&model.QuotaGroupScope{QuotaID: shared.Id, GroupID: groupID}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	exhausted := model.QuotaAllocation{
+		QuotaID: shared.Id, AccountID: account.Id, AccountEmail: account.Email,
+		AssignedBytes: 100, ConsumedBytes: 100, State: model.QuotaAllocationExhausted,
+	}
+	activeOther := model.QuotaAllocation{
+		QuotaID: other.Id, AccountID: account.Id, AccountEmail: account.Email,
+		GroupID: 32, AssignedBytes: 100, State: model.QuotaAllocationActive,
+	}
+	if err := db.Create(&exhausted).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&activeOther).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	suspended, changed := map[int]map[string]bool(nil), false
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		var reconcileErr error
+		suspended, changed, reconcileErr = (&AccountService{}).ReconcileQuotaPeriodMemberships(tx)
+		return reconcileErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !changed || !suspended[31]["exhausted@test"] || suspended[32]["exhausted@test"] {
+		t.Fatalf("shared exhausted quota should suspend only group 31; changed=%v suspended=%v", changed, suspended)
+	}
+	for groupID, want := range map[int]bool{31: false, 32: true} {
+		var membership model.AccountInbound
+		if err := db.Where("account_id = ? AND inbound_id = ?", account.Id, groupID).First(&membership).Error; err != nil {
+			t.Fatal(err)
+		}
+		if membership.QuotaSuspended != !want {
+			t.Fatalf("group %d quota_suspended=%v want=%v", groupID, membership.QuotaSuspended, !want)
+		}
+	}
+
+	// Funding/renewal restores the exhausted allocation. The projection clears
+	// only the system-owned quota gate and keeps any manual membership switch.
+	if err := db.Model(&model.QuotaAllocation{}).Where("id = ?", exhausted.Id).
+		Update("state", model.QuotaAllocationActive).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		_, _, reconcileErr := (&AccountService{}).ReconcileQuotaPeriodMemberships(tx)
+		return reconcileErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var restored model.AccountInbound
+	if err := db.Where("account_id = ? AND inbound_id = ?", account.Id, 31).First(&restored).Error; err != nil {
+		t.Fatal(err)
+	}
+	if restored.QuotaSuspended {
+		t.Fatal("successful renewal must clear quota suspension")
 	}
 }

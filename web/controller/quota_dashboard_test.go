@@ -194,14 +194,12 @@ func TestStageGMigrationControllerRequiresOperationKeyAndConfirmApply(t *testing
 		t.Fatalf("expected non-superadmin to be rejected (success=false), got status=%d body=%s", wDenied.Code, wDenied.Body.String())
 	}
 
-	// 2. dryRun=false without confirmApply rejected.
-	if w := post(superAdmin, `{"dryRun":false,"operationKey":"op-1"}`); w.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 when confirmApply=false, got status=%d body=%s", w.Code, w.Body.String())
+	// 2. Apply is never allowed through the live panel API, even with explicit confirmation.
+	if w := post(superAdmin, `{"dryRun":false,"operationKey":"op-1"}`); w.Code != http.StatusConflict {
+		t.Fatalf("expected 409 for panel API Apply, got status=%d body=%s", w.Code, w.Body.String())
 	}
-
-	// 3. dryRun=false with confirmApply=true but empty operationKey MUST be rejected (no auto-timestamp).
-	if w := post(superAdmin, `{"dryRun":false,"confirmApply":true,"operationKey":""}`); w.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 when operationKey empty on Apply, got status=%d body=%s", w.Code, w.Body.String())
+	if w := post(superAdmin, `{"dryRun":false,"operationKey":"op-1","confirmApply":true}`); w.Code != http.StatusConflict {
+		t.Fatalf("expected 409 for confirmed panel API Apply, got status=%d body=%s", w.Code, w.Body.String())
 	}
 
 	// 4. dryRun=true succeeds without mutating state.

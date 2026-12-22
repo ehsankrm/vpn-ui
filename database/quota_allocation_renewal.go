@@ -45,7 +45,8 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&allocation, id).Error; err != nil {
 				return err
 			}
-			if !allocation.AutoRenewEnabled || allocation.State != model.QuotaAllocationActive ||
+			if !allocation.AutoRenewEnabled ||
+				(allocation.State != model.QuotaAllocationActive && allocation.State != model.QuotaAllocationExhausted) ||
 				(allocation.AutoRenewLimit > 0 && allocation.AutoRenewCount >= allocation.AutoRenewLimit) {
 				return nil
 			}
@@ -57,6 +58,12 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 				allocation.AssignedBytes-allocation.ConsumedBytes-allocation.ReservedBytes <= 0
 			timeDue := allocation.ExpiresAt > 0 && allocation.ExpiresAt <= nowSeconds
 			if !volumeDue && !timeDue {
+				return nil
+			}
+			// Collector exhaustion is a terminal allocation state until a funded
+			// renewal succeeds. Do not renew an exhausted row merely because a stale
+			// expiry timestamp happens to be due; it must still be volume-due.
+			if allocation.State == model.QuotaAllocationExhausted && !volumeDue {
 				return nil
 			}
 			// A live reservation has an unresolved consumer. Never refund or renew
@@ -199,11 +206,12 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 				"last_renewal_automatic": true,
 				"auto_renew_count": gorm.Expr("auto_renew_count + 1"),
 				"auto_renew_enabled": gorm.Expr("auto_renew_limit = 0 OR auto_renew_count + 1 < auto_renew_limit"),
+				"state": model.QuotaAllocationActive,
 				"updated_at": nowSeconds,
 			}
 			result := tx.Model(&model.QuotaAllocation{}).
-				Where("id = ? AND auto_renew_enabled = ? AND auto_renew_count = ? AND state = ?",
-					allocation.Id, true, allocation.AutoRenewCount, model.QuotaAllocationActive).
+				Where("id = ? AND auto_renew_enabled = ? AND auto_renew_count = ? AND state IN ?",
+					allocation.Id, true, allocation.AutoRenewCount, []string{model.QuotaAllocationActive, model.QuotaAllocationExhausted}).
 				Updates(updates)
 			if result.Error != nil {
 				return result.Error
