@@ -22,7 +22,6 @@ func TestGroupsAdministratorUpgradePreservesScopeAndIndependentPermissions(t *te
 	if err := gs.migrateImportedGroupsAndGrants(); err != nil {
 		t.Fatal(err)
 	}
-	groups := mustGroups(t)
 	role := model.AdminRole{Name: "Legacy inbound editor", Permissions: model.PermEditInbound | model.PermAccessInbounds}
 	if err := db.Create(&role).Error; err != nil {
 		t.Fatal(err)
