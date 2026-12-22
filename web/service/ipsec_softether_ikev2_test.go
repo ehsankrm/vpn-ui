@@ -650,6 +650,17 @@ func TestCharonNeededFailsClosedWhenVpnOutboundSettingsAreUnreadable(t *testing.
 		t.Fatalf("charonNeeded() = (%v, nil), want decode error for malformed vpn outbound settings", needed)
 	}
 
+	for _, raw := range []string{
+		`[{"kind":"l2tp","enable":true,"settings":[]}]`,
+		`[{"kind":"gre","enable":true,"settings":[]}]`,
+	} {
+		if err := settings.setString(vpnOutboundsSettingKey, raw); err != nil {
+			t.Fatalf("write malformed nested vpn outbound settings: %v", err)
+		}
+		if needed, err := charonNeeded(); err == nil {
+			t.Fatalf("charonNeeded() = (%v, nil), want nested outbound settings decode error for %s", needed, raw)
+		}
+	}
 	if err := settings.setString(vpnOutboundsSettingKey, ""); err != nil {
 		t.Fatalf("clear vpn outbound setting: %v", err)
 	}
@@ -658,5 +669,8 @@ func TestCharonNeededFailsClosedWhenVpnOutboundSettingsAreUnreadable(t *testing.
 	}
 	if needed, err := charonNeeded(); err == nil {
 		t.Fatalf("charonNeeded() = (%v, nil), want database error when vpn outbound settings are unreadable", needed)
+	}
+	if _, err := buildCharonConf(); err == nil {
+		t.Fatal("buildCharonConf() must return the RADIUS setting read error")
 	}
 }
