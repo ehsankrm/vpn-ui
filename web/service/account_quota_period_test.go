@@ -267,3 +267,85 @@ func TestExhaustedSharedQuotaSuspendsOnlyGroupsWithoutAnotherActiveQuota(t *test
 		t.Fatal("successful renewal must clear quota suspension")
 	}
 }
+
+func TestExhaustedAllocationWithStaleActiveStateDoesNotPreserveMembership(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "quota-stale-active.db")), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(
+		&model.Account{}, &model.AccountInbound{}, &model.Inbound{},
+		&model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaAllocation{},
+	); err != nil {
+		t.Fatal(err)
+	}
+	account := model.Account{Id: 41, Email: "stale-active@test", UUID: "00000000-0000-4000-8000-000000000041", Enable: true}
+	if err := db.Create(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, groupID := range []int{41, 42} {
+		raw, _ := json.Marshal(map[string]any{"clients": []map[string]any{{
+			"email": account.Email, "id": account.UUID, "enable": true,
+		}}})
+		inbound := model.Inbound{Id: groupID, Tag: fmt.Sprintf("stale-group-%d", groupID),
+			Protocol: model.VLESS, Settings: string(raw),
+			StreamSettings: `{"network":"tcp","security":"tls"}`}
+		if err := db.Create(&inbound).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: groupID}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	exhaustedQuota := model.Quota{Id: 401, OwnerUserID: 1, Name: "exhausted", State: model.QuotaStateActive}
+	staleQuota := model.Quota{Id: 402, OwnerUserID: 1, Name: "stale-active", GroupID: 42, State: model.QuotaStateActive}
+	if err := db.Create(&exhaustedQuota).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&staleQuota).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: exhaustedQuota.Id, GroupID: 41}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: exhaustedQuota.Id, GroupID: 42}).Error; err != nil {
+		t.Fatal(err)
+	}
+	exhausted := model.QuotaAllocation{
+		QuotaID: exhaustedQuota.Id, AccountID: account.Id, AccountEmail: account.Email,
+		AssignedBytes: 100, ConsumedBytes: 100, State: model.QuotaAllocationExhausted,
+	}
+	staleActive := model.QuotaAllocation{
+		QuotaID: staleQuota.Id, AccountID: account.Id, AccountEmail: account.Email,
+		GroupID: 42, AssignedBytes: 100, ConsumedBytes: 100, State: model.QuotaAllocationActive,
+	}
+	if err := db.Create(&exhausted).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&staleActive).Error; err != nil {
+		t.Fatal(err)
+	}
+	var suspended map[int]map[string]bool
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		var reconcileErr error
+		suspended, _, reconcileErr = (&AccountService{}).ReconcileQuotaPeriodMemberships(tx)
+		return reconcileErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !suspended[41]["stale-active@test"] || !suspended[42]["stale-active@test"] {
+		t.Fatalf("zero-balance active allocation must not preserve either group: %+v", suspended)
+	}
+	for _, groupID := range []int{41, 42} {
+		var membership model.AccountInbound
+		if err := db.Where("account_id = ? AND inbound_id = ?", account.Id, groupID).First(&membership).Error; err != nil {
+			t.Fatal(err)
+		}
+		if !membership.QuotaSuspended {
+			t.Fatalf("group %d must be quota-suspended while no positive balance remains", groupID)
+		}
+	}
+}
+
