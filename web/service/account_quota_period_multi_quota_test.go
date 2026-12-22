@@ -80,7 +80,7 @@ func TestQuotaPeriodSuspensionKeepsMembershipWithAnotherActiveQuota(t *testing.T
 	}
 	allocations := []model.QuotaAllocation{
 		{QuotaID: 301, AccountID: account.Id, AccountEmail: account.Email, GroupID: groupID, State: database.QuotaAllocationPeriodSuspended, AssignedBytes: 100},
-		{QuotaID: 302, AccountID: account.Id, AccountEmail: account.Email, GroupID: inbound.Id, State: model.QuotaAllocationActive, AssignedBytes: 100},
+		{QuotaID: 302, AccountID: account.Id, AccountEmail: account.Email, GroupID: groupID, State: model.QuotaAllocationActive, AssignedBytes: 100},
 	}
 	if err := db.Create(&allocations).Error; err != nil {
 		t.Fatal(err)
