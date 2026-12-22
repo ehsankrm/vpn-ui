@@ -120,10 +120,21 @@ func (s *AdminService) AssignableGroups(actor *model.User) ([]GroupView, error) 
 // singletonGroup preserves an exact legacy grant without widening it to another
 // inbound in a larger group. It never rewrites a customer or an existing group.
 func singletonGroup(tx *gorm.DB, inboundID int) (int, error) {
-	var g model.ClientGroup
-	err := tx.Where("pasar_guard_id IS NULL AND disabled = 0 AND id IN (SELECT group_id FROM group_inbounds GROUP BY group_id HAVING COUNT(*)=1 AND MIN(inbound_id)=?)", inboundID).Order("id").First(&g).Error
+	// An Inbound already belongs to exactly one Group. Reuse it only when that
+	// group is a singleton; otherwise an old inbound-only grant cannot be
+	// represented exactly without either widening access or violating the
+	// one-Inbound/one-Group invariant.
+	var link model.GroupInbound
+	err := tx.Where("inbound_id = ?", inboundID).First(&link).Error
 	if err == nil {
-		return g.ID, nil
+		var count int64
+		if err := tx.Model(&model.GroupInbound{}).Where("group_id = ?", link.GroupID).Count(&count).Error; err != nil {
+			return 0, err
+		}
+		if count == 1 {
+			return link.GroupID, nil
+		}
+		return 0, fmt.Errorf("legacy inbound-only grant for inbound %d cannot be represented exactly because its group %d contains %d inbounds", inboundID, link.GroupID, count)
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return 0, err
@@ -136,7 +147,7 @@ func singletonGroup(tx *gorm.DB, inboundID int) (int, error) {
 	if name == "" {
 		name = ib.Tag
 	}
-	g = model.ClientGroup{Name: fmt.Sprintf("%s (#%d)", name, inboundID)}
+	g := model.ClientGroup{Name: fmt.Sprintf("%s (#%d)", name, inboundID)}
 	if err := tx.Create(&g).Error; err != nil {
 		return 0, err
 	}
