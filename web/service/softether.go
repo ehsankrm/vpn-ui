@@ -952,48 +952,165 @@ func SoftEtherHealthCheck() (bool, string) {
 		}
 		return false, "softether vpnserver process is stopped"
 	}
-	if vpncmd := softetherBin("vpncmd"); vpncmd != "" {
-		out, err := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "ServerInfoGet").CombinedOutput()
-		if err != nil {
-			return false, "vpncmd ServerInfoGet failed: " + sanitizeSecretLog(strings.TrimSpace(string(out)))
+	vpncmd := softetherBin("vpncmd")
+	if vpncmd == "" {
+		return false, "softether vpncmd binary not found"
+	}
+	out, err := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "ServerInfoGet").CombinedOutput()
+	if err != nil {
+		return false, "vpncmd ServerInfoGet failed: " + sanitizeSecretLog(strings.TrimSpace(string(out)))
+	}
+	inbounds, err := (&SoftEtherService{}).GetSoftEtherInbounds()
+	if err != nil {
+		return false, "read SoftEther inbounds failed: " + err.Error()
+	}
+	var hubList, listenerList, bridgeList string
+	for _, ib := range inbounds {
+		if !ib.Enable {
+			continue
 		}
-		if inbounds, ierr := (&SoftEtherService{}).GetSoftEtherInbounds(); ierr == nil {
-			var hubList, listenerList string
-			for _, ib := range inbounds {
-				if !ib.Enable {
-					continue
+		st, serr := (&SoftEtherService{}).parseSettings(ib)
+		if serr != nil {
+			return false, fmt.Sprintf("softether inbound %d settings invalid: %v", ib.Id, serr)
+		}
+		hub := st.effectiveHub(ib.Id)
+		if hubList == "" {
+			ho, herr := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "HubList").CombinedOutput()
+			if herr != nil {
+				return false, "vpncmd HubList failed: " + sanitizeSecretLog(strings.TrimSpace(string(ho)))
+			}
+			hubList = string(ho)
+		}
+		if !softEtherHubListContains(hubList, hub) {
+			return false, fmt.Sprintf("softether hub %s missing for inbound %d", hub, ib.Id)
+		}
+		if ib.Port > 0 {
+			if listenerList == "" {
+				lo, lerr := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "ListenerList").CombinedOutput()
+				if lerr != nil {
+					return false, "vpncmd ListenerList failed: " + sanitizeSecretLog(strings.TrimSpace(string(lo)))
 				}
-				if hubList == "" {
-					ho, herr := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "HubList").CombinedOutput()
-					if herr != nil {
-						return false, "vpncmd HubList failed: " + sanitizeSecretLog(strings.TrimSpace(string(ho)))
-					}
-					hubList = string(ho)
+				listenerList = string(lo)
+			}
+			if !softEtherListenerListContains(listenerList, ib.Port) {
+				return false, fmt.Sprintf("softether listener port %d missing for inbound %d", ib.Port, ib.Id)
+			}
+		}
+		if netAddr, _ := softetherBlockFor(ib, st); netAddr != nil && netAddr.To4() != nil {
+			if bridgeList == "" {
+				bo, berr := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "BridgeList").CombinedOutput()
+				if berr != nil {
+					return false, "vpncmd BridgeList failed: " + sanitizeSecretLog(strings.TrimSpace(string(bo)))
 				}
-				st, serr := (&SoftEtherService{}).parseSettings(ib)
-				if serr != nil {
-					return false, fmt.Sprintf("softether inbound %d settings invalid: %v", ib.Id, serr)
-				}
-				hub := st.effectiveHub(ib.Id)
-				if !strings.Contains(hubList, hub) {
-					return false, fmt.Sprintf("softether hub %s missing for inbound %d", hub, ib.Id)
-				}
-				if ib.Port > 0 {
-					if listenerList == "" {
-						lo, lerr := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "ListenerList").CombinedOutput()
-						if lerr != nil {
-							return false, "vpncmd ListenerList failed: " + sanitizeSecretLog(strings.TrimSpace(string(lo)))
-						}
-						listenerList = string(lo)
-					}
-					if !strings.Contains(listenerList, strconv.Itoa(ib.Port)) {
-						return false, fmt.Sprintf("softether listener port %d missing for inbound %d", ib.Port, ib.Id)
-					}
-				}
+				bridgeList = string(bo)
+			}
+			device := fmt.Sprintf("se%d", ib.Id)
+			if !softEtherBridgeListContains(bridgeList, hub, device) {
+				return false, fmt.Sprintf("softether bridge %s/%s missing for inbound %d", hub, device, ib.Id)
 			}
 		}
 	}
 	return true, "softether vpnserver healthy"
+}
+
+func softEtherKeyValueContains(output, key, expected string) bool {
+	for _, line := range strings.Split(output, "\n") {
+		parts := strings.SplitN(line, "|", 2)
+		if len(parts) == 2 && strings.EqualFold(strings.TrimSpace(parts[0]), key) && strings.TrimSpace(parts[1]) == expected {
+			return true
+		}
+	}
+	return false
+}
+
+func softEtherTableRows(output string) [][]string {
+	lines := strings.Split(output, "\n")
+	for i, line := range lines {
+		if !strings.Contains(line, "|") || i+1 >= len(lines) {
+			continue
+		}
+		separator := lines[i+1]
+		if !strings.Contains(separator, "+") || !strings.Contains(separator, "-") {
+			continue
+		}
+		header := strings.Split(line, "|")
+		for j := range header {
+			header[j] = strings.TrimSpace(header[j])
+		}
+		rows := [][]string{header}
+		for _, next := range lines[i+2:] {
+			if !strings.Contains(next, "|") {
+				break
+			}
+			row := strings.Split(next, "|")
+			for j := range row {
+				row[j] = strings.TrimSpace(row[j])
+			}
+			rows = append(rows, row)
+		}
+		return rows
+	}
+	return nil
+}
+
+func softEtherHubListContains(output, hub string) bool {
+	if softEtherKeyValueContains(output, "Virtual Hub Name", hub) {
+		return true
+	}
+	rows := softEtherTableRows(output)
+	if len(rows) < 2 {
+		return false
+	}
+	for i, header := range rows[0] {
+		if strings.EqualFold(header, "Virtual Hub Name") {
+			for _, row := range rows[1:] {
+				if i < len(row) && row[i] == hub {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func softEtherListenerListContains(output string, port int) bool {
+	if port <= 0 {
+		return false
+	}
+	for _, row := range softEtherTableRows(output) {
+		for _, cell := range row {
+			fields := strings.Fields(cell)
+			if len(fields) == 2 && strings.EqualFold(fields[0], "TCP") && fields[1] == strconv.Itoa(port) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func softEtherBridgeListContains(output, hub, device string) bool {
+	rows := softEtherTableRows(output)
+	if len(rows) < 2 {
+		return false
+	}
+	hubCol, deviceCol := -1, -1
+	for i, header := range rows[0] {
+		if strings.EqualFold(header, "Virtual Hub Name") {
+			hubCol = i
+		}
+		if strings.EqualFold(header, "Network Adapter or Tap Device Name") {
+			deviceCol = i
+		}
+	}
+	if hubCol < 0 || deviceCol < 0 {
+		return false
+	}
+	for _, row := range rows[1:] {
+		if hubCol < len(row) && deviceCol < len(row) && row[hubCol] == hub && row[deviceCol] == device {
+			return true
+		}
+	}
+	return false
 }
 
 func sanitizeSecretLog(s string) string {

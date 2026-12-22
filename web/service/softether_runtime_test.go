@@ -174,3 +174,21 @@ func TestSoftEtherInfrastructureOwnershipIsDurableAndFailClosed(t *testing.T) {
 		t.Fatalf("unbound inbound unexpectedly owns shared hub: %v err=%v", ok, err)
 	}
 }
+
+
+func TestSoftEtherHealthListParsersRequireExactResources(t *testing.T) {
+	hubs := "Item | Value\n------------------+-------------------\nVirtual Hub Name | BRIDGE\nStatus | Online\n"
+	if !softEtherHubListContains(hubs, "BRIDGE") || softEtherHubListContains(hubs, "IDG") || softEtherHubListContains(hubs, "BRIDGE-extra") {
+		t.Fatal("HubList parser must match the exact Virtual Hub Name field")
+	}
+	listeners := "Port Number | Status\n-----------+---------\nTCP 443 | Stopped\nTCP 5555 | Listening\n"
+	if !softEtherListenerListContains(listeners, 5555) || softEtherListenerListContains(listeners, 15555) || softEtherListenerListContains(listeners, 55) {
+		t.Fatal("ListenerList parser must match exact TCP port tokens")
+	}
+	bridges := "Number|Virtual Hub Name|Network Adapter or Tap Device Name|Status\n------+----------------+----------------------------------+---------\n1|BRIDGE|se12|Operating\n"
+	if !softEtherBridgeListContains(bridges, "BRIDGE", "se12") ||
+		softEtherBridgeListContains(bridges, "BRIDGE-OTHER", "se12") ||
+		softEtherBridgeListContains(bridges, "BRIDGE", "se1") {
+		t.Fatal("BridgeList parser must match exact Hub/device pair")
+	}
+}
