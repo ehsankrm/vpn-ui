@@ -56,6 +56,84 @@ func TestGroupsClientSelectionIsAuthoritativeAndNewInboundsStayUnusable(t *testi
 		t.Fatal("ungrouped anchor was accepted", response)
 	}
 }
+func TestBulkMembershipAfterGroupMigrationUsesGroupIDs(t *testing.T) {
+	env := newBulkMembershipEnv(t)
+	first := seedMembershipInbound(t, env.admin.Id, model.VLESS, 44301,
+		`{"email":"group-bulk@example.com","id":"11111111-1111-4111-8111-111111111111","enable":true}`)
+	second := seedMembershipInbound(t, env.admin.Id, model.Trojan, 44302, "")
+	syncMembershipAccounts(t)
+	if err := database.GetDB().Create(&model.Setting{Key: "accountsMigratedAt", Value: "verified"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	gs := &service.GroupService{}
+	if err := gs.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	groups, err := gs.List(env.admin, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	groupFor := func(inboundID int) int {
+		for _, group := range groups {
+			for _, id := range group.InboundIDs {
+				if id == inboundID {
+					return group.ID
+				}
+			}
+		}
+		return 0
+	}
+	firstGroup, secondGroup := groupFor(first.Id), groupFor(second.Id)
+	if firstGroup == 0 || secondGroup == 0 || firstGroup == secondGroup {
+		t.Fatalf("migration did not create one group per inbound: %+v", groups)
+	}
+	post := func(op string) map[string]any {
+		payload, err := json.Marshal(map[string]any{
+			"op": op,
+			"groupIds": []int{secondGroup},
+			"targets": []map[string]any{{"inboundId": first.Id, "email": "group-bulk@example.com"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bulkMembershipPost(t, env.admin, "/panel/api/inbounds/bulkMembership",
+			url.Values{"data": {string(payload)}}.Encode())
+	}
+	msg := post("addInbounds")
+	applied, skipped, reasons := membershipCounts(t, msg)
+	if applied != 1 || skipped != 0 {
+		t.Fatalf("group add applied=%d skipped=%d reasons=%s", applied, skipped, reasons)
+	}
+	var memberships []model.AccountGroup
+	if err := database.GetDB().Where("account_id = (SELECT id FROM accounts WHERE email = ?)", "group-bulk@example.com").
+		Order("group_id").Find(&memberships).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(memberships) != 2 || memberships[0].GroupID != firstGroup || memberships[1].GroupID != secondGroup {
+		t.Fatalf("group memberships after add = %+v, want both groups", memberships)
+	}
+	ids, err := (&service.AccountService{}).InboundIdsForEmail("group-bulk@example.com")
+	if err != nil || len(ids) != 2 || ids[0] != first.Id || ids[1] != second.Id {
+		t.Fatalf("technical inbound projection after group add = %v, %v", ids, err)
+	}
+	msg = post("removeInbounds")
+	applied, skipped, reasons = membershipCounts(t, msg)
+	if applied != 1 || skipped != 0 {
+		t.Fatalf("group remove applied=%d skipped=%d reasons=%s", applied, skipped, reasons)
+	}
+	if err := database.GetDB().Where("account_id = (SELECT id FROM accounts WHERE email = ?)", "group-bulk@example.com").
+		Find(&memberships).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(memberships) != 1 || memberships[0].GroupID != firstGroup {
+		t.Fatalf("group memberships after remove = %+v, want only first group", memberships)
+	}
+	ids, err = (&service.AccountService{}).InboundIdsForEmail("group-bulk@example.com")
+	if err != nil || len(ids) != 1 || ids[0] != first.Id {
+		t.Fatalf("technical inbound projection after group remove = %v, %v", ids, err)
+	}
+}
+
 func TestGroupsManagementAndAccountIsolation(t *testing.T) {
 	env := newBulkMembershipEnv(t)
 	a := seedMembershipInbound(t, env.admin.Id, model.VLESS, 44201, `{"email":"private-account","id":"11111111-1111-4111-8111-111111111111","enable":true}`)
