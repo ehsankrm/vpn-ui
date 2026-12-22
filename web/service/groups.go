@@ -378,6 +378,18 @@ func enforceAccountInboundQuotaCoverageTx(tx *gorm.DB, account *model.Account, i
 		return nil, nil
 	}
 
+	// Quota entitlement is resolved from the account's commercial group
+	// memberships, never by treating an Inbound ID as a Group ID.
+	groupIDs := []int{}
+	if err := tx.Model(&model.AccountGroup{}).Where("account_id = ?", account.Id).
+		Order("group_id ASC").Pluck("group_id", &groupIDs).Error; err != nil {
+		return nil, err
+	}
+	groupIDs = uniqueGroupIDs(groupIDs)
+	if len(groupIDs) == 0 {
+		return nil, fmt.Errorf("account %d has inbound memberships but no group memberships", account.Id)
+	}
+
 	ownerID, err := database.QuotaOwnerUserIDTx(tx, account)
 	if err != nil {
 		return nil, err
@@ -399,8 +411,7 @@ func enforceAccountInboundQuotaCoverageTx(tx *gorm.DB, account *model.Account, i
 		return nil, nil
 	}
 
-	inboundIDs = uniqueGroupIDs(inboundIDs)
-	sort.Ints(inboundIDs)
+	sort.Ints(groupIDs)
 	client := model.Client{
 		Email: account.Email, TotalGB: account.TotalGB, ExpiryTime: account.ExpiryTime,
 		RenewalDuration: account.RenewalDuration, Enable: account.Enable,
@@ -409,15 +420,15 @@ func enforceAccountInboundQuotaCoverageTx(tx *gorm.DB, account *model.Account, i
 		UserLimitOverride: account.UserLimitOverride, WgConfigCount: account.WgConfigCount,
 		AwgConfigCount: account.AwgConfigCount, GreConfigCount: account.GreConfigCount,
 	}
-	for _, inboundID := range inboundIDs {
-		quota, err := database.FindOwnerQuotaForInboundTx(tx, ownerID, inboundID)
+	for _, groupID := range groupIDs {
+		quota, err := database.FindOwnerQuotaForGroupTx(tx, ownerID, groupID)
 		if err != nil {
 			return nil, err
 		}
 		if quota == nil {
-			return nil, fmt.Errorf("inbound %d is not covered by an active quota for owner %d", inboundID, ownerID)
+			return nil, fmt.Errorf("group %d is not covered by an active quota for owner %d", groupID, ownerID)
 		}
-		if err := database.EnforceQuotaClientCreateTx(tx, ownerID, inboundID, []model.Client{client}, ""); err != nil {
+		if err := database.EnforceQuotaClientCreateForGroupTx(tx, ownerID, groupID, []model.Client{client}, ""); err != nil {
 			return nil, err
 		}
 		// Each quota can lower the account-level speed cap. Carry the updated
