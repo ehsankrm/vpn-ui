@@ -181,7 +181,7 @@ func TestSoftEtherInfrastructureOwnershipIsDurableAndFailClosed(t *testing.T) {
 func TestAdoptSoftEtherInboundResourcesRequiresConfirmationAndExactInventory(t *testing.T) {
 	if err := database.InitDB(filepath.Join(t.TempDir(), "adoption.db")); err != nil { t.Fatalf("init adoption db: %v", err) }
 	t.Cleanup(func() { _ = database.CloseDB() })
-	inbound := model.Inbound{Remark: "Legacy SoftEther", Port: 5555, Protocol: model.SOFTETHER, Enable: true, NodeId: 0, Settings: "{\"hubName\":\"LEGACY_HUB\",\"ipRanges\":[\"10.11.0.0/16\"]}"}
+	inbound := model.Inbound{Remark: "Legacy SoftEther", Port: 5555, Protocol: model.SOFTETHER, Enable: true, NodeID: 0, Settings: "{\"hubName\":\"LEGACY_HUB\",\"ipRanges\":[\"10.11.0.0/16\"]}"}
 	if err := database.GetDB().Create(&inbound).Error; err != nil { t.Fatal(err) }
 	vpncmd := filepath.Join(t.TempDir(), "vpncmd")
 	script := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in\n *HubList*) printf 'Item | Value\\n----------------+----------------\\nVirtual Hub Name | LEGACY_HUB\\n' ;;\n *ListenerList*) printf 'Port Number | Status\\n------------+----------\\nTCP 5555 | Listening\\n' ;;\n *BridgeList*) printf 'Number|Virtual Hub Name|Network Adapter or Tap Device Name|Status\\n------+----------------+----------------------------------+--------\\n1|LEGACY_HUB|se%d|Operating\\n' ;;\n *) exit 2 ;;\nesac\nexit 0\n", inbound.Id)
@@ -200,18 +200,26 @@ func TestAdoptSoftEtherInboundResourcesRequiresConfirmationAndExactInventory(t *
 }
 
 func TestSoftEtherHealthListParsersRequireExactResources(t *testing.T) {
-	hubs := "Item | Value\n------------------+-------------------\nVirtual Hub Name | BRIDGE\nStatus | Online\n"
-	if !softEtherHubListContains(hubs, "BRIDGE") || softEtherHubListContains(hubs, "IDG") || softEtherHubListContains(hubs, "BRIDGE-extra") {
-		t.Fatal("HubList parser must match the exact Virtual Hub Name field")
+	hubs := "Item | Value\n------------------+-------------------\nVirtual Hub Name | FIRST\nStatus | Online\n------------------+-------------------\nVirtual Hub Name | BRIDGE\nStatus | Offline\n"
+	if !softEtherHubListContains(hubs, "FIRST") || softEtherHubListContains(hubs, "BRIDGE") || softEtherHubListContains(hubs, "IDG") || softEtherHubListContains(hubs, "BRIDGE-extra") {
+		t.Fatal("HubList parser must match the exact hub and its own Online status")
 	}
-	listeners := "Port Number | Status\n-----------+---------\nTCP 443 | Stopped\nTCP 5555 | Listening\n"
-	if !softEtherListenerListContains(listeners, 5555) || softEtherListenerListContains(listeners, 15555) || softEtherListenerListContains(listeners, 55) {
-		t.Fatal("ListenerList parser must match exact TCP port tokens")
+	onlineHub := "Item | Value\n------------------+-------------------\nVirtual Hub Name | BRIDGE\nStatus | Online\n"
+	if !softEtherHubListContains(onlineHub, "BRIDGE") {
+		t.Fatal("Online hub must be healthy")
+	}
+	listeners := "Port Number | Status\n-----------+---------\nTCP 443 | Listening\nTCP 5555 | Stopped\n"
+	if !softEtherListenerListContains(listeners, 443) || softEtherListenerListContains(listeners, 5555) || softEtherListenerListContains(listeners, 15555) || softEtherListenerListContains(listeners, 55) {
+		t.Fatal("ListenerList parser must require exact TCP port and Listening status")
 	}
 	bridges := "Number|Virtual Hub Name|Network Adapter or Tap Device Name|Status\n------+----------------+----------------------------------+---------\n1|BRIDGE|se12|Operating\n"
 	if !softEtherBridgeListContains(bridges, "BRIDGE", "se12") ||
 		softEtherBridgeListContains(bridges, "BRIDGE-OTHER", "se12") ||
 		softEtherBridgeListContains(bridges, "BRIDGE", "se1") {
-		t.Fatal("BridgeList parser must match exact Hub/device pair")
+		t.Fatal("BridgeList parser must match exact Hub/device pair and Operating status")
+	}
+	offlineBridge := "Number|Virtual Hub Name|Network Adapter or Tap Device Name|Status\n------+----------------+----------------------------------+---------\n1|BRIDGE|se12|Offline\n"
+	if softEtherBridgeListContains(offlineBridge, "BRIDGE", "se12") {
+		t.Fatal("non-Operating bridge must not be healthy")
 	}
 }

@@ -1115,18 +1115,12 @@ func softEtherTableRows(output string) [][]string {
 			continue
 		}
 		header := strings.Split(line, "|")
-		for j := range header {
-			header[j] = strings.TrimSpace(header[j])
-		}
+		for j := range header { header[j] = strings.TrimSpace(header[j]) }
 		rows := [][]string{header}
 		for _, next := range lines[i+2:] {
-			if !strings.Contains(next, "|") {
-				break
-			}
+			if !strings.Contains(next, "|") { break }
 			row := strings.Split(next, "|")
-			for j := range row {
-				row[j] = strings.TrimSpace(row[j])
-			}
+			for j := range row { row[j] = strings.TrimSpace(row[j]) }
 			rows = append(rows, row)
 		}
 		return rows
@@ -1134,36 +1128,52 @@ func softEtherTableRows(output string) [][]string {
 	return nil
 }
 
+// HubList's Item|Value output is a sequence of independently delimited records.
 func softEtherHubListContains(output, hub string) bool {
-	if softEtherKeyValueContains(output, "Virtual Hub Name", hub) {
-		return true
+	lines := strings.Split(output, "\n")
+	var currentHub, currentStatus string
+	flush := func() bool {
+		ok := currentHub == hub && strings.EqualFold(currentStatus, "Online")
+		currentHub, currentStatus = "", ""
+		return ok
 	}
-	rows := softEtherTableRows(output)
-	if len(rows) < 2 {
-		return false
-	}
-	for i, header := range rows[0] {
-		if strings.EqualFold(header, "Virtual Hub Name") {
-			for _, row := range rows[1:] {
-				if i < len(row) && row[i] == hub {
-					return true
-				}
-			}
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.Contains(trimmed, "+") && strings.Contains(trimmed, "-") {
+			if flush() { return true }
+			continue
+		}
+		parts := strings.SplitN(line, "|", 2)
+		if len(parts) != 2 { continue }
+		key, value := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
+		switch {
+		case strings.EqualFold(key, "Virtual Hub Name"):
+			if currentHub != "" && flush() { return true }
+			currentHub = value
+		case strings.EqualFold(key, "Status"):
+			currentStatus = value
 		}
 	}
-	return false
+	return flush()
 }
 
 func softEtherListenerListContains(output string, port int) bool {
-	if port <= 0 {
-		return false
+	if port <= 0 { return false }
+	rows := softEtherTableRows(output)
+	if len(rows) < 2 { return false }
+	portCol, statusCol := -1, -1
+	for i, header := range rows[0] {
+		switch {
+		case strings.EqualFold(header, "Port Number"): portCol = i
+		case strings.EqualFold(header, "Status"): statusCol = i
+		}
 	}
-	for _, row := range softEtherTableRows(output) {
-		for _, cell := range row {
-			fields := strings.Fields(cell)
-			if len(fields) == 2 && strings.EqualFold(fields[0], "TCP") && fields[1] == strconv.Itoa(port) {
-				return true
-			}
+	if portCol < 0 || statusCol < 0 { return false }
+	for _, row := range rows[1:] {
+		if portCol >= len(row) || statusCol >= len(row) { continue }
+		fields := strings.Fields(row[portCol])
+		if len(fields) == 2 && strings.EqualFold(fields[0], "TCP") && fields[1] == strconv.Itoa(port) && strings.EqualFold(row[statusCol], "Listening") {
+			return true
 		}
 	}
 	return false
@@ -1171,23 +1181,19 @@ func softEtherListenerListContains(output string, port int) bool {
 
 func softEtherBridgeListContains(output, hub, device string) bool {
 	rows := softEtherTableRows(output)
-	if len(rows) < 2 {
-		return false
-	}
-	hubCol, deviceCol := -1, -1
+	if len(rows) < 2 { return false }
+	hubCol, deviceCol, statusCol := -1, -1, -1
 	for i, header := range rows[0] {
-		if strings.EqualFold(header, "Virtual Hub Name") {
-			hubCol = i
-		}
-		if strings.EqualFold(header, "Network Adapter or Tap Device Name") {
-			deviceCol = i
+		switch {
+		case strings.EqualFold(header, "Virtual Hub Name"): hubCol = i
+		case strings.EqualFold(header, "Network Adapter or Tap Device Name"): deviceCol = i
+		case strings.EqualFold(header, "Status"): statusCol = i
 		}
 	}
-	if hubCol < 0 || deviceCol < 0 {
-		return false
-	}
+	if hubCol < 0 || deviceCol < 0 || statusCol < 0 { return false }
 	for _, row := range rows[1:] {
-		if hubCol < len(row) && deviceCol < len(row) && row[hubCol] == hub && row[deviceCol] == device {
+		if hubCol < len(row) && deviceCol < len(row) && statusCol < len(row) &&
+			row[hubCol] == hub && row[deviceCol] == device && strings.EqualFold(row[statusCol], "Operating") {
 			return true
 		}
 	}
