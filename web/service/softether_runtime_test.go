@@ -50,17 +50,20 @@ func TestSoftEtherUserDescription(t *testing.T) {
 	}
 }
 
-func TestDeleteDisabledSoftEtherUsersPreservesSharedHubEnabledIdentity(t *testing.T) {
+func TestDeleteDisabledSoftEtherUsersPreservesSharedAndUnmanagedUsers(t *testing.T) {
 	tmp := t.TempDir()
 	logFile := filepath.Join(tmp, "vpncmd.log")
 	vpncmd := filepath.Join(tmp, "vpncmd")
-	script := "#!/bin/sh\necho \"$*\" >> " + logFile + "\nif echo \"$*\" | grep -q UserList; then printf 'User Name | shared_user\\nUser Name | disabled_only\\n'; fi\nexit 0\n"
+	script := "#!/bin/sh\necho \"$*\" >> " + logFile + "\n" +
+		"if echo \"$*\" | grep -q UserList; then printf 'User Name | shared_user\\nUser Name | disabled_only\\nUser Name | manual_user\\n'; fi\n" +
+		"if echo \"$*\" | grep -q UserGet; then case \"$*\" in *disabled_only*) printf 'Description | vpn-ui\\n';; *manual_user*) printf 'Description | manually-managed\\n';; esac; fi\n" +
+		"exit 0\n"
 	if err := os.WriteFile(vpncmd, []byte(script), 0o755); err != nil {
 		t.Fatalf("write mock vpncmd: %v", err)
 	}
 
 	disabled := map[string]map[string]bool{
-		"VPN_SHARED": {"shared_user": true, "disabled_only": true},
+		"VPN_SHARED": {"shared_user": true, "disabled_only": true, "manual_user": true},
 	}
 	desired := map[string]map[string]bool{
 		"VPN_SHARED": {"shared_user": true},
@@ -74,9 +77,12 @@ func TestDeleteDisabledSoftEtherUsersPreservesSharedHubEnabledIdentity(t *testin
 	}
 	out := string(raw)
 	if strings.Contains(out, "UserDelete shared_user") {
-		t.Fatalf("shared user still enabled by another inbound was deleted:\n%s", out)
+		t.Fatalf("shared user still enabled by another inbound was deleted:\\n%s", out)
 	}
 	if !strings.Contains(out, "UserDelete disabled_only") {
-		t.Fatalf("disabled-only user was not deleted:\n%s", out)
+		t.Fatalf("managed disabled user was not deleted:\\n%s", out)
+	}
+	if strings.Contains(out, "UserDelete manual_user") {
+		t.Fatalf("unmanaged/manual user was deleted:\\n%s", out)
 	}
 }
