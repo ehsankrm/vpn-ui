@@ -364,7 +364,7 @@ func (s *SoftEtherService) syncRuntimeHubClients(inbounds []*model.Inbound) erro
 				continue
 			}
 			if !cl.Enable {
-				recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserDelete", id))
+				recordErr(deleteSoftEtherUserIfPresent(vpncmd, hub, id))
 				continue
 			}
 			desired[id] = true
@@ -375,9 +375,10 @@ func (s *SoftEtherService) syncRuntimeHubClients(inbounds []*model.Inbound) erro
 				recordErr(runVpncmdScript(vpncmd, "/HUB:"+hub, "UserPasswordSet "+id+" /PASSWORD:"+cl.Password+"\n"))
 			}
 		}
-		// Do not sweep unknown users from the hub here. UserList cannot reliably
-		// distinguish a manually managed user from a vpn-ui user, so deleting every
-		// user absent from this inbound's settings would be destructive.
+		// Removed clients may also arrive through bulk edits. Only delete stale users
+		// after UserGet proves the exact vpn-ui ownership marker; unknown/manual users
+		// are preserved.
+		recordErr(deleteStaleVpnUIUsers(vpncmd, hub, desired))
 		if st.authMode() == "radius" && radiusSecret != "" {
 			recordErr(runVpncmdScript(vpncmd, "/HUB:"+hub, "RadiusServerSet 127.0.0.1:1812 /SECRET:"+radiusSecret+" /RETRY_INTERVAL:500\n"))
 		}
@@ -471,6 +472,33 @@ func deleteSoftEtherUserIfPresent(vpncmd, hub, user string) error {
 		return nil
 	}
 	return runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserDelete", user)
+}
+
+func deleteStaleVpnUIUsers(vpncmd, hub string, desired map[string]bool) error {
+	listOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserList").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("list users in hub %s for stale cleanup: %w: %s", hub, err, sanitizeSecretLog(strings.TrimSpace(string(listOut))))
+	}
+	var firstErr error
+	for _, user := range parseSoftEtherUserList(string(listOut)) {
+		if desired[user] {
+			continue
+		}
+		userOut, getErr := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserGet", user).CombinedOutput()
+		if getErr != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("inspect user %q in hub %s before stale cleanup: %w: %s", user, hub, getErr, sanitizeSecretLog(strings.TrimSpace(string(userOut))))
+			}
+			continue
+		}
+		if softEtherUserDescription(string(userOut)) != "vpn-ui" {
+			continue
+		}
+		if delErr := runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserDelete", user); delErr != nil && firstErr == nil {
+			firstErr = delErr
+		}
+	}
+	return firstErr
 }
 
 func runVpncmdChecked(vpncmd string, allowAlreadyExists bool, args ...string) error {
@@ -582,27 +610,7 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 				recordErr(runVpncmdScript(vpncmd, "/HUB:"+hub, "UserPasswordSet "+id+" /PASSWORD:"+cl.Password+"\n"))
 			}
 		}
-		// A UserList entry is not proof of panel ownership. Delete stale accounts
-		// only when UserGet confirms the exact vpn-ui ownership marker in Description.
-		listOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserList").CombinedOutput()
-		if err != nil {
-			recordErr(fmt.Errorf("list users in hub %s: %w: %s", hub, err, sanitizeSecretLog(strings.TrimSpace(string(listOut)))))
-			continue
-		}
-		for _, user := range parseSoftEtherUserList(string(listOut)) {
-			if desired[user] {
-				continue
-			}
-			userOut, getErr := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserGet", user).CombinedOutput()
-			if getErr != nil {
-				recordErr(fmt.Errorf("inspect user %q in hub %s before stale cleanup: %w: %s", user, hub, getErr, sanitizeSecretLog(strings.TrimSpace(string(userOut)))))
-				continue
-			}
-			if softEtherUserDescription(string(userOut)) != "vpn-ui" {
-				continue
-			}
-			recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserDelete", user))
-		}
+		recordErr(deleteStaleVpnUIUsers(vpncmd, hub, desired))
 	}
 	return firstErr
 }
