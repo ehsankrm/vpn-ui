@@ -713,6 +713,23 @@ func (s *GroupService) Delete(user *model.User, id int) error {
 				}
 			}
 		}
+		// Quota scopes and accounting journals retain Group IDs as durable
+		// financial provenance. Never delete a group while any such record refers
+		// to it; owners can disable it instead, preserving historical attribution.
+		for _, tableModel := range []any{
+			&model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaAllocation{},
+			&model.CollectorJournal{}, &model.QuotaPendingUsage{},
+		} {
+			if !tx.Migrator().HasTable(tableModel) {
+				continue
+			}
+			if err := tx.Model(tableModel).Where("group_id = ?", id).Count(&count).Error; err != nil {
+				return err
+			}
+			if count > 0 {
+				return errors.New("group is referenced by quota or accounting records; disable it instead of deleting it")
+			}
+		}
 		if err := tx.Where("group_id = ?", id).Delete(&model.AdminGroupAccess{}).Error; err != nil {
 			return err
 		}
