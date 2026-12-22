@@ -418,3 +418,67 @@ func TestExhaustedSharedQuotaOnlyProjectsOntoExistingAccountGroups(t *testing.T)
 		t.Fatal("existing group membership should be quota-suspended")
 	}
 }
+
+func TestStaleActiveZeroBalanceAllocationCannotKeepMembershipOnline(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "quota-stale-active-only.db")), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(
+		&model.Account{}, &model.AccountInbound{}, &model.Inbound{},
+		&model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaAllocation{},
+	); err != nil {
+		t.Fatal(err)
+	}
+	account := model.Account{Id: 61, Email: "stale-only@test", UUID: "00000000-0000-4000-8000-000000000061", Enable: true}
+	if err := db.Create(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{"clients": []map[string]any{{
+		"email": account.Email, "id": account.UUID, "enable": true,
+	}}})
+	inbound := model.Inbound{Id: 61, Tag: "stale-only-group", Protocol: model.VLESS,
+		Settings: string(raw), StreamSettings: `{"network":"tcp","security":"tls"}`}
+	if err := db.Create(&inbound).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: inbound.Id}).Error; err != nil {
+		t.Fatal(err)
+	}
+	quota := model.Quota{Id: 601, OwnerUserID: 1, Name: "stale-only", State: model.QuotaStateActive}
+	if err := db.Create(&quota).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: inbound.Id}).Error; err != nil {
+		t.Fatal(err)
+	}
+	allocation := model.QuotaAllocation{
+		QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email,
+		GroupID: inbound.Id, AssignedBytes: 100, ConsumedBytes: 100,
+		State: model.QuotaAllocationActive,
+	}
+	if err := db.Create(&allocation).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	var suspended map[int]map[string]bool
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		var reconcileErr error
+		suspended, _, reconcileErr = (&AccountService{}).ReconcileQuotaPeriodMemberships(tx)
+		return reconcileErr
+	}); err != nil {
+		t.Fatalf("stale active zero-balance allocation must reconcile safely: %v", err)
+	}
+	if !suspended[inbound.Id]["stale-only@test"] {
+		t.Fatalf("zero-balance active allocation must not preserve membership: %+v", suspended)
+	}
+	var membership model.AccountInbound
+	if err := db.Where("account_id = ? AND inbound_id = ?", account.Id, inbound.Id).First(&membership).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !membership.QuotaSuspended {
+		t.Fatal("zero-balance active allocation must be quota-suspended")
+	}
+}
