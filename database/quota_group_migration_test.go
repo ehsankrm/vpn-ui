@@ -34,7 +34,7 @@ func TestMigrateQuotaInboundScopesToGroups(t *testing.T) {
 	}).Error; err != nil { t.Fatal(err) }
 	allocation := model.QuotaAllocation{QuotaID: quota.Id, AccountID: 7, GroupID: 12, State: model.QuotaAllocationActive}
 	if err := db.Create(&allocation).Error; err != nil { t.Fatal(err) }
-	journal := model.CollectorJournal{SourceID: 1, GenerationID: 1, EventKey: "event", StreamKey: "s", Sequence: 1, GroupID: 13, Direction: "up", Bytes: 5, State: model.CollectorEventPending}
+	journal := model.CollectorJournal{SourceID: 1, GenerationID: 1, EventKey: "event", StreamKey: "s", Sequence: 1, GroupID: 13, Direction: "up", Bytes: 5, State: "pending"}
 	if err := db.Create(&journal).Error; err != nil { t.Fatal(err) }
 	pending := model.QuotaPendingUsage{SourceEventID: 1, GroupID: 11, Bytes: 5, Reason: "unmapped"}
 	if err := db.Create(&pending).Error; err != nil { t.Fatal(err) }
