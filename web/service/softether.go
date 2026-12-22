@@ -338,14 +338,14 @@ func (s *SoftEtherService) syncRuntimeHubClients(inbounds []*model.Inbound) erro
 			if st.authMode() == "radius" {
 				recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserRadiusSet", id, "/ALIAS:none"))
 			} else if cl.Password != "" {
-				recordErr(runVpncmdScript(vpncmd, "/HUB:"+hub, "UserPasswordSet "+id+" /PASSWORD:"+cl.Password+"\\n"))
+				recordErr(runVpncmdScript(vpncmd, "/HUB:"+hub, "UserPasswordSet "+id+" /PASSWORD:"+cl.Password+"\n"))
 			}
 		}
 		// Do not sweep unknown users from the hub here. UserList cannot reliably
 		// distinguish a manually managed user from a vpn-ui user, so deleting every
 		// user absent from this inbound's settings would be destructive.
 		if st.authMode() == "radius" && radiusSecret != "" {
-			recordErr(runVpncmdScript(vpncmd, "/HUB:"+hub, "RadiusServerSet 127.0.0.1:1812 /SECRET:"+radiusSecret+" /RETRY_INTERVAL:500\\n"))
+			recordErr(runVpncmdScript(vpncmd, "/HUB:"+hub, "RadiusServerSet 127.0.0.1:1812 /SECRET:"+radiusSecret+" /RETRY_INTERVAL:500\n"))
 		}
 	}
 	return firstErr
