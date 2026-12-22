@@ -30,7 +30,7 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 	nowSeconds := now / 1000
 	var ids []int
 	if err := db.Model(&model.QuotaAllocation{}).
-		Where("auto_renew_enabled = ? AND state = ?", true, model.QuotaAllocationActive).
+		Where("auto_renew_enabled = ? AND state IN ?", true, []string{model.QuotaAllocationActive, model.QuotaAllocationExhausted}).
 		Where("(auto_renew_limit = 0 OR auto_renew_count < auto_renew_limit)").
 		Where("(expires_at > 0 AND expires_at <= ?) OR (COALESCE(auto_renew_quota_bytes, package_quota_bytes) > 0 AND assigned_bytes > 0 AND assigned_bytes - consumed_bytes - reserved_bytes <= 0)", nowSeconds).
 		Order("id ASC").Pluck("id", &ids).Error; err != nil {
