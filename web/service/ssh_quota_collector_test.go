@@ -45,6 +45,7 @@ func openSSHQuotaTestDB(t *testing.T, path string) *gorm.DB {
 		&model.CollectorSource{}, &model.CollectorGeneration{}, &model.CollectorBatch{},
 		&model.CollectorJournal{}, &model.CollectorCheckpoint{}, &model.QuotaLedgerEntry{},
 		&model.SSHCollectorPendingBatch{},
+		&model.Inbound{}, &model.ClientGroup{}, &model.GroupInbound{},
 	}
 	for _, item := range models {
 		if err := gdb.AutoMigrate(item); err != nil {
