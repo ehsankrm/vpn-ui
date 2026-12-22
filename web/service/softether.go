@@ -336,7 +336,11 @@ func (s *SoftEtherService) syncRuntimeHubClients(inbounds []*model.Inbound) erro
 	var ss SettingService
 	var radiusSecret string
 	if database.GetDB() != nil {
-		radiusSecret, _ = ss.GetRadiusSecret()
+		var secretErr error
+		radiusSecret, secretErr = ss.GetRadiusSecret()
+		if secretErr != nil {
+			return fmt.Errorf("read SoftEther RADIUS secret: %w", secretErr)
+		}
 	}
 	var firstErr error
 	recordErr := func(err error) {
@@ -531,7 +535,11 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 	var ss SettingService
 	var radiusSecret string
 	if database.GetDB() != nil {
-		radiusSecret, _ = ss.GetRadiusSecret()
+		var secretErr error
+		radiusSecret, secretErr = ss.GetRadiusSecret()
+		if secretErr != nil {
+			return fmt.Errorf("read SoftEther RADIUS secret: %w", secretErr)
+		}
 	}
 	var firstErr error
 	recordErr := func(err error) {
