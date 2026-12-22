@@ -122,8 +122,8 @@ type CollectorCheckpoint struct {
 	UpdatedAt    int64  `json:"updatedAt" gorm:"not null;default:0"`
 }
 
-// Quota is a named policy owned by an Admin or Reseller. GroupID is the canonical
-// inbound/group scope; this schema does not introduce a second group hierarchy.
+// Quota is a named policy owned by an Admin or Reseller. GroupID and
+// QuotaGroupScope contain Group IDs only; Inbound IDs are never quota scopes.
 type Quota struct {
 	Id          int    `json:"id" gorm:"primaryKey;autoIncrement"`
 	OwnerUserID int    `json:"ownerUserId" gorm:"not null;uniqueIndex:ux_quota_owner_name,priority:1;index"`
