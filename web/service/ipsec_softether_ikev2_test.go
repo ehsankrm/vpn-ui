@@ -289,11 +289,15 @@ func TestSoftEtherLocalBridgeTapAndUserSync(t *testing.T) {
 	tmp := t.TempDir()
 	logFile := filepath.Join(tmp, "vpncmd.log")
 	vpncmdPath := filepath.Join(tmp, "vpncmd")
-	script := "#!/bin/sh\necho \"$*\" >> " + logFile + "\nif echo \"$*\" | grep -q UserList; then echo 'User Name |stale_user'; fi\nexit 0\n"
+	script := "#!/bin/sh\necho \"$*\" >> " + logFile + "\nif echo \"$*\" | grep -q UserList; then echo 'User Name | stale_user'; fi\nif echo \"$*\" | grep -q UserGet; then echo 'Description | vpn-ui'; fi\nexit 0\n"
 	if err := os.WriteFile(vpncmdPath, []byte(script), 0o755); err != nil {
 		t.Fatalf("write mock vpncmd: %v", err)
 	}
 	t.Setenv("PATH", tmp+":"+os.Getenv("PATH"))
+	var settingService SettingService
+	if err := settingService.SetRadiusSecret("test-radius-secret"); err != nil {
+		t.Fatalf("set test RADIUS secret: %v", err)
+	}
 
 	seSt, _ := json.Marshal(softetherSettings{
 		HubName:  "VPN_77",
@@ -302,7 +306,9 @@ func TestSoftEtherLocalBridgeTapAndUserSync(t *testing.T) {
 		Clients:  []ikev2Client{{ID: "se_alice", Password: "pw", Email: "se_alice@test", Enable: true}},
 	})
 	svc := &SoftEtherService{}
-	svc.syncRuntimeHubs([]*model.Inbound{{Id: 77, Protocol: model.SOFTETHER, Port: 5555, Enable: true, Settings: string(seSt)}})
+	if err := svc.syncRuntimeHubs([]*model.Inbound{{Id: 77, Protocol: model.SOFTETHER, Port: 5555, Enable: true, Settings: string(seSt)}}); err != nil {
+		t.Fatalf("syncRuntimeHubs: %v", err)
+	}
 
 	raw, err := os.ReadFile(logFile)
 	if err != nil {
