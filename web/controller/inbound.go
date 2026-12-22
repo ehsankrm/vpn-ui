@@ -3913,7 +3913,24 @@ func (a *InboundController) refundBulkDeleted(targets []service.BulkClientTarget
 // it after every operation rather than only on load. Answers IsReseller false and
 // zeroes for an admin, which is not an error: they sell out of no balance.
 func (a *InboundController) resellerBalance(c *gin.Context) {
-	jsonObj(c, resellerService.BalanceFor(session.GetLoginUser(c)), nil)
+	user := session.GetLoginUser(c)
+	balance := resellerService.BalanceFor(user)
+	if user != nil && !user.IsSuperAdmin && balance.IsReseller {
+		pref, err := loadQuotaDashboardPreference(database.GetDB(), user.Id)
+		if err != nil {
+			jsonObj(c, nil, err)
+			return
+		}
+		if !pref.Summary {
+			balance.Unlimited = false
+			balance.AllowanceBytes = 0
+			balance.AvailableBytes = 0
+		}
+		if !pref.Consumption {
+			balance.SpentBytes = 0
+		}
+	}
+	jsonObj(c, balance, nil)
 }
 
 // refundDeletedClient credits the unused part of a deleted account back to the
