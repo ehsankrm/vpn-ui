@@ -756,12 +756,18 @@ func (s *CoreService) SaveCoreConfigOverride(core string, inboundId int, file, m
 	}
 	logs := s.CoreLogs(core)
 	if applyErr != nil {
-		logs = fmt.Sprintf("Applying new config failed: %v\\n%s", applyErr, logs)
+		logs = fmt.Sprintf("Applying new config failed: %v\n%s", applyErr, logs)
 	}
 	if rollbackErr != nil {
-		logs = fmt.Sprintf("Rollback also reported an error: %v\\n%s", rollbackErr, logs)
+		logs = fmt.Sprintf("Rollback also reported an error: %v\n%s", rollbackErr, logs)
 	}
 	return &CoreConfigHealth{Reverted: true, Logs: logs}, nil
+}
+
+// joinCoreConfigGenerationErrors preserves failures from both the shared charon
+// config writer and the IPsec connection generator; either failure makes the apply unsafe.
+func joinCoreConfigGenerationErrors(charonErr, ipsecErr error) error {
+	return errors.Join(charonErr, ipsecErr)
 }
 
 // ApplyCoreConfig regenerates a core's files from the database (which now carries the
@@ -794,7 +800,7 @@ func (s *CoreService) ApplyCoreConfig(core string) error {
 	case "ipsec":
 		// The shared charon. Restarting ikev2 runs syncCharon, which rewrites
 		// strongswan.conf and reloads every connection on it, l2tp's and gre's too.
-		genErr = errors.Join(writeCharonConf(), s.ipsecService.GenerateAllConfigs())
+		genErr = joinCoreConfigGenerationErrors(writeCharonConf(), s.ipsecService.GenerateAllConfigs())
 		core = "ikev2"
 	case "softether":
 		genErr = s.softetherService.GenerateAllConfigs()

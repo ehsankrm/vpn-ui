@@ -187,11 +187,11 @@ func TestCoreConfigProcNamesCoverTheHookedCores(t *testing.T) {
 func TestCoreConfigErrorJoinPreservesBothIPsecGenerationFailures(t *testing.T) {
 	confErr := errors.New("strongswan.conf write failed")
 	ipsecErr := errors.New("IPsec connection generation failed")
-	joined := errors.Join(confErr, ipsecErr)
+	joined := joinCoreConfigGenerationErrors(confErr, ipsecErr)
 	if !errors.Is(joined, confErr) || !errors.Is(joined, ipsecErr) {
 		t.Fatalf("joined IPsec generation error lost a cause: %v", joined)
 	}
-	if errors.Join(nil, ipsecErr) != ipsecErr {
+	if joinCoreConfigGenerationErrors(nil, ipsecErr) != ipsecErr {
 		t.Fatal("single IPsec generation failure was not preserved")
 	}
 }
