@@ -321,6 +321,13 @@ func (s *SoftEtherService) DeleteRuntimeClient(inbound *model.Inbound, clientID 
 	if !softEtherUserExists(string(listOut), clientID) {
 		return nil // Idempotent: the user is already absent from this hub.
 	}
+	userOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserGet", clientID).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("inspect SoftEther user %q in hub %s before deletion: %w: %s", clientID, hub, err, sanitizeSecretLog(strings.TrimSpace(string(userOut))))
+	}
+	if softEtherUserDescription(string(userOut)) != "vpn-ui" {
+		return fmt.Errorf("refusing to delete unmanaged SoftEther user %q in hub %s", clientID, hub)
+	}
 	return runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserDelete", clientID)
 }
 
@@ -382,6 +389,10 @@ func (s *SoftEtherService) syncRuntimeHubClients(inbounds []*model.Inbound) erro
 				continue
 			}
 			desired[id] = true
+			if err := ensureSoftEtherUserManaged(vpncmd, hub, id); err != nil {
+				recordErr(err)
+				continue
+			}
 			recordErr(runVpncmdChecked(vpncmd, true, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserCreate", id, "/GROUP:none", "/REALNAME:none", "/NOTE:vpn-ui"))
 			if st.authMode() == "radius" {
 				recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserRadiusSet", id, "/ALIAS:none"))
@@ -496,6 +507,27 @@ func deleteDisabledSoftEtherUsers(vpncmd string, disabledByHub, desiredByHub map
 		}
 	}
 	return firstErr
+}
+
+// ensureSoftEtherUserManaged prevents a panel client ID collision from taking
+// ownership of or changing a manually-created SoftEther account. New users are
+// created with the vpn-ui marker; existing users must already carry that marker.
+func ensureSoftEtherUserManaged(vpncmd, hub, user string) error {
+	listOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserList").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("list users in hub %s before reconciling %q: %w: %s", hub, user, err, sanitizeSecretLog(strings.TrimSpace(string(listOut))))
+	}
+	if !softEtherUserExists(string(listOut), user) {
+		return nil
+	}
+	userOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserGet", user).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("inspect user %q in hub %s before reconciliation: %w: %s", user, hub, err, sanitizeSecretLog(strings.TrimSpace(string(userOut))))
+	}
+	if softEtherUserDescription(string(userOut)) != "vpn-ui" {
+		return fmt.Errorf("refusing to modify unmanaged SoftEther user %q in hub %s", user, hub)
+	}
+	return nil
 }
 
 func deleteSoftEtherUserIfManaged(vpncmd, hub, user string) error {
