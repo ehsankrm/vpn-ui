@@ -15,7 +15,7 @@ func TestGroupsAdministratorUpgradePreservesScopeAndIndependentPermissions(t *te
 	b := seedInboundWithClients(t, model.Trojan, 45102, []map[string]any{})
 	accounts.MigrationAccounts()
 	gs := &GroupService{}
-	// Simulate the previous release, including a manually expanded group.
+	// Simulate the previous release. Each inbound already has one distinct group.
 	if err := gs.migrateV1(); err != nil {
 		t.Fatal(err)
 	}
@@ -23,9 +23,6 @@ func TestGroupsAdministratorUpgradePreservesScopeAndIndependentPermissions(t *te
 		t.Fatal(err)
 	}
 	groups := mustGroups(t)
-	if _, _, err := gs.Save(groupRoot(t), groups[0].ID, "Previously expanded", []int{a.Id, b.Id}); err != nil {
-		t.Fatal(err)
-	}
 	role := model.AdminRole{Name: "Legacy inbound editor", Permissions: model.PermEditInbound | model.PermAccessInbounds}
 	if err := db.Create(&role).Error; err != nil {
 		t.Fatal(err)
@@ -80,6 +77,15 @@ func TestGroupsAdministratorUpgradePreservesScopeAndIndependentPermissions(t *te
 	}
 	if assigned[0] == groups[0].ID {
 		t.Fatal("partial old grant was widened to the expanded group")
+	}
+	// Move b out of its original group before adding it to a's group. An
+	// inbound cannot be attached to two groups, even when expanding admin scope.
+	for _, candidate := range mustGroups(t) {
+		if candidate.ID != assigned[0] && reflect.DeepEqual(candidate.InboundIDs, []int{b.Id}) {
+			if _, _, err := gs.Save(groupRoot(t), candidate.ID, candidate.Name, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	if _, _, err := gs.Save(groupRoot(t), assigned[0], "Admin access", []int{a.Id, b.Id}); err != nil {
 		t.Fatal(err)
