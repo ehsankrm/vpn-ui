@@ -352,12 +352,15 @@ func (s *SoftEtherService) syncRuntimeHubClients(inbounds []*model.Inbound) erro
 		}
 	}
 	desiredByHub := make(map[string]map[string]bool)
+	disabledByHub := make(map[string]map[string]bool)
+	cleanupSafe := true
 	for _, ib := range inbounds {
 		if !ib.Enable {
 			continue
 		}
 		st, err := s.parseSettings(ib)
 		if err != nil {
+			cleanupSafe = false
 			recordErr(fmt.Errorf("inbound %d settings invalid: %w", ib.Id, err))
 			continue
 		}
@@ -372,7 +375,10 @@ func (s *SoftEtherService) syncRuntimeHubClients(inbounds []*model.Inbound) erro
 				continue
 			}
 			if !cl.Enable {
-				recordErr(deleteSoftEtherUserIfPresent(vpncmd, hub, id))
+				if disabledByHub[hub] == nil {
+					disabledByHub[hub] = make(map[string]bool)
+				}
+				disabledByHub[hub][id] = true
 				continue
 			}
 			desired[id] = true
@@ -387,9 +393,14 @@ func (s *SoftEtherService) syncRuntimeHubClients(inbounds []*model.Inbound) erro
 			recordErr(runVpncmdScript(vpncmd, "/HUB:"+hub, "RadiusServerSet 127.0.0.1:1812 /SECRET:"+radiusSecret+" /RETRY_INTERVAL:500\n"))
 		}
 	}
-	// HubName may be shared/custom; aggregate desired users before stale cleanup.
-	for hub, desired := range desiredByHub {
-		recordErr(deleteStaleVpnUIUsers(vpncmd, hub, desired))
+	// A shared/custom hub can contain the same username in multiple inbounds.
+	// Defer disabled-user deletion until every enabled inbound has contributed its
+	// desired identities, and skip all cleanup if any inbound could not be parsed.
+	if cleanupSafe {
+		recordErr(deleteDisabledSoftEtherUsers(vpncmd, disabledByHub, desiredByHub))
+		for hub, desired := range desiredByHub {
+			recordErr(deleteStaleVpnUIUsers(vpncmd, hub, desired))
+		}
 	}
 	return firstErr
 }
@@ -469,6 +480,22 @@ func softEtherUserDescription(output string) string {
 		}
 	}
 	return ""
+}
+
+func deleteDisabledSoftEtherUsers(vpncmd string, disabledByHub, desiredByHub map[string]map[string]bool) error {
+	var firstErr error
+	for hub, disabled := range disabledByHub {
+		desired := desiredByHub[hub]
+		for user := range disabled {
+			if desired[user] {
+				continue
+			}
+			if err := deleteSoftEtherUserIfPresent(vpncmd, hub, user); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	return firstErr
 }
 
 func deleteSoftEtherUserIfPresent(vpncmd, hub, user string) error {
@@ -551,6 +578,8 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 		}
 	}
 	desiredByHub := make(map[string]map[string]bool)
+	disabledByHub := make(map[string]map[string]bool)
+	cleanupSafe := true
 	enabledHubs := make(map[string]bool)
 	enabledPorts := make(map[int]bool)
 	for _, candidate := range inbounds {
@@ -562,11 +591,14 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 		}
 		if candidateSettings, parseErr := s.parseSettings(candidate); parseErr == nil {
 			enabledHubs[candidateSettings.effectiveHub(candidate.Id)] = true
+		} else {
+			cleanupSafe = false
 		}
 	}
 	for _, ib := range inbounds {
 		st, err := s.parseSettings(ib)
 		if err != nil {
+			cleanupSafe = false
 			recordErr(fmt.Errorf("inbound %d settings invalid: %w", ib.Id, err))
 			continue
 		}
@@ -636,7 +668,10 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 				continue
 			}
 			if !cl.Enable {
-				recordErr(deleteSoftEtherUserIfPresent(vpncmd, hub, id))
+				if disabledByHub[hub] == nil {
+					disabledByHub[hub] = make(map[string]bool)
+				}
+				disabledByHub[hub][id] = true
 				continue
 			}
 			desired[id] = true
@@ -648,9 +683,14 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 			}
 		}
 	}
-	// HubName may be shared/custom; aggregate desired users before stale cleanup.
-	for hub, desired := range desiredByHub {
-		recordErr(deleteStaleVpnUIUsers(vpncmd, hub, desired))
+	// Do not remove accounts when a settings parse failure makes the hub's full
+	// desired-user set unknowable. For shared hubs, enabled identities always win
+	// over a disabled duplicate from another inbound.
+	if cleanupSafe {
+		recordErr(deleteDisabledSoftEtherUsers(vpncmd, disabledByHub, desiredByHub))
+		for hub, desired := range desiredByHub {
+			recordErr(deleteStaleVpnUIUsers(vpncmd, hub, desired))
+		}
 	}
 	return firstErr
 }
