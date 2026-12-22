@@ -753,3 +753,47 @@ func TestSoftEtherInvalidInboundSettingsPreventDestructiveCleanup(t *testing.T) 
 		t.Fatalf("read vpncmd log: %v", err)
 	}
 }
+
+
+// Full startup reconciliation must not adopt a manually-created account whose name
+// collides with a panel client ID, nor change its authentication configuration.
+func TestSoftEtherFullSyncDoesNotModifyUnmanagedUser(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "se_unmanaged.db")); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+	tmp := t.TempDir()
+	logFile := filepath.Join(tmp, "vpncmd.log")
+	vpncmdPath := filepath.Join(tmp, "vpncmd")
+	script := "#!/bin/sh\necho \"$*\" >> " + logFile + "\ncase \"$*\" in *UserList*) echo 'User Name |shared_manual';; *UserGet*) echo 'Description |manually-created';; esac\nexit 0\n"
+	if err := os.WriteFile(vpncmdPath, []byte(script), 0o755); err != nil {
+		t.Fatalf("write mock vpncmd: %v", err)
+	}
+	t.Setenv("PATH", tmp+":"+os.Getenv("PATH"))
+	var settingService SettingService
+	if err := settingService.SetRadiusSecret("test-radius-secret"); err != nil {
+		t.Fatalf("set RADIUS secret: %v", err)
+	}
+	settings, _ := json.Marshal(softetherSettings{
+		HubName: "VPN_MANUAL_COLLISION", AuthMode: "radius",
+		Clients: []ikev2Client{{ID: "shared_manual", Email: "manual@test", Enable: true}},
+	})
+	if err := (&SoftEtherService{}).syncRuntimeHubs([]*model.Inbound{{
+		Id: 991, Protocol: model.SOFTETHER, Port: 5991, Enable: true, Settings: string(settings),
+	}}); err == nil {
+		t.Fatal("expected full sync to report an unmanaged client ID collision")
+	}
+	raw, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("read vpncmd log: %v", err)
+	}
+	out := string(raw)
+	for _, forbidden := range []string{"UserCreate shared_manual", "UserRadiusSet shared_manual", "UserPasswordSet shared_manual", "UserDelete shared_manual"} {
+		if strings.Contains(out, forbidden) {
+			t.Fatalf("full sync modified unmanaged user via %q:\n%s", forbidden, out)
+		}
+	}
+	if !strings.Contains(out, "UserGet shared_manual") {
+		t.Fatalf("full sync did not verify ownership before modifying the colliding account:\n%s", out)
+	}
+}
