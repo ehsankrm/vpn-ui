@@ -76,9 +76,9 @@ func defaultQuotaDashboardPreference(userID int) model.QuotaDashboardPreference 
 }
 
 func loadQuotaDashboardPreference(db *gorm.DB, userID int) (model.QuotaDashboardPreference, error) {
-	pref := defaultQuotaDashboardPreference(userID)
+	var pref model.QuotaDashboardPreference
 	err := db.Where("user_id = ?", userID).First(&pref).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) { return pref, nil }
+	if errors.Is(err, gorm.ErrRecordNotFound) { return defaultQuotaDashboardPreference(userID), nil }
 	return pref, err
 }
 
@@ -135,7 +135,13 @@ func applyQuotaDashboardPreference(resp *database.QuotaDashboardResponse, pref m
 		if !pref.History { q.History=database.QuotaLedgerHistorySummary{}; q.RecentEntries=[]database.QuotaLedgerHistoryEntry{} }
 		if !pref.AutoRenew { q.AutoRenewEnabled=false; q.AutoRenewCount=0; q.AutoRenewLimit=0 }
 	}
-	if !pref.Summary { resp.Owners=[]database.QuotaOwnerSummary{} }
+	for i := range resp.Owners {
+		o := &resp.Owners[i]
+		if !pref.Summary { o.InitialCreditBytes=0; o.TotalBalanceBytes=0; o.UnallocatedBalanceBytes=0; o.AllAccountingBalanced=false }
+		if !pref.Consumption { o.ConsumedBytes=0; o.OverageBytes=0; o.UnmappedBytes=0; o.RefundedBytes=0; o.AdjustmentBytes=0 }
+		if !pref.ClientCapacity { o.ClientRealRemainingBytes=0; o.ReservedBytes=0; o.ClientCount=0 }
+	}
+	if !pref.Summary && !pref.Consumption && !pref.ClientCapacity { resp.Owners=[]database.QuotaOwnerSummary{} }
 }
 
 func getQuotaDashboard(c *gin.Context) {
