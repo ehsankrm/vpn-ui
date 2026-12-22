@@ -563,11 +563,22 @@ func TestSSHQuotaCollectorRealSSHUploadDownloadIntegration(t *testing.T) {
 	if len(events) != len(accounts)*2 {
 		t.Fatalf("raw Collector event count=%d want %d: %+v", len(events), len(accounts)*2, events)
 	}
+	// Collector journal identity is canonical Group ID, not the technical
+	// Inbound ID. Resolve the expected mapping rather than assuming equal IDs.
+	groupByInbound := make(map[int]int, len(accounts))
+	for _, account := range accounts {
+		var link model.GroupInbound
+		if err := db.Where("inbound_id = ?", account.inbound.Id).First(&link).Error; err != nil {
+			t.Fatalf("resolve group for inbound %d: %v", account.inbound.Id, err)
+		}
+		groupByInbound[account.inbound.Id] = link.GroupID
+	}
 	seen := make(map[string]bool)
 	for _, event := range events {
 		matched := false
 		for _, account := range accounts {
-			if event.GroupID != account.inbound.Id || event.ClientIdentity != account.email {
+			groupID := groupByInbound[account.inbound.Id]
+			if event.GroupID != groupID || event.ClientIdentity != account.email {
 				continue
 			}
 			want := int64(len(account.payload))
@@ -578,7 +589,7 @@ func TestSSHQuotaCollectorRealSSHUploadDownloadIntegration(t *testing.T) {
 				t.Fatalf("raw collector bytes mismatch for %s inbound %d %s: got %d want %d",
 					account.email, account.inbound.Id, event.Direction, event.Bytes, want)
 			}
-			seen[fmt.Sprintf("%d:%s:%s", event.GroupID, event.ClientIdentity, event.Direction)] = true
+			seen[fmt.Sprintf("%d:%s:%s", groupID, event.ClientIdentity, event.Direction)] = true
 			matched = true
 			break
 		}
@@ -588,7 +599,7 @@ func TestSSHQuotaCollectorRealSSHUploadDownloadIntegration(t *testing.T) {
 	}
 	for _, account := range accounts {
 		for _, direction := range []string{"up", "down"} {
-			key := fmt.Sprintf("%d:%s:%s", account.inbound.Id, account.email, direction)
+			key := fmt.Sprintf("%d:%s:%s", groupByInbound[account.inbound.Id], account.email, direction)
 			if !seen[key] {
 				t.Fatalf("missing raw source event %s", key)
 			}
