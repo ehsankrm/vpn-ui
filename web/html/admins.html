@@ -67,7 +67,7 @@
                       <a-icon @click="e => e.preventDefault()" type="more"
                         :style="{ fontSize: '16px', textDecoration: 'bold' }"></a-icon>
                       <a-menu slot="overlay" :theme="themeSwitcher.currentTheme">
-                        <a-menu-item :disabled="admin.isPanelOwner && admin.id !== currentAdminId" @click="openEdit(admin)">
+                        <a-menu-item @click="quotaVisibilityModal.show(admin.id,admin.username)">\n                          <a-icon type="eye"></a-icon><span>{{ i18n "pages.quotaDashboard.visibilityTitle" }}</span>\n                        </a-menu-item>\n                        <a-menu-item :disabled="admin.isPanelOwner && admin.id !== currentAdminId" @click="openEdit(admin)">
                           <a-icon type="edit"></a-icon>
                           <span>{{ i18n "edit" }}</span>
                         </a-menu-item>
@@ -142,7 +142,7 @@
 {{template "page/body_scripts" .}}
 {{template "component/aSidebar" .}}
 {{template "component/aThemeSwitch" .}}
-{{template "modals/adminModal" .}}
+{{template "modals/adminModal" .}}\n{{template "modals/quotaDashboardVisibility" .}}
 
 <script>
   const columns = [

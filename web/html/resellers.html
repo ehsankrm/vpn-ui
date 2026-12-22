@@ -64,7 +64,7 @@
                         <a-icon @click="e => e.preventDefault()" type="more"
                           :style="{ fontSize: '16px', cursor: 'pointer' }"></a-icon>
                         <a-menu slot="overlay" :theme="themeSwitcher.currentTheme">
-                          <a-menu-item @click="openEdit(reseller)">
+                          {{ if .perms.superAdmin }}<a-menu-item @click="quotaVisibilityModal.show(reseller.id,reseller.username)">\n                            <a-icon type="eye"></a-icon><span>{{ i18n "pages.quotaDashboard.visibilityTitle" }}</span>\n                          </a-menu-item>{{ end }}\n                          <a-menu-item @click="openEdit(reseller)">
                             <a-icon type="edit"></a-icon>
                             <span>{{ i18n "edit" }}</span>
                           </a-menu-item>
@@ -506,7 +506,7 @@
 {{template "component/aSidebar" .}}
 {{template "component/aThemeSwitch" .}}
 {{template "modals/representativeRoleModal" .}}
-{{template "modals/resellerModal" .}}
+{{template "modals/resellerModal" .}}\n{{template "modals/quotaDashboardVisibility" .}}
 
 <script>
   const app = new Vue({

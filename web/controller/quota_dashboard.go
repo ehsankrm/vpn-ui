@@ -36,6 +36,7 @@ func registerQuotaDashboardRoutes(api *gin.RouterGroup) {
 	g.GET("/preferences", getQuotaDashboardPreference)
 	g.GET("/preferences/:userId", getQuotaDashboardPreference)
 	g.PUT("/preferences/:userId", saveQuotaDashboardPreference)
+	g.POST("/preferences/:userId", saveQuotaDashboardPreference)
 	g.POST("/:id/allocations/:allocationId/auto-renew", configureQuotaAllocationAutoRenew)
 
 	policies := api.Group("/quota/policies", requireQuotaDashboardCaller())
@@ -109,7 +110,7 @@ func saveQuotaDashboardPreference(c *gin.Context) {
 	if err := db.Select("id","is_super_admin").First(&target,targetID).Error; err != nil { jsonObj(c,nil,err); return }
 	if target.IsSuperAdmin { jsonObj(c,nil,errors.New("main admin dashboard visibility is immutable")); return }
 	var pref model.QuotaDashboardPreference
-	if err := c.ShouldBindJSON(&pref); err != nil { jsonObj(c,nil,err); return }
+	if err := c.ShouldBind(&pref); err != nil { jsonObj(c,nil,err); return }
 	pref.UserID = targetID
 	err = db.Select("*").Save(&pref).Error
 	jsonObj(c,pref,err)
