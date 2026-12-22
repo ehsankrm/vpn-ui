@@ -261,3 +261,47 @@ func TestQuotaPolicyCRUDAndOwnerIsolation(t *testing.T) {
 		t.Fatalf("reseller created a quota for another owner: %s", crossOwner.Body.String())
 	}
 }
+
+func TestQuotaDashboardVisibilityPreferencesEnforcedAtAPI(t *testing.T) {
+	newIdorFixture(t)
+	db:=database.GetDB()
+	owner:=&model.User{Id:801,Username:"visibility-owner",IsSuperAdmin:true,IsPanelOwner:true}
+	rep:=&model.User{Id:802,Username:"visibility-rep",IsReseller:true}
+	for _,u:=range []*model.User{owner,rep} { if err:=db.Create(u).Error; err!=nil { t.Fatal(err) } }
+	now:=time.Now().Unix()
+	q:=model.Quota{Id:8802,OwnerUserID:rep.Id,Name:"visibility-pool",GroupID:1,State:model.QuotaStateActive,MaxClients:4,CreatedAt:now,DefaultAllocationBytes:1234}
+	if err:=db.Create(&q).Error;err!=nil {t.Fatal(err)}
+	if err:=db.Create(&model.QuotaCreditLot{Id:8803,LotKey:"visibility-lot",QuotaID:q.Id,OwnerUserID:rep.Id,GrantedBytes:5000,AvailableBytes:4000,State:model.QuotaLotAvailable,CreatedAt:now}).Error;err!=nil {t.Fatal(err)}
+	if err:=db.Create(&model.QuotaLedgerEntry{IdempotencyKey:"visibility-grant",OwnerUserID:rep.Id,QuotaID:q.Id,CreditLotID:8803,EntryType:"lot_grant",DeltaBytes:5000,CreatedAt:now}).Error;err!=nil {t.Fatal(err)}
+	request:=func(actor *model.User,method,path,body string)*httptest.ResponseRecorder {
+		w:=httptest.NewRecorder()
+		req:=httptest.NewRequest(method,path,strings.NewReader(body))
+		req.Header.Set("Content-Type","application/json")
+		setupQuotaDashboardRouter(actor).ServeHTTP(w,req)
+		return w
+	}
+	// Existing accounts without a preference retain the complete dashboard.
+	defaults:=request(rep,http.MethodGet,"/panel/api/quota/dashboard","")
+	var initial struct { Obj database.QuotaDashboardResponse `json:"obj"` }
+	if err:=json.Unmarshal(defaults.Body.Bytes(),&initial);err!=nil {t.Fatal(err)}
+	if len(initial.Obj.Quotas)!=1 || initial.Obj.Quotas[0].InitialCreditBytes!=5000 || initial.Obj.Quotas[0].MaxClients!=4 {t.Fatalf("legacy default visibility changed: %+v",initial.Obj)}
+	// Only Main Admin may configure another account's visibility.
+	payload:=`{"summary":false,"consumption":false,"clientCapacity":false,"limitsSpeed":false,"history":false,"autoRenew":false}`
+	if w:=request(rep,http.MethodPut,fmt.Sprintf("/panel/api/quota/dashboard/preferences/%d",rep.Id),payload);w.Code!=http.StatusOK {t.Fatalf("representative changed own visibility: %d %s",w.Code,w.Body.String())}
+	if w:=request(owner,http.MethodPut,fmt.Sprintf("/panel/api/quota/dashboard/preferences/%d",rep.Id),payload);w.Code!=http.StatusOK {t.Fatalf("owner preference save: %d %s",w.Code,w.Body.String())}
+	filtered:=request(rep,http.MethodGet,"/panel/api/quota/dashboard?history=true","")
+	var got struct { Obj database.QuotaDashboardResponse `json:"obj"` }
+	if err:=json.Unmarshal(filtered.Body.Bytes(),&got);err!=nil {t.Fatal(err)}
+	row:=got.Obj.Quotas[0]
+	if row.InitialCreditBytes!=0 || row.ConsumedBytes!=0 || row.MaxClients!=0 || row.DailyLimitBytes!=0 || len(row.RecentEntries)!=0 {t.Fatalf("hidden dashboard fields leaked: %+v",row)}
+	if w:=request(rep,http.MethodGet,fmt.Sprintf("/panel/api/quota/dashboard/%d/ledger",q.Id),"");w.Code!=http.StatusForbidden {t.Fatalf("hidden ledger still accessible: %d %s",w.Code,w.Body.String())}
+	details:=request(rep,http.MethodGet,fmt.Sprintf("/panel/api/quota/dashboard/%d/details",q.Id),"")
+	var detail struct { Obj database.QuotaDetailsResponse `json:"obj"` }
+	if err:=json.Unmarshal(details.Body.Bytes(),&detail);err!=nil {t.Fatal(err)}
+	if detail.Obj.Quota.InitialCreditBytes!=0 || detail.Obj.Allocations!=nil || detail.Obj.Lots!=nil || detail.Obj.Operations!=nil || detail.Obj.Ledger!=nil {t.Fatalf("hidden details leaked: %+v",detail.Obj)}
+	// Main Admin is never restricted by another account's preference.
+	adminDash:=request(owner,http.MethodGet,"/panel/api/quota/dashboard","")
+	var full struct { Obj database.QuotaDashboardResponse `json:"obj"` }
+	if err:=json.Unmarshal(adminDash.Body.Bytes(),&full);err!=nil {t.Fatal(err)}
+	if len(full.Obj.Quotas)!=1 || full.Obj.Quotas[0].InitialCreditBytes!=5000 {t.Fatalf("Main Admin view was restricted: %+v",full.Obj)}
+}

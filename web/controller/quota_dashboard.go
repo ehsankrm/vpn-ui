@@ -111,7 +111,7 @@ func saveQuotaDashboardPreference(c *gin.Context) {
 	var pref model.QuotaDashboardPreference
 	if err := c.ShouldBindJSON(&pref); err != nil { jsonObj(c,nil,err); return }
 	pref.UserID = targetID
-	err = db.Save(&pref).Error
+	err = db.Select("*").Save(&pref).Error
 	jsonObj(c,pref,err)
 }
 
@@ -251,7 +251,7 @@ func getQuotaDashboardDetails(c *gin.Context) {
 		if !pref.ClientCapacity && !pref.History { resp.Allocations=nil; resp.Lots=nil; resp.Operations=nil; resp.Ledger=nil }
 		if !pref.ClientCapacity { resp.Allocations=nil; resp.Lots=nil }
 		if !pref.History { resp.Operations=nil; resp.Ledger=nil }
-		applyQuotaDashboardPreference(&database.QuotaDashboardResponse{Quotas:[]database.QuotaDashboardRow{resp.Quota}},pref)
+		tmp := &database.QuotaDashboardResponse{Quotas:[]database.QuotaDashboardRow{resp.Quota}}\n\t\tapplyQuotaDashboardPreference(tmp,pref)\n\t\tresp.Quota=tmp.Quotas[0]
 	}
 	jsonObj(c, resp, err)
 }
@@ -481,7 +481,7 @@ func configureQuotaAllocationAutoRenew(c *gin.Context) {
 		jsonObj(c, nil, errors.New("invalid quotaId"))
 		return
 	}
-	allocationID, err := strconv.Atoi(c.Param("allocationId"))
+	caller := session.GetLoginUser(c)\n\tif caller != nil && !caller.IsSuperAdmin {\n\t\tpref, prefErr := loadQuotaDashboardPreference(db,caller.Id)\n\t\tif prefErr != nil { jsonObj(c,nil,prefErr); return }\n\t\tif !pref.AutoRenew { deny(c,http.StatusForbidden,"pages.admins.ownerOnly",landingPath(c)); return }\n\t}\n\tallocationID, err := strconv.Atoi(c.Param("allocationId"))
 	if err != nil || allocationID <= 0 {
 		jsonObj(c, nil, errors.New("invalid allocationId"))
 		return
