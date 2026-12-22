@@ -468,7 +468,11 @@ func ipsecIPActive(ip string) bool {
 func IpsecHealthCheck() (bool, string) {
 	if backend.HasStrongswanBundle() || daemonInstalled("charon") {
 		if !procMgr.IsRunning(ikev2ProcName) {
-			if !charonNeeded() {
+			needed, err := charonNeeded()
+			if err != nil {
+				return false, "could not determine shared charon requirements: " + err.Error()
+			}
+			if !needed {
 				return true, "charon idle (no enabled IPsec/IKEv2/L2TP inbounds)"
 			}
 			return false, "charon process is not running"
