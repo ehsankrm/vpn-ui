@@ -162,6 +162,37 @@ func (a *sshQuotaCollectorAdapter) FetchBatch(ctx context.Context, cursor databa
 		return keys[i].email < keys[j].email
 	})
 
+	// SSH counters are keyed by technical Inbound. Quota journal rows must carry
+	// the owning Group ID, resolved from the authoritative one-group-per-inbound
+	// relation. Never fall back to the Inbound ID when the mapping is missing.
+	inboundIDs := make([]int, 0, len(keys))
+	seenInbound := make(map[int]bool, len(keys))
+	for _, key := range keys {
+		if key.inboundId > 0 && !seenInbound[key.inboundId] {
+			seenInbound[key.inboundId] = true
+			inboundIDs = append(inboundIDs, key.inboundId)
+		}
+	}
+	groupByInbound := make(map[int]int, len(inboundIDs))
+	if len(inboundIDs) > 0 {
+		var links []model.GroupInbound
+		if err := a.db.WithContext(ctx).Where("inbound_id IN ?", inboundIDs).
+			Order("inbound_id ASC, group_id ASC").Find(&links).Error; err != nil {
+			return database.CollectorSourceBatch{}, fmt.Errorf("ssh collector: resolve inbound group ownership: %w", err)
+		}
+		for _, link := range links {
+			if previous := groupByInbound[link.InboundID]; previous != 0 && previous != link.GroupID {
+				return database.CollectorSourceBatch{}, fmt.Errorf("ssh collector: inbound %d is assigned to multiple groups", link.InboundID)
+			}
+			groupByInbound[link.InboundID] = link.GroupID
+		}
+		for _, inboundID := range inboundIDs {
+			if groupByInbound[inboundID] <= 0 {
+				return database.CollectorSourceBatch{}, fmt.Errorf("ssh collector: inbound %d has no group assignment; refusing to misattribute quota usage", inboundID)
+			}
+		}
+	}
+
 	now := time.Now().Unix()
 	snapshot := sshQuotaSnapshot{ProcessIdentity: a.bootID, Counters: make(map[string]sshQuotaCounter, len(counters))}
 	for _, key := range keys {
@@ -217,7 +248,7 @@ func (a *sshQuotaCollectorAdapter) FetchBatch(ctx context.Context, cursor databa
 			batch.Events = append(batch.Events, model.CollectorJournal{
 				SourceID: cursor.SourceID, GenerationID: cursor.GenerationID, EventKey: eventKey,
 				StreamKey: cursor.StreamKey, Sequence: sequence, ClientIdentity: key.email,
-				GroupID: key.inboundId, Direction: direction.name, Bytes: direction.delta,
+				GroupID: groupByInbound[key.inboundId], Direction: direction.name, Bytes: direction.delta,
 				ObservedAt: now, ReceivedAt: now, PayloadHash: hex.EncodeToString(hash[:]),
 				PayloadJSON: string(payload), State: model.CollectorEventPending,
 			})
