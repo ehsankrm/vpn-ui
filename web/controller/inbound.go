@@ -1523,6 +1523,25 @@ func (a *InboundController) delInboundClient(c *gin.Context) {
 		return
 	}
 
+	if service.GroupsMigrated(database.GetDB()) {
+		groupInboundIDs, groupErr := a.groupInboundIDsForClientRemoval(id)
+		if groupErr != nil {
+			jsonMsg(c, I18nWeb(c, "somethingWentWrong"), groupErr)
+			return
+		}
+		needRestart, deleteErr := a.inboundService.DelInboundClient(id, clientId, clientAuditOperation(c))
+		if deleteErr != nil {
+			jsonMsg(c, I18nWeb(c, "somethingWentWrong"), deleteErr)
+			return
+		}
+		// The service has already removed AccountGroup membership, projected the
+		// remaining groups and refunded the group allocation in one transaction.
+		// Reconcile every technical Inbound that belonged to that group.
+		a.reconcileForInbounds(groupInboundIDs, needRestart || len(groupInboundIDs) > 1)
+		jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.clientDeleteSuccess"), nil)
+		return
+	}
+
 	// Read while the traffic row still exists: the delete destroys it, and a
 	// refund priced afterwards would see no consumption and return the whole
 	// charge.
@@ -3331,6 +3350,21 @@ func (a *InboundController) delInboundClientByEmail(c *gin.Context) {
 		jsonMsg(c, "Failed to load inbound before client deletion", err)
 		return
 	}
+	if service.GroupsMigrated(database.GetDB()) {
+		groupInboundIDs, groupErr := a.groupInboundIDsForClientRemoval(inboundId)
+		if groupErr != nil {
+			jsonMsg(c, "Failed to resolve group before client deletion", groupErr)
+			return
+		}
+		needRestart, deleteErr := a.inboundService.DelInboundClientByEmail(inboundId, email, clientAuditOperation(c))
+		if deleteErr != nil {
+			jsonMsg(c, "Failed to delete client by email", deleteErr)
+			return
+		}
+		a.reconcileForInbounds(groupInboundIDs, needRestart || len(groupInboundIDs) > 1)
+		jsonMsg(c, "Client deleted successfully", nil)
+		return
+	}
 	softEtherClientID := ""
 	if oldInbound != nil && oldInbound.Protocol == model.SOFTETHER {
 		softEtherClientID, err = softEtherClientIDForEmail(oldInbound, email)
@@ -3369,6 +3403,28 @@ func (a *InboundController) delInboundClientByEmail(c *gin.Context) {
 	a.reconcileForInbounds([]int{inboundId}, needRestart)
 }
 
+
+func (a *InboundController) groupInboundIDsForClientRemoval(inboundID int) ([]int, error) {
+	db := database.GetDB()
+	var link model.GroupInbound
+	if err := db.Where("inbound_id = ?", inboundID).First(&link).Error; err != nil {
+		return nil, fmt.Errorf("inbound %d has no canonical group mapping: %w", inboundID, err)
+	}
+	var ids []int
+	if err := db.Model(&model.GroupInbound{}).Where("group_id = ?", link.GroupID).
+		Order("inbound_id ASC").Pluck("inbound_id", &ids).Error; err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 { return nil, fmt.Errorf("group %d has no inbound mappings", link.GroupID) }
+	var groupInbounds []model.Inbound
+	if err := db.Where("id IN ?", ids).Find(&groupInbounds).Error; err != nil { return nil, err }
+	for _, inbound := range groupInbounds {
+		if strings.EqualFold(string(inbound.Protocol), "softether") {
+			return nil, fmt.Errorf("client deletion for group %d is blocked until SoftEther Hub/Listener ownership is verified", link.GroupID)
+		}
+	}
+	return ids, nil
+}
 
 func softEtherClientIDForEmail(inbound *model.Inbound, email string) (string, error) {
 	if inbound == nil { return "", fmt.Errorf("SoftEther inbound is nil") }
