@@ -210,7 +210,11 @@ func TestGroupsRepresentativeGrantValidationAndDynamicAccess(t *testing.T) {
 	if ok, _ := access.CanAccessInbound(b.Id, rep.Id); ok {
 		t.Fatal("unassigned group visible")
 	}
-	// A group expanding grants the representative access without an inbound save.
+	// Move b out of its original group before expanding the representative's
+	// group. A client may have multiple groups; an inbound may have only one.
+	if _, _, err := gs.Save(root, groups[1].ID, groups[1].Name, nil); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := gs.Save(root, groups[0].ID, "Expanded", []int{a.Id, b.Id}); err != nil {
 		t.Fatal(err)
 	}
