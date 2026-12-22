@@ -402,9 +402,15 @@ func localEnabledCoreInbounds() map[string]int {
 		if name != "xray" {
 			counts["xray"]++
 		}
+		greNeedsIpsec := false
+		if inbound.Protocol == model.GRE {
+			// A malformed GRE settings record must not make shared IPsec look unused.
+			needs, err := greInboundHasIpsec(&inbound)
+			greNeedsIpsec = err != nil || needs
+		}
 		if inbound.Protocol == model.IKEV2 ||
 			(inbound.Protocol == model.L2TP && l2tpInboundHasIpsec(&inbound)) ||
-			(inbound.Protocol == model.GRE && greInboundHasIpsec(&inbound)) {
+			(inbound.Protocol == model.GRE && greNeedsIpsec) {
 			counts["ipsec"]++
 		}
 		if anyCoreUsesRadius([]string{name}) {
