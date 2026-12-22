@@ -314,6 +314,13 @@ func (s *SoftEtherService) DeleteRuntimeClient(inbound *model.Inbound, clientID 
 		return fmt.Errorf("parse SoftEther inbound %d settings: %w", inbound.Id, err)
 	}
 	hub := settings.effectiveHub(inbound.Id)
+	listOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserList").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("list SoftEther users in hub %s before deleting %q: %w: %s", hub, clientID, err, sanitizeSecretLog(strings.TrimSpace(string(listOut))))
+	}
+	if !softEtherUserExists(string(listOut), clientID) {
+		return nil // Idempotent: the user is already absent from this hub.
+	}
 	return runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserDelete", clientID)
 }
 
@@ -412,6 +419,60 @@ func (s *SoftEtherService) RestartServices() error {
 	return s.syncRuntimeHubs(inbounds)
 }
 
+// parseSoftEtherUserList extracts only explicit User Name fields from vpncmd output.
+func parseSoftEtherUserList(output string) []string {
+	var users []string
+	seen := make(map[string]bool)
+	for _, line := range strings.Split(output, "\n") {
+		parts := strings.SplitN(line, "|", 2)
+		if len(parts) != 2 || !strings.EqualFold(strings.TrimSpace(parts[0]), "User Name") {
+			continue
+		}
+		name := strings.TrimSpace(parts[1])
+		if name != "" && !seen[name] {
+			seen[name] = true
+			users = append(users, name)
+		}
+	}
+	return users
+}
+
+func softEtherUserExists(userListOutput, user string) bool {
+	for _, name := range parseSoftEtherUserList(userListOutput) {
+		if name == user {
+			return true
+		}
+	}
+	return false
+}
+
+// softEtherUserDescription reads the ownership marker from UserGet output.
+// SoftEther calls this field "Description" in its command reference.
+func softEtherUserDescription(output string) string {
+	for _, line := range strings.Split(output, "\n") {
+		parts := strings.SplitN(line, "|", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		field := strings.TrimSpace(parts[0])
+		if strings.EqualFold(field, "Description") || strings.EqualFold(field, "Note") {
+			return strings.TrimSpace(parts[1])
+		}
+	}
+	return ""
+}
+
+func deleteSoftEtherUserIfPresent(vpncmd, hub, user string) error {
+	listOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserList").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("list users in hub %s before deleting %q: %w: %s", hub, user, err, sanitizeSecretLog(strings.TrimSpace(string(listOut))))
+	}
+	if !softEtherUserExists(string(listOut), user) {
+		return nil
+	}
+	return runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserDelete", user)
+}
+
 func runVpncmdChecked(vpncmd string, allowAlreadyExists bool, args ...string) error {
 	out, err := exec.Command(vpncmd, args...).CombinedOutput()
 	if err == nil {
@@ -503,14 +564,14 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 					"/GW:"+gw, "/DNS:"+dns1, "/DNS2:"+dns2, "/DOMAIN:none", "/LOG:no"))
 			}
 		}
-		desired := map[string]bool{}
+		desired := make(map[string]bool, len(st.Clients))
 		for _, cl := range st.Clients {
 			id := strings.TrimSpace(cl.ID)
 			if id == "" {
 				continue
 			}
 			if !cl.Enable {
-				_ = exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserDelete", id).Run()
+				recordErr(deleteSoftEtherUserIfPresent(vpncmd, hub, id))
 				continue
 			}
 			desired[id] = true
@@ -521,19 +582,26 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 				recordErr(runVpncmdScript(vpncmd, "/HUB:"+hub, "UserPasswordSet "+id+" /PASSWORD:"+cl.Password+"\n"))
 			}
 		}
-		// Remove stale vpn-ui users deleted from the inbound.
-		if listOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserList").CombinedOutput(); err == nil {
-			for _, ln := range strings.Split(string(listOut), "\n") {
-				if strings.Contains(ln, "User Name") {
-					parts := strings.SplitN(ln, "|", 2)
-					if len(parts) == 2 {
-						u := strings.TrimSpace(parts[1])
-						if u != "" && !desired[u] {
-							recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserDelete", u))
-						}
-					}
-				}
+		// A UserList entry is not proof of panel ownership. Delete stale accounts
+		// only when UserGet confirms the exact vpn-ui ownership marker in Description.
+		listOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserList").CombinedOutput()
+		if err != nil {
+			recordErr(fmt.Errorf("list users in hub %s: %w: %s", hub, err, sanitizeSecretLog(strings.TrimSpace(string(listOut)))))
+			continue
+		}
+		for _, user := range parseSoftEtherUserList(string(listOut)) {
+			if desired[user] {
+				continue
 			}
+			userOut, getErr := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserGet", user).CombinedOutput()
+			if getErr != nil {
+				recordErr(fmt.Errorf("inspect user %q in hub %s before stale cleanup: %w: %s", user, hub, getErr, sanitizeSecretLog(strings.TrimSpace(string(userOut)))))
+				continue
+			}
+			if softEtherUserDescription(string(userOut)) != "vpn-ui" {
+				continue
+			}
+			recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserDelete", user))
 		}
 	}
 	return firstErr
