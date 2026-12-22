@@ -24,6 +24,9 @@ func TestQuotaPeriodSuspensionKeepsMembershipWithAnotherActiveQuota(t *testing.T
 	if err := db.AutoMigrate(
 		&model.Account{},
 		&model.AccountInbound{},
+		&model.AccountGroup{},
+		&model.GroupInbound{},
+		&model.ClientGroup{},
 		&model.Inbound{},
 		&model.Quota{},
 		&model.QuotaAllocation{},
@@ -48,6 +51,17 @@ func TestQuotaPeriodSuspensionKeepsMembershipWithAnotherActiveQuota(t *testing.T
 	if err := db.Create(&inbound).Error; err != nil {
 		t.Fatal(err)
 	}
+	const groupID = 51 // Deliberately differs from inbound ID to catch ID-space confusion.
+	group := model.ClientGroup{ID: groupID, Name: "quota group"}
+	if err := db.Create(&group).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.GroupInbound{GroupID: groupID, InboundID: inbound.Id}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: groupID}).Error; err != nil {
+		t.Fatal(err)
+	}
 	manualOff := false
 	membership := model.AccountInbound{
 		AccountId: account.Id, InboundId: inbound.Id,
@@ -65,7 +79,7 @@ func TestQuotaPeriodSuspensionKeepsMembershipWithAnotherActiveQuota(t *testing.T
 		t.Fatal(err)
 	}
 	allocations := []model.QuotaAllocation{
-		{QuotaID: 301, AccountID: account.Id, AccountEmail: account.Email, GroupID: inbound.Id, State: database.QuotaAllocationPeriodSuspended, AssignedBytes: 100},
+		{QuotaID: 301, AccountID: account.Id, AccountEmail: account.Email, GroupID: groupID, State: database.QuotaAllocationPeriodSuspended, AssignedBytes: 100},
 		{QuotaID: 302, AccountID: account.Id, AccountEmail: account.Email, GroupID: inbound.Id, State: model.QuotaAllocationActive, AssignedBytes: 100},
 	}
 	if err := db.Create(&allocations).Error; err != nil {
