@@ -111,41 +111,49 @@ func TestGroupsDynamicUnionAndEmptyGroupPreserveAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := groupRoot(t)
-	g := mustGroups(t)[0]
+	groups := mustGroups(t)
+	var g, other GroupView
+	for _, candidate := range groups {
+		if reflect.DeepEqual(candidate.InboundIDs, []int{a.Id}) {
+			g = candidate
+		}
+		if reflect.DeepEqual(candidate.InboundIDs, []int{b.Id}) {
+			other = candidate
+		}
+	}
+	if g.ID == 0 || other.ID == 0 {
+		t.Fatalf("expected one distinct group per inbound: %+v", groups)
+	}
 	if err := database.GetDB().Model(&model.Account{}).Where("1=1").Update("password", "preserved-password").Error; err != nil {
 		t.Fatal(err)
 	}
 	before := accountsInDB(t)
-	_, changed, err := gs.Save(root, g.ID, "Shared", []int{a.Id, b.Id})
-	if err != nil {
+
+	// A client may belong to multiple groups, but an Inbound itself may belong
+	// to exactly one group. The migrated memberships already cover both groups.
+	if _, err := gs.Apply(root, "a", 0, []int{g.ID, other.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if len(changed) != 2 && len(changed) != 1 {
-		t.Fatal("no projection changes", changed)
+	if _, _, err := gs.Save(root, 0, "Invalid duplicate", []int{b.Id}); err == nil {
+		t.Fatal("an inbound already assigned to a group must not be attached to a second group")
 	}
-	for _, email := range []string{"a", "b"} {
-		ids, err := accounts.InboundIdsForEmail(email)
-		if err != nil || !reflect.DeepEqual(ids, []int{a.Id, b.Id}) {
-			t.Fatal("group not applied to all members", email, ids, err)
-		}
-	}
-	overlap, _, err := gs.Save(root, 0, "Overlap", []int{b.Id})
-	if err != nil {
+	if _, _, err := gs.Save(root, g.ID, "Shared", []int{a.Id}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := gs.Apply(root, "a", 0, []int{g.ID, overlap.ID}); err != nil {
-		t.Fatal(err)
+	ids, err := accounts.InboundIdsForEmail("a")
+	if err != nil || !reflect.DeepEqual(ids, []int{a.Id, b.Id}) {
+		t.Fatal("multi-group account did not retain both distinct inbound services", ids, err)
 	}
 	if _, _, err := gs.Save(root, g.ID, "Shared", nil); err != nil {
 		t.Fatal(err)
 	}
-	ids, _ := accounts.InboundIdsForEmail("a")
+	ids, _ = accounts.InboundIdsForEmail("a")
 	if !reflect.DeepEqual(ids, []int{b.Id}) {
-		t.Fatal("overlap membership removed", ids)
+		t.Fatal("membership from the other group was removed", ids)
 	}
 	ids, _ = accounts.InboundIdsForEmail("b")
 	if len(ids) != 0 {
-		t.Fatal("removed inbound remained", ids)
+		t.Fatal("removed group service remained", ids)
 	}
 	for _, old := range before {
 		stored := noInboundAccount(t, accounts, old.Email)
@@ -175,7 +183,7 @@ func TestGroupsDynamicUnionAndEmptyGroupPreserveAccounts(t *testing.T) {
 	}
 	ids, _ = accounts.InboundIdsForEmail("a")
 	if !reflect.DeepEqual(ids, []int{b.Id}) {
-		t.Fatal("disabled group removed overlapping membership", ids)
+		t.Fatal("disabled group removed access from the other group", ids)
 	}
 	for _, old := range before {
 		stored := noInboundAccount(t, accounts, old.Email)
@@ -194,6 +202,7 @@ func TestGroupsDynamicUnionAndEmptyGroupPreserveAccounts(t *testing.T) {
 		t.Fatal("re-enabled group lost its members", ids)
 	}
 }
+
 func TestGroupsMutationRollsBackAllUsersOnAdmissionFailure(t *testing.T) {
 	accounts := newAccountsDB(t)
 	a := seedInboundWithClients(t, model.VLESS, 43301, []map[string]any{{"email": "a", "id": "11111111-1111-4111-8111-111111111111", "enable": true}, {"email": "b", "id": "22222222-2222-4222-8222-222222222222", "enable": true}})
