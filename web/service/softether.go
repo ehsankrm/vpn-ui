@@ -389,11 +389,12 @@ func (s *SoftEtherService) syncRuntimeHubClients(inbounds []*model.Inbound) erro
 				continue
 			}
 			desired[id] = true
-			if err := ensureSoftEtherUserManaged(vpncmd, hub, id); err != nil {
-				recordErr(err)
+			wasManaged, ownershipErr := ensureSoftEtherUserManaged(vpncmd, hub, id)
+			if ownershipErr != nil {
+				recordErr(ownershipErr)
 				continue
 			}
-			recordErr(runVpncmdChecked(vpncmd, true, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserCreate", id, "/GROUP:none", "/REALNAME:none", "/NOTE:vpn-ui"))
+			recordErr(runVpncmdChecked(vpncmd, wasManaged, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserCreate", id, "/GROUP:none", "/REALNAME:none", "/NOTE:vpn-ui"))
 			if st.authMode() == "radius" {
 				recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserRadiusSet", id, "/ALIAS:none"))
 			} else if cl.Password != "" {
@@ -512,22 +513,24 @@ func deleteDisabledSoftEtherUsers(vpncmd string, disabledByHub, desiredByHub map
 // ensureSoftEtherUserManaged prevents a panel client ID collision from taking
 // ownership of or changing a manually-created SoftEther account. New users are
 // created with the vpn-ui marker; existing users must already carry that marker.
-func ensureSoftEtherUserManaged(vpncmd, hub, user string) error {
+func ensureSoftEtherUserManaged(vpncmd, hub, user string) (bool, error) {
 	listOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserList").CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("list users in hub %s before reconciling %q: %w: %s", hub, user, err, sanitizeSecretLog(strings.TrimSpace(string(listOut))))
+		return false, fmt.Errorf("list users in hub %s before reconciling %q: %w: %s", hub, user, err, sanitizeSecretLog(strings.TrimSpace(string(listOut))))
 	}
 	if !softEtherUserExists(string(listOut), user) {
-		return nil
+		// The account was absent during preflight. If another actor creates it
+		// before UserCreate, that AlreadyExists response must remain a collision.
+		return false, nil
 	}
 	userOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserGet", user).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("inspect user %q in hub %s before reconciliation: %w: %s", user, hub, err, sanitizeSecretLog(strings.TrimSpace(string(userOut))))
+		return false, fmt.Errorf("inspect user %q in hub %s before reconciliation: %w: %s", user, hub, err, sanitizeSecretLog(strings.TrimSpace(string(userOut))))
 	}
 	if softEtherUserDescription(string(userOut)) != "vpn-ui" {
-		return fmt.Errorf("refusing to modify unmanaged SoftEther user %q in hub %s", user, hub)
+		return false, fmt.Errorf("refusing to modify unmanaged SoftEther user %q in hub %s", user, hub)
 	}
-	return nil
+	return true, nil
 }
 
 func deleteSoftEtherUserIfManaged(vpncmd, hub, user string) error {
@@ -632,23 +635,6 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 	desiredByHub := make(map[string]map[string]bool)
 	disabledByHub := make(map[string]map[string]bool)
 	cleanupSafe := true
-	enabledHubs := make(map[string]bool)
-	enabledPorts := make(map[int]bool)
-	for _, candidate := range inbounds {
-		if candidate.Enable && candidate.Port > 0 {
-			enabledPorts[candidate.Port] = true
-		}
-		candidateSettings, parseErr := s.parseSettings(candidate)
-		if parseErr != nil {
-			// Hub/listener ownership cannot be inferred safely while ANY inbound
-			// has unreadable settings. Defer all destructive runtime cleanup.
-			cleanupSafe = false
-			continue
-		}
-		if candidate.Enable {
-			enabledHubs[candidateSettings.effectiveHub(candidate.Id)] = true
-		}
-	}
 	for _, ib := range inbounds {
 		st, err := s.parseSettings(ib)
 		if err != nil {
@@ -658,19 +644,12 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 		}
 		hub := st.effectiveHub(ib.Id)
 		if !ib.Enable {
-			// Only delete generated per-inbound resources when every inbound's
-			// settings parsed successfully. Otherwise a malformed enabled/shared
-			// inbound could hide a HubName that aliases this generated hub.
-			if cleanupSafe && strings.TrimSpace(st.HubName) == "" && !enabledHubs[hub] {
-				if err := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "HubDelete", hub).Run(); err != nil {
-					recordErr(fmt.Errorf("delete generated SoftEther hub %s: %w", hub, err))
-				}
-			}
-			if cleanupSafe && ib.Port > 0 && !enabledPorts[ib.Port] {
-				if err := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "ListenerDelete", strconv.Itoa(ib.Port)).Run(); err != nil {
-					recordErr(fmt.Errorf("delete SoftEther listener %d: %w", ib.Port, err))
-				}
-			}
+			// Hub and Listener resources may be shared with manually configured
+			// SoftEther services. The current schema has no durable ownership marker
+			// for either resource, so startup reconciliation must never delete them
+			// based only on an inbound being disabled or a name/port being unused.
+			// This intentionally prefers a possible orphan over deleting user-owned
+			// infrastructure. Cleanup can be re-enabled once ownership is persisted.
 			continue
 		}
 		recordErr(runVpncmdChecked(vpncmd, true, "localhost", "/SERVER", "/CMD", "HubCreate", hub, "/PASSWORD:"))
@@ -733,11 +712,12 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 			// Full startup reconciliation must enforce the same ownership boundary
 			// as client-only reconciliation. A manually-created SoftEther account
 			// may share a client ID; never adopt it or change its credentials.
-			if err := ensureSoftEtherUserManaged(vpncmd, hub, id); err != nil {
-				recordErr(err)
+			wasManaged, ownershipErr := ensureSoftEtherUserManaged(vpncmd, hub, id)
+			if ownershipErr != nil {
+				recordErr(ownershipErr)
 				continue
 			}
-			recordErr(runVpncmdChecked(vpncmd, true, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserCreate", id, "/GROUP:none", "/REALNAME:none", "/NOTE:vpn-ui"))
+			recordErr(runVpncmdChecked(vpncmd, wasManaged, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserCreate", id, "/GROUP:none", "/REALNAME:none", "/NOTE:vpn-ui"))
 			if st.authMode() == "radius" {
 				recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserRadiusSet", id, "/ALIAS:none"))
 			} else if cl.Password != "" {
