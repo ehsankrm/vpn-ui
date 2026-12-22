@@ -28,6 +28,7 @@ var xrayTemplateConfig string
 const defaultOutboundTestURL = "https://www.google.com/generate_204"
 
 var defaultValueMap = map[string]string{
+	"radiusSecret":                 "",
 	clientActivityOnlineGeoKey:    "false",
 	"xrayTemplateConfig":          xrayTemplateConfig,
 	"webListen":                   "",
