@@ -45,8 +45,8 @@ func InspectRadiusQuotaDebitTarget(db *gorm.DB, allocationID, accountID, groupID
 		}
 		return RadiusQuotaDebitTarget{}, err
 	}
-	if allocation.AccountID != accountID || (allocation.GroupID != 0 && allocation.GroupID != groupID) ||
-		allocation.State != "active" || (allocation.ExpiresAt != 0 && allocation.ExpiresAt <= now.Unix()) {
+	if allocation.AccountID != accountID || allocation.State != "active" ||
+		(allocation.ExpiresAt != 0 && allocation.ExpiresAt <= now.Unix()) {
 		return RadiusQuotaDebitTarget{}, ErrRadiusQuotaDebitTargetUnavailable
 	}
 
@@ -72,7 +72,9 @@ func InspectRadiusQuotaDebitTarget(db *gorm.DB, allocationID, accountID, groupID
 		if matchingScope == 0 {
 			return RadiusQuotaDebitTarget{}, ErrRadiusQuotaDebitTargetUnavailable
 		}
-	} else if quota.GroupID != groupID {
+	} else if quota.GroupID != groupID || (allocation.GroupID != 0 && allocation.GroupID != groupID) {
+		// Without explicit multi-group scope, both the quota and its legacy
+		// allocation anchor must match the requested group.
 		return RadiusQuotaDebitTarget{}, ErrRadiusQuotaDebitTargetUnavailable
 	}
 
