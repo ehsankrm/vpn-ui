@@ -797,3 +797,77 @@ func TestSoftEtherFullSyncDoesNotModifyUnmanagedUser(t *testing.T) {
 		t.Fatalf("full sync did not verify ownership before modifying the colliding account:\n%s", out)
 	}
 }
+
+ 
+// Disabled inbounds do not prove ownership of their Hub or Listener. Until
+// durable ownership metadata exists, full sync must preserve both resources.
+func TestSoftEtherDisabledInboundPreservesUnownedHubAndListener(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "se_disabled_cleanup.db")); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+	tmp := t.TempDir()
+	logFile := filepath.Join(tmp, "vpncmd.log")
+	vpncmdPath := filepath.Join(tmp, "vpncmd")
+	script := "#!/bin/sh\necho \"$*\" >> " + logFile + "\nexit 0\n"
+	if err := os.WriteFile(vpncmdPath, []byte(script), 0o755); err != nil {
+		t.Fatalf("write mock vpncmd: %v", err)
+	}
+	t.Setenv("PATH", tmp+":"+os.Getenv("PATH"))
+	settings, err := json.Marshal(softetherSettings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inbound := &model.Inbound{Id: 177, Protocol: model.SOFTETHER, Port: 5177, Enable: false, Settings: string(settings)}
+	if err := (&SoftEtherService{}).syncRuntimeHubs([]*model.Inbound{inbound}); err != nil {
+		t.Fatalf("syncRuntimeHubs: %v", err)
+	}
+	if raw, err := os.ReadFile(logFile); err == nil {
+		out := string(raw)
+		if strings.Contains(out, "HubDelete") || strings.Contains(out, "ListenerDelete") {
+			t.Fatalf("disabled inbound caused deletion without ownership proof:\\n%s", out)
+		}
+	} else if !os.IsNotExist(err) {
+		t.Fatalf("read vpncmd log: %v", err)
+	}
+}
+
+ 
+// If a manual account appears after the UserList preflight, UserCreate's
+// AlreadyExists response is a collision, not proof that the account is managed.
+func TestSoftEtherFullSyncRejectsUserCreatedAfterOwnershipPreflight(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "se_preflight_race.db")); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+	tmp := t.TempDir()
+	logFile := filepath.Join(tmp, "vpncmd.log")
+	vpncmdPath := filepath.Join(tmp, "vpncmd")
+	script := "#!/bin/sh\necho \"$*\" >> " + logFile + "\ncase \"$*\" in *UserList*) exit 0;; *UserCreate*) echo 'User already exists' >&2; exit 1;; esac\nexit 0\n"
+	if err := os.WriteFile(vpncmdPath, []byte(script), 0o755); err != nil {
+		t.Fatalf("write mock vpncmd: %v", err)
+	}
+	t.Setenv("PATH", tmp+":"+os.Getenv("PATH"))
+	var settingService SettingService
+	if err := settingService.SetRadiusSecret("test-radius-secret"); err != nil {
+		t.Fatalf("set RADIUS secret: %v", err)
+	}
+	settings, _ := json.Marshal(softetherSettings{
+		HubName: "VPN_PREFLIGHT_RACE", AuthMode: "radius",
+		Clients: []ikev2Client{{ID: "appeared_after_check", Email: "race@test", Enable: true}},
+	})
+	err := (&SoftEtherService{}).syncRuntimeHubs([]*model.Inbound{{
+		Id: 992, Protocol: model.SOFTETHER, Port: 5992, Enable: true, Settings: string(settings),
+	}})
+	if err == nil {
+		t.Fatal("expected UserCreate AlreadyExists after an absent preflight to be reported as a collision")
+	}
+	raw, readErr := os.ReadFile(logFile)
+	if readErr != nil {
+		t.Fatalf("read vpncmd log: %v", readErr)
+	}
+	out := string(raw)
+	if strings.Contains(out, "UserRadiusSet appeared_after_check") || strings.Contains(out, "UserPasswordSet appeared_after_check") {
+		t.Fatalf("full sync changed credentials after an ownership preflight race:\\n%s", out)
+	}
+}
