@@ -47,34 +47,40 @@ func swanctlBin() string {
 // and stops charon out from under a live outbound. The tunnel then drops on an
 // unrelated edit to some other protocol's inbound, which is about as far from the
 // apparent cause as a failure gets.
-func charonNeeded() bool {
+func charonNeeded() (bool, error) {
 	db := database.GetDB()
 	if db == nil {
-		return false
+		return false, fmt.Errorf("database unavailable while checking shared charon requirements")
 	}
 	if vpnOutboundNeedsCharon() {
-		return true
+		return true, nil
 	}
 	var ikev2Count int64
-	db.Model(&model.Inbound{}).Where("protocol IN ? AND enable = ?", []string{"ikev2", "ipsec"}, true).Count(&ikev2Count)
+	if err := db.Model(&model.Inbound{}).Where("protocol IN ? AND enable = ?", []string{"ikev2", "ipsec"}, true).Count(&ikev2Count).Error; err != nil {
+		return false, fmt.Errorf("count enabled IKEv2/IPsec inbounds: %w", err)
+	}
 	if ikev2Count > 0 {
-		return true
+		return true, nil
 	}
 	var l2tps []*model.Inbound
-	db.Model(&model.Inbound{}).Where("protocol = ? AND enable = ?", "l2tp", true).Find(&l2tps)
+	if err := db.Model(&model.Inbound{}).Where("protocol = ? AND enable = ?", "l2tp", true).Find(&l2tps).Error; err != nil {
+		return false, fmt.Errorf("load enabled L2TP inbounds: %w", err)
+	}
 	for _, ib := range l2tps {
 		if l2tpInboundHasIpsec(ib) {
-			return true
+			return true, nil
 		}
 	}
 	var gres []*model.Inbound
-	db.Model(&model.Inbound{}).Where("protocol = ? AND enable = ?", "gre", true).Find(&gres)
+	if err := db.Model(&model.Inbound{}).Where("protocol = ? AND enable = ?", "gre", true).Find(&gres).Error; err != nil {
+		return false, fmt.Errorf("load enabled GRE inbounds: %w", err)
+	}
 	for _, ib := range gres {
 		if greInboundHasIpsec(ib) {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // vpnOutboundNeedsCharon reports whether any enabled client tunnel rides this daemon:
@@ -181,7 +187,9 @@ func writeCharonConf() error {
 	if err != nil {
 		return err
 	}
-	_ = os.MkdirAll(ikev2ConfigRoot, 0755)
+	if err := os.MkdirAll(ikev2ConfigRoot, 0755); err != nil {
+		return fmt.Errorf("create charon config directory: %w", err)
+	}
 
 	// Both of these belong to a host strongSwan when there is one, and both are
 	// replaced outright: strongswan.conf with our whole render, swanctl.conf with a
@@ -196,10 +204,19 @@ func writeCharonConf() error {
 
 	// swanctl.conf just pulls in the per-protocol connection files, so it carries no
 	// operator-visible settings of its own and is not offered in the config editor.
-	_ = os.MkdirAll(swanctlConfDir, 0755)
-	_ = os.MkdirAll(swanctlX509, 0755)
-	_ = os.MkdirAll(swanctlX509CA, 0755)
-	_ = os.MkdirAll(swanctlPrivate, 0700)
+	for _, dir := range []struct {
+		path string
+		mode os.FileMode
+	}{
+		{swanctlConfDir, 0755},
+		{swanctlX509, 0755},
+		{swanctlX509CA, 0755},
+		{swanctlPrivate, 0700},
+	} {
+		if err := os.MkdirAll(dir.path, dir.mode); err != nil {
+			return fmt.Errorf("create strongSwan directory %s: %w", dir.path, err)
+		}
+	}
 	ownPrepareHostFile(swanctlDir+"/swanctl.conf", "ikev2")
 	return os.WriteFile(swanctlDir+"/swanctl.conf", []byte("include conf.d/*.conf\n"), 0600)
 }
@@ -263,19 +280,21 @@ func ensureCharonRunning() error {
 	// mmap'd .so files and SEGFAULTs it. The symlink is idempotent + always ensured.
 	if !backend.StrongswanBundleReady() {
 		if err := backend.ExtractStrongswanBundle(); err != nil {
-			logger.Warning("charon: extract strongswan bundle:", err)
+			return fmt.Errorf("extract strongSwan bundle: %w", err)
 		}
 	}
 	if err := backend.LinkStrongswanIpsecDir(); err != nil {
-		logger.Warning("charon: link strongswan ipsec dir:", err)
+		return fmt.Errorf("link strongSwan ipsec directory: %w", err)
 	}
 	if !procMgr.IsRunning(ikev2ProcName) {
-		_ = os.MkdirAll("/var/run", 0755)
+		if err := os.MkdirAll("/var/run", 0755); err != nil {
+			return fmt.Errorf("create runtime directory: %w", err)
+		}
 		if err := procMgr.Start(ikev2ProcName, charonBin(), nil, nil, ikev2ConfigRoot); err != nil {
 			return fmt.Errorf("start charon: %w", err)
 		}
 		if !waitForPath(viciSocket, 10*time.Second) {
-			logger.Warning("charon: vici socket never appeared at", viciSocket)
+			return fmt.Errorf("charon did not create VICI socket at %s within 10 seconds", viciSocket)
 		}
 	}
 	return nil
@@ -320,7 +339,11 @@ func syncCharon() error {
 	if NodeCorePaused("ipsec") {
 		return stopCharon()
 	}
-	if !charonNeeded() {
+	needed, err := charonNeeded()
+	if err != nil {
+		return fmt.Errorf("determine whether shared charon is needed: %w", err)
+	}
+	if !needed {
 		return stopCharon()
 	}
 	if err := writeCharonConf(); err != nil {
