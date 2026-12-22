@@ -74,6 +74,12 @@ func FindOwnerQuotaForInboundTx(tx *gorm.DB, ownerID, groupID int) (*model.Quota
 	return FindOwnerQuotaForGroupTx(tx, ownerID, groupID)
 }
 
+// Deprecated compatibility name. The numeric scope argument is a GroupID,
+// never an InboundID. New callers must use EnforceQuotaClientCreateForGroupTx.
+func EnforceQuotaClientCreateTx(tx *gorm.DB, ownerID, groupID int, clients []model.Client, operationKey string) error {
+	return EnforceQuotaClientCreateForGroupTx(tx, ownerID, groupID, clients, operationKey)
+}
+
 // EnforceQuotaClientCreateForGroupTx atomically enforces MaxClients, unallocated free
 // volume (QuotaCreditLot.AvailableBytes), and quota SpeedLimit caps when an
 // owner creates clients for a group covered by an active model.Quota.
@@ -236,7 +242,7 @@ func EnforceQuotaClientCreateForGroupTx(tx *gorm.DB, ownerID, groupID int, clien
 				update := tx.Model(&model.QuotaAllocation{}).Where("id = ? AND state = ?", existingAlloc.Id, model.QuotaAllocationReleased).
 					Updates(map[string]any{
 						"state": model.QuotaAllocationActive,
-						"group_id": inboundID,
+						"group_id": groupID,
 						"account_email": acc.Email,
 						"assigned_bytes": gorm.Expr("assigned_bytes + ?", allocBytes),
 						"package_quota_bytes": allocBytes,
@@ -257,7 +263,7 @@ func EnforceQuotaClientCreateForGroupTx(tx *gorm.DB, ownerID, groupID int, clien
 						Create(&model.QuotaLedgerEntry{
 							IdempotencyKey: idemKey, OwnerUserID: qt.OwnerUserID, QuotaID: qt.Id,
 							AllocationID: existingAlloc.Id, AccountID: acc.Id, EntryType: "client_allocate",
-							DeltaBytes: 0, MetadataJSON: fmt.Sprintf(`{"assignedBytes":%d,"groupId":%d,"reactivated":true}`, allocBytes, inboundID),
+							DeltaBytes: 0, MetadataJSON: fmt.Sprintf(`{"assignedBytes":%d,"groupId":%d,"reactivated":true}`, allocBytes, groupID),
 							CreatedAt: now,
 						}).Error; err != nil { return err }
 				}
@@ -323,7 +329,7 @@ func EnforceQuotaClientCreateForGroupTx(tx *gorm.DB, ownerID, groupID int, clien
 				AccountID:      acc.Id,
 				EntryType:      "client_allocate",
 				DeltaBytes:     0, // moves unallocated -> allocated; total balance unchanged
-				MetadataJSON:   fmt.Sprintf(`{"assignedBytes":%d,"groupId":%d}`, allocBytes, inboundID),
+				MetadataJSON:   fmt.Sprintf(`{"assignedBytes":%d,"groupId":%d}`, allocBytes, groupID),
 				CreatedAt:      now,
 			}).Error; err != nil {
 				return err
@@ -549,8 +555,8 @@ func effectiveQuotaSpeedCapsTx(tx *gorm.DB, accountID int, accountEmail string, 
 
 // EnforceQuotaClientUpdateTx atomically enforces quota volume, MaxClients,
 // speed limits, unused-only reduction refunds, and email renames on client edit.
-func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient model.Client, operationKey string) error {
-	if tx == nil || inboundID <= 0 || !tx.Migrator().HasTable(&model.QuotaAllocation{}) {
+func EnforceQuotaClientUpdateTx(tx *gorm.DB, groupID int, oldClient, newClient model.Client, operationKey string) error {
+	if tx == nil || groupID <= 0 || !tx.Migrator().HasTable(&model.QuotaAllocation{}) {
 		return nil
 	}
 	lookupEmail := strings.ToLower(strings.TrimSpace(oldClient.Email))
@@ -576,7 +582,7 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 		return nil // legacy / super-admin unowned account
 	}
 
-	qt, err := FindOwnerQuotaForGroupTx(tx, ownerID, inboundID)
+	qt, err := FindOwnerQuotaForGroupTx(tx, ownerID, groupID)
 	if err != nil || qt == nil {
 		return err
 	}
@@ -662,7 +668,7 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 	delta := newTotal - alloc.AssignedBytes
 	if delta > 0 {
 		idemKey := fmt.Sprintf("alloc-inc:%s:%d", operationKey, alloc.Id)
-		metadata := fmt.Sprintf(`{"deltaBytes":%d,"groupId":%d}`, delta, inboundID)
+		metadata := fmt.Sprintf(`{"deltaBytes":%d,"groupId":%d}`, delta, groupID)
 		if applied, err := quotaMutationAlreadyAppliedTx(tx, idemKey, "client_allocate", metadata); err != nil { return err } else if applied { return nil }
 		var lots []model.QuotaCreditLot
 		if err := tx.Where("quota_id = ? AND state IN ? AND available_bytes > 0 AND (expires_at = 0 OR expires_at > ?)", qt.Id, []string{"available", "active"}, now).
@@ -712,7 +718,7 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 		}
 		if refund > 0 {
 			idemKey := fmt.Sprintf("reduce-refund:%s:%d", operationKey, alloc.Id)
-			metadata := fmt.Sprintf(`{"refundedBytes":%d,"groupId":%d}`, refund, inboundID)
+			metadata := fmt.Sprintf(`{"refundedBytes":%d,"groupId":%d}`, refund, groupID)
 			if applied, err := quotaMutationAlreadyAppliedTx(tx, idemKey, "client_reduce_refund", metadata); err != nil { return err } else if applied { return nil }
 			res := tx.Clauses(clause.OnConflict{
 				Columns:   []clause.Column{{Name: "idempotency_key"}},
@@ -769,9 +775,9 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 }
 
 // RefundQuotaClientByEmailTx refunds any active QuotaAllocation owned by email
-// when a client is deleted from inboundID.
-func RefundQuotaClientByEmailTx(tx *gorm.DB, inboundID int, email, reason, operationKey string) (int64, error) {
-	if tx == nil || inboundID <= 0 || strings.TrimSpace(email) == "" || !tx.Migrator().HasTable(&model.QuotaAllocation{}) {
+// when a client is deleted from groupID.
+func RefundQuotaClientByEmailTx(tx *gorm.DB, groupID int, email, reason, operationKey string) (int64, error) {
+	if tx == nil || groupID <= 0 || strings.TrimSpace(email) == "" || !tx.Migrator().HasTable(&model.QuotaAllocation{}) {
 		return 0, nil
 	}
 	var acc model.Account
@@ -788,7 +794,7 @@ func RefundQuotaClientByEmailTx(tx *gorm.DB, inboundID int, email, reason, opera
 	if ownerID <= 0 {
 		return 0, nil
 	}
-	qt, err := FindOwnerQuotaForGroupTx(tx, ownerID, inboundID)
+	qt, err := FindOwnerQuotaForGroupTx(tx, ownerID, groupID)
 	if err != nil || qt == nil {
 		return 0, err
 	}
@@ -798,7 +804,7 @@ func RefundQuotaClientByEmailTx(tx *gorm.DB, inboundID int, email, reason, opera
 		// caller's membership transition the source of truth for refund eligibility.
 		var currentMembershipCount int64
 		if err := tx.Model(&model.AccountInbound{}).
-			Where("account_id = ? AND inbound_id = ?", acc.Id, inboundID).
+			Where("account_id = ? AND inbound_id = ?", acc.Id, groupID).
 			Count(&currentMembershipCount).Error; err != nil {
 			return 0, err
 		}
@@ -807,7 +813,7 @@ func RefundQuotaClientByEmailTx(tx *gorm.DB, inboundID int, email, reason, opera
 		}
 		var otherInboundIDs []int
 		if err := tx.Model(&model.AccountInbound{}).
-			Where("account_id = ? AND inbound_id <> ?", acc.Id, inboundID).
+			Where("account_id = ? AND inbound_id <> ?", acc.Id, groupID).
 			Pluck("inbound_id", &otherInboundIDs).Error; err != nil {
 			return 0, err
 		}
