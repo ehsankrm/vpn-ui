@@ -178,11 +178,14 @@ func TestInboundQuotaCrashRecoveryWithSIGKILL(t *testing.T) {
 		{
 			name:             "DelInbound_SIGKILL_after_commit",
 			scenario:         "del_inbound_sigkill",
+			// Removing the final technical inbound does not delete the commercial
+			// account while its AccountGroup membership remains. Its quota stays
+			// allocated and can be served again when an inbound is attached later.
 			wantTotal:        10 * oneGiB,
-			wantUnallocated:  10 * oneGiB,
-			wantClientRemain: 0,
+			wantUnallocated:  7 * oneGiB,
+			wantClientRemain: 3 * oneGiB,
 			wantInboundCount: 0,
-			absentEmails:     []string{"c1@crash.test"},
+			wantEmails:       []string{"c1@crash.test"},
 		},
 		{
 			name:             "DelInboundClient_SIGKILL_after_commit",

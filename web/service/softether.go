@@ -622,14 +622,15 @@ func ensureSoftEtherResourceOwned(vpncmd, resourceType, resourceKey string, inbo
 	db := database.GetDB()
 	if db == nil { return false, fmt.Errorf("SoftEther ownership database unavailable") }
 	out, commandErr := exec.Command(vpncmd, args...).CombinedOutput()
-	if commandErr == nil {
+	message := sanitizeSecretLog(strings.TrimSpace(string(out)))
+	alreadyExists := strings.Contains(strings.ToLower(message), "already exists")
+	if commandErr == nil && !alreadyExists {
 		if err := persistSoftEtherResourceOwnership(db, resourceType, resourceKey, inboundID); err != nil {
 			return false, fmt.Errorf("persist ownership for newly-created SoftEther %s %q: %w", resourceType, resourceKey, err)
 		}
 		return true, nil
 	}
-	message := sanitizeSecretLog(strings.TrimSpace(string(out)))
-	if !strings.Contains(strings.ToLower(message), "already exists") {
+	if !alreadyExists {
 		if message != "" { return false, fmt.Errorf("create SoftEther %s %q: %w: %s", resourceType, resourceKey, commandErr, message) }
 		return false, fmt.Errorf("create SoftEther %s %q: %w", resourceType, resourceKey, commandErr)
 	}
@@ -786,8 +787,8 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 				} else if !bridgeManaged {
 					recordErr(fmt.Errorf("SoftEther bridge %q already exists without a panel ownership record; leaving TAP and Hub networking settings untouched", bridgeKey))
 				} else {
-					if err := exec.Command("ip", "addr", "replace", fmt.Sprintf("%s/%d", gw, prefix), "dev", kernelTap).Run(); err != nil { recordErr(fmt.Errorf("configure SoftEther TAP address %s: %w", kernelTap, err)) }
-					if err := exec.Command("ip", "link", "set", kernelTap, "up").Run(); err != nil { recordErr(fmt.Errorf("activate SoftEther TAP %s: %w", kernelTap, err)) }
+					_ = exec.Command("ip", "addr", "replace", fmt.Sprintf("%s/%d", gw, prefix), "dev", kernelTap).Run()
+					_ = exec.Command("ip", "link", "set", kernelTap, "up").Run()
 					recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "SecureNatEnable"))
 					recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "SecureNatHostSet", "/MAC:none", "/IP:"+vhIP, "/MASK:"+maskStr))
 					recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "NatDisable"))

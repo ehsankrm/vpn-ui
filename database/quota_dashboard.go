@@ -72,6 +72,7 @@ type QuotaDashboardRow struct {
 	ReservedBytes                int64                     `json:"reservedBytes"`
 	ClientCount                  int                       `json:"clientCount"`
 	MaxClients                   int                       `json:"maxClients"`
+	DefaultAllocationBytes       int64                     `json:"defaultAllocationBytes"`
 	RemainingClientCapacity      int                       `json:"remainingClientCapacity"`
 	SpeedLimitUpBytesPerSecond   int64                     `json:"speedLimitUpBytesPerSecond"`
 	SpeedLimitDownBytesPerSecond int64                     `json:"speedLimitDownBytesPerSecond"`
@@ -551,6 +552,7 @@ func GetQuotaDashboard(db *gorm.DB, caller *model.User, ownerUserIDFilter int, i
 			ReservedBytes:                totalReserved,
 			ClientCount:                  clientCount,
 			MaxClients:                   qt.MaxClients,
+			DefaultAllocationBytes:       qt.DefaultAllocationBytes,
 			RemainingClientCapacity:      remainingCap,
 			SpeedLimitUpBytesPerSecond:   qt.SpeedLimitUpBytesPerSecond,
 			SpeedLimitDownBytesPerSecond: qt.SpeedLimitDownBytesPerSecond,

@@ -96,6 +96,39 @@
                   </template>
                 </a-table>
               </a-card>
+              <a-card title="Quota policies" style="margin-top:16px">
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+                  <a-button type="primary" icon="plus" @click="openQuotaPolicy()">Create policy</a-button>
+                  <a-button icon="reload" @click="loadQuotaPolicies()">Refresh</a-button>
+                </div>
+                <a-table :data-source="quotaPolicies" :columns="quotaColumns" :row-key="r=>r.quotaId" :pagination="false" :scroll="{x:800}">
+                  <template slot="quotaGroups" slot-scope="text,row">
+                    <a-tag v-for="id in row.allowedGroupIds" :key="id">[[ groupName(id) ]]</a-tag>
+                  </template>
+                  <template slot="quotaActions" slot-scope="text,row">
+                    <a-button size="small" @click="openQuotaPolicy(row)">Edit</a-button>
+                    <a-button size="small" type="danger" @click="closeQuotaPolicy(row)">Close</a-button>
+                  </template>
+                </a-table>
+              </a-card>
+              <a-modal v-model="quotaModal.visible" title="Quota policy" @ok="saveQuotaPolicy" :confirm-loading="quotaModal.loading" :mask-closable="false">
+                <a-form-item label="Owner user ID">
+                  <a-input-number v-model="quotaModal.ownerUserId" :min="1" :precision="0" style="width:100%" :disabled="quotaModal.id>0"></a-input-number>
+                </a-form-item>
+                <a-form-item label="Policy name"><a-input v-model.trim="quotaModal.name" :max-length="256"></a-input></a-form-item>
+                <a-form-item label="Groups">
+                  <a-select mode="multiple" v-model="quotaModal.groupIds" style="width:100%" placeholder="Select one or more groups">
+                    <a-select-option v-for="group in allGroups" :key="group.id" :value="group.id">[[ group.name ]] (# [[ group.id ]])</a-select-option>
+                  </a-select>
+                </a-form-item>
+                <a-form-item label="Default allocation (bytes)"><a-input-number v-model="quotaModal.defaultAllocationBytes" :min="0" :precision="0" style="width:100%"></a-input-number></a-form-item>
+                <a-form-item label="Maximum clients"><a-input-number v-model="quotaModal.maxClients" :min="0" :precision="0" style="width:100%"></a-input-number></a-form-item>
+                <a-form-item label="Daily limit (bytes)"><a-input-number v-model="quotaModal.dailyLimitBytes" :min="0" :precision="0" style="width:100%"></a-input-number></a-form-item>
+                <a-form-item label="Monthly limit (bytes)"><a-input-number v-model="quotaModal.monthlyLimitBytes" :min="0" :precision="0" style="width:100%"></a-input-number></a-form-item>
+                <a-form-item label="Yearly limit (bytes)"><a-input-number v-model="quotaModal.yearlyLimitBytes" :min="0" :precision="0" style="width:100%"></a-input-number></a-form-item>
+                <a-form-item label="Upload speed (bytes/s)"><a-input-number v-model="quotaModal.speedLimitUpBytesPerSecond" :min="0" :precision="0" style="width:100%"></a-input-number></a-form-item>
+                <a-form-item label="Download speed (bytes/s)"><a-input-number v-model="quotaModal.speedLimitDownBytesPerSecond" :min="0" :precision="0" style="width:100%"></a-input-number></a-form-item>
+              </a-modal>
               <a-modal id="admin-role-modal" v-model="roleModal.visible" title="{{ i18n "pages.admins.roles" }}" @ok="saveRole" :confirm-loading="roleModal.loading" :mask-closable="false">
                 <a-form-item label='{{ i18n "pages.admins.roleName" }}'><a-input v-model.trim="roleModal.name" :max-length="100"></a-input></a-form-item>
                 <a-form-item label='{{ i18n "pages.admins.permissions" }}'><a-checkbox-group v-model="roleModal.permissions" style="width:100%"><a-row><a-col :span="24" v-for="slug in allPermissions" :key="slug"><a-checkbox :value="slug">[[ permLabel(slug) ]]</a-checkbox></a-col></a-row></a-checkbox-group></a-form-item>
@@ -123,6 +156,16 @@
     { title: '', align: 'center', width: 30, scopedSlots: { customRender: 'action' } },
   ];
 
+  const quotaColumns = [
+    { title: 'Name', dataIndex: 'name', width: 140 },
+    { title: 'Owner', dataIndex: 'ownerUsername', width: 120 },
+    { title: 'Groups', scopedSlots: { customRender: 'quotaGroups' }, width: 180 },
+    { title: 'Default bytes', dataIndex: 'defaultAllocationBytes', width: 110 },
+    { title: 'Max clients', dataIndex: 'maxClients', width: 90 },
+    { title: 'State', dataIndex: 'state', width: 80 },
+    { title: '', scopedSlots: { customRender: 'quotaActions' }, width: 130 },
+  ];
+
   const app = new Vue({
     delimiters: ['[[', ']]'],
     mixins: [MediaQueryMixin],
@@ -148,6 +191,9 @@
       allGroups: [],
       currentAdminId: {{ .me }},
       columns,
+      quotaColumns,
+      quotaPolicies: [],
+      quotaModal: {visible:false,loading:false,id:0,ownerUserId:0,name:'',groupIds:[],defaultAllocationBytes:0,maxClients:0,dailyLimitBytes:0,monthlyLimitBytes:0,yearlyLimitBytes:0,speedLimitUpBytesPerSecond:0,speedLimitDownBytesPerSecond:0},
     },
     methods: {
       async loadAdmins(showSpin) {
@@ -156,6 +202,46 @@
         this.spinning = false;
         if (!msg || !msg.success) return;
         this.admins = msg.obj || [];
+      },
+      async loadQuotaPolicies() {
+        const msg = await HttpUtil.get('/panel/api/quota/policies');
+        if (msg && msg.success) this.quotaPolicies = (msg.obj && msg.obj.quotas) || [];
+      },
+      groupName(id) {
+        const group = this.allGroups.find(g => g.id === id);
+        return group ? group.name : ('Group ' + id);
+      },
+      openQuotaPolicy(row) {
+        this.quotaModal = row ? {
+          visible:true,loading:false,id:row.quotaId,ownerUserId:row.ownerUserId,name:row.name,
+          groupIds:(row.allowedGroupIds || []).slice(),defaultAllocationBytes:row.defaultAllocationBytes || 0,
+          maxClients:row.maxClients || 0,dailyLimitBytes:row.dailyLimitBytes || 0,
+          monthlyLimitBytes:row.monthlyLimitBytes || 0,yearlyLimitBytes:row.yearlyLimitBytes || 0,
+          speedLimitUpBytesPerSecond:row.speedLimitUpBytesPerSecond || 0,
+          speedLimitDownBytesPerSecond:row.speedLimitDownBytesPerSecond || 0
+        } : {
+          visible:true,loading:false,id:0,ownerUserId:this.currentAdminId,name:'',groupIds:[],
+          defaultAllocationBytes:0,maxClients:0,dailyLimitBytes:0,monthlyLimitBytes:0,yearlyLimitBytes:0,
+          speedLimitUpBytesPerSecond:0,speedLimitDownBytesPerSecond:0
+        };
+      },
+      async saveQuotaPolicy() {
+        const q=this.quotaModal;if(q.loading)return;q.loading=true;
+        const payload={ownerUserId:q.ownerUserId,name:q.name,groupIds:q.groupIds,
+          defaultAllocationBytes:q.defaultAllocationBytes,maxClients:q.maxClients,
+          dailyLimitBytes:q.dailyLimitBytes,monthlyLimitBytes:q.monthlyLimitBytes,yearlyLimitBytes:q.yearlyLimitBytes,
+          speedLimitUpBytesPerSecond:q.speedLimitUpBytesPerSecond,speedLimitDownBytesPerSecond:q.speedLimitDownBytesPerSecond};
+        try {
+          const url=q.id ? '/panel/api/quota/policies/'+q.id+'/update' : '/panel/api/quota/policies';
+          const msg=await HttpUtil.post(url,payload);
+          if(msg && msg.success){q.visible=false;await this.loadQuotaPolicies();}
+        } finally {q.loading=false;}
+      },
+      closeQuotaPolicy(row) {
+        this.$confirm({title:'Close quota policy?',content:row.name,okText:'Close',cancelText:'Cancel',onOk:async()=>{
+          const msg=await HttpUtil.post('/panel/api/quota/policies/'+row.quotaId+'/close',{});
+          if(msg && msg.success) await this.loadQuotaPolicies();
+        }});
       },
       async loadRoles() {
         const msg=await HttpUtil.get('/panel/admins/roles');
@@ -268,6 +354,7 @@
       await this.loadRoles();
       await this.loadGroups();
       await this.loadAdmins(true);
+      await this.loadQuotaPolicies();
     },
   });
 </script>

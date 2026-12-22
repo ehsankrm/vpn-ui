@@ -35,6 +35,13 @@ func registerQuotaDashboardRoutes(api *gin.RouterGroup) {
 	g.GET("/:id/ledger", listQuotaDashboardLedger)
 	g.POST("/:id/allocations/:allocationId/auto-renew", configureQuotaAllocationAutoRenew)
 
+	policies := api.Group("/quota/policies", requireQuotaDashboardCaller())
+	policies.GET("", listQuotaPolicies)
+	policies.POST("", createQuotaPolicy)
+	policies.PUT("/:id", updateQuotaPolicy)
+	policies.POST("/:id/update", updateQuotaPolicy)
+	policies.POST("/:id/close", closeQuotaPolicy)
+
 	mig := api.Group("/quota/migration", requirePanelOwner())
 	mig.POST("/stage-g", runStageGMigrationController)
 
@@ -413,4 +420,209 @@ func configureQuotaAllocationAutoRenew(c *gin.Context) {
 		return
 	}
 	jsonObj(c, gin.H{"updated": err == nil}, err)
+}
+
+
+// quotaPolicyRequest changes policy only. It never grants credit or edits the
+// append-only ledger; financial movements use the dedicated grant/transfer flows.
+type quotaPolicyRequest struct {
+	OwnerUserID                 int    `json:"ownerUserId"`
+	Name                        string `json:"name"`
+	GroupIDs                    []int  `json:"groupIds"`
+	DefaultAllocationBytes      int64  `json:"defaultAllocationBytes"`
+	MaxClients                  int    `json:"maxClients"`
+	DailyLimitBytes             int64  `json:"dailyLimitBytes"`
+	MonthlyLimitBytes           int64  `json:"monthlyLimitBytes"`
+	YearlyLimitBytes            int64  `json:"yearlyLimitBytes"`
+	SpeedLimitUpBytesPerSecond   int64  `json:"speedLimitUpBytesPerSecond"`
+	SpeedLimitDownBytesPerSecond int64  `json:"speedLimitDownBytesPerSecond"`
+}
+
+const maxQuotaPolicyNumber int64 = 1<<53 - 1
+
+func validateQuotaPolicyRequest(req *quotaPolicyRequest) error {
+	if req == nil { return errors.New("invalid quota policy") }
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" || len(req.Name) > 256 { return errors.New("quota name is required and must be at most 256 bytes") }
+	if len(req.GroupIDs) == 0 || len(req.GroupIDs) > 100 { return errors.New("at least one and at most 100 groups are required") }
+	seen := make(map[int]bool, len(req.GroupIDs))
+	for _, id := range req.GroupIDs {
+		if id <= 0 || seen[id] { return errors.New("groupIds must contain unique positive IDs") }
+		seen[id] = true
+	}
+	if req.MaxClients < 0 || int64(req.MaxClients) > maxQuotaPolicyNumber { return errors.New("invalid maxClients") }
+	for _, value := range []int64{req.DefaultAllocationBytes, req.DailyLimitBytes, req.MonthlyLimitBytes, req.YearlyLimitBytes, req.SpeedLimitUpBytesPerSecond, req.SpeedLimitDownBytesPerSecond} {
+		if value < 0 || value > maxQuotaPolicyNumber { return errors.New("quota policy limits must be non-negative safe integers") }
+	}
+	return nil
+}
+
+func quotaPolicyOwner(caller *model.User, ownerID int) (*model.User, error) {
+	if caller == nil || caller.Id <= 0 { return nil, database.ErrQuotaDashboardAccessDenied }
+	if ownerID <= 0 { ownerID = caller.Id }
+	if !caller.IsSuperAdmin && ownerID != caller.Id { return nil, database.ErrQuotaDashboardAccessDenied }
+	var owner model.User
+	if err := database.GetDB().First(&owner, ownerID).Error; err != nil { return nil, err }
+	if !owner.Enable { return nil, errors.New("quota owner is disabled") }
+	return &owner, nil
+}
+
+func quotaPolicyAllowedGroups(owner *model.User) (map[int]bool, error) {
+	groups, err := (&service.GroupService{}).List(owner, false)
+	if err != nil { return nil, err }
+	allowed := make(map[int]bool, len(groups))
+	for _, group := range groups {
+		if !group.Disabled { allowed[group.ID] = true }
+	}
+	return allowed, nil
+}
+
+func validateQuotaPolicyGroupAccess(owner *model.User, groupIDs []int) error {
+	allowed, err := quotaPolicyAllowedGroups(owner)
+	if err != nil { return err }
+	for _, id := range groupIDs {
+		if !allowed[id] { return fmt.Errorf("owner does not have access to group %d", id) }
+	}
+	return nil
+}
+
+func listQuotaPolicies(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil { jsonObj(c, nil, errors.New("database unavailable")); return }
+	caller := session.GetLoginUser(c)
+	ownerID := 0
+	if raw := strings.TrimSpace(c.Query("ownerId")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 { jsonObj(c, nil, errors.New("invalid ownerId")); return }
+		ownerID = parsed
+	}
+	resp, err := database.GetQuotaDashboard(db, caller, ownerID, false, 0)
+	if errors.Is(err, database.ErrQuotaDashboardAccessDenied) {
+		deny(c, http.StatusForbidden, "pages.admins.ownerOnly", landingPath(c)); return
+	}
+	jsonObj(c, resp, err)
+}
+
+func createQuotaPolicy(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil { jsonObj(c, nil, errors.New("database unavailable")); return }
+	caller := session.GetLoginUser(c)
+	var req quotaPolicyRequest
+	if err := c.ShouldBindJSON(&req); err != nil { jsonObj(c, nil, err); return }
+	if err := validateQuotaPolicyRequest(&req); err != nil { jsonObj(c, nil, err); return }
+	owner, err := quotaPolicyOwner(caller, req.OwnerUserID)
+	if errors.Is(err, database.ErrQuotaDashboardAccessDenied) {
+		deny(c, http.StatusForbidden, "pages.admins.ownerOnly", landingPath(c)); return
+	}
+	if err != nil { jsonObj(c, nil, err); return }
+	if err := validateQuotaPolicyGroupAccess(owner, req.GroupIDs); err != nil { jsonObj(c, nil, err); return }
+	now := time.Now().Unix()
+	quota := model.Quota{
+		OwnerUserID: owner.Id, Name: req.Name, GroupID: 0,
+		DefaultAllocationBytes: req.DefaultAllocationBytes, MaxClients: req.MaxClients,
+		DailyLimitBytes: req.DailyLimitBytes, MonthlyLimitBytes: req.MonthlyLimitBytes,
+		YearlyLimitBytes: req.YearlyLimitBytes,
+		SpeedLimitUpBytesPerSecond: req.SpeedLimitUpBytesPerSecond,
+		SpeedLimitDownBytesPerSecond: req.SpeedLimitDownBytesPerSecond,
+		State: model.QuotaStateActive, CreatedBy: caller.Id, CreatedAt: now, UpdatedAt: now,
+	}
+	if len(req.GroupIDs) == 1 { quota.GroupID = req.GroupIDs[0] }
+	err = db.Transaction(func(tx *gorm.DB) error {
+		var count int64
+		if err := tx.Model(&model.ClientGroup{}).Where("id IN ? AND disabled = ?", req.GroupIDs, false).Count(&count).Error; err != nil { return err }
+		if count != int64(len(req.GroupIDs)) { return errors.New("one or more groups are missing or disabled") }
+		if err := tx.Create(&quota).Error; err != nil { return err }
+		scopes := make([]model.QuotaGroupScope, 0, len(req.GroupIDs))
+		for _, groupID := range req.GroupIDs { scopes = append(scopes, model.QuotaGroupScope{QuotaID: quota.Id, GroupID: groupID, CreatedAt: now}) }
+		return tx.Create(&scopes).Error
+	})
+	if err != nil { jsonObj(c, nil, err); return }
+	jsonObj(c, gin.H{"quotaId": quota.Id, "state": quota.State}, nil)
+}
+
+func updateQuotaPolicy(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil { jsonObj(c, nil, errors.New("database unavailable")); return }
+	quotaID, err := strconv.Atoi(c.Param("id"))
+	if err != nil || quotaID <= 0 { jsonObj(c, nil, errors.New("invalid quotaId")); return }
+	var req quotaPolicyRequest
+	if err := c.ShouldBindJSON(&req); err != nil { jsonObj(c, nil, err); return }
+	if err := validateQuotaPolicyRequest(&req); err != nil { jsonObj(c, nil, err); return }
+	caller := session.GetLoginUser(c)
+	var current model.Quota
+	if err := db.First(&current, quotaID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) { c.JSON(http.StatusNotFound, gin.H{"success": false, "msg": "quota not found"}); return }
+		jsonObj(c, nil, err); return
+	}
+	if caller == nil || (!caller.IsSuperAdmin && current.OwnerUserID != caller.Id) {
+		deny(c, http.StatusForbidden, "pages.admins.ownerOnly", landingPath(c)); return
+	}
+	if current.State != model.QuotaStateActive { jsonObj(c, nil, errors.New("closed or suspended quota policies cannot be edited")); return }
+	owner, err := quotaPolicyOwner(caller, current.OwnerUserID)
+	if err != nil { jsonObj(c, nil, err); return }
+	if err := validateQuotaPolicyGroupAccess(owner, req.GroupIDs); err != nil { jsonObj(c, nil, err); return }
+	now := time.Now().Unix()
+	err = db.Transaction(func(tx *gorm.DB) error {
+		var count int64
+		if err := tx.Model(&model.ClientGroup{}).Where("id IN ? AND disabled = ?", req.GroupIDs, false).Count(&count).Error; err != nil { return err }
+		if count != int64(len(req.GroupIDs)) { return errors.New("one or more groups are missing or disabled") }
+		var oldGroups []int
+		if err := tx.Model(&model.QuotaGroupScope{}).Where("quota_id = ?", quotaID).Pluck("group_id", &oldGroups).Error; err != nil { return err }
+		if len(oldGroups) == 0 && current.GroupID > 0 { oldGroups = []int{current.GroupID} }
+		oldSet := make(map[int]bool, len(oldGroups))
+		newSet := make(map[int]bool, len(req.GroupIDs))
+		for _, id := range oldGroups { oldSet[id] = true }
+		for _, id := range req.GroupIDs { newSet[id] = true }
+		scopeChanged := len(oldSet) != len(newSet)
+		if !scopeChanged { for id := range oldSet { if !newSet[id] { scopeChanged = true; break } } }
+		var allocatedClients int64
+		if err := tx.Model(&model.QuotaAllocation{}).Where("quota_id = ? AND state <> ?", quotaID, model.QuotaAllocationReleased).Count(&allocatedClients).Error; err != nil { return err }
+		if req.MaxClients > 0 && allocatedClients > int64(req.MaxClients) {
+			return errors.New("maxClients cannot be lower than the number of existing allocations")
+		}
+		if scopeChanged {
+			if err := tx.Model(&model.QuotaAllocation{}).Where("quota_id = ?", quotaID).Count(&count).Error; err != nil { return err }
+			if count > 0 { return errors.New("group scope cannot change after client allocations exist") }
+		}
+		updates := map[string]any{
+			"name": req.Name, "group_id": 0, "default_allocation_bytes": req.DefaultAllocationBytes,
+			"max_clients": req.MaxClients, "daily_limit_bytes": req.DailyLimitBytes,
+			"monthly_limit_bytes": req.MonthlyLimitBytes, "yearly_limit_bytes": req.YearlyLimitBytes,
+			"speed_limit_up_bytes_per_second": req.SpeedLimitUpBytesPerSecond,
+			"speed_limit_down_bytes_per_second": req.SpeedLimitDownBytesPerSecond, "updated_at": now,
+		}
+		if len(req.GroupIDs) == 1 { updates["group_id"] = req.GroupIDs[0] }
+		if err := tx.Model(&model.Quota{}).Where("id = ? AND owner_user_id = ? AND state = ?", quotaID, current.OwnerUserID, model.QuotaStateActive).Updates(updates).Error; err != nil { return err }
+		if scopeChanged {
+			if err := tx.Where("quota_id = ?", quotaID).Delete(&model.QuotaGroupScope{}).Error; err != nil { return err }
+			scopes := make([]model.QuotaGroupScope, 0, len(req.GroupIDs))
+			for _, groupID := range req.GroupIDs { scopes = append(scopes, model.QuotaGroupScope{QuotaID: quotaID, GroupID: groupID, CreatedAt: now}) }
+			if err := tx.Create(&scopes).Error; err != nil { return err }
+		}
+		return nil
+	})
+	jsonObj(c, gin.H{"quotaId": quotaID, "updated": err == nil}, err)
+}
+
+func closeQuotaPolicy(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil { jsonObj(c, nil, errors.New("database unavailable")); return }
+	quotaID, err := strconv.Atoi(c.Param("id"))
+	if err != nil || quotaID <= 0 { jsonObj(c, nil, errors.New("invalid quotaId")); return }
+	caller := session.GetLoginUser(c)
+	var quota model.Quota
+	if err := db.First(&quota, quotaID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) { c.JSON(http.StatusNotFound, gin.H{"success": false, "msg": "quota not found"}); return }
+		jsonObj(c, nil, err); return
+	}
+	if caller == nil || (!caller.IsSuperAdmin && quota.OwnerUserID != caller.Id) {
+		deny(c, http.StatusForbidden, "pages.admins.ownerOnly", landingPath(c)); return
+	}
+	err = db.Transaction(func(tx *gorm.DB) error {
+		var active int64
+		if err := tx.Model(&model.QuotaAllocation{}).Where("quota_id = ? AND state <> ?", quotaID, model.QuotaAllocationReleased).Count(&active).Error; err != nil { return err }
+		if active > 0 { return errors.New("quota policy has live allocations; release or retire them before closing") }
+		return tx.Model(&model.Quota{}).Where("id = ? AND owner_user_id = ? AND state = ?", quotaID, quota.OwnerUserID, model.QuotaStateActive).Update("state", model.QuotaStateClosed).Error
+	})
+	jsonObj(c, gin.H{"quotaId": quotaID, "closed": err == nil}, err)
 }
