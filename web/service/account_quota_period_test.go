@@ -353,3 +353,68 @@ func TestExhaustedAllocationWithStaleActiveStateDoesNotPreserveMembership(t *tes
 	}
 }
 
+func TestExhaustedSharedQuotaOnlyProjectsOntoExistingAccountGroups(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "quota-shared-scope-sparse-membership.db")), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(
+		&model.Account{}, &model.AccountInbound{}, &model.Inbound{},
+		&model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaAllocation{},
+	); err != nil {
+		t.Fatal(err)
+	}
+	account := model.Account{Id: 51, Email: "sparse-scope@test", UUID: "00000000-0000-4000-8000-000000000051", Enable: true}
+	if err := db.Create(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{"clients": []map[string]any{{
+		"email": account.Email, "id": account.UUID, "enable": true,
+	}}})
+	inbound := model.Inbound{Id: 51, Tag: "sparse-scope-group", Protocol: model.VLESS,
+		Settings: string(raw), StreamSettings: `{"network":"tcp","security":"tls"}`}
+	if err := db.Create(&inbound).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: inbound.Id}).Error; err != nil {
+		t.Fatal(err)
+	}
+	quota := model.Quota{Id: 501, OwnerUserID: 1, Name: "multi-group-scope", State: model.QuotaStateActive}
+	if err := db.Create(&quota).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, groupID := range []int{51, 52} {
+		if err := db.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: groupID}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	allocation := model.QuotaAllocation{
+		QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email,
+		GroupID: 51, AssignedBytes: 100, ConsumedBytes: 100,
+		State: model.QuotaAllocationExhausted,
+	}
+	if err := db.Create(&allocation).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	var suspended map[int]map[string]bool
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		var reconcileErr error
+		suspended, _, reconcileErr = (&AccountService{}).ReconcileQuotaPeriodMemberships(tx)
+		return reconcileErr
+	}); err != nil {
+		t.Fatalf("shared quota with an optional group lacking this account must reconcile: %v", err)
+	}
+	if !suspended[51]["sparse-scope@test"] || len(suspended) != 1 {
+		t.Fatalf("only the account's actual group should be suspended, got %+v", suspended)
+	}
+	var membership model.AccountInbound
+	if err := db.Where("account_id = ? AND inbound_id = ?", account.Id, inbound.Id).First(&membership).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !membership.QuotaSuspended {
+		t.Fatal("existing group membership should be quota-suspended")
+	}
+}
