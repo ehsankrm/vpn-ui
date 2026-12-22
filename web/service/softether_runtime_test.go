@@ -1,7 +1,10 @@
 package service
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -44,5 +47,36 @@ func TestSoftEtherUserDescription(t *testing.T) {
 				t.Fatalf("softEtherUserDescription() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestDeleteDisabledSoftEtherUsersPreservesSharedHubEnabledIdentity(t *testing.T) {
+	tmp := t.TempDir()
+	logFile := filepath.Join(tmp, "vpncmd.log")
+	vpncmd := filepath.Join(tmp, "vpncmd")
+	script := "#!/bin/sh\necho \"$*\" >> " + logFile + "\nif echo \"$*\" | grep -q UserList; then printf 'User Name | shared_user\\nUser Name | disabled_only\\n'; fi\nexit 0\n"
+	if err := os.WriteFile(vpncmd, []byte(script), 0o755); err != nil {
+		t.Fatalf("write mock vpncmd: %v", err)
+	}
+
+	disabled := map[string]map[string]bool{
+		"VPN_SHARED": {"shared_user": true, "disabled_only": true},
+	}
+	desired := map[string]map[string]bool{
+		"VPN_SHARED": {"shared_user": true},
+	}
+	if err := deleteDisabledSoftEtherUsers(vpncmd, disabled, desired); err != nil {
+		t.Fatalf("deleteDisabledSoftEtherUsers: %v", err)
+	}
+	raw, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("read vpncmd log: %v", err)
+	}
+	out := string(raw)
+	if strings.Contains(out, "UserDelete shared_user") {
+		t.Fatalf("shared user still enabled by another inbound was deleted:\n%s", out)
+	}
+	if !strings.Contains(out, "UserDelete disabled_only") {
+		t.Fatalf("disabled-only user was not deleted:\n%s", out)
 	}
 }
