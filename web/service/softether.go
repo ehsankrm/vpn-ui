@@ -490,12 +490,32 @@ func deleteDisabledSoftEtherUsers(vpncmd string, disabledByHub, desiredByHub map
 			if desired[user] {
 				continue
 			}
-			if err := deleteSoftEtherUserIfPresent(vpncmd, hub, user); err != nil && firstErr == nil {
+			if err := deleteSoftEtherUserIfManaged(vpncmd, hub, user); err != nil && firstErr == nil {
 				firstErr = err
 			}
 		}
 	}
 	return firstErr
+}
+
+func deleteSoftEtherUserIfManaged(vpncmd, hub, user string) error {
+	listOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserList").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("list users in hub %s before deleting %q: %w: %s", hub, user, err, sanitizeSecretLog(strings.TrimSpace(string(listOut))))
+	}
+	if !softEtherUserExists(string(listOut), user) {
+		return nil
+	}
+	userOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserGet", user).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("inspect user %q in hub %s before disabled-client cleanup: %w: %s", user, hub, err, sanitizeSecretLog(strings.TrimSpace(string(userOut))))
+	}
+	if softEtherUserDescription(string(userOut)) != "vpn-ui" {
+		// A matching username is not proof of ownership. Never remove an
+		// unmanaged/manual account merely because a panel client is disabled.
+		return nil
+	}
+	return runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserDelete", user)
 }
 
 func deleteSoftEtherUserIfPresent(vpncmd, hub, user string) error {
