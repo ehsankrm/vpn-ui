@@ -39,7 +39,7 @@ const quotaVisibilityModal = {
       const msg=await HttpUtil.get('/panel/api/quota/dashboard/preferences/'+id);
       if(!msg||!msg.success) throw new Error((msg&&msg.msg)||'Unable to load visibility settings');
       this.selected=this.items.filter(x=>msg.obj&&msg.obj[x.key]===true).map(x=>x.key);
-    }catch(error){this.$message && this.$message.error(error.message||'Unable to load visibility settings');}
+    }catch(error){Vue.prototype.$message && Vue.prototype.$message.error(error.message||'Unable to load visibility settings');}
     finally{this.loading=false;}
   },
   async save(){
@@ -47,8 +47,8 @@ const quotaVisibilityModal = {
     const payload={};for(const item of this.items)payload[item.key]=this.selected.includes(item.key);
     try{
       const msg=await HttpUtil.post('/panel/api/quota/dashboard/preferences/'+this.userId,payload);
-      if(msg&&msg.success){this.visible=false;this.$message&&this.$message.success('{{ i18n "pages.quotaDashboard.visibilitySaved" }}');}
-      else this.$message&&this.$message.error((msg&&msg.msg)||'Unable to save visibility settings');
+      if(msg&&msg.success){this.visible=false;Vue.prototype.$message&&Vue.prototype.$message.success('{{ i18n "pages.quotaDashboard.visibilitySaved" }}');}
+      else Vue.prototype.$message&&Vue.prototype.$message.error((msg&&msg.msg)||'Unable to save visibility settings');
     }catch(error){this.$message&&this.$message.error(error.message||'Unable to save visibility settings');}
     finally{this.loading=false;}
   }
