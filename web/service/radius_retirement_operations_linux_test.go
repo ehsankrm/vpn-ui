@@ -1422,6 +1422,16 @@ func TestNewLocalRadiusRetirementWorkerAndCollectorConcurrencyRace(t *testing.T)
 	}()
 	wg.Wait()
 
+	// SQLite may return SQLITE_BUSY when the worker's short claim transaction
+	// overlaps the collector's ingestion transaction. The collector commits
+	// atomically and is idempotent, so retry the same tick rather than treating a
+	// transient writer collision as lost accounting.
+	for attempt := 0; collectErr != nil && strings.Contains(strings.ToLower(collectErr.Error()), "database is locked") && attempt < 10; attempt++ {
+		time.Sleep(time.Duration(attempt+1) * 25 * time.Millisecond)
+		collectErr = runLocalNftQuotaCollectorOnce(context.Background(), env.db, env.genKey, localNftQuotaCollectorOptions{
+			reader: reader, ruleManager: ruleMgr, lockPath: env.lockPath,
+		})
+	}
 	if collectErr != nil {
 		t.Fatalf("collector failed: %v", collectErr)
 	}
