@@ -101,6 +101,33 @@ func TestGroupsMigrationPreservesEveryExistingMembership(t *testing.T) {
 		t.Fatal("direct inbound assignment bypassed group authority")
 	}
 }
+func TestGroupInboundUniquenessIsEnforcedInDatabase(t *testing.T) {
+	accounts := newAccountsDB(t)
+	a := seedInboundWithClients(t, model.VLESS, 43211, []map[string]any{})
+	b := seedInboundWithClients(t, model.Trojan, 43212, []map[string]any{})
+	accounts.MigrationAccounts()
+	gs := &GroupService{}
+	if err := gs.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	groups := mustGroups(t)
+	if len(groups) != 2 {
+		t.Fatalf("expected one group per inbound, got %+v", groups)
+	}
+	var target int
+	for _, group := range groups {
+		if reflect.DeepEqual(group.InboundIDs, []int{b.Id}) {
+			target = group.ID
+		}
+	}
+	if target <= 0 {
+		t.Fatalf("group for second inbound not found: %+v", groups)
+	}
+	if err := database.GetDB().Create(&model.GroupInbound{GroupID: target, InboundID: a.Id}).Error; err == nil {
+		t.Fatal("database accepted an inbound linked to a second group")
+	}
+}
+
 func TestGroupsDynamicUnionAndEmptyGroupPreserveAccounts(t *testing.T) {
 	accounts := newAccountsDB(t)
 	a := seedInboundWithClients(t, model.VLESS, 43201, []map[string]any{{"email": "a", "id": "11111111-1111-4111-8111-111111111111", "enable": true, "subId": "same-sub"}, {"email": "b", "id": "22222222-2222-4222-8222-222222222222", "enable": true}})
