@@ -287,7 +287,83 @@ func (s *SoftEtherService) ReconcileClientChanges() error {
 	if !procMgr.IsRunning(softetherProcName) && !systemctlActive(softetherSystemdUnit) {
 		return s.RestartServices()
 	}
-	return s.syncRuntimeHubs(inbounds)
+	return s.syncRuntimeHubClients(inbounds)
+}
+
+// syncRuntimeHubClients updates only vpn-ui-managed users in already-existing,
+// enabled hubs. It deliberately does not create/delete hubs or listeners and does
+// not touch bridges, SecureNAT, DHCP, or network interfaces: those are inbound-level
+// settings whose reconciliation can affect every connected SoftEther session.
+func (s *SoftEtherService) syncRuntimeHubClients(inbounds []*model.Inbound) error {
+	vpncmd := softetherBin("vpncmd")
+	if vpncmd == "" {
+		return fmt.Errorf("softether vpncmd binary not found")
+	}
+	var ss SettingService
+	var radiusSecret string
+	if database.GetDB() != nil {
+		radiusSecret, _ = ss.GetRadiusSecret()
+	}
+	var firstErr error
+	recordErr := func(err error) {
+		if err != nil {
+			logger.Warning("SoftEther client reconciliation:", sanitizeSecretLog(err.Error()))
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	for _, ib := range inbounds {
+		if !ib.Enable {
+			continue
+		}
+		st, err := s.parseSettings(ib)
+		if err != nil {
+			recordErr(fmt.Errorf("inbound %d settings invalid: %w", ib.Id, err))
+			continue
+		}
+		hub := st.effectiveHub(ib.Id)
+		desired := make(map[string]bool, len(st.Clients))
+		for _, cl := range st.Clients {
+			id := strings.TrimSpace(cl.ID)
+			if id == "" {
+				continue
+			}
+			if !cl.Enable {
+				recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserDelete", id))
+				continue
+			}
+			desired[id] = true
+			recordErr(runVpncmdChecked(vpncmd, true, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserCreate", id, "/GROUP:none", "/REALNAME:none", "/NOTE:vpn-ui"))
+			if st.authMode() == "radius" {
+				recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserRadiusSet", id, "/ALIAS:none"))
+			} else if cl.Password != "" {
+				recordErr(runVpncmdScript(vpncmd, "/HUB:"+hub, "UserPasswordSet "+id+" /PASSWORD:"+cl.Password+"\\n"))
+			}
+		}
+		listOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserList").CombinedOutput()
+		if err != nil {
+			recordErr(fmt.Errorf("list users for hub %s: %w", hub, err))
+			continue
+		}
+		for _, ln := range strings.Split(string(listOut), "\\n") {
+			if !strings.Contains(ln, "User Name") {
+				continue
+			}
+			parts := strings.SplitN(ln, "|", 2)
+			if len(parts) != 2 {
+				continue
+			}
+			user := strings.TrimSpace(parts[1])
+			if user != "" && !desired[user] {
+				recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserDelete", user))
+			}
+		}
+		if st.authMode() == "radius" && radiusSecret != "" {
+			recordErr(runVpncmdScript(vpncmd, "/HUB:"+hub, "RadiusServerSet 127.0.0.1:1812 /SECRET:"+radiusSecret+" /RETRY_INTERVAL:500\\n"))
+		}
+	}
+	return firstErr
 }
 
 func (s *SoftEtherService) RestartServices() error {
