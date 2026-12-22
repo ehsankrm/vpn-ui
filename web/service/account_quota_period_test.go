@@ -247,10 +247,15 @@ func TestExhaustedSharedQuotaSuspendsOnlyGroupsWithoutAnotherActiveQuota(t *test
 		}
 	}
 
-	// Funding/renewal restores the exhausted allocation. The projection clears
-	// only the system-owned quota gate and keeps any manual membership switch.
+	// Funding/renewal restores the exhausted allocation. Real renewal appends
+	// the newly funded package to assigned_bytes; changing state alone would
+	// leave the allocation at zero balance and correctly keep it suspended.
+	// The projection clears only the system-owned quota gate.
 	if err := db.Model(&model.QuotaAllocation{}).Where("id = ?", exhausted.Id).
-		Update("state", model.QuotaAllocationActive).Error; err != nil {
+		Updates(map[string]any{
+			"state": model.QuotaAllocationActive,
+			"assigned_bytes": 200, // original 100 bytes plus the renewed 100-byte package
+		}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Transaction(func(tx *gorm.DB) error {
