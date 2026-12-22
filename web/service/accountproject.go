@@ -471,10 +471,6 @@ func (s *AccountService) SyncInboundAccounts(tx *gorm.DB, inboundId int, creator
 				Where("inbound_id = ?", inboundId).Distinct().Pluck("account_id", &orphaned).Error; derr != nil {
 				return derr
 			}
-			var orphanAccounts []model.Account
-			if len(orphaned) > 0 {
-				if err := tx.Where("id IN ?", orphaned).Find(&orphanAccounts).Error; err != nil { return err }
-			}
 			if derr := tx.Where("inbound_id = ?", inboundId).Delete(&model.AccountInbound{}).Error; derr != nil {
 				return derr
 			}
