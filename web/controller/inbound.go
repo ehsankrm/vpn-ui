@@ -3319,6 +3319,19 @@ func (a *InboundController) delInboundClientByEmail(c *gin.Context) {
 	}
 
 	email := c.Param("email")
+	oldInbound, err := a.inboundService.GetInbound(inboundId)
+	if err != nil {
+		jsonMsg(c, "Failed to load inbound before client deletion", err)
+		return
+	}
+	softEtherClientID := ""
+	if oldInbound != nil && oldInbound.Protocol == model.SOFTETHER {
+		softEtherClientID, err = softEtherClientIDForEmail(oldInbound, email)
+		if err != nil {
+			jsonMsg(c, "Failed to resolve SoftEther runtime client before deletion", err)
+			return
+		}
+	}
 	// This route carries `owns` on :id but no ownsClient, because for an admin the
 	// two are the same question. For a reseller they are not; see delInboundClient.
 	if !a.callerMayTouchClient(c, email) {
@@ -3339,9 +3352,40 @@ func (a *InboundController) delInboundClientByEmail(c *gin.Context) {
 	// priced against had to be read before, for the same reason.
 	a.refundDeletedClient(email, used, usedKnown)
 
+	if oldInbound != nil && oldInbound.Protocol == model.SOFTETHER {
+		if err := a.softetherService.DeleteRuntimeClient(oldInbound, softEtherClientID); err != nil {
+			logger.Warning("SoftEther: explicit by-email runtime deletion failed:", err)
+			a.onSoftEtherClientChanged()
+			jsonMsg(c, "Client removed from panel, but SoftEther runtime cleanup failed", err)
+			return
+		}
+		a.onSoftEtherClientChanged()
+		jsonMsg(c, "Client deleted successfully", nil)
+		return
+	}
+
 	jsonMsg(c, "Client deleted successfully", nil)
 	// Reconcile protocol daemons and WireGuard peers after deleting by email.
 	a.reconcileForInbounds([]int{inboundId}, needRestart)
+}
+
+
+func softEtherClientIDForEmail(inbound *model.Inbound, email string) (string, error) {
+	if inbound == nil { return "", fmt.Errorf("SoftEther inbound is nil") }
+	var settings struct {
+		Clients []struct { ID string `json:"id"`; Email string `json:"email"` } `json:"clients"`
+	}
+	if err := json.Unmarshal([]byte(inbound.Settings), &settings); err != nil {
+		return "", fmt.Errorf("parse SoftEther inbound %d settings before delete: %w", inbound.Id, err)
+	}
+	wanted := strings.TrimSpace(email)
+	if wanted == "" { return "", fmt.Errorf("empty client email") }
+	for _, client := range settings.Clients {
+		if strings.EqualFold(strings.TrimSpace(client.Email), wanted) && strings.TrimSpace(client.ID) != "" {
+			return strings.TrimSpace(client.ID), nil
+		}
+	}
+	return "", fmt.Errorf("SoftEther client %q not found in inbound %d", email, inbound.Id)
 }
 
 // callerOwnsInbound reports whether the logged-in admin may act on this inbound.
