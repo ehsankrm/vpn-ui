@@ -49,7 +49,7 @@ const quotaVisibilityModal = {
       const msg=await HttpUtil.post('/panel/api/quota/dashboard/preferences/'+this.userId,payload);
       if(msg&&msg.success){this.visible=false;Vue.prototype.$message&&Vue.prototype.$message.success('{{ i18n "pages.quotaDashboard.visibilitySaved" }}');}
       else Vue.prototype.$message&&Vue.prototype.$message.error((msg&&msg.msg)||'Unable to save visibility settings');
-    }catch(error){this.$message&&this.$message.error(error.message||'Unable to save visibility settings');}
+    }catch(error){Vue.prototype.$message&&Vue.prototype.$message.error(error.message||'Unable to save visibility settings');}
     finally{this.loading=false;}
   }
 };
