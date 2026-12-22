@@ -16,87 +16,11 @@ type quotaPeriodMembershipKey struct {
 	inboundID int
 }
 
-// quotaAllocationGroupIDsTx resolves the groups covered by one allocation.
-// Explicit QuotaGroupScope rows are authoritative; legacy single-group quotas
-// continue to use Quota.GroupID, falling back to the allocation's stored group
-// only for older rows whose quota metadata predates the scope field.
-func quotaAllocationGroupIDsTx(tx *gorm.DB, allocation model.QuotaAllocation) ([]int, error) {
-	var quota model.Quota
-	if err := tx.First(&quota, allocation.QuotaID).Error; err != nil {
-		return nil, err
-	}
-	if tx.Migrator().HasTable(&model.QuotaGroupScope{}) {
-		var groupIDs []int
-		if err := tx.Model(&model.QuotaGroupScope{}).
-			Where("quota_id = ?", quota.Id).Order("group_id ASC").Pluck("group_id", &groupIDs).Error; err != nil {
-			return nil, err
-		}
-		if len(groupIDs) > 0 {
-			unique := make([]int, 0, len(groupIDs))
-			seen := make(map[int]bool, len(groupIDs))
-			for _, id := range groupIDs {
-				if id > 0 && !seen[id] {
-					seen[id] = true
-					unique = append(unique, id)
-				}
-			}
-			if len(unique) == 0 {
-				return nil, fmt.Errorf("quota %d has invalid explicit group scope", quota.Id)
-			}
-			return unique, nil
-		}
-	}
-	groupID := quota.GroupID
-	if groupID <= 0 {
-		groupID = allocation.GroupID
-	}
-	if groupID <= 0 {
-		return nil, fmt.Errorf("quota allocation %d has no resolvable group scope", allocation.Id)
-	}
-	return []int{groupID}, nil
-}
-
-// hasActiveQuotaEntitlementTx reports whether any active, unexpired allocation
-// for this account still covers inboundID. This is intentionally evaluated
-// across ALL quotas: exhausting one package must not disable a group that has
-// another independent active package, while a shared multi-group quota must
-// suspend every covered membership when its one allocation is exhausted.
-func hasActiveQuotaEntitlementTx(tx *gorm.DB, accountID, inboundID int, nowUnix int64) (bool, error) {
-	var allocations []model.QuotaAllocation
-	if err := tx.Where("account_id = ? AND state = ? AND (expires_at = 0 OR expires_at > ?)",
-		accountID, model.QuotaAllocationActive, nowUnix).Order("id ASC").Find(&allocations).Error; err != nil {
-		return false, err
-	}
-	for _, allocation := range allocations {
-		var quota model.Quota
-		if err := tx.First(&quota, allocation.QuotaID).Error; err != nil {
-			if err == gorm.ErrRecordNotFound {
-				continue
-			}
-			return false, err
-		}
-		if quota.State != model.QuotaStateActive {
-			continue
-		}
-		groups, err := quotaAllocationGroupIDsTx(tx, allocation)
-		if err != nil {
-			return false, err
-		}
-		for _, groupID := range groups {
-			if groupID == inboundID {
-				return true, nil
-			}
-		}
-	}
-	return false, nil
-}
-
 // ReconcileQuotaPeriodMemberships projects exhausted and period-limited
 // allocations onto the exact account/inbound membership. Explicit quota group
-// scopes are honored, and another active quota can keep the same membership
-// online. QuotaSuspended remains separate from AccountInbound.Enable so a
-// period rollover or successful renewal never undoes an operator's manual
-// disable.
+// scopes are authoritative, and another active quota can keep the same
+// membership online. QuotaSuspended remains separate from AccountInbound.Enable
+// so automatic recovery never undoes an operator's manual disable.
 func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]map[string]bool, bool, error) {
 	if tx == nil || !tx.Migrator().HasTable(&model.QuotaAllocation{}) ||
 		!tx.Migrator().HasTable(&model.Quota{}) ||
@@ -111,34 +35,128 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 		return nil, false, err
 	}
 
-	desired := make(map[quotaPeriodMembershipKey]string)
 	candidateAccounts := make(map[int]bool)
+	quotaIDsSet := make(map[int]bool)
 	for _, allocation := range suspendedAllocations {
-		if allocation.AccountID <= 0 {
-			return nil, false, fmt.Errorf("suspended quota allocation %d has no account identity", allocation.Id)
+		if allocation.AccountID <= 0 || allocation.QuotaID <= 0 {
+			return nil, false, fmt.Errorf("suspended quota allocation %d has incomplete account/quota identity", allocation.Id)
 		}
-		var account model.Account
-		if err := tx.First(&account, allocation.AccountID).Error; err != nil {
-			return nil, false, fmt.Errorf("resolve account for suspended quota allocation %d: %w", allocation.Id, err)
+		candidateAccounts[allocation.AccountID] = true
+		quotaIDsSet[allocation.QuotaID] = true
+	}
+
+	accountIDs := make([]int, 0, len(candidateAccounts))
+	for id := range candidateAccounts {
+		accountIDs = append(accountIDs, id)
+	}
+	sort.Ints(accountIDs)
+
+	// Fetch all possible overlapping active entitlements in one query. A shared
+	// exhausted quota can cover many groups, and doing a query per membership on
+	// every traffic tick would turn enforcement into an N+1 panel-wide scan.
+	var activeAllocations []model.QuotaAllocation
+	if len(accountIDs) > 0 {
+		if err := tx.Where("account_id IN ? AND state = ? AND (expires_at = 0 OR expires_at > ?)",
+			accountIDs, model.QuotaAllocationActive, nowUnix).
+			Order("account_id ASC, quota_id ASC, id ASC").Find(&activeAllocations).Error; err != nil {
+			return nil, false, err
+		}
+		for _, allocation := range activeAllocations {
+			quotaIDsSet[allocation.QuotaID] = true
+		}
+	}
+
+	quotaIDs := make([]int, 0, len(quotaIDsSet))
+	for id := range quotaIDsSet {
+		quotaIDs = append(quotaIDs, id)
+	}
+	sort.Ints(quotaIDs)
+
+	quotaByID := make(map[int]model.Quota, len(quotaIDs))
+	if len(quotaIDs) > 0 {
+		var quotas []model.Quota
+		if err := tx.Where("id IN ?", quotaIDs).Find(&quotas).Error; err != nil {
+			return nil, false, err
+		}
+		for _, quota := range quotas {
+			quotaByID[quota.Id] = quota
+		}
+	}
+	scopeByQuota := make(map[int][]int)
+	if len(quotaIDs) > 0 && tx.Migrator().HasTable(&model.QuotaGroupScope{}) {
+		var scopes []model.QuotaGroupScope
+		if err := tx.Where("quota_id IN ?", quotaIDs).Order("quota_id ASC, group_id ASC").Find(&scopes).Error; err != nil {
+			return nil, false, err
+		}
+		for _, scope := range scopes {
+			if scope.GroupID > 0 {
+				scopeByQuota[scope.QuotaID] = append(scopeByQuota[scope.QuotaID], scope.GroupID)
+			}
+		}
+	}
+	groupIDsFor := func(allocation model.QuotaAllocation) ([]int, error) {
+		quota, ok := quotaByID[allocation.QuotaID]
+		if !ok {
+			return nil, fmt.Errorf("quota allocation %d references missing quota %d", allocation.Id, allocation.QuotaID)
+		}
+		if groups := scopeByQuota[quota.Id]; len(groups) > 0 {
+			return groups, nil
+		}
+		groupID := quota.GroupID
+		if groupID <= 0 {
+			groupID = allocation.GroupID
+		}
+		if groupID <= 0 {
+			return nil, fmt.Errorf("quota allocation %d has no resolvable group scope", allocation.Id)
+		}
+		return []int{groupID}, nil
+	}
+
+	accountByID := make(map[int]model.Account, len(accountIDs))
+	if len(accountIDs) > 0 {
+		var accounts []model.Account
+		if err := tx.Where("id IN ?", accountIDs).Find(&accounts).Error; err != nil {
+			return nil, false, err
+		}
+		for _, account := range accounts {
+			accountByID[account.Id] = account
+		}
+	}
+
+	activeByMembership := make(map[quotaPeriodMembershipKey]bool)
+	for _, allocation := range activeAllocations {
+		quota, ok := quotaByID[allocation.QuotaID]
+		if !ok || quota.State != model.QuotaStateActive {
+			continue
+		}
+		groups, err := groupIDsFor(allocation)
+		if err != nil {
+			return nil, false, err
+		}
+		for _, groupID := range groups {
+			activeByMembership[quotaPeriodMembershipKey{accountID: allocation.AccountID, inboundID: groupID}] = true
+		}
+	}
+
+	desired := make(map[quotaPeriodMembershipKey]string)
+	for _, allocation := range suspendedAllocations {
+		account, ok := accountByID[allocation.AccountID]
+		if !ok {
+			return nil, false, fmt.Errorf("suspended quota allocation %d references missing account %d", allocation.Id, allocation.AccountID)
 		}
 		email := strings.ToLower(strings.TrimSpace(account.Email))
 		if email == "" {
 			return nil, false, fmt.Errorf("suspended quota allocation %d has an empty account email", allocation.Id)
 		}
-		groups, err := quotaAllocationGroupIDsTx(tx, allocation)
+		groups, err := groupIDsFor(allocation)
 		if err != nil {
-			return nil, false, fmt.Errorf("resolve groups for suspended quota allocation %d: %w", allocation.Id, err)
+			return nil, false, err
 		}
-		candidateAccounts[account.Id] = true
 		for _, groupID := range groups {
-			active, err := hasActiveQuotaEntitlementTx(tx, account.Id, groupID, nowUnix)
-			if err != nil {
-				return nil, false, err
+			key := quotaPeriodMembershipKey{accountID: account.Id, inboundID: groupID}
+			if !activeByMembership[key] {
+				desired[key] = email
 			}
-			if active {
-				continue
-			}
-			desired[quotaPeriodMembershipKey{accountID: account.Id, inboundID: groupID}] = email
 		}
 	}
 
@@ -154,12 +172,7 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 	// that may need clearing after period rollover or successful auto-renewal.
 	var memberships []model.AccountInbound
 	membershipQuery := tx
-	if len(candidateAccounts) > 0 {
-		accountIDs := make([]int, 0, len(candidateAccounts))
-		for accountID := range candidateAccounts {
-			accountIDs = append(accountIDs, accountID)
-		}
-		sort.Ints(accountIDs)
+	if len(accountIDs) > 0 {
 		membershipQuery = membershipQuery.Where("quota_suspended = ? OR account_id IN ?", true, accountIDs)
 	} else {
 		membershipQuery = membershipQuery.Where("quota_suspended = ?", true)
@@ -194,12 +207,12 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 		changed = true
 	}
 
-	accountIDs := make([]int, 0, len(changedAccounts))
+	changedAccountIDs := make([]int, 0, len(changedAccounts))
 	for accountID := range changedAccounts {
-		accountIDs = append(accountIDs, accountID)
+		changedAccountIDs = append(changedAccountIDs, accountID)
 	}
-	sort.Ints(accountIDs)
-	for _, accountID := range accountIDs {
+	sort.Ints(changedAccountIDs)
+	for _, accountID := range changedAccountIDs {
 		if _, err := s.ProjectAccount(tx, accountID); err != nil {
 			return nil, false, fmt.Errorf("project quota suspension for account %d: %w", accountID, err)
 		}

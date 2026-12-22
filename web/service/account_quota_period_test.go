@@ -186,7 +186,7 @@ func TestExhaustedSharedQuotaSuspendsOnlyGroupsWithoutAnotherActiveQuota(t *test
 		raw, _ := json.Marshal(map[string]any{"clients": []map[string]any{{
 			"email": account.Email, "id": account.UUID, "enable": true,
 		}}})
-		inbound := model.Inbound{Id: groupID, Tag: "quota-group", Protocol: model.VLESS, Settings: string(raw)}
+		inbound := model.Inbound{Id: groupID, Tag: "quota-group", Protocol: model.VLESS, Settings: string(raw), StreamSettings: `{"network":"tcp","security":"tls"}`}
 		if err := db.Create(&inbound).Error; err != nil {
 			t.Fatal(err)
 		}
