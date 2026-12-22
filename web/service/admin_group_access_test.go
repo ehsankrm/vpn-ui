@@ -166,6 +166,9 @@ func TestGroupsAdministratorCreatePendingInboundAndExplicitRevocation(t *testing
 	if ok, _ := svc.CanAccessInbound(ib.Id, admin.Id); !ok {
 		t.Fatal("administrator lost infrastructure control of disabled group")
 	}
+	if ok, err := svc.CanAccessAllInbounds([]int{ib.Id}, admin.Id); err != nil || !ok {
+		t.Fatalf("administrator lost bulk infrastructure control of disabled group: allowed=%v err=%v", ok, err)
+	}
 	if err := svc.UpdateAdmin(admin.Id, AdminSpec{Username: admin.Username, Enable: true, Permissions: admin.Permissions, GroupIDs: &empty}); err != nil {
 		t.Fatal(err)
 	}

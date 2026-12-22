@@ -513,7 +513,9 @@ func (s *AdminService) CanAccessInbound(inboundId, userId int) (bool, error) {
 		if len(groupIDs) != 1 { return false, nil }
 		var group model.ClientGroup
 		if err := db.First(&group, groupIDs[0]).Error; err != nil { if errors.Is(err, gorm.ErrRecordNotFound) { return false, nil }; return false, err }
-		if group.Disabled { return false, nil }
+		// Disabled groups block representatives and client use, but an explicitly granted
+		// administrator retains infrastructure control for repair and reconfiguration.
+		if group.Disabled && user.IsRepresentativeAccount() { return false, nil }
 		var n int64
 		query := db.Model(&model.AdminGroupAccess{}).Where("user_id = ? AND group_id = ?", userId, groupIDs[0])
 		if user.IsRepresentativeAccount() {
@@ -556,7 +558,9 @@ func (s *AdminService) CanAccessAllInbounds(ids []int, userId int) (bool, error)
 		for id := range groupSet {
 			var group model.ClientGroup
 			if err := db.First(&group, id).Error; err != nil { if errors.Is(err, gorm.ErrRecordNotFound) { return false, nil }; return false, err }
-			if group.Disabled { return false, nil }
+			// Disabled groups block representatives and client use, but an explicitly granted
+		// administrator retains infrastructure control for repair and reconfiguration.
+		if group.Disabled && user.IsRepresentativeAccount() { return false, nil }
 			groupIDs = append(groupIDs, id)
 		}
 		if len(groupIDs) == 0 { return true, nil }

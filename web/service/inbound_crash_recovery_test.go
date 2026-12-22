@@ -47,6 +47,10 @@ func seedCrashTestFixture(t *testing.T) (ownerID int, inboundID int, quotaID int
 	acctSvc := &AccountService{}
 	if err := acctSvc.SyncInboundAccounts(db, inb.Id, owner.Id); err != nil { t.Fatal(err) }
 	if err := db.Model(&model.Account{}).Where("LOWER(TRIM(email)) = ?", "c1@crash.test").Update("owner_admin_id", owner.Id).Error; err != nil { t.Fatal(err) }
+	// Group migration is intentionally gated on the durable AccountsMigrated marker.
+	// SyncInboundAccounts seeds rows but does not represent completion of that migration.
+	acctSvc.MigrationAccounts()
+	if !acctSvc.AccountsMigrated() { t.Fatal("accounts migration did not complete in crash fixture") }
 	if err := (&GroupService{}).Migrate(); err != nil { t.Fatal(err) }
 	var groupLink model.GroupInbound
 	if err := db.Where("inbound_id = ?", inb.Id).First(&groupLink).Error; err != nil { t.Fatal(err) }
