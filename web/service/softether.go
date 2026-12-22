@@ -347,6 +347,7 @@ func (s *SoftEtherService) syncRuntimeHubClients(inbounds []*model.Inbound) erro
 			}
 		}
 	}
+	desiredByHub := make(map[string]map[string]bool)
 	for _, ib := range inbounds {
 		if !ib.Enable {
 			continue
@@ -357,7 +358,10 @@ func (s *SoftEtherService) syncRuntimeHubClients(inbounds []*model.Inbound) erro
 			continue
 		}
 		hub := st.effectiveHub(ib.Id)
-		desired := make(map[string]bool, len(st.Clients))
+		if desiredByHub[hub] == nil {
+			desiredByHub[hub] = make(map[string]bool)
+		}
+		desired := desiredByHub[hub]
 		for _, cl := range st.Clients {
 			id := strings.TrimSpace(cl.ID)
 			if id == "" {
@@ -375,13 +379,13 @@ func (s *SoftEtherService) syncRuntimeHubClients(inbounds []*model.Inbound) erro
 				recordErr(runVpncmdScript(vpncmd, "/HUB:"+hub, "UserPasswordSet "+id+" /PASSWORD:"+cl.Password+"\n"))
 			}
 		}
-		// Removed clients may also arrive through bulk edits. Only delete stale users
-		// after UserGet proves the exact vpn-ui ownership marker; unknown/manual users
-		// are preserved.
-		recordErr(deleteStaleVpnUIUsers(vpncmd, hub, desired))
 		if st.authMode() == "radius" && radiusSecret != "" {
 			recordErr(runVpncmdScript(vpncmd, "/HUB:"+hub, "RadiusServerSet 127.0.0.1:1812 /SECRET:"+radiusSecret+" /RETRY_INTERVAL:500\n"))
 		}
+	}
+	// HubName may be shared/custom; aggregate desired users before stale cleanup.
+	for hub, desired := range desiredByHub {
+		recordErr(deleteStaleVpnUIUsers(vpncmd, hub, desired))
 	}
 	return firstErr
 }
@@ -538,6 +542,7 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 			}
 		}
 	}
+	desiredByHub := make(map[string]map[string]bool)
 	for _, ib := range inbounds {
 		st, err := s.parseSettings(ib)
 		if err != nil {
@@ -592,7 +597,10 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 					"/GW:"+gw, "/DNS:"+dns1, "/DNS2:"+dns2, "/DOMAIN:none", "/LOG:no"))
 			}
 		}
-		desired := make(map[string]bool, len(st.Clients))
+		if desiredByHub[hub] == nil {
+			desiredByHub[hub] = make(map[string]bool)
+		}
+		desired := desiredByHub[hub]
 		for _, cl := range st.Clients {
 			id := strings.TrimSpace(cl.ID)
 			if id == "" {
@@ -610,6 +618,9 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 				recordErr(runVpncmdScript(vpncmd, "/HUB:"+hub, "UserPasswordSet "+id+" /PASSWORD:"+cl.Password+"\n"))
 			}
 		}
+	}
+	// HubName may be shared/custom; aggregate desired users before stale cleanup.
+	for hub, desired := range desiredByHub {
 		recordErr(deleteStaleVpnUIUsers(vpncmd, hub, desired))
 	}
 	return firstErr
