@@ -402,8 +402,12 @@ func (a *InboundController) softetherChanged(clientOnly bool) {
 	if err := a.softetherService.SetupRouting(); err != nil {
 		logger.Warning("SoftEther: routing setup failed:", err)
 	}
-	if err := a.softetherService.RestartServices(); err != nil {
-		logger.Warning("SoftEther: service restart failed:", err)
+	if !clientOnly || expanded {
+		if err := a.softetherService.RestartServices(); err != nil {
+			logger.Warning("SoftEther: service restart failed:", err)
+		}
+	} else if err := a.softetherService.ReconcileClientChanges(); err != nil {
+		logger.Warning("SoftEther: client reconciliation failed:", err)
 	}
 	if !clientOnly || expanded {
 		service.ResetAllocations("softether")
