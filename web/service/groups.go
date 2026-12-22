@@ -43,7 +43,41 @@ func (s *GroupService) Migrate() error {
 	if err := s.migrateImportedGroupsAndGrants(); err != nil {
 		return err
 	}
-	return s.migrateAdminGroups()
+	if err := s.migrateAdminGroups(); err != nil {
+		return err
+	}
+	return ensureSingleGroupPerInbound(database.GetDB())
+}
+
+
+// ensureSingleGroupPerInbound installs the database-level invariant after the
+// legacy/imported group migrations. Existing ambiguous mappings are never
+// silently reassigned: startup fails with the offending Inbound so an owner can
+// resolve the conflict deliberately before quota enforcement is enabled.
+func ensureSingleGroupPerInbound(tx *gorm.DB) error {
+	if tx == nil || !tx.Migrator().HasTable(&model.GroupInbound{}) {
+		return nil
+	}
+	var duplicate struct {
+		InboundID int
+		GroupCount int
+	}
+	err := tx.Table("group_inbounds").
+		Select("inbound_id, COUNT(DISTINCT group_id) AS group_count").
+		Group("inbound_id").
+		Having("COUNT(DISTINCT group_id) > 1").
+		Order("inbound_id ASC").
+		Take(&duplicate).Error
+	if err == nil {
+		return fmt.Errorf("inbound %d is linked to %d groups; resolve the duplicate group assignment before starting the panel", duplicate.InboundID, duplicate.GroupCount)
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return fmt.Errorf("validate one-group-per-inbound constraint: %w", err)
+	}
+	if err := tx.Exec("CREATE UNIQUE INDEX IF NOT EXISTS ux_group_inbounds_inbound_id ON group_inbounds(inbound_id)").Error; err != nil {
+		return fmt.Errorf("enforce one-group-per-inbound constraint: %w", err)
+	}
+	return nil
 }
 
 func (s *GroupService) migrateV1() error {
@@ -389,6 +423,17 @@ func enforceAccountInboundQuotaCoverageTx(tx *gorm.DB, account *model.Account, i
 	if len(groupIDs) == 0 {
 		return nil, fmt.Errorf("account %d has inbound memberships but no group memberships", account.Id)
 	}
+	// Empty groups may retain account membership for administrative continuity,
+	// but they have no technical service and therefore no quota coverage to enforce.
+	servedGroups := []int{}
+	if err := tx.Model(&model.GroupInbound{}).Where("group_id IN ?", groupIDs).
+		Distinct().Order("group_id ASC").Pluck("group_id", &servedGroups).Error; err != nil {
+		return nil, err
+	}
+	groupIDs = servedGroups
+	if len(groupIDs) == 0 {
+		return nil, nil
+	}
 
 	ownerID, err := database.QuotaOwnerUserIDTx(tx, account)
 	if err != nil {
@@ -519,6 +564,17 @@ func (s *GroupService) Save(user *model.User, id int, name string, inboundIDs []
 			}
 		} else {
 			if err := tx.Model(&group).Updates(map[string]any{"name": name, "disabled": group.Disabled}).Error; err != nil {
+				return err
+			}
+		}
+		if len(inboundIDs) > 0 {
+			var conflict model.GroupInbound
+			err := tx.Where("inbound_id IN ? AND group_id <> ?", uniqueGroupIDs(inboundIDs), group.ID).
+				Order("inbound_id ASC").First(&conflict).Error
+			if err == nil {
+				return fmt.Errorf("inbound %d already belongs to group %d", conflict.InboundID, conflict.GroupID)
+			}
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
 		}
