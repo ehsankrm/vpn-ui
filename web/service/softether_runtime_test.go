@@ -90,24 +90,28 @@ func TestDeleteDisabledSoftEtherUsersPreservesSharedAndUnmanagedUsers(t *testing
 
 func TestEnsureSoftEtherUserManaged(t *testing.T) {
 	for _, tc := range []struct {
-		name string
+		name     string
 		userList string
-		userGet string
-		wantErr bool
+		userGet  string
+		wantErr  bool
 	}{
 		{name: "missing user may be created", userList: "", wantErr: false},
-		{name: "managed user may be updated", userList: "User Name | alice\\n", userGet: "Note | vpn-ui\\n", wantErr: false},
-		{name: "manual user is protected", userList: "User Name | alice\\n", userGet: "Note | manual\\n", wantErr: true},
+		{name: "managed user may be updated", userList: "User Name | alice\n", userGet: "Note | vpn-ui\n", wantErr: false},
+		{name: "manual user is protected", userList: "User Name | alice\n", userGet: "Note | manual\n", wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tmp := t.TempDir()
 			vpncmd := filepath.Join(tmp, "vpncmd")
 			logFile := filepath.Join(tmp, "calls.log")
-			script := "#!/bin/sh\\necho \\"$*\\" >> " + logFile + "\\n" +
-				"case \\"$*\\" in *UserList*) printf '" + tc.userList + "';; *UserGet*) printf '" + tc.userGet + "';; esac\\nexit 0\\n"
-			if err := os.WriteFile(vpncmd, []byte(script), 0o755); err != nil { t.Fatal(err) }
+			script := "#!/bin/sh\necho \"$*\" >> " + logFile + "\n" +
+				"case \"$*\" in *UserList*) printf '" + tc.userList + "';; *UserGet*) printf '" + tc.userGet + "';; esac\nexit 0\n"
+			if err := os.WriteFile(vpncmd, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
 			err := ensureSoftEtherUserManaged(vpncmd, "VPN_TEST", "alice")
-			if (err != nil) != tc.wantErr { t.Fatalf("ensureSoftEtherUserManaged error=%v wantErr=%v", err, tc.wantErr) }
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("ensureSoftEtherUserManaged error=%v wantErr=%v", err, tc.wantErr)
+			}
 		})
 	}
 }
