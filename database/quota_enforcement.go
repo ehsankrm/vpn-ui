@@ -798,6 +798,9 @@ func RefundQuotaClientByEmailTx(tx *gorm.DB, groupID int, email, reason, operati
 	if err != nil || qt == nil {
 		return 0, err
 	}
+	if !tx.Migrator().HasTable(&model.AccountGroup{}) {
+		return 0, errors.New("account group membership table unavailable; refusing quota refund")
+	}
 	if tx.Migrator().HasTable(&model.AccountGroup{}) {
 		// Refund only after the commercial account/group link is removed. Runtime
 		// AccountInbound rows are projections and must never determine quota ownership.
