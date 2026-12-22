@@ -174,7 +174,11 @@ func TestCharonNeededAndSharedRadiusForIpsecAndIkev2(t *testing.T) {
 		t.Fatalf("create ipsec inbound: %v", err)
 	}
 
-	if !charonNeeded() {
+	needed, err := charonNeeded()
+	if err != nil {
+		t.Fatalf("charonNeeded() error: %v", err)
+	}
+	if !needed {
 		t.Fatalf("charonNeeded() = false for ipsec-only inbound, want true")
 	}
 
@@ -254,7 +258,11 @@ func TestSharedCharonLifecycleAndAmbiguity(t *testing.T) {
 
 	// Disable ikev2 inbound -> charonNeeded() must stay true for ipsec, and resolver must pick ipsec!
 	db.Model(&model.Inbound{}).Where("id = ?", 602).Update("enable", false)
-	if !charonNeeded() {
+	needed, err := charonNeeded()
+	if err != nil {
+		t.Fatalf("charonNeeded() error after disabling IKEv2: %v", err)
+	}
+	if !needed {
 		t.Fatalf("charonNeeded() must remain true when ikev2 is disabled and ipsec is enabled")
 	}
 	ib, ident, err := rs.resolveIkev2AuthInboundAndIdentity(db, 0, "shared_user")
@@ -264,7 +272,11 @@ func TestSharedCharonLifecycleAndAmbiguity(t *testing.T) {
 
 	// Disable ipsec inbound -> charonNeeded() becomes false.
 	db.Model(&model.Inbound{}).Where("id = ?", 601).Update("enable", false)
-	if charonNeeded() {
+	needed, err = charonNeeded()
+	if err != nil {
+		t.Fatalf("charonNeeded() error after disabling IPsec: %v", err)
+	}
+	if needed {
 		t.Fatalf("charonNeeded() must be false when both ikev2 and ipsec are disabled")
 	}
 }
