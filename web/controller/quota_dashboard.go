@@ -121,7 +121,7 @@ func applyQuotaDashboardPreference(resp *database.QuotaDashboardResponse, pref m
 	for i := range resp.Quotas {
 		q := &resp.Quotas[i]
 		if !pref.Summary {
-			q.InitialCreditBytes=0; q.TotalBalanceBytes=0; q.UnallocatedBalanceBytes=0; q.AccountingBalanced=false; q.InvariantDeltaBytes=0
+			q.InitialCreditBytes=0; q.AssignedCreditBytes=0; q.TotalBalanceBytes=0; q.UnallocatedBalanceBytes=0; q.AccountingBalanced=false; q.InvariantDeltaBytes=0
 		}
 		if !pref.Consumption {
 			q.ConsumedBytes=0; q.OverageBytes=0; q.UnmappedBytes=0; q.RefundedBytes=0; q.AdjustmentBytes=0
@@ -263,6 +263,10 @@ func getQuotaDashboardDetails(c *gin.Context) {
 				resp.Allocations[i].AutoRenewEnabled = false
 				resp.Allocations[i].AutoRenewCount = 0
 				resp.Allocations[i].AutoRenewLimit = 0
+				resp.Allocations[i].AutoRenewQuotaBytes = nil
+				resp.Allocations[i].AutoRenewDuration = nil
+				resp.Allocations[i].LastRenewedAt = 0
+				resp.Allocations[i].LastRenewalAutomatic = false
 			}
 		}
 		tmp := &database.QuotaDashboardResponse{Quotas: []database.QuotaDashboardRow{resp.Quota}}
