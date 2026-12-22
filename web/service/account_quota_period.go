@@ -94,24 +94,6 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 			}
 		}
 	}
-	groupIDsFor := func(allocation model.QuotaAllocation) ([]int, error) {
-		quota, ok := quotaByID[allocation.QuotaID]
-		if !ok {
-			return nil, fmt.Errorf("quota allocation %d references missing quota %d", allocation.Id, allocation.QuotaID)
-		}
-		if groups := scopeByQuota[quota.Id]; len(groups) > 0 {
-			return groups, nil
-		}
-		groupID := quota.GroupID
-		if groupID <= 0 {
-			groupID = allocation.GroupID
-		}
-		if groupID <= 0 {
-			return nil, fmt.Errorf("quota allocation %d has no resolvable group scope", allocation.Id)
-		}
-		return []int{groupID}, nil
-	}
-
 	accountByID := make(map[int]model.Account, len(accountIDs))
 	if len(accountIDs) > 0 {
 		var accounts []model.Account
@@ -123,13 +105,54 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 		}
 	}
 
+	// QuotaGroupScope describes where a quota may be used, not every group
+	// an account belongs to. Project only onto actual account/inbound rows.
+	var memberships []model.AccountInbound
+	membershipQuery := tx
+	if len(accountIDs) > 0 {
+		membershipQuery = membershipQuery.Where("quota_suspended = ? OR account_id IN ?", true, accountIDs)
+	} else {
+		membershipQuery = membershipQuery.Where("quota_suspended = ?", true)
+	}
+	if err := membershipQuery.Find(&memberships).Error; err != nil {
+		return nil, false, err
+	}
+	membershipExists := make(map[quotaPeriodMembershipKey]bool, len(memberships))
+	for _, membership := range memberships {
+		membershipExists[quotaPeriodMembershipKey{accountID: membership.AccountId, inboundID: membership.InboundId}] = true
+	}
+	groupIDsFor := func(accountID int, allocation model.QuotaAllocation) ([]int, error) {
+		quota, ok := quotaByID[allocation.QuotaID]
+		if !ok {
+			return nil, fmt.Errorf("quota allocation %d references missing quota %d", allocation.Id, allocation.QuotaID)
+		}
+		groups := scopeByQuota[quota.Id]
+		if len(groups) == 0 {
+			groupID := quota.GroupID
+			if groupID <= 0 {
+				groupID = allocation.GroupID
+			}
+			if groupID <= 0 {
+				return nil, fmt.Errorf("quota allocation %d has no resolvable group scope", allocation.Id)
+			}
+			groups = []int{groupID}
+		}
+		actual := make([]int, 0, len(groups))
+		for _, groupID := range groups {
+			if membershipExists[quotaPeriodMembershipKey{accountID: accountID, inboundID: groupID}] {
+				actual = append(actual, groupID)
+			}
+		}
+		return actual, nil
+	}
+
 	activeByMembership := make(map[quotaPeriodMembershipKey]bool)
 	for _, allocation := range activeAllocations {
 		quota, ok := quotaByID[allocation.QuotaID]
 		if !ok || quota.State != model.QuotaStateActive {
 			continue
 		}
-		groups, err := groupIDsFor(allocation)
+		groups, err := groupIDsFor(allocation.AccountID, allocation)
 		if err != nil {
 			return nil, false, err
 		}
@@ -148,7 +171,7 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 		if email == "" {
 			return nil, false, fmt.Errorf("suspended quota allocation %d has an empty account email", allocation.Id)
 		}
-		groups, err := groupIDsFor(allocation)
+		groups, err := groupIDsFor(allocation.AccountID, allocation)
 		if err != nil {
 			return nil, false, err
 		}
@@ -168,28 +191,8 @@ func (s *AccountService) ReconcileQuotaPeriodMemberships(tx *gorm.DB) (map[int]m
 		suspendedByInbound[key.inboundID][email] = true
 	}
 
-	// Reconcile only candidate accounts plus previously suspended memberships
-	// that may need clearing after period rollover or successful auto-renewal.
-	var memberships []model.AccountInbound
-	membershipQuery := tx
-	if len(accountIDs) > 0 {
-		membershipQuery = membershipQuery.Where("quota_suspended = ? OR account_id IN ?", true, accountIDs)
-	} else {
-		membershipQuery = membershipQuery.Where("quota_suspended = ?", true)
-	}
-	if err := membershipQuery.Find(&memberships).Error; err != nil {
-		return nil, false, err
-	}
-	membershipExists := make(map[quotaPeriodMembershipKey]bool, len(memberships))
-	for _, membership := range memberships {
-		membershipExists[quotaPeriodMembershipKey{accountID: membership.AccountId, inboundID: membership.InboundId}] = true
-	}
-	for key := range desired {
-		if !membershipExists[key] {
-			return nil, false, fmt.Errorf("suspended quota allocation has no account/inbound membership: account=%d group=%d", key.accountID, key.inboundID)
-		}
-	}
-
+	// Reconcile the previously loaded memberships for candidate accounts and
+	// clear stale quota gates after a period rollover or successful renewal.
 	changedAccounts := make(map[int]bool)
 	changed := false
 	for _, membership := range memberships {
