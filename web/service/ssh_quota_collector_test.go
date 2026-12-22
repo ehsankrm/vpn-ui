@@ -55,6 +55,28 @@ func openSSHQuotaTestDB(t *testing.T, path string) *gorm.DB {
 }
 
 func sshQuotaTestEngine(gdb *gorm.DB, adapter database.CollectorAdapter) *database.CollectorEngine {
+	// Test fixtures deliberately use a different ID space for Group and Inbound.
+	// This catches accidental attribution of traffic to the technical Inbound ID.
+	if ssh, ok := adapter.(*sshQuotaCollectorAdapter); ok && ssh.manager != nil {
+		for key := range ssh.manager.snapshotQuotaCounters() {
+			groupID := 10000 + key.inboundId
+			var existing model.GroupInbound
+			err := gdb.Where("inbound_id = ?", key.inboundId).First(&existing).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				if err := gdb.Create(&model.Inbound{Id: key.inboundId, Tag: fmt.Sprintf("ssh-test-%d", key.inboundId)}).Error; err != nil {
+					panic(err)
+				}
+				if err := gdb.Create(&model.ClientGroup{ID: groupID, Name: fmt.Sprintf("ssh-group-%d", key.inboundId)}).Error; err != nil {
+					panic(err)
+				}
+				if err := gdb.Create(&model.GroupInbound{GroupID: groupID, InboundID: key.inboundId}).Error; err != nil {
+					panic(err)
+				}
+			} else if err != nil {
+				panic(err)
+			}
+		}
+	}
 	// Test setup explicitly prepares the collector generation before ingestion.
 	// The production engine must never silently create an unbaselined generation.
 	desc := adapter.Descriptor()
@@ -134,7 +156,7 @@ func TestSSHQuotaCollectorStagesSourceFactsAndAcknowledgesAfterCommit(t *testing
 		t.Fatalf("unexpected source facts: %+v", rows)
 	}
 	for _, row := range rows {
-		if row.ClientIdentity != "alice@example.test" || row.GroupID != 17 || row.PayloadHash == "" || row.PayloadJSON == "" {
+		if row.ClientIdentity != "alice@example.test" || row.GroupID != 10017 || row.PayloadHash == "" || row.PayloadJSON == "" {
 			t.Fatalf("incomplete SSH source event: %+v", row)
 		}
 	}
@@ -357,7 +379,7 @@ func TestSSHQuotaCollectorKeepsSameAccountSeparatedByInbound(t *testing.T) {
 	if err := gdb.Order("sequence asc").Find(&rows).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 2 || rows[0].GroupID != 61 || rows[1].GroupID != 62 ||
+	if len(rows) != 2 || rows[0].GroupID != 10061 || rows[1].GroupID != 10062 ||
 		rows[0].ClientIdentity != rows[1].ClientIdentity {
 		t.Fatalf("same account was not split by source inbound: %+v", rows)
 	}
