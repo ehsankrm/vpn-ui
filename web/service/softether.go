@@ -394,7 +394,13 @@ func (s *SoftEtherService) syncRuntimeHubClients(inbounds []*model.Inbound) erro
 				recordErr(ownershipErr)
 				continue
 			}
-			recordErr(runVpncmdChecked(vpncmd, wasManaged, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserCreate", id, "/GROUP:none", "/REALNAME:none", "/NOTE:vpn-ui"))
+			if err := runVpncmdChecked(vpncmd, wasManaged, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserCreate", id, "/GROUP:none", "/REALNAME:none", "/NOTE:vpn-ui"); err != nil {
+				recordErr(err)
+				// Never apply authentication changes after a failed create. In
+				// particular, an AlreadyExists collision after an absent preflight
+				// must not modify the account that appeared in the meantime.
+				continue
+			}
 			if st.authMode() == "radius" {
 				recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserRadiusSet", id, "/ALIAS:none"))
 			} else if cl.Password != "" {
@@ -717,7 +723,13 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 				recordErr(ownershipErr)
 				continue
 			}
-			recordErr(runVpncmdChecked(vpncmd, wasManaged, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserCreate", id, "/GROUP:none", "/REALNAME:none", "/NOTE:vpn-ui"))
+			if err := runVpncmdChecked(vpncmd, wasManaged, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserCreate", id, "/GROUP:none", "/REALNAME:none", "/NOTE:vpn-ui"); err != nil {
+				recordErr(err)
+				// Never apply authentication changes after a failed create. In
+				// particular, an AlreadyExists collision after an absent preflight
+				// must not modify the account that appeared in the meantime.
+				continue
+			}
 			if st.authMode() == "radius" {
 				recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserRadiusSet", id, "/ALIAS:none"))
 			} else if cl.Password != "" {
