@@ -730,6 +730,13 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 				continue
 			}
 			desired[id] = true
+			// Full startup reconciliation must enforce the same ownership boundary
+			// as client-only reconciliation. A manually-created SoftEther account
+			// may share a client ID; never adopt it or change its credentials.
+			if err := ensureSoftEtherUserManaged(vpncmd, hub, id); err != nil {
+				recordErr(err)
+				continue
+			}
 			recordErr(runVpncmdChecked(vpncmd, true, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserCreate", id, "/GROUP:none", "/REALNAME:none", "/NOTE:vpn-ui"))
 			if st.authMode() == "radius" {
 				recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserRadiusSet", id, "/ALIAS:none"))
