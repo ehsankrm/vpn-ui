@@ -43,10 +43,12 @@ func (s *GroupService) Migrate() error {
 	if err := s.migrateImportedGroupsAndGrants(); err != nil {
 		return err
 	}
-	if err := s.migrateAdminGroups(); err != nil {
+	// Enforce the one-group-per-inbound invariant before migrating admin grants.
+	// This prevents a partial permission migration if legacy group links are ambiguous.
+	if err := ensureSingleGroupPerInbound(database.GetDB()); err != nil {
 		return err
 	}
-	return ensureSingleGroupPerInbound(database.GetDB())
+	return s.migrateAdminGroups()
 }
 
 
