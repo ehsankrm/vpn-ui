@@ -292,7 +292,7 @@ func TestAdoptSoftEtherInboundResourcesAgainstRealServer(t *testing.T) {
 		Protocol: model.SOFTETHER,
 		Enable: true,
 		NodeID: 0,
-		Settings: fmt.Sprintf(`{"hubName":%q,"ipRanges":["fd12:3456::/64"]}`, hubName),
+		Settings: fmt.Sprintf(`{"hubName":%q}`, hubName),
 	}
 	if err := database.GetDB().Create(&inbound).Error; err != nil {
 		t.Fatalf("create local SoftEther inbound: %v", err)
