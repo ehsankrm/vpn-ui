@@ -23,12 +23,12 @@ trap cleanup EXIT
 # The current upstream SoftEther CLI exposes OpenVPN through ProtoOptionsSet
 # and PortsUDPSet. SecureNAT gives the test client a deterministic private
 # address without altering the CI host's default route.
-"$VPNUI_SOFTETHER_VPNCMD" localhost /SERVER /CMD "ProtoOptionsSet OpenVPN /NAME:Enabled /VALUE:True"
-"$VPNUI_SOFTETHER_VPNCMD" localhost /SERVER /CMD "PortsUDPSet 1194"
-"$VPNUI_SOFTETHER_VPNCMD" localhost /SERVER /HUB:DEFAULT /CMD "SecureNatEnable"
-"$VPNUI_SOFTETHER_VPNCMD" localhost /SERVER /HUB:DEFAULT /CMD "UserCreate $user /GROUP:none /REALNAME:none /NOTE:CI OpenVPN smoke test"
-"$VPNUI_SOFTETHER_VPNCMD" localhost /SERVER /HUB:DEFAULT /CMD "UserPasswordSet $user /PASSWORD:$password"
-"$VPNUI_SOFTETHER_VPNCMD" localhost /SERVER /CMD "OpenVpnMakeConfig $tmp/openvpn.zip"
+"$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER "/CMD:OpenVpnEnable yes /PORTS:1194"
+"$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER "/CMD:PortsUDPSet 1194"
+"$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER /HUB:DEFAULT /CMD:SecureNatEnable
+"$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER /HUB:DEFAULT "/CMD:UserCreate $user /GROUP:none /REALNAME:none /NOTE:CI-OpenVPN-smoke-test"
+"$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER /HUB:DEFAULT "/CMD:UserPasswordSet $user /PASSWORD:$password"
+"$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER "/CMD:OpenVpnMakeConfig $tmp/openvpn.zip"
 unzip -q "$tmp/openvpn.zip" -d "$tmp/config"
 ovpn="$(find "$tmp/config" -type f -name '*.ovpn' -print -quit)"
 if [[ -z "$ovpn" ]]; then
