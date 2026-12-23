@@ -98,7 +98,7 @@ const {chromium}=require('playwright');
   if(process.env.REPRESENTATIVE_EDIT_KIND==='owner'){
    const tile=page.locator('.bo-rs').filter({hasText:'editable-representative'});
    await tile.locator('.ant-dropdown-trigger').click();
-   await page.locator('.ant-dropdown-menu-item').first().click();
+   await page.locator('.ant-dropdown-menu-item:visible').first().click();
    const visibility=page.locator('#quota-dashboard-visibility-modal');
    await visibility.waitFor();
    await page.waitForFunction(()=>quotaVisibilityModal.visible&&!quotaVisibilityModal.loading&&quotaVisibilityModal.selected.length===6);
@@ -113,7 +113,7 @@ const {chromium}=require('playwright');
    assert.equal(visibilityEnvelope.success,true,JSON.stringify(visibilityEnvelope));
    await page.waitForFunction(()=>!quotaVisibilityModal.visible);
    await tile.locator('.ant-dropdown-trigger').click();
-   await page.locator('.ant-dropdown-menu-item').first().click();
+   await page.locator('.ant-dropdown-menu-item:visible').first().click();
    await page.waitForFunction(()=>quotaVisibilityModal.visible&&!quotaVisibilityModal.loading&&quotaVisibilityModal.selected.length===5);
    assert.equal(await page.evaluate(()=>quotaVisibilityModal.selected.includes('summary')),false,'saved visibility must be read back from the API');
    await page.evaluate(()=>quotaVisibilityModal.toggleAll(true));
