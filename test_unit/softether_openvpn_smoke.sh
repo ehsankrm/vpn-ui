@@ -23,16 +23,16 @@ trap cleanup EXIT
 # The current upstream SoftEther CLI exposes OpenVPN through ProtoOptionsSet
 # and PortsUDPSet. SecureNAT gives the test client a deterministic private
 # address without altering the CI host's default route.
-"$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER "/CMD:ProtoOptionsSet OpenVPN /NAME:Enabled /VALUE:True"
-"$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER "/CMD:PortsUDPSet 1194"
-"$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER /HUB:DEFAULT /CMD:SecureNatEnable
-"$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER /HUB:DEFAULT "/CMD:UserCreate $user /GROUP:none /REALNAME:none /NOTE:CI-OpenVPN-smoke-test"
-"$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER /HUB:DEFAULT "/CMD:UserPasswordSet $user /PASSWORD:$password"
+"$VPNUI_SOFTETHER_VPNCMD" localhost /SERVER "/CMD:ProtoOptionsSet OpenVPN /NAME:Enabled /VALUE:True"
+"$VPNUI_SOFTETHER_VPNCMD" localhost /SERVER "/CMD:PortsUDPSet 1194"
+"$VPNUI_SOFTETHER_VPNCMD" localhost /SERVER /HUB:DEFAULT /CMD:SecureNatEnable
+"$VPNUI_SOFTETHER_VPNCMD" localhost /SERVER /HUB:DEFAULT "/CMD:UserCreate $user /GROUP:none /REALNAME:none /NOTE:CI-OpenVPN-smoke-test"
+"$VPNUI_SOFTETHER_VPNCMD" localhost /SERVER /HUB:DEFAULT "/CMD:UserPasswordSet $user /PASSWORD:$password"
 # OpenVpnMakeConfig runs in the VPN Server process context. Its ZIP
 # filename must be relative: an absolute path beginning with "/" is parsed
 # by vpncmd as an option and rejected by SoftEther's command parser.
 config_name="vpnui-openvpn-${user}.zip"
-"$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER "/CMD:OpenVpnMakeConfig $config_name"
+"$VPNUI_SOFTETHER_VPNCMD" localhost /SERVER "/CMD:OpenVpnMakeConfig $config_name"
 config_zip="$(dirname "$VPNUI_SOFTETHER_VPNCMD")/$config_name"
 if [[ ! -f "$config_zip" ]]; then
   echo "SoftEther did not create the OpenVPN configuration archive: $config_zip" >&2
