@@ -35,6 +35,8 @@ func TestInstallSoftEtherBuildArtifactsPreservesConfigAndReplacesBinaries(t *tes
 		"vpnserver": "new-server",
 		"vpncmd": "new-cmd",
 		"hamcore.se2": "new-hamcore",
+		"libcedar.so": "new-cedar",
+		"libmayaqua.so": "new-mayaqua",
 	} {
 		if err := os.WriteFile(filepath.Join(buildDir, name), []byte(value), 0600); err != nil {
 			t.Fatal(err)
@@ -54,12 +56,16 @@ func TestInstallSoftEtherBuildArtifactsPreservesConfigAndReplacesBinaries(t *tes
 		"vpnserver": "new-server",
 		"vpncmd": "new-cmd",
 		"hamcore.se2": "new-hamcore",
+		"libcedar.so": "new-cedar",
+		"libmayaqua.so": "new-mayaqua",
 	} {
-		got, err := os.ReadFile(filepath.Join(destDir, name))
+		destPath := filepath.Join(destDir, name)
+		if strings.HasSuffix(name, ".so") { destPath = filepath.Join(destDir, "lib", name) }
+		got, err := os.ReadFile(destPath)
 		if err != nil || string(got) != want {
 			t.Fatalf("%s = %q, err=%v; want %q", name, got, err, want)
 		}
-		info, err := os.Stat(filepath.Join(destDir, name))
+		info, err := os.Stat(destPath)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -118,7 +124,7 @@ func TestExtractSoftEtherTarballBuildsAndStagesSourceArchive(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	makeScript := "#!/bin/sh\nprintf 'built-server' > build/vpnserver\nprintf 'built-cmd' > build/vpncmd\nprintf 'built-hamcore' > build/hamcore.se2\n"
+	makeScript := "#!/bin/sh\nprintf 'built-server' > build/vpnserver\nprintf 'built-cmd' > build/vpncmd\nprintf 'built-hamcore' > build/hamcore.se2\nprintf 'built-cedar' > build/libcedar.so\nprintf 'built-mayaqua' > build/libmayaqua.so\n"
 	if err := os.WriteFile(filepath.Join(fakeBin, "make"), []byte(makeScript), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -131,8 +137,12 @@ func TestExtractSoftEtherTarballBuildsAndStagesSourceArchive(t *testing.T) {
 		"vpnserver": "built-server",
 		"vpncmd": "built-cmd",
 		"hamcore.se2": "built-hamcore",
+		"libcedar.so": "built-cedar",
+		"libmayaqua.so": "built-mayaqua",
 	} {
-		got, err := os.ReadFile(filepath.Join(destDir, name))
+		destPath := filepath.Join(destDir, name)
+		if strings.HasSuffix(name, ".so") { destPath = filepath.Join(destDir, "lib", name) }
+		got, err := os.ReadFile(destPath)
 		if err != nil || string(got) != want {
 			t.Fatalf("%s = %q, err=%v; want %q", name, got, err, want)
 		}

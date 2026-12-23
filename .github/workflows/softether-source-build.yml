@@ -67,26 +67,33 @@ jobs:
           test -s build/hamcore.se2
           readelf -h build/vpnserver | grep -F "${{ matrix.expected_machine }}"
           readelf -h build/vpncmd | grep -F "${{ matrix.expected_machine }}"
-      - name: Start real SoftEther server for adoption test
+      - name: Stage the same runtime files used by the panel installer
         if: matrix.arch == 'amd64'
         run: |
-          cd "$RUNNER_TEMP/softether/build"
-          sudo ./vpnserver start
+          VPNUI_SOFTETHER_BUILD_DIR="$RUNNER_TEMP/softether/build" \
+          VPNUI_SOFTETHER_INSTALL_DIR="$RUNNER_TEMP/softether/installed" \
+            go test ./web/service -run TestStageSoftEtherBuildArtifactsForRealRuntime -count=1
+      - name: Start staged SoftEther server for adoption test
+        if: matrix.arch == 'amd64'
+        run: |
+          cd "$RUNNER_TEMP/softether/installed"
+          sudo env LD_LIBRARY_PATH="$RUNNER_TEMP/softether/installed/lib" ./vpnserver start
           for attempt in $(seq 1 30); do
-            if ./vpncmd localhost /SERVER /CMD ServerInfoGet >/dev/null 2>&1; then
+            if env LD_LIBRARY_PATH="$RUNNER_TEMP/softether/installed/lib" ./vpncmd localhost /SERVER /CMD ServerInfoGet >/dev/null 2>&1; then
               exit 0
             fi
             sleep 1
           done
-          ./vpncmd localhost /SERVER /CMD ServerInfoGet
+          env LD_LIBRARY_PATH="$RUNNER_TEMP/softether/installed/lib" ./vpncmd localhost /SERVER /CMD ServerInfoGet
           exit 1
       - name: Verify legacy resource adoption against real SoftEther runtime
         if: matrix.arch == 'amd64'
         run: |
           cat > "$RUNNER_TEMP/softether/vpncmd-wrapper" <<'EOF'
           #!/usr/bin/env bash
-          cd "$RUNNER_TEMP/softether/build"
-          exec "$RUNNER_TEMP/softether/build/vpncmd" "$@"
+          cd "$RUNNER_TEMP/softether/installed"
+          export LD_LIBRARY_PATH="$RUNNER_TEMP/softether/installed/lib"
+          exec "$RUNNER_TEMP/softether/installed/vpncmd" "$@"
           EOF
           chmod +x "$RUNNER_TEMP/softether/vpncmd-wrapper"
           sudo modprobe tun || true
@@ -97,7 +104,7 @@ jobs:
       - name: Stop real SoftEther server
         if: always() && matrix.arch == 'amd64'
         run: |
-          if [ -x "$RUNNER_TEMP/softether/build/vpnserver" ]; then
-            cd "$RUNNER_TEMP/softether/build"
-            sudo ./vpnserver stop || true
+          if [ -x "$RUNNER_TEMP/softether/installed/vpnserver" ]; then
+            cd "$RUNNER_TEMP/softether/installed"
+            sudo env LD_LIBRARY_PATH="$RUNNER_TEMP/softether/installed/lib" ./vpnserver stop || true
           fi
