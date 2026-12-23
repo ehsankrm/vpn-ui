@@ -75,7 +75,12 @@ for _ in $(seq 1 30); do
 done
 if [[ "$connected" != true ]]; then
   echo "SoftEther OpenVPN client did not complete its handshake" >&2
-  cat "$log_file" >&2 || true
+  echo "Exported profile transport and endpoint:" >&2
+  grep -E '^(proto|remote|dev|cipher|data-ciphers|auth) ' "$ovpn" >&2 || true
+  echo "OpenVPN client log (read as root because the daemon creates it):" >&2
+  sudo cat "$log_file" >&2 || true
+  echo "SoftEther UDP listener state:" >&2
+  sudo ss -lunp >&2 || true
   exit 1
 fi
 ip -4 addr show dev vpnui-tun | grep -E 'inet 192\.168\.30\.'
