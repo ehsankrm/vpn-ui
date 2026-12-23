@@ -1,6 +1,9 @@
 name: Panel regression
 on:
   pull_request:
+    paths-ignore:
+      - ".github/workflows/quota-stage-d-nftables.yml"
+      - ".github/workflows/panel-regression.yml"
   push:
     branches: [main]
 permissions:

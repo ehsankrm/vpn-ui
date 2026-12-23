@@ -4,6 +4,9 @@
 name: Quota Stage D-H integration and protocol validation
 
 on:
+  pull_request:
+    branches:
+      - fix/panel-quota-enforcement-and-renewal
   workflow_dispatch:
   push:
     branches:
