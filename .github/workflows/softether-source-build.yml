@@ -5,6 +5,7 @@ on:
     branches:
       - release/v1.1.4-final
       - fix/panel-quota-enforcement-and-renewal
+      - fix/softether-source-build-5.2.5192
     paths:
       - web/service/softether.go
       - web/service/softether_source_build_test.go
