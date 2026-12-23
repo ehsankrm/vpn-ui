@@ -90,7 +90,7 @@ jobs:
           EOF
           chmod +x "$RUNNER_TEMP/softether/vpncmd-wrapper"
           VPNUI_SOFTETHER_REAL_VPNCMD="$RUNNER_TEMP/softether/vpncmd-wrapper" \
-            go test ./web/service -run '^TestAdoptSoftEtherInboundResourcesAgainstRealServer -count=1 -timeout 10m
+            go test ./web/service -run TestAdoptSoftEtherInboundResourcesAgainstRealServer -count=1 -timeout 10m
       - name: Stop real SoftEther server
         if: always() && matrix.arch == 'amd64'
         run: |
