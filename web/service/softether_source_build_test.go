@@ -106,6 +106,13 @@ func TestExtractSoftEtherTarballBuildsAndStagesSourceArchive(t *testing.T) {
 	if err := os.Symlink(tarBin, filepath.Join(fakeBin, "tar")); err != nil {
 		t.Fatal(err)
 	}
+	xzBin, err := exec.LookPath("xz")
+	if err != nil {
+		t.Skip("xz is unavailable")
+	}
+	if err := os.Symlink(xzBin, filepath.Join(fakeBin, "xz")); err != nil {
+		t.Fatal(err)
+	}
 	for _, tool := range []string{"cmake", "gcc", "g++", "pkg-config"} {
 		if err := os.WriteFile(filepath.Join(fakeBin, tool), []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
 			t.Fatal(err)
