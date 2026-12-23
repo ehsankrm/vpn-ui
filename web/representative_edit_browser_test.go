@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"html/template"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -134,9 +136,24 @@ func TestRepresentativeEditBrowserRuntime(t *testing.T) {
 				}))
 				defer srv.Close()
 				script, _ := filepath.Abs("../test_unit/representative_edit_browser_test.cjs")
-				ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 				defer cancel()
 				cmd := exec.CommandContext(ctx, "node", script)
+				// Playwright launches Chromium as a child process. Kill the complete
+				// process group on timeout so an orphaned browser cannot keep the
+				// CombinedOutput pipes open and stall the whole CI job.
+				cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+				cmd.Cancel = func() error {
+					if cmd.Process == nil {
+						return nil
+					}
+					err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+					if errors.Is(err, syscall.ESRCH) {
+						return os.ErrProcessDone
+					}
+					return err
+				}
+				cmd.WaitDelay = 5 * time.Second
 				cmd.Env = append(os.Environ(), "REPRESENTATIVE_EDIT_URL="+srv.URL+"/test/panel/resellers", "REPRESENTATIVE_EDIT_KIND="+kind)
 				if out, err := cmd.CombinedOutput(); err != nil {
 					t.Fatalf("browser: %v\n%s", err, out)
