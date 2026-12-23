@@ -96,22 +96,22 @@ jobs:
       - name: Verify legacy resource adoption against real SoftEther runtime
         if: matrix.arch == 'amd64'
         run: |
-          cat > "$RUNNER_TEMP/softether/vpncmd-wrapper" <<'EOF'
+          cat > "$RUNNER_TEMP/softether/installed/vpncmd-wrapper" <<'EOF'
           #!/usr/bin/env bash
           cd "$RUNNER_TEMP/softether/installed"
           export LD_LIBRARY_PATH="$RUNNER_TEMP/softether/installed/lib"
           exec "$RUNNER_TEMP/softether/installed/vpncmd" "$@"
           EOF
-          chmod +x "$RUNNER_TEMP/softether/vpncmd-wrapper"
+          chmod +x "$RUNNER_TEMP/softether/installed/vpncmd-wrapper"
           sudo modprobe tun || true
           sudo mkdir -p /var/log/vpn-ui
           sudo chown -R "$(id -u):$(id -g)" /var/log/vpn-ui
-          VPNUI_SOFTETHER_REAL_VPNCMD="$RUNNER_TEMP/softether/vpncmd-wrapper" \
+          VPNUI_SOFTETHER_REAL_VPNCMD="$RUNNER_TEMP/softether/installed/vpncmd-wrapper" \
             go test ./web/service -run TestAdoptSoftEtherInboundResourcesAgainstRealServer -count=1 -timeout 10m
       - name: Verify a real OpenVPN client connection through SoftEther
         if: matrix.arch == 'amd64'
         run: |
-          VPNUI_SOFTETHER_VPNCMD="$RUNNER_TEMP/softether/vpncmd-wrapper" bash test_unit/softether_openvpn_smoke.sh
+          VPNUI_SOFTETHER_VPNCMD="$RUNNER_TEMP/softether/installed/vpncmd-wrapper" bash test_unit/softether_openvpn_smoke.sh
       - name: Stop real SoftEther server
         if: always() && matrix.arch == 'amd64'
         run: |
