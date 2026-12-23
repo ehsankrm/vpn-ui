@@ -7,16 +7,26 @@ command -v unzip >/dev/null
 command -v ping >/dev/null
 
 tmp="$(mktemp -d)"
+install_dir="$(dirname "$VPNUI_SOFTETHER_VPNCMD")"
 user="vpnui-ci-$(date +%s)"
 password="VpnUiCi-OpenVpn-91a7"
 pid_file="$tmp/openvpn.pid"
 log_file="$tmp/openvpn.log"
 cleanup() {
+  status=$?
+  if [[ "$status" -ne 0 ]]; then
+    echo "SoftEther server diagnostics after OpenVPN smoke-test failure:" >&2
+    echo "Install directory: $install_dir" >&2
+    find "$install_dir" -maxdepth 3 -type f -name '*.log' -print -exec tail -n 120 {} \; >&2 || true
+    sudo ss -ltnup >&2 || true
+    ps -ef | grep '[v]pnserver' >&2 || true
+  fi
   if [[ -s "$pid_file" ]]; then
     sudo kill "$(cat "$pid_file")" 2>/dev/null || true
   fi
   "$VPNUI_SOFTETHER_VPNCMD" localhost /SERVER /HUB:DEFAULT /CMD "UserDelete $user" >/dev/null 2>&1 || true
   rm -rf "$tmp"
+  return "$status"
 }
 trap cleanup EXIT
 
@@ -33,10 +43,10 @@ trap cleanup EXIT
 # by vpncmd as an option and rejected by SoftEther's command parser.
 config_name="vpnui-openvpn-${user}.zip"
 "$VPNUI_SOFTETHER_VPNCMD" localhost /SERVER "/CMD:OpenVpnMakeConfig $config_name"
-config_zip="$(dirname "$VPNUI_SOFTETHER_VPNCMD")/$config_name"
+config_zip="$install_dir/$config_name"
 if [[ ! -f "$config_zip" ]]; then
   echo "SoftEther did not create the OpenVPN configuration archive: $config_zip" >&2
-  ls -la "$(dirname "$VPNUI_SOFTETHER_VPNCMD")" >&2
+  ls -la "$install_dir" >&2
   exit 1
 fi
 unzip -q "$config_zip" -d "$tmp/config"
