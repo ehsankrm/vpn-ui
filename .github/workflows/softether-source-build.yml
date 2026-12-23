@@ -45,7 +45,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/softether"
           tar -xJf /tmp/SoftEtherVPN-5.2.5192.tar.xz -C "$RUNNER_TEMP/softether" --strip-components=1
           cd "$RUNNER_TEMP/softether"
-          ./configure
+          CMAKE_FLAGS=-DOQS_ENABLE=OFF ./configure
           make -C build -j2
           test -x build/vpnserver
           test -x build/vpncmd
