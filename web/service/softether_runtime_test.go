@@ -251,7 +251,14 @@ func TestAdoptSoftEtherInboundResourcesAgainstRealServer(t *testing.T) {
 	}
 	hubCreated := true
 	listenerCreated := false
+	bridgeCreated := false
+	bridgeDevice := ""
 	t.Cleanup(func() {
+		if bridgeCreated {
+			if out, err := runVPNCmd("localhost", "/SERVER", "/CMD", "BridgeDelete", hubName, "/DEVICE:"+bridgeDevice); err != nil {
+				t.Logf("cleanup integration bridge: %v: %s", err, strings.TrimSpace(out))
+			}
+		}
 		if listenerCreated {
 			if out, err := runVPNCmd("localhost", "/SERVER", "/CMD", "ListenerDelete", fmt.Sprint(listenerPort)); err != nil {
 				t.Logf("cleanup integration listener: %v: %s", err, strings.TrimSpace(out))
@@ -295,9 +302,14 @@ func TestAdoptSoftEtherInboundResourcesAgainstRealServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	netAddr, _ := softetherBlockFor(&inbound, settings)
-	if netAddr != nil && netAddr.To4() != nil {
-		t.Fatalf("integration fixture unexpectedly requires an IPv4 bridge: %s", netAddr)
+	if netAddr == nil || netAddr.To4() == nil {
+		t.Fatalf("real SoftEther integration fixture requires the expected IPv4 bridge subnet, got %v", netAddr)
 	}
+	bridgeDevice = fmt.Sprintf("se%d", inbound.Id)
+	if out, err := runVPNCmd("localhost", "/SERVER", "/CMD", "BridgeCreate", hubName, "/DEVICE:"+bridgeDevice, "/TAP:yes"); err != nil {
+		t.Fatalf("create integration TAP bridge: %v: %s", err, strings.TrimSpace(out))
+	}
+	bridgeCreated = true
 	if err := adoptSoftEtherInboundResources(database.GetDB(), vpncmd, inbound.Id, true); err != nil {
 		t.Fatalf("adopt real hub/listener inventory: %v", err)
 	}
