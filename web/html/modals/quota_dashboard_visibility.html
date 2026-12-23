@@ -1,7 +1,8 @@
 {{define "modals/quotaDashboardVisibility"}}
-<a-modal id="quota-dashboard-visibility-modal" v-model="quotaVisibilityModal.visible"
+<a-modal id="quota-dashboard-visibility-modal" :visible="quotaVisibilityModal.visible"
   title='{{ i18n "pages.quotaDashboard.visibilityTitle" }}'
-  @ok="quotaVisibilityModal.save" :confirm-loading="quotaVisibilityModal.loading"
+  @ok="quotaVisibilityModal.save" @cancel="quotaVisibilityModal.visible = false"
+  :confirm-loading="quotaVisibilityModal.loading"
   :mask-closable="false" :class="themeSwitcher.currentTheme">
   <p class="bo-muted">{{ i18n "pages.quotaDashboard.visibilityHelp" }}</p>
   <a-alert type="info" show-icon message='{{ i18n "pages.quotaDashboard.visibilityNote" }}'
