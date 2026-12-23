@@ -3,7 +3,7 @@ const {chromium}=require('playwright');
  const browser=await chromium.launch({executablePath:process.env.NODE_UI_CHROME||'/usr/bin/chromium',headless:true,args:['--no-sandbox']});
  try {
   const page=await browser.newPage({viewport:{width:1280,height:900}});page.setDefaultTimeout(10000);
-  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const errors=[];const adminAddRequests=[];page.on('pageerror',e=>errors.push(e.message));page.on('request',req=>{if(req.url().includes('/admins/add'))adminAddRequests.push({url:req.url(),method:req.method(),postData:req.postData()})});page.on('requestfailed',req=>{if(req.url().includes('/admins/add'))adminAddRequests.push({url:req.url(),method:req.method(),failure:req.failure()?.errorText})});
 
   const visibilityKeys=['summary','consumption','clientCapacity','limitsSpeed','history','autoRenew'];
   let storedVisibility=Object.fromEntries(visibilityKeys.map(key=>[key,true]));
@@ -45,7 +45,7 @@ const {chromium}=require('playwright');
   const saved=page.waitForResponse(r=>r.url().endsWith('/admins/add'));
 
   await page.locator('#admin-modal .ant-modal-footer button.ant-btn-primary').click();
-  const response=await saved;const payload=new URLSearchParams(response.request().postData());
+  let response;try{response=await saved}catch(err){const state=await page.evaluate(()=>({url:location.href,modalVisible:adminModal.visible,loading:adminModal.confirmLoading,username:adminModal.admin.username,roleId:adminModal.admin.adminRoleId,permissions:adminModal.admin.permissions,groups:adminModal.admin.groupIds,buttonDisabled:document.querySelector('#admin-modal .ant-modal-footer .ant-btn-primary')?.disabled,formHtml:document.querySelector('#admin-modal .ant-modal')?.innerHTML.slice(-2500)}));throw Error(err.message+'; adminAddRequests='+JSON.stringify(adminAddRequests)+'; pageErrors='+JSON.stringify(errors)+'; state='+JSON.stringify(state))}const payload=new URLSearchParams(response.request().postData());
   if(payload.has('inboundIds')||!payload.has('groupIds'))throw Error('admin form submitted individual inbounds');
   if(payload.get('allowFreezeClient')!=='true')throw Error('per-admin freeze grant missing');
   await page.waitForFunction(()=>app.admins.some(u=>u.username==='operator' && u.adminRoleName==='Location operator' && u.groupIds.length===1 && u.permissions.includes('accessGroups')));
