@@ -612,7 +612,11 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				OwnerUserID: u.Id,
 				Name:        qtName,
 				GroupID:     provableGroups[0],
-				MaxClients:  len(rcRows),
+				// Legacy prepaid representatives had no separate client-count ceiling;
+				// their remaining allowance is the limiting resource after migration.
+				// Zero means unlimited count while EnforceQuotaClientCreate still checks
+				// available credit before accepting a new client.
+				MaxClients:  0,
 				State:       model.QuotaStateActive,
 				CreatedBy:   prof.CreatedBy,
 				CreatedAt:   now,
