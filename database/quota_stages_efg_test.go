@@ -1,6 +1,7 @@
 package database
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -64,6 +65,68 @@ func openStagesEFGTestDB(t *testing.T) *gorm.DB {
 
 
 
+func ensureStageGTestInboundGroupMapping(t *testing.T, db *gorm.DB, inboundID, ownerUserID int) {
+	t.Helper()
+	if inboundID <= 0 {
+		t.Fatalf("invalid test inbound ID %d", inboundID)
+	}
+	if ownerUserID <= 0 {
+		ownerUserID = 1
+	}
+	var owner model.User
+	if err := db.First(&owner, ownerUserID).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+		owner = model.User{Id: ownerUserID, Username: fmt.Sprintf("stage-g-test-owner-%d", ownerUserID)}
+		if err := db.Create(&owner).Error; err != nil {
+			t.Fatalf("create test inbound owner %d: %v", ownerUserID, err)
+		}
+	} else if err != nil {
+		t.Fatalf("load test inbound owner %d: %v", ownerUserID, err)
+	}
+	var inbound model.Inbound
+	if err := db.First(&inbound, inboundID).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+		inbound = model.Inbound{
+			Id: inboundID, UserId: ownerUserID, Tag: fmt.Sprintf("stage-g-test-inbound-%d", inboundID),
+			Port: 30000 + inboundID, Protocol: model.VLESS, Enable: true,
+		}
+		if err := db.Create(&inbound).Error; err != nil {
+			t.Fatalf("create test inbound %d: %v", inboundID, err)
+		}
+	} else if err != nil {
+		t.Fatalf("load test inbound %d: %v", inboundID, err)
+	}
+	var links []model.GroupInbound
+	if err := db.Where("inbound_id = ?", inboundID).Order("group_id ASC").Find(&links).Error; err != nil {
+		t.Fatalf("load test inbound %d group links: %v", inboundID, err)
+	}
+	if len(links) == 0 {
+		groupID := inboundID
+		var group model.ClientGroup
+		if err := db.First(&group, groupID).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+			group = model.ClientGroup{ID: groupID, Name: fmt.Sprintf("stage-g-test-group-%d", groupID)}
+			if err := db.Create(&group).Error; err != nil {
+				t.Fatalf("create canonical test group %d: %v", groupID, err)
+			}
+		} else if err != nil {
+			t.Fatalf("load canonical test group %d: %v", groupID, err)
+		}
+		if err := db.Create(&model.GroupInbound{GroupID: groupID, InboundID: inboundID}).Error; err != nil {
+			t.Fatalf("map test inbound %d to canonical group %d: %v", inboundID, groupID, err)
+		}
+		return
+	}
+	for _, link := range links {
+		var group model.ClientGroup
+		if err := db.First(&group, link.GroupID).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+			group = model.ClientGroup{ID: link.GroupID, Name: fmt.Sprintf("stage-g-test-group-%d", link.GroupID)}
+			if err := db.Create(&group).Error; err != nil {
+				t.Fatalf("create canonical test group %d: %v", link.GroupID, err)
+			}
+		} else if err != nil {
+			t.Fatalf("load canonical test group %d: %v", link.GroupID, err)
+		}
+	}
+}
+
 func ensureStageGTestGroupMappings(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	var inbounds []model.Inbound
@@ -71,33 +134,9 @@ func ensureStageGTestGroupMappings(t *testing.T, db *gorm.DB) {
 		t.Fatal(err)
 	}
 	for _, inbound := range inbounds {
-		var count int64
-		if err := db.Model(&model.GroupInbound{}).Where("inbound_id = ?", inbound.Id).Count(&count).Error; err != nil {
-			t.Fatal(err)
-		}
-		if count == 0 {
-			if err := db.Create(&model.GroupInbound{GroupID: inbound.Id, InboundID: inbound.Id}).Error; err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	var links []model.GroupInbound
-	if err := db.Find(&links).Error; err != nil {
-		t.Fatal(err)
-	}
-	for _, link := range links {
-		var count int64
-		if err := db.Model(&model.ClientGroup{}).Where("id = ?", link.GroupID).Count(&count).Error; err != nil {
-			t.Fatal(err)
-		}
-		if count == 0 {
-			if err := db.Create(&model.ClientGroup{ID: link.GroupID, Name: "stage-g-test-group"}).Error; err != nil {
-				t.Fatal(err)
-			}
-		}
+		ensureStageGTestInboundGroupMapping(t, db, inbound.Id, inbound.UserId)
 	}
 }
-
 func migrateStageGForTest(t *testing.T, db *gorm.DB, opts StageGMigrationOptions) (*StageGMigrationResult, error) {
 	t.Helper()
 	ensureStageGTestGroupMappings(t, db)
@@ -144,6 +183,7 @@ func TestStageEMtprotoCheckpointPreventsPanelRestartDoubleCount(t *testing.T) {
 
 func TestStageECoreQuotaLedgerTxDebitsAndPreservesLegacy(t *testing.T) {
 	db := openStagesEFGTestDB(t)
+	ensureStageGTestInboundGroupMapping(t, db, 5, 1)
 	now := time.Now().Unix()
 
 	accQuota := model.Account{Id: 10, Email: "vless@example.test"}
@@ -523,6 +563,7 @@ func TestStageGMigrationIdempotentSkipsAmbiguousAndRollback(t *testing.T) {
 
 func TestStageEMtprotoPeekAndTxAtomicRollbackAndNoDoubleCount(t *testing.T) {
 	db := openStagesEFGTestDB(t)
+	ensureStageGTestInboundGroupMapping(t, db, 15, 1)
 	now := time.Now().Unix()
 
 	acc := model.Account{Id: 101, Email: "mtp@example.test"}
@@ -686,6 +727,7 @@ func TestStageGMigrationHardenedEdgeCases(t *testing.T) {
 
 func TestStageEXrayPeekAndTxAtomicRollbackAndRestart(t *testing.T) {
 	db := openStagesEFGTestDB(t)
+	ensureStageGTestInboundGroupMapping(t, db, 8, 1)
 	now := time.Now().Unix()
 
 	acc := model.Account{Id: 102, Email: "vless-cp@example.test"}
@@ -1111,6 +1153,7 @@ func TestRecordCoreQuotaLedgerNoOverdrawOnLastAllocation(t *testing.T) {
 	if err := db.Create(&model.Inbound{Id: 150, UserId: owner.Id, Tag: "in-150", Port: 20150, Protocol: model.VLESS, Enable: true}).Error; err != nil {
 		t.Fatal(err)
 	}
+	ensureStageGTestInboundGroupMapping(t, db, 150, owner.Id)
 	lot := model.QuotaCreditLot{
 		LotKey: "lot-301", QuotaID: qt.Id, OwnerUserID: owner.Id,
 		GrantedBytes: 1 * giB, AvailableBytes: 0, State: model.QuotaLotExhausted, CreatedAt: now,
@@ -1270,6 +1313,7 @@ func TestStageGMigrationRejectsReusedForeignPendingAndRolledBackOperationKeys(t 
 
 func TestStageEExpiredAllocationIsUnmappedAndNeverDebited(t *testing.T) {
 	db := openStagesEFGTestDB(t)
+	ensureStageGTestInboundGroupMapping(t, db, 44, 1)
 	now := time.Now().Unix()
 	account := model.Account{Id: 801, Email: "expired-core@example.test"}
 	if err := db.Create(&account).Error; err != nil {
@@ -1318,6 +1362,7 @@ func TestStageEExpiredAllocationIsUnmappedAndNeverDebited(t *testing.T) {
 
 func TestStageECoreQuotaDebitsOldestQuotaBeforeAllocationPriority(t *testing.T) {
 	db := openStagesEFGTestDB(t)
+	ensureStageGTestInboundGroupMapping(t, db, 45, 1)
 	account := model.Account{Id: 901, Email: "quota-age-core@example.test"}
 	if err := db.Create(&account).Error; err != nil {
 		t.Fatal(err)
@@ -1542,6 +1587,8 @@ func TestCoreQuotaExplicitGroupScopesAreAuthoritative(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	ensureStageGTestInboundGroupMapping(t, db, 901, owner.Id)
+	ensureStageGTestInboundGroupMapping(t, db, 902, owner.Id)
 	quota := model.Quota{Id: 91, OwnerUserID: owner.Id, Name: "scoped", GroupID: 901, State: model.QuotaStateActive, CreatedAt: now}
 	if err := db.Create(&quota).Error; err != nil {
 		t.Fatal(err)
@@ -1655,6 +1702,7 @@ func TestCoreQuotaLegacyGroupFallbackMatchesRadiusAttribution(t *testing.T) {
 	if err := db.Create(&model.Inbound{Id: 903, UserId: owner.Id, Tag: "legacy-scope", Port: 20903, Protocol: model.VLESS, Enable: true}).Error; err != nil {
 		t.Fatal(err)
 	}
+	ensureStageGTestInboundGroupMapping(t, db, 903, owner.Id)
 
 	type fixture struct {
 		accountID int

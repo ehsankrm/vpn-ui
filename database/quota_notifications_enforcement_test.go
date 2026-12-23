@@ -158,6 +158,7 @@ func TestQuotaBackendEnforcementLimitsConcurrencyAndUnusedRefund(t *testing.T) {
 	if err := db.Create(&owner).Error; err != nil {
 		t.Fatal(err)
 	}
+	ensureStageGTestInboundGroupMapping(t, db, 3, owner.Id)
 	// Quota with MaxClients=2, Free=10 GiB, SpeedDown=20 Mbps (2,500,000 B/s).
 	qt := model.Quota{
 		Id: 70, OwnerUserID: owner.Id, Name: "EnforcedQuota", GroupID: 3,
