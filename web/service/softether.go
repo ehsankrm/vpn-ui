@@ -1418,15 +1418,27 @@ func copySoftEtherArtifact(src, dst string, mode os.FileMode) error {
 func ensureSoftEtherLibraryPath() {
 	libDir := filepath.Join(softetherInstallDir, "lib")
 	info, err := os.Stat(libDir)
-	if err != nil || !info.IsDir() { return }
+	if err != nil || !info.IsDir() {
+		return
+	}
 	current := filepath.SplitList(os.Getenv("LD_LIBRARY_PATH"))
-	for _, entry := range current { if filepath.Clean(entry) == filepath.Clean(libDir) { return } }
-	os.Setenv("LD_LIBRARY_PATH", strings.Join(append([]string{libDir}, current...), string(os.PathListSeparator)))
+	for _, entry := range current {
+		if filepath.Clean(entry) == filepath.Clean(libDir) {
+			return
+		}
+	}
+	paths := append([]string{libDir}, current...)
+	_ = os.Setenv("LD_LIBRARY_PATH", strings.Join(paths, string(os.PathListSeparator)))
 }
 
-// installSoftEtherBuildArtifacts stages binaries and their private shared libraries as one rollback-capable file set.
+// installSoftEtherBuildArtifacts stages binaries and their private shared
+// libraries as one rollback-capable file set.
 func installSoftEtherBuildArtifacts(buildDir, destDir string) error {
-	artifacts := []struct { name, relative string; mode os.FileMode }{
+	artifacts := []struct {
+		name     string
+		relative string
+		mode     os.FileMode
+	}{
 		{name: "vpnserver", relative: "vpnserver", mode: 0o755},
 		{name: "vpncmd", relative: "vpncmd", mode: 0o755},
 		{name: "hamcore.se2", relative: "hamcore.se2", mode: 0o644},
@@ -1435,35 +1447,78 @@ func installSoftEtherBuildArtifacts(buildDir, destDir string) error {
 	}
 	for _, item := range artifacts {
 		info, err := os.Stat(filepath.Join(buildDir, item.name))
-		if err != nil { return fmt.Errorf("SoftEther build did not produce %s: %w", item.name, err) }
-		if !info.Mode().IsRegular() { return fmt.Errorf("SoftEther build artifact %s is not a regular file", item.name) }
+		if err != nil {
+			return fmt.Errorf("SoftEther build did not produce %s: %w", item.name, err)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("SoftEther build artifact %s is not a regular file", item.name)
+		}
 	}
-	if err := os.MkdirAll(destDir, 0o755); err != nil { return err }
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return err
+	}
 	stageDir, err := os.MkdirTemp(destDir, ".vpn-ui-softether-stage-*")
-	if err != nil { return err }; defer os.RemoveAll(stageDir)
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stageDir)
 	backupDir, err := os.MkdirTemp(destDir, ".vpn-ui-softether-backup-*")
-	if err != nil { return err }; defer os.RemoveAll(backupDir)
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(backupDir)
 	for _, item := range artifacts {
 		stagePath := filepath.Join(stageDir, item.relative)
-		if err := os.MkdirAll(filepath.Dir(stagePath), 0o755); err != nil { return err }
-		if err := copySoftEtherArtifact(filepath.Join(buildDir, item.name), stagePath, item.mode); err != nil { return fmt.Errorf("stage SoftEther %s: %w", item.name, err) }
+		if err := os.MkdirAll(filepath.Dir(stagePath), 0o755); err != nil {
+			return err
+		}
+		if err := copySoftEtherArtifact(filepath.Join(buildDir, item.name), stagePath, item.mode); err != nil {
+			return fmt.Errorf("stage SoftEther %s: %w", item.name, err)
+		}
 	}
-	backedUp, installed := []string{}, []string{}
+
+	backedUp := make([]string, 0, len(artifacts))
+	installed := make([]string, 0, len(artifacts))
 	rollback := func() {
-		for _, relative := range installed { _ = os.Remove(filepath.Join(destDir, relative)) }
-		for _, relative := range backedUp { target := filepath.Join(destDir, relative); _ = os.MkdirAll(filepath.Dir(target), 0o755); _ = os.Rename(filepath.Join(backupDir, relative), target) }
+		for _, relative := range installed {
+			_ = os.Remove(filepath.Join(destDir, relative))
+		}
+		for _, relative := range backedUp {
+			target := filepath.Join(destDir, relative)
+			_ = os.MkdirAll(filepath.Dir(target), 0o755)
+			_ = os.Rename(filepath.Join(backupDir, relative), target)
+		}
 	}
 	for _, item := range artifacts {
 		target := filepath.Join(destDir, item.relative)
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { rollback(); return err }
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			rollback()
+			return err
+		}
 		if _, err := os.Lstat(target); err == nil {
 			backupPath := filepath.Join(backupDir, item.relative)
-			if err := os.MkdirAll(filepath.Dir(backupPath), 0o755); err != nil { rollback(); return err }
-			if err := os.Rename(target, backupPath); err != nil { rollback(); return fmt.Errorf("backup existing SoftEther %s: %w", item.relative, err) }
+			if err := os.MkdirAll(filepath.Dir(backupPath), 0o755); err != nil {
+				rollback()
+				return err
+			}
+			if err := os.Rename(target, backupPath); err != nil {
+				rollback()
+				return fmt.Errorf("backup existing SoftEther %s: %w", item.relative, err)
+			}
 			backedUp = append(backedUp, item.relative)
-		} else if !os.IsNotExist(err) { rollback(); return err }
+		} else if !os.IsNotExist(err) {
+			rollback()
+			return err
+		}
 	}
-	for _, item := range artifacts { target := filepath.Join(destDir, item.relative); if err := os.Rename(filepath.Join(stageDir, item.relative), target); err != nil { rollback(); return fmt.Errorf("activate SoftEther %s: %w", item.relative, err) }; installed = append(installed, item.relative) }
+	for _, item := range artifacts {
+		target := filepath.Join(destDir, item.relative)
+		if err := os.Rename(filepath.Join(stageDir, item.relative), target); err != nil {
+			rollback()
+			return fmt.Errorf("activate SoftEther %s: %w", item.relative, err)
+		}
+		installed = append(installed, item.relative)
+	}
 	ensureSoftEtherLibraryPath()
 	return nil
 }

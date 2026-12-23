@@ -76,7 +76,7 @@ jobs:
       - name: Verify staged runtime library resolution
         if: matrix.arch == 'amd64'
         run: |
-          ldd "$RUNNER_TEMP/softether/installed/vpnserver" | tee "$RUNNER_TEMP/softether/installed/ldd.txt"
+          LD_LIBRARY_PATH="$RUNNER_TEMP/softether/installed/lib" ldd "$RUNNER_TEMP/softether/installed/vpnserver" | tee "$RUNNER_TEMP/softether/installed/ldd.txt"
           if grep -F 'not found' "$RUNNER_TEMP/softether/installed/ldd.txt"; then exit 1; fi
       - name: Start staged SoftEther server for adoption test
         if: matrix.arch == 'amd64'
