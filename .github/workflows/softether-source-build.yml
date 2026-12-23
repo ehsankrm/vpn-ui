@@ -89,6 +89,9 @@ jobs:
           exec "$RUNNER_TEMP/softether/build/vpncmd" "$@"
           EOF
           chmod +x "$RUNNER_TEMP/softether/vpncmd-wrapper"
+          sudo modprobe tun || true
+          sudo mkdir -p /var/log/vpn-ui
+          sudo chown -R "$(id -u):$(id -g)" /var/log/vpn-ui
           VPNUI_SOFTETHER_REAL_VPNCMD="$RUNNER_TEMP/softether/vpncmd-wrapper" \
             go test ./web/service -run TestAdoptSoftEtherInboundResourcesAgainstRealServer -count=1 -timeout 10m
       - name: Stop real SoftEther server
