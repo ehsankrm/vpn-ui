@@ -899,3 +899,5 @@ func verifyRadiusRetirementBatchFold(tx *gorm.DB, fold *RadiusRetirementBatchFol
 	}
 	return completeRadiusRetirementBatchFold(tx, fold, checkpoint, model.CollectorCheckpoint{}, model.CollectorBatch{}, events)
 }
+
+// CI-only trigger: run the isolated quota collector, ledger recovery, and protocol regression matrix.
