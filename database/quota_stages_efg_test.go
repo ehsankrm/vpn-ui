@@ -517,8 +517,8 @@ func TestStageGMigrationIdempotentSkipsAmbiguousAndRollback(t *testing.T) {
 	if err := db.First(&migratedQuota, res.CreatedQuotaIDs[0]).Error; err != nil {
 		t.Fatal(err)
 	}
-	if migratedQuota.MaxClients != 1 {
-		t.Fatalf("legacy quota must cap clients at the pre-migration owner count, got %+v", migratedQuota)
+	if migratedQuota.MaxClients != 0 {
+		t.Fatalf("legacy prepaid balance must not inherit an artificial client-count cap; available credit is the limit, got %+v", migratedQuota)
 	}
 	var placeholderAllocations int64
 	if err := db.Model(&model.QuotaAllocation{}).Where("quota_id = ? AND account_id = ? AND assigned_bytes = 0 AND state = ?", migratedQuota.Id, acc.Id, model.QuotaAllocationActive).Count(&placeholderAllocations).Error; err != nil {
