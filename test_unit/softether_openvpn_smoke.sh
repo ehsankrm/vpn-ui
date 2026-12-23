@@ -30,19 +30,32 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The preceding real-runtime adoption test opens many short-lived vpncmd
+# administration sessions. SoftEther's listener DoS detector treats a burst
+# of localhost sessions as hostile, so allow its connection-rate window to
+# cool down before starting the independent OpenVPN smoke test.
+sleep 5
+run_vpncmd() {
+  "$VPNUI_SOFTETHER_VPNCMD" "$@"
+  # Each vpncmd process creates a fresh TLS administration connection.
+  # Keep the test below the server's burst detector instead of disguising
+  # a local test-induced connection flood as a TLS/protocol failure.
+  sleep 1
+}
+
 # The current upstream SoftEther CLI exposes OpenVPN through ProtoOptionsSet
 # and PortsUDPSet. SecureNAT gives the test client a deterministic private
 # address without altering the CI host's default route.
-"$VPNUI_SOFTETHER_VPNCMD" localhost /SERVER "/CMD:ProtoOptionsSet OpenVPN /NAME:Enabled /VALUE:True"
-"$VPNUI_SOFTETHER_VPNCMD" localhost /SERVER "/CMD:PortsUDPSet 1194"
-"$VPNUI_SOFTETHER_VPNCMD" localhost /SERVER /HUB:DEFAULT /CMD:SecureNatEnable
-"$VPNUI_SOFTETHER_VPNCMD" localhost /SERVER /HUB:DEFAULT "/CMD:UserCreate $user /GROUP:none /REALNAME:none /NOTE:CI-OpenVPN-smoke-test"
-"$VPNUI_SOFTETHER_VPNCMD" localhost /SERVER /HUB:DEFAULT "/CMD:UserPasswordSet $user /PASSWORD:$password"
+run_vpncmd localhost /SERVER "/CMD:ProtoOptionsSet OpenVPN /NAME:Enabled /VALUE:True"
+run_vpncmd localhost /SERVER "/CMD:PortsUDPSet 1194"
+run_vpncmd localhost /SERVER /HUB:DEFAULT /CMD:SecureNatEnable
+run_vpncmd localhost /SERVER /HUB:DEFAULT "/CMD:UserCreate $user /GROUP:none /REALNAME:none /NOTE:CI-OpenVPN-smoke-test"
+run_vpncmd localhost /SERVER /HUB:DEFAULT "/CMD:UserPasswordSet $user /PASSWORD:$password"
 # OpenVpnMakeConfig runs in the VPN Server process context. Its ZIP
 # filename must be relative: an absolute path beginning with "/" is parsed
 # by vpncmd as an option and rejected by SoftEther's command parser.
 config_name="vpnui-openvpn-${user}.zip"
-"$VPNUI_SOFTETHER_VPNCMD" localhost /SERVER "/CMD:OpenVpnMakeConfig $config_name"
+run_vpncmd localhost /SERVER "/CMD:OpenVpnMakeConfig $config_name"
 config_zip="$install_dir/$config_name"
 if [[ ! -f "$config_zip" ]]; then
   echo "SoftEther did not create the OpenVPN configuration archive: $config_zip" >&2
