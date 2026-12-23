@@ -49,7 +49,7 @@ jobs:
       - name: Install official SoftEther build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake gcc g++ make pkg-config libncurses-dev libssl-dev libsodium-dev libreadline-dev zlib1g-dev
+          sudo apt-get install -y cmake gcc g++ make pkg-config libncurses-dev libssl-dev libsodium-dev libreadline-dev zlib1g-dev openvpn unzip iputils-ping
       - name: Download and verify official SoftEther source release
         run: |
           curl --fail --location --retry 3 --retry-all-errors \
@@ -107,6 +107,10 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" /var/log/vpn-ui
           VPNUI_SOFTETHER_REAL_VPNCMD="$RUNNER_TEMP/softether/vpncmd-wrapper" \
             go test ./web/service -run TestAdoptSoftEtherInboundResourcesAgainstRealServer -count=1 -timeout 10m
+      - name: Verify a real OpenVPN client connection through SoftEther
+        if: matrix.arch == 'amd64'
+        run: |
+          VPNUI_SOFTETHER_VPNCMD="$RUNNER_TEMP/softether/vpncmd-wrapper" bash test_unit/softether_openvpn_smoke.sh
       - name: Stop real SoftEther server
         if: always() && matrix.arch == 'amd64'
         run: |
