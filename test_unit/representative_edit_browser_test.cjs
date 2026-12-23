@@ -99,7 +99,7 @@ const {chromium}=require('playwright');
    const tile=page.locator('.bo-rs').filter({hasText:'editable-representative'});
    await tile.locator('.ant-dropdown-trigger').click();
    await page.locator('.ant-dropdown-menu-item:visible').first().click();
-   const visibility=page.locator('#quota-dashboard-visibility-modal');
+   const visibility=page.locator('.ant-modal-root#quota-dashboard-visibility-modal');
    await visibility.waitFor();
    await page.waitForFunction(()=>quotaVisibilityModal.visible&&!quotaVisibilityModal.loading&&quotaVisibilityModal.selected.length===6);
    assert.equal(await page.locator('#quota-dashboard-visibility-modal .ant-checkbox-group .ant-checkbox-wrapper').count(),6);
