@@ -93,6 +93,31 @@ const {chromium}=require('playwright');
    assert.deepEqual(await page.evaluate(()=>resellerModal.reseller.groupIds),[groups[0].id],'opening an existing representative must preserve the manually chosen subset');
    assert.equal(await page.locator('#reseller-modal .ant-checkbox-wrapper').filter({hasText:groups[1].name}).locator('input').isChecked(),false);
   }
+  if(process.env.REPRESENTATIVE_EDIT_KIND==='owner'){
+   const tile=page.locator('.bo-rs').filter({hasText:'editable-representative'});
+   await tile.locator('.ant-dropdown-trigger').click();
+   await page.locator('.ant-dropdown-menu-item').first().click();
+   const visibility=page.locator('#quota-dashboard-visibility-modal');
+   await visibility.waitFor();
+   await page.waitForFunction(()=>quotaVisibilityModal.visible&&!quotaVisibilityModal.loading&&quotaVisibilityModal.selected.length===6);
+   assert.equal(await page.locator('#quota-dashboard-visibility-modal .ant-checkbox-group .ant-checkbox-wrapper').count(),6);
+   await page.locator('#quota-dashboard-visibility-modal .ant-checkbox-group .ant-checkbox-wrapper').first().click();
+   assert.equal(await page.evaluate(()=>quotaVisibilityModal.selected.length),5);
+   assert.equal(await page.evaluate(()=>quotaVisibilityModal.someSelected),true,'partial selection must be indeterminate');
+   const savedVisibility=page.waitForResponse(r=>r.url().includes('/panel/api/quota/dashboard/preferences/')&&r.request().method()==='POST');
+   await visibility.locator('.ant-modal-footer button.ant-btn-primary').click();
+   const visibilityResponse=await savedVisibility;
+   const visibilityEnvelope=await visibilityResponse.json();
+   assert.equal(visibilityEnvelope.success,true,JSON.stringify(visibilityEnvelope));
+   await page.waitForFunction(()=>!quotaVisibilityModal.visible);
+   await tile.locator('.ant-dropdown-trigger').click();
+   await page.locator('.ant-dropdown-menu-item').first().click();
+   await page.waitForFunction(()=>quotaVisibilityModal.visible&&!quotaVisibilityModal.loading&&quotaVisibilityModal.selected.length===5);
+   assert.equal(await page.evaluate(()=>quotaVisibilityModal.selected.includes('summary')),false,'saved visibility must be read back from the API');
+   await page.evaluate(()=>quotaVisibilityModal.toggleAll(true));
+   assert.equal(await page.evaluate(()=>quotaVisibilityModal.allSelected),true,'Select All must restore all six categories');
+   await page.evaluate(()=>quotaVisibilityModal.visible=false);
+  }
   assert.deepEqual(errors,[]);
   console.log('Representative edit saved through the actual confirm button: '+process.env.REPRESENTATIVE_EDIT_KIND);
  }finally{await browser.close()}
