@@ -34,18 +34,15 @@ jobs:
             expected_machine: "AArch64"
     steps:
       - name: Checkout application for real-runtime adoption test
-        if: matrix.arch == 'amd64'
         uses: actions/checkout@v4
         with:
           token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
           submodules: recursive
       - name: Setup Go for real-runtime adoption test
-        if: matrix.arch == 'amd64'
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - name: Apply pinned Xray security dependency patch
-        if: matrix.arch == 'amd64'
         run: bash build/core/apply-security.sh
       - name: Install official SoftEther build dependencies
         run: |
@@ -70,18 +67,15 @@ jobs:
           readelf -h build/vpnserver | grep -F "${{ matrix.expected_machine }}"
           readelf -h build/vpncmd | grep -F "${{ matrix.expected_machine }}"
       - name: Stage the same runtime files used by the panel installer
-        if: matrix.arch == 'amd64'
         run: |
           VPNUI_SOFTETHER_BUILD_DIR="$RUNNER_TEMP/softether/build" \
           VPNUI_SOFTETHER_INSTALL_DIR="$RUNNER_TEMP/softether/installed" \
             go test ./web/service -run TestStageSoftEtherBuildArtifactsForRealRuntime -count=1
       - name: Verify staged runtime library resolution
-        if: matrix.arch == 'amd64'
         run: |
           LD_LIBRARY_PATH="$RUNNER_TEMP/softether/installed/lib" ldd "$RUNNER_TEMP/softether/installed/vpnserver" | tee "$RUNNER_TEMP/softether/installed/ldd.txt"
           if grep -F 'not found' "$RUNNER_TEMP/softether/installed/ldd.txt"; then exit 1; fi
       - name: Start staged SoftEther server for adoption test
-        if: matrix.arch == 'amd64'
         run: |
           cd "$RUNNER_TEMP/softether/installed"
           sudo env LD_LIBRARY_PATH="$RUNNER_TEMP/softether/installed/lib" ./vpnserver start
@@ -94,7 +88,6 @@ jobs:
           env LD_LIBRARY_PATH="$RUNNER_TEMP/softether/installed/lib" ./vpncmd localhost /SERVER /CMD ServerInfoGet
           exit 1
       - name: Verify legacy resource adoption against real SoftEther runtime
-        if: matrix.arch == 'amd64'
         run: |
           cat > "$RUNNER_TEMP/softether/installed/vpncmd-wrapper" <<'EOF'
           #!/usr/bin/env bash
@@ -109,11 +102,10 @@ jobs:
           VPNUI_SOFTETHER_REAL_VPNCMD="$RUNNER_TEMP/softether/installed/vpncmd-wrapper" \
             go test ./web/service -run TestAdoptSoftEtherInboundResourcesAgainstRealServer -count=1 -timeout 10m
       - name: Verify a real OpenVPN client connection through SoftEther
-        if: matrix.arch == 'amd64'
         run: |
           VPNUI_SOFTETHER_VPNCMD="$RUNNER_TEMP/softether/installed/vpncmd-wrapper" bash test_unit/softether_openvpn_smoke.sh
       - name: Stop real SoftEther server
-        if: always() && matrix.arch == 'amd64'
+        if: always()
         run: |
           if [ -x "$RUNNER_TEMP/softether/installed/vpnserver" ]; then
             cd "$RUNNER_TEMP/softether/installed"
