@@ -334,7 +334,11 @@ func TestStageGRunnerUpgradesV113Database(t *testing.T) {
 	requiredQuotaTables := []string{"quotas", "quota_group_scopes", "quota_credit_lots", "quota_allocations", "quota_allocation_sources", "quota_operations", "quota_ledger_entries"}
 	for _, table := range requiredQuotaTables {
 		if !db.Migrator().HasTable(table) {
-			t.Fatalf("current GORM migration did not create required table %q", table)
+			var actualTables []string
+			_ = db.Raw("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").Scan(&actualTables).Error
+			stmt := &gorm.Statement{DB: db}
+			_ = stmt.Parse(&model.Quota{})
+			t.Fatalf("current GORM migration did not create required table %q; model Quota resolves to %q; actual tables=%v", table, stmt.Schema.Table, actualTables)
 		}
 	}
 
