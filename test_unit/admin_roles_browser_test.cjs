@@ -3,7 +3,7 @@ const {chromium}=require('playwright');
  const browser=await chromium.launch({executablePath:process.env.NODE_UI_CHROME||'/usr/bin/chromium',headless:true,args:['--no-sandbox']});
  try {
   const page=await browser.newPage({viewport:{width:1280,height:900}});page.setDefaultTimeout(10000);
-  const errors=[];const adminAddRequests=[];page.on('pageerror',e=>errors.push(e.message));page.on('request',req=>{if(req.url().includes('/admins/add'))adminAddRequests.push({url:req.url(),method:req.method(),postData:req.postData()})});page.on('requestfailed',req=>{if(req.url().includes('/admins/add'))adminAddRequests.push({url:req.url(),method:req.method(),failure:req.failure()?.errorText})});
+  const errors=[];const adminAddRequests=[];const visibilityRequests=[];page.on('pageerror',e=>errors.push(e.message));page.on('request',req=>{if(req.url().includes('/admins/add'))adminAddRequests.push({url:req.url(),method:req.method(),postData:req.postData()});if(req.url().includes('/quota/dashboard/preferences/'))visibilityRequests.push({event:'request',url:req.url(),method:req.method(),postData:req.postData()})});page.on('response',res=>{if(res.url().includes('/quota/dashboard/preferences/'))visibilityRequests.push({event:'response',url:res.url(),status:res.status(),method:res.request().method()})});page.on('requestfailed',req=>{if(req.url().includes('/admins/add'))adminAddRequests.push({url:req.url(),method:req.method(),failure:req.failure()?.errorText});if(req.url().includes('/quota/dashboard/preferences/'))visibilityRequests.push({event:'requestfailed',url:req.url(),method:req.method(),failure:req.failure()?.errorText})});
 
   const visibilityKeys=['summary','consumption','clientCapacity','limitsSpeed','history','autoRenew'];
   let storedVisibility=Object.fromEntries(visibilityKeys.map(key=>[key,true]));
@@ -108,7 +108,7 @@ const {chromium}=require('playwright');
   await page.waitForFunction(()=>app.quotaVisibilityModal.selected.length===2);
   const visibilitySave=page.waitForResponse(r=>r.url().includes('/quota/dashboard/preferences/')&&r.request().method()==='POST');
   await visibilityDialog.locator('.ant-modal-footer .ant-btn-primary').click();
-  const visibilityResponse=await visibilitySave;
+  let visibilityResponse;try{visibilityResponse=await visibilitySave}catch(error){const state=await page.evaluate(()=>({url:location.href,visible:quotaVisibilityModal.visible,loading:quotaVisibilityModal.loading,userId:quotaVisibilityModal.userId,selected:quotaVisibilityModal.selected,buttonDisabled:document.querySelector('#quota-dashboard-visibility-modal .ant-modal-footer .ant-btn-primary')?.disabled,modalHtml:document.querySelector('#quota-dashboard-visibility-modal .ant-modal')?.innerHTML.slice(-1800)}));throw Error(error.message+'; visibilityRequests='+JSON.stringify(visibilityRequests)+'; pageErrors='+JSON.stringify(errors)+'; state='+JSON.stringify(state))}
   const visibilityEnvelope=await visibilityResponse.json();
   if(!visibilityEnvelope.success)throw Error('visibility preference save failed: '+JSON.stringify(visibilityEnvelope));
   const expectedVisibility={summary:true,consumption:false,clientCapacity:true,limitsSpeed:false,history:false,autoRenew:false};
