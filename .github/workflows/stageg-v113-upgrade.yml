@@ -1,0 +1,70 @@
+name: Stage G v1.1.3 upgrade
+
+on:
+  pull_request:
+    branches: [release/v1.1.4-final]
+    paths:
+      - "cmd/stageg-migrate/**"
+      - "database/**"
+      - ".ci/stageg-v113-fixture/main.go"
+      - ".github/workflows/stageg-v113-upgrade.yml"
+  push:
+    branches: [release/v1.1.4-final]
+    paths:
+      - "cmd/stageg-migrate/**"
+      - "database/**"
+      - ".ci/stageg-v113-fixture/main.go"
+      - ".github/workflows/stageg-v113-upgrade.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stageg-v113-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  stageg-v113:
+    name: Upgrade real v1.1.3 schema and run Stage G
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout current release candidate
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Apply pinned Xray security dependency patch
+        run: bash build/core/apply-security.sh
+
+      - name: Checkout exact v1.1.3 source revision
+        uses: actions/checkout@v4
+        with:
+          ref: 7d04e9923e92bf511c2160e1e9a23b8beb5b1ae9
+          path: v113
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+
+      - name: Generate sanitized v1.1.3 database with the released schema
+        run: |
+          sudo mkdir -p /var/log/vpn-ui
+          sudo chown -R "$(id -u):$(id -g)" /var/log/vpn-ui
+          mkdir -p v113/ci-create-v113-fixture
+          cp .ci/stageg-v113-fixture/main.go v113/ci-create-v113-fixture/main.go
+          cd v113
+          go run ./ci-create-v113-fixture "$RUNNER_TEMP/vpn-ui-v1.1.3.db"
+
+      - name: Upgrade v1.1.3 database and verify DryRun, Apply, Rollback
+        env:
+          VPNUI_STAGEG_V113_DB: ${{ runner.temp }}/vpn-ui-v1.1.3.db
+        run: |
+          sudo mkdir -p /var/log/vpn-ui
+          sudo chown -R "$(id -u):$(id -g)" /var/log/vpn-ui
+          go test ./cmd/stageg-migrate -run TestStageGRunnerUpgradesV113Database -count=1 -timeout 15m
