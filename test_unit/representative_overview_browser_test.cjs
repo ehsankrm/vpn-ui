@@ -7,6 +7,12 @@ const {chromium}=require('playwright');
   const page=await browser.newPage();let updateRequests=0;const errors=[];
   page.on('request',r=>{if(/\/checkUpdate|\/updateProgress/.test(r.url()))updateRequests++});
   page.on('pageerror',e=>errors.push(String(e)));
+
+  let quotaPreferences={summary:true,consumption:true,clientCapacity:true,limitsSpeed:true,history:true,autoRenew:true};
+  await page.route('**/quota/dashboard/preferences',route=>route.fulfill({
+   status:200,contentType:'application/json',body:JSON.stringify({success:true,obj:quotaPreferences})
+  }));
+
   await page.goto(process.env.REPRESENTATIVE_OVERVIEW_URL,{waitUntil:'networkidle'});
   await page.waitForFunction(()=>typeof app !== 'undefined' && app.loadingStates, undefined, {timeout:10000}).catch(error=>{throw new Error(String(error)+'; page errors: '+JSON.stringify(errors))});
   await page.evaluate(()=>app.getStatus());
