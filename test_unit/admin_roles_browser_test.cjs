@@ -93,6 +93,8 @@ const {chromium}=require('playwright');
   const visibilityDialog=page.locator('#quota-dashboard-visibility-modal .ant-modal');
   await visibilityDialog.waitFor({state:'visible'});
   const visibilityOptions=visibilityDialog.locator('.ant-checkbox-group .ant-checkbox-wrapper');
+  await visibilityOptions.first().waitFor({state:'visible'});
+  await page.waitForFunction(()=>document.querySelectorAll('#quota-dashboard-visibility-modal .ant-checkbox-group .ant-checkbox-wrapper').length===6);
   if(await visibilityOptions.count()!==6)throw Error('visibility modal must render exactly six categories');
   await visibilityOptions.nth(2).click();
   await page.waitForFunction(()=>app.quotaVisibilityModal.someSelected&&!app.quotaVisibilityModal.allSelected);
