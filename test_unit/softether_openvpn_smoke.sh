@@ -28,8 +28,18 @@ trap cleanup EXIT
 "$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER /HUB:DEFAULT /CMD:SecureNatEnable
 "$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER /HUB:DEFAULT "/CMD:UserCreate $user /GROUP:none /REALNAME:none /NOTE:CI-OpenVPN-smoke-test"
 "$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER /HUB:DEFAULT "/CMD:UserPasswordSet $user /PASSWORD:$password"
-"$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER "/CMD:OpenVpnMakeConfig $tmp/openvpn.zip"
-unzip -q "$tmp/openvpn.zip" -d "$tmp/config"
+# OpenVpnMakeConfig runs in the VPN Server process context. Its ZIP
+# filename must be relative: an absolute path beginning with "/" is parsed
+# by vpncmd as an option and rejected by SoftEther's command parser.
+config_name="vpnui-openvpn-${user}.zip"
+"$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER "/CMD:OpenVpnMakeConfig $config_name"
+config_zip="$(find "$(dirname "$VPNUI_SOFTETHER_VPNCMD")" -type f -name "$config_name" -print -quit)"
+if [[ -z "$config_zip" ]]; then
+  echo "SoftEther did not create the OpenVPN configuration archive: $config_name" >&2
+  find "$(dirname "$VPNUI_SOFTETHER_VPNCMD")" -maxdepth 3 -type f -name '*.zip' -print >&2
+  exit 1
+fi
+unzip -q "$config_zip" -d "$tmp/config"
 ovpn="$(find "$tmp/config" -type f -name '*.ovpn' -print -quit)"
 if [[ -z "$ovpn" ]]; then
   echo "SoftEther did not export an OpenVPN client profile" >&2
