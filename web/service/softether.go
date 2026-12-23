@@ -1266,24 +1266,8 @@ func installOrUpgradeSoftEtherBinary(emit func(ProvisionStep), mode, arch string
 		return nil
 	}
 
-	// Install build/runtime prerequisites if package manager is available.
-	if pm := detectPackageManager(); pm != nil && !softetherInstalled() {
-		for _, pkg := range []string{"libssl3", "zlib1g"} {
-			_, _ = pm.installPackage(pkg)
-		}
-	}
-
-	// If not yet installed (or update/reinstall requested) and online, try distro/official release tarball with SHA-256 verification.
+	// If not yet installed (or update/reinstall requested) and online, build only from the checksum-pinned official source release.
 	if !softetherInstalled() || mode == "update" || mode == "reinstall" {
-		if pm := detectPackageManager(); pm != nil && !softetherInstalled() {
-			if _, err := pm.installPackage("softether-vpnserver"); err == nil && softetherInstalled() {
-				emit(ProvisionStep{Name: "softether package", OK: true, Msg: "installed via " + pm.name})
-				if backupDir != "" {
-					_ = os.RemoveAll(backupDir)
-				}
-				return nil
-			}
-		}
 		stageDir, err := os.MkdirTemp("", "vpnui-softether-stage-*")
 		if err != nil {
 			return err
