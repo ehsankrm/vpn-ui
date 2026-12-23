@@ -127,6 +127,9 @@ func TestRepresentativeEditBrowserRuntime(t *testing.T) {
 					c.Next()
 				})
 				controller.NewXUIController(r.Group("/test"))
+				// The production server registers panel pages and panel APIs separately.
+				// Include the API controller so the browser exercises real quota preference routes.
+				controller.NewAPIController(r.Group("/test"), nil)
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, rq *http.Request) {
 					if strings.HasPrefix(rq.URL.Path, "/test/assets/") {
 						http.StripPrefix("/test/", http.FileServer(http.FS(assetsFS))).ServeHTTP(w, rq)
