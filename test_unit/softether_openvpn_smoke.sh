@@ -21,6 +21,9 @@ cleanup() {
     sudo ss -ltnup >&2 || true
     ps -ef | grep '[v]pnserver' >&2 || true
   fi
+  if [[ -n "${tun_if:-}" ]]; then
+    sudo dhclient -r "$tun_if" >/dev/null 2>&1 || true
+  fi
   if [[ -s "$pid_file" ]]; then
     sudo kill "$(cat "$pid_file")" 2>/dev/null || true
   fi
@@ -111,8 +114,19 @@ if [[ "$connected" != true ]]; then
   sudo ss -lunp >&2 || true
   exit 1
 fi
-tun_if="$(ip -o -4 addr show | awk '$4 ~ /^192\.168\.30\./ {print $2; exit}')"
+tun_if="$(ip -o link show | awk -F': ' '/^[0-9]+: tap[0-9]+:/ {split($2,a,":"); print a[1]; exit}')"
 if [[ -z "$tun_if" ]]; then
+  echo "OpenVPN connected but did not create a TAP interface" >&2
+  ip -brief link >&2 || true
+  sudo cat "$log_file" >&2 || true
+  exit 1
+fi
+# SoftEther exports an OpenVPN L2/TAP profile. OpenVPN completes the
+# tunnel handshake but does not run a DHCP client on Linux; request the
+# SecureNAT lease explicitly before asserting the expected subnet.
+sudo dhclient -1 -v "$tun_if"
+tun_ip="$(ip -o -4 addr show dev "$tun_if" | awk '$4 ~ /^192\.168\.30\./ {print $4; exit}')"
+if [[ -z "$tun_ip" ]]; then
   echo "OpenVPN connected but SoftEther SecureNAT did not assign a 192.168.30.x address" >&2
   ip -brief -4 addr >&2 || true
   sudo cat "$log_file" >&2 || true
