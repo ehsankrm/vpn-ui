@@ -1299,6 +1299,10 @@ func installOrUpgradeSoftEtherBinary(emit func(ProvisionStep), mode, arch string
 			emit(ProvisionStep{Name: "softether download", OK: false, Msg: sanitizeSecretLog(err.Error())})
 			return err
 		}
+		emit(ProvisionStep{
+			Name: "softether crypto build options", OK: true, Warn: true,
+			Msg: "optional post-quantum OQS provider is disabled because the pinned upstream 5.2.5192 OQS submodules do not compile together on common OpenSSL 3.0 systems; standard SoftEther TLS remains enabled",
+		})
 		if err := extractSoftEtherTarball(tarPath, softetherInstallDir); err != nil {
 			if backupDir != "" {
 				restoreSoftEtherBackup(backupDir)
