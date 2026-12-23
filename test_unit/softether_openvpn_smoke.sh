@@ -23,7 +23,7 @@ trap cleanup EXIT
 # The current upstream SoftEther CLI exposes OpenVPN through ProtoOptionsSet
 # and PortsUDPSet. SecureNAT gives the test client a deterministic private
 # address without altering the CI host's default route.
-"$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER "/CMD:OpenVpnEnable yes /PORTS:1194"
+"$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER "/CMD:ProtoOptionsSet OpenVPN /NAME:Enabled /VALUE:True"
 "$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER "/CMD:PortsUDPSet 1194"
 "$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER /HUB:DEFAULT /CMD:SecureNatEnable
 "$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER /HUB:DEFAULT "/CMD:UserCreate $user /GROUP:none /REALNAME:none /NOTE:CI-OpenVPN-smoke-test"
