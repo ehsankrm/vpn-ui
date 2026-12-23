@@ -8,6 +8,7 @@ on:
     paths:
       - web/service/softether.go
       - web/service/softether_source_build_test.go
+      - web/service/softether_runtime_test.go
       - .github/workflows/softether-source-build.yml
   workflow_dispatch:
 
@@ -30,6 +31,20 @@ jobs:
             runner: ubuntu-24.04-arm
             expected_machine: "AArch64"
     steps:
+      - name: Checkout application for real-runtime adoption test
+        if: matrix.arch == 'amd64'
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - name: Setup Go for real-runtime adoption test
+        if: matrix.arch == 'amd64'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Apply pinned Xray security dependency patch
+        if: matrix.arch == 'amd64'
+        run: bash build/core/apply-security.sh
       - name: Install official SoftEther build dependencies
         run: |
           sudo apt-get update
@@ -52,3 +67,34 @@ jobs:
           test -s build/hamcore.se2
           readelf -h build/vpnserver | grep -F "${{ matrix.expected_machine }}"
           readelf -h build/vpncmd | grep -F "${{ matrix.expected_machine }}"
+      - name: Start real SoftEther server for adoption test
+        if: matrix.arch == 'amd64'
+        run: |
+          cd "$RUNNER_TEMP/softether/build"
+          sudo ./vpnserver start
+          for attempt in $(seq 1 30); do
+            if ./vpncmd localhost /SERVER /CMD ServerInfoGet >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          ./vpncmd localhost /SERVER /CMD ServerInfoGet
+          exit 1
+      - name: Verify legacy resource adoption against real SoftEther runtime
+        if: matrix.arch == 'amd64'
+        run: |
+          cat > "$RUNNER_TEMP/softether/vpncmd-wrapper" <<'EOF'
+          #!/usr/bin/env bash
+          cd "$RUNNER_TEMP/softether/build"
+          exec "$RUNNER_TEMP/softether/build/vpncmd" "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/softether/vpncmd-wrapper"
+          VPNUI_SOFTETHER_REAL_VPNCMD="$RUNNER_TEMP/softether/vpncmd-wrapper" \
+            go test ./web/service -run '^TestAdoptSoftEtherInboundResourcesAgainstRealServer -count=1 -timeout 10m
+      - name: Stop real SoftEther server
+        if: always() && matrix.arch == 'amd64'
+        run: |
+          if [ -x "$RUNNER_TEMP/softether/build/vpnserver" ]; then
+            cd "$RUNNER_TEMP/softether/build"
+            sudo ./vpnserver stop || true
+          fi
