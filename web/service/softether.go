@@ -1384,8 +1384,13 @@ func ensureSoftEtherBuildDependencies() error {
 func runSoftEtherBuildCommand(ctx context.Context, dir, name string, args ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
+	// The official 5.2.5192 source archive pins oqs-provider/liboqs revisions
+	// whose HQC API symbols do not match on OpenSSL 3.0 distributions. OQS is
+	// optional upstream; disable that bundled provider rather than ship a build
+	// that fails or silently mix incompatible submodule revisions.
+	cmd.Env = append(os.Environ(), "CMAKE_FLAGS=-DOQS_ENABLE=OFF")
 	if strings.EqualFold(osReleaseField("ID"), "alpine") {
-		cmd.Env = append(os.Environ(), "USE_MUSL=YES")
+		cmd.Env = append(cmd.Env, "USE_MUSL=YES")
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
