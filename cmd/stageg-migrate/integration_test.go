@@ -331,7 +331,7 @@ func TestStageGRunnerUpgradesV113Database(t *testing.T) {
 	); err != nil {
 		t.Fatalf("apply quota schema after v1.1.3 upgrade: %v", err)
 	}
-	requiredQuotaTables := []string{"quotas", "quota_group_scopes", "quota_credit_lots", "quota_allocations", "quota_allocation_sources", "quota_operations", "quota_ledger_entries"}
+	requiredQuotaTables := []string{"quota", "quota_group_scopes", "quota_credit_lots", "quota_allocations", "quota_allocation_sources", "quota_operations", "quota_ledger_entries"}
 	for _, table := range requiredQuotaTables {
 		if !db.Migrator().HasTable(table) {
 			var actualTables []string

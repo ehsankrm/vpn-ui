@@ -268,7 +268,7 @@ func sourceFingerprint(db *gorm.DB) (string, error) {
 	tables := []string{
 		"users", "reseller_profiles", "reseller_clients", "client_traffics",
 		"accounts", "account_inbounds", "inbounds", "client_groups", "group_inbounds",
-		"quotas", "quota_group_scopes", "quota_credit_lots", "quota_allocations",
+		"quota", "quota_group_scopes", "quota_credit_lots", "quota_allocations",
 		"quota_allocation_sources", "quota_operations", "quota_ledger_entries",
 	}
 	// InboundAccess is optional in older databases, but when present it
@@ -332,7 +332,7 @@ func closeDB(db *gorm.DB) {
 func requireStageGTables(db *gorm.DB) error {
 	for _, table := range []string{
 		"users", "reseller_profiles", "reseller_clients", "client_traffics", "accounts", "account_inbounds", "inbounds",
-		"client_groups", "group_inbounds", "quotas", "quota_group_scopes", "quota_credit_lots", "quota_allocations", "quota_allocation_sources",
+		"client_groups", "group_inbounds", "quota", "quota_group_scopes", "quota_credit_lots", "quota_allocations", "quota_allocation_sources",
 		"quota_operations", "quota_ledger_entries",
 	} {
 		if !db.Migrator().HasTable(table) {
