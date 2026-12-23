@@ -91,7 +91,8 @@ sudo openvpn --config "$ovpn" --auth-user-pass "$tmp/auth.txt" --route-nopull \
 
 connected=false
 for _ in $(seq 1 30); do
-  if grep -q 'Initialization Sequence Completed' "$log_file" 2>/dev/null; then
+  # OpenVPN is launched through sudo and creates this log as root; read it with the same privilege.
+  if sudo grep -q 'Initialization Sequence Completed' "$log_file" 2>/dev/null; then
     connected=true
     break
   fi
