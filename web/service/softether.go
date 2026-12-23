@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -26,6 +27,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/util/json_util"
 	"github.com/mhsanaei/3x-ui/v2/web/service/rbridge"
 	"github.com/mhsanaei/3x-ui/v2/xray"
+	"gorm.io/gorm"
 )
 
 const (
@@ -273,6 +275,170 @@ func (s *SoftEtherService) SetupRouting() error {
 	return s.nftService.ApplyNftRules()
 }
 
+// ReconcileClientChanges applies account-level changes to a running SoftEther server
+// through vpncmd. Restarting vpnserver here would disconnect every active tunnel.
+// If the daemon is down, fall back to the normal start path so the change is not lost.
+func (s *SoftEtherService) ReconcileClientChanges() error {
+	if !softetherInstalled() {
+		return fmt.Errorf("softether vpnserver is not installed")
+	}
+	inbounds, err := s.GetSoftEtherInbounds()
+	if err != nil {
+		return err
+	}
+	if !procMgr.IsRunning(softetherProcName) && !systemctlActive(softetherSystemdUnit) {
+		return s.RestartServices()
+	}
+	return s.syncRuntimeHubClients(inbounds)
+}
+
+// DeleteRuntimeClient removes one explicitly identified account from its existing hub.
+// The caller supplies the identity captured before the database settings are rewritten;
+// this avoids a destructive UserList sweep and also handles clients removed entirely
+// from the persisted settings.
+func (s *SoftEtherService) DeleteRuntimeClient(inbound *model.Inbound, clientID string) error {
+	if inbound == nil {
+		return fmt.Errorf("softether inbound is nil")
+	}
+	clientID = strings.TrimSpace(clientID)
+	if clientID == "" || strings.ContainsAny(clientID, "\r\n\x00") {
+		return fmt.Errorf("invalid SoftEther client ID")
+	}
+	if !softetherInstalled() {
+		return fmt.Errorf("softether vpnserver is not installed")
+	}
+	vpncmd := softetherBin("vpncmd")
+	if vpncmd == "" {
+		return fmt.Errorf("softether vpncmd binary not found")
+	}
+	settings, err := s.parseSettings(inbound)
+	if err != nil {
+		return fmt.Errorf("parse SoftEther inbound %d settings: %w", inbound.Id, err)
+	}
+	hub := settings.effectiveHub(inbound.Id)
+	managedHub, ownershipErr := softEtherResourceIsOwned(database.GetDB(), "hub", hub, inbound.Id)
+	if ownershipErr != nil { return ownershipErr }
+	if !managedHub { return fmt.Errorf("refusing to delete client from unowned SoftEther hub %q", hub) }
+	listOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserList").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("list SoftEther users in hub %s before deleting %q: %w: %s", hub, clientID, err, sanitizeSecretLog(strings.TrimSpace(string(listOut))))
+	}
+	if !softEtherUserExists(string(listOut), clientID) {
+		return nil // Idempotent: the user is already absent from this hub.
+	}
+	userOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserGet", clientID).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("inspect SoftEther user %q in hub %s before deletion: %w: %s", clientID, hub, err, sanitizeSecretLog(strings.TrimSpace(string(userOut))))
+	}
+	if softEtherUserDescription(string(userOut)) != "vpn-ui" {
+		return fmt.Errorf("refusing to delete unmanaged SoftEther user %q in hub %s", clientID, hub)
+	}
+	return runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserDelete", clientID)
+}
+
+// syncRuntimeHubClients updates only vpn-ui-managed users in already-existing,
+// enabled hubs. It deliberately does not create/delete hubs or listeners and does
+// not touch bridges, SecureNAT, DHCP, or network interfaces: those are inbound-level
+// settings whose reconciliation can affect every connected SoftEther session.
+func (s *SoftEtherService) syncRuntimeHubClients(inbounds []*model.Inbound) error {
+	vpncmd := softetherBin("vpncmd")
+	if vpncmd == "" {
+		return fmt.Errorf("softether vpncmd binary not found")
+	}
+	var ss SettingService
+	var radiusSecret string
+	if database.GetDB() != nil {
+		var secretErr error
+		radiusSecret, secretErr = ss.GetRadiusSecret()
+		if secretErr != nil {
+			return fmt.Errorf("read SoftEther RADIUS secret: %w", secretErr)
+		}
+	}
+	var firstErr error
+	recordErr := func(err error) {
+		if err != nil {
+			logger.Warning("SoftEther client reconciliation:", sanitizeSecretLog(err.Error()))
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	desiredByHub := make(map[string]map[string]bool)
+	disabledByHub := make(map[string]map[string]bool)
+	cleanupSafe := true
+	for _, ib := range inbounds {
+		if !ib.Enable {
+			continue
+		}
+		st, err := s.parseSettings(ib)
+		if err != nil {
+			cleanupSafe = false
+			recordErr(fmt.Errorf("inbound %d settings invalid: %w", ib.Id, err))
+			continue
+		}
+		hub := st.effectiveHub(ib.Id)
+		managedHub, ownershipErr := softEtherResourceIsOwned(database.GetDB(), "hub", hub, ib.Id)
+		if ownershipErr != nil {
+			recordErr(ownershipErr)
+			cleanupSafe = false
+			continue
+		}
+		if !managedHub {
+			recordErr(fmt.Errorf("refusing to reconcile clients in unowned SoftEther hub %q", hub))
+			cleanupSafe = false
+			continue
+		}
+		if desiredByHub[hub] == nil {
+			desiredByHub[hub] = make(map[string]bool)
+		}
+		desired := desiredByHub[hub]
+		for _, cl := range st.Clients {
+			id := strings.TrimSpace(cl.ID)
+			if id == "" {
+				continue
+			}
+			if !cl.Enable {
+				if disabledByHub[hub] == nil {
+					disabledByHub[hub] = make(map[string]bool)
+				}
+				disabledByHub[hub][id] = true
+				continue
+			}
+			desired[id] = true
+			wasManaged, ownershipErr := ensureSoftEtherUserManaged(vpncmd, hub, id)
+			if ownershipErr != nil {
+				recordErr(ownershipErr)
+				continue
+			}
+			if err := runVpncmdChecked(vpncmd, wasManaged, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserCreate", id, "/GROUP:none", "/REALNAME:none", "/NOTE:vpn-ui"); err != nil {
+				recordErr(err)
+				// Never apply authentication changes after a failed create. In
+				// particular, an AlreadyExists collision after an absent preflight
+				// must not modify the account that appeared in the meantime.
+				continue
+			}
+			if st.authMode() == "radius" {
+				recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserRadiusSet", id, "/ALIAS:none"))
+			} else if cl.Password != "" {
+				recordErr(runVpncmdScript(vpncmd, "/HUB:"+hub, "UserPasswordSet "+id+" /PASSWORD:"+cl.Password+"\n"))
+			}
+		}
+		if st.authMode() == "radius" && radiusSecret != "" {
+			recordErr(runVpncmdScript(vpncmd, "/HUB:"+hub, "RadiusServerSet 127.0.0.1:1812 /SECRET:"+radiusSecret+" /RETRY_INTERVAL:500\n"))
+		}
+	}
+	// A shared/custom hub can contain the same username in multiple inbounds.
+	// Defer disabled-user deletion until every enabled inbound has contributed its
+	// desired identities, and skip all cleanup if any inbound could not be parsed.
+	if cleanupSafe {
+		recordErr(deleteDisabledSoftEtherUsers(vpncmd, disabledByHub, desiredByHub))
+		for hub, desired := range desiredByHub {
+			recordErr(deleteStaleVpnUIUsers(vpncmd, hub, desired))
+		}
+	}
+	return firstErr
+}
+
 func (s *SoftEtherService) RestartServices() error {
 	if !softetherInstalled() {
 		return fmt.Errorf("softether vpnserver is not installed")
@@ -307,6 +473,291 @@ func (s *SoftEtherService) RestartServices() error {
 	return s.syncRuntimeHubs(inbounds)
 }
 
+// parseSoftEtherUserList extracts only explicit User Name fields from vpncmd output.
+func parseSoftEtherUserList(output string) []string {
+	var users []string
+	seen := make(map[string]bool)
+	for _, line := range strings.Split(output, "\n") {
+		parts := strings.SplitN(line, "|", 2)
+		if len(parts) != 2 || !strings.EqualFold(strings.TrimSpace(parts[0]), "User Name") {
+			continue
+		}
+		name := strings.TrimSpace(parts[1])
+		if name != "" && !seen[name] {
+			seen[name] = true
+			users = append(users, name)
+		}
+	}
+	return users
+}
+
+func softEtherUserExists(userListOutput, user string) bool {
+	for _, name := range parseSoftEtherUserList(userListOutput) {
+		if name == user {
+			return true
+		}
+	}
+	return false
+}
+
+// softEtherUserDescription reads the ownership marker from UserGet output.
+// SoftEther calls this field "Description" in its command reference.
+func softEtherUserDescription(output string) string {
+	for _, line := range strings.Split(output, "\n") {
+		parts := strings.SplitN(line, "|", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		field := strings.TrimSpace(parts[0])
+		if strings.EqualFold(field, "Description") || strings.EqualFold(field, "Note") {
+			return strings.TrimSpace(parts[1])
+		}
+	}
+	return ""
+}
+
+func deleteDisabledSoftEtherUsers(vpncmd string, disabledByHub, desiredByHub map[string]map[string]bool) error {
+	var firstErr error
+	for hub, disabled := range disabledByHub {
+		desired := desiredByHub[hub]
+		for user := range disabled {
+			if desired[user] {
+				continue
+			}
+			if err := deleteSoftEtherUserIfManaged(vpncmd, hub, user); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	return firstErr
+}
+
+// ensureSoftEtherUserManaged prevents a panel client ID collision from taking
+// ownership of or changing a manually-created SoftEther account. New users are
+// created with the vpn-ui marker; existing users must already carry that marker.
+func ensureSoftEtherUserManaged(vpncmd, hub, user string) (bool, error) {
+	listOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserList").CombinedOutput()
+	if err != nil {
+		return false, fmt.Errorf("list users in hub %s before reconciling %q: %w: %s", hub, user, err, sanitizeSecretLog(strings.TrimSpace(string(listOut))))
+	}
+	if !softEtherUserExists(string(listOut), user) {
+		// The account was absent during preflight. If another actor creates it
+		// before UserCreate, that AlreadyExists response must remain a collision.
+		return false, nil
+	}
+	userOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserGet", user).CombinedOutput()
+	if err != nil {
+		return false, fmt.Errorf("inspect user %q in hub %s before reconciliation: %w: %s", user, hub, err, sanitizeSecretLog(strings.TrimSpace(string(userOut))))
+	}
+	if softEtherUserDescription(string(userOut)) != "vpn-ui" {
+		return false, fmt.Errorf("refusing to modify unmanaged SoftEther user %q in hub %s", user, hub)
+	}
+	return true, nil
+}
+
+func deleteSoftEtherUserIfManaged(vpncmd, hub, user string) error {
+	listOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserList").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("list users in hub %s before deleting %q: %w: %s", hub, user, err, sanitizeSecretLog(strings.TrimSpace(string(listOut))))
+	}
+	if !softEtherUserExists(string(listOut), user) {
+		return nil
+	}
+	userOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserGet", user).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("inspect user %q in hub %s before disabled-client cleanup: %w: %s", user, hub, err, sanitizeSecretLog(strings.TrimSpace(string(userOut))))
+	}
+	if softEtherUserDescription(string(userOut)) != "vpn-ui" {
+		// A matching username is not proof of ownership. Never remove an
+		// unmanaged/manual account merely because a panel client is disabled.
+		return nil
+	}
+	return runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserDelete", user)
+}
+
+func deleteSoftEtherUserIfPresent(vpncmd, hub, user string) error {
+	listOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserList").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("list users in hub %s before deleting %q: %w: %s", hub, user, err, sanitizeSecretLog(strings.TrimSpace(string(listOut))))
+	}
+	if !softEtherUserExists(string(listOut), user) {
+		return nil
+	}
+	return runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserDelete", user)
+}
+
+func deleteStaleVpnUIUsers(vpncmd, hub string, desired map[string]bool) error {
+	listOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserList").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("list users in hub %s for stale cleanup: %w: %s", hub, err, sanitizeSecretLog(strings.TrimSpace(string(listOut))))
+	}
+	var firstErr error
+	for _, user := range parseSoftEtherUserList(string(listOut)) {
+		if desired[user] {
+			continue
+		}
+		userOut, getErr := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserGet", user).CombinedOutput()
+		if getErr != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("inspect user %q in hub %s before stale cleanup: %w: %s", user, hub, getErr, sanitizeSecretLog(strings.TrimSpace(string(userOut))))
+			}
+			continue
+		}
+		if softEtherUserDescription(string(userOut)) != "vpn-ui" {
+			continue
+		}
+		if delErr := runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserDelete", user); delErr != nil && firstErr == nil {
+			firstErr = delErr
+		}
+	}
+	return firstErr
+}
+
+
+// ensureSoftEtherResourceOwned creates a SoftEther resource only through vpncmd and
+// persists durable ownership before any dependent settings are changed. An
+// already-existing resource is manageable only when this database has a matching
+// ownership record; names and ports alone are never evidence of ownership.
+func ensureSoftEtherResourceOwned(vpncmd, resourceType, resourceKey string, inboundID int, args ...string) (bool, error) {
+	db := database.GetDB()
+	if db == nil { return false, fmt.Errorf("SoftEther ownership database unavailable") }
+	out, commandErr := exec.Command(vpncmd, args...).CombinedOutput()
+	message := sanitizeSecretLog(strings.TrimSpace(string(out)))
+	alreadyExists := strings.Contains(strings.ToLower(message), "already exists")
+	if commandErr == nil && !alreadyExists {
+		if err := persistSoftEtherResourceOwnership(db, resourceType, resourceKey, inboundID); err != nil {
+			return false, fmt.Errorf("persist ownership for newly-created SoftEther %s %q: %w", resourceType, resourceKey, err)
+		}
+		return true, nil
+	}
+	if !alreadyExists {
+		if message != "" { return false, fmt.Errorf("create SoftEther %s %q: %w: %s", resourceType, resourceKey, commandErr, message) }
+		return false, fmt.Errorf("create SoftEther %s %q: %w", resourceType, resourceKey, commandErr)
+	}
+	var owned model.SoftEtherResourceOwnership
+	if err := db.Where("resource_type = ? AND resource_key = ?", resourceType, resourceKey).First(&owned).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) { return false, nil }
+		return false, fmt.Errorf("read SoftEther ownership for %s %q: %w", resourceType, resourceKey, err)
+	}
+	if err := persistSoftEtherResourceBinding(db, owned.Id, inboundID); err != nil {
+		return false, fmt.Errorf("bind existing managed SoftEther %s %q to inbound %d: %w", resourceType, resourceKey, inboundID, err)
+	}
+	return true, nil
+}
+
+// AdoptInboundResources explicitly adopts pre-existing SoftEther infrastructure for
+// one enabled local inbound. It performs only read-only vpncmd inventory commands;
+// ownership markers are committed only after every required resource matches exactly.
+func (s *SoftEtherService) AdoptInboundResources(inboundID int, confirmed bool) error {
+	return adoptSoftEtherInboundResources(database.GetDB(), softetherBin("vpncmd"), inboundID, confirmed)
+}
+
+func adoptSoftEtherInboundResources(db *gorm.DB, vpncmd string, inboundID int, confirmed bool) error {
+	if !confirmed {
+		return fmt.Errorf("explicit adoption confirmation is required")
+	}
+	if db == nil {
+		return fmt.Errorf("SoftEther adoption database unavailable")
+	}
+	if strings.TrimSpace(vpncmd) == "" {
+		return fmt.Errorf("SoftEther vpncmd binary not found")
+	}
+	var inbound model.Inbound
+	if err := db.Where("id = ? AND node_id = 0 AND protocol = ?", inboundID, model.SOFTETHER).First(&inbound).Error; err != nil {
+		return fmt.Errorf("load local SoftEther inbound %d: %w", inboundID, err)
+	}
+	if !inbound.Enable {
+		return fmt.Errorf("only enabled SoftEther inbounds can adopt runtime resources")
+	}
+	settings, err := (&SoftEtherService{}).parseSettings(&inbound)
+	if err != nil {
+		return fmt.Errorf("SoftEther inbound %d settings invalid: %w", inboundID, err)
+	}
+	hub := settings.effectiveHub(inboundID)
+	type resource struct{ kind, key string }
+	resources := []resource{{kind: "hub", key: hub}}
+	hubOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "HubList").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("read SoftEther HubList: %w: %s", err, sanitizeSecretLog(strings.TrimSpace(string(hubOut))))
+	}
+	if !softEtherHubListContains(string(hubOut), hub) {
+		return fmt.Errorf("cannot adopt SoftEther Hub %q: exact HubList entry not found", hub)
+	}
+	if inbound.Port > 0 {
+		listenerOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "ListenerList").CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("read SoftEther ListenerList: %w: %s", err, sanitizeSecretLog(strings.TrimSpace(string(listenerOut))))
+		}
+		if !softEtherListenerListContains(string(listenerOut), inbound.Port) {
+			return fmt.Errorf("cannot adopt SoftEther listener %d: exact TCP listener not found", inbound.Port)
+		}
+		resources = append(resources, resource{kind: "listener", key: strconv.Itoa(inbound.Port)})
+	}
+	if netAddr, _ := softetherBlockFor(&inbound, settings); netAddr != nil && netAddr.To4() != nil {
+		device := fmt.Sprintf("se%d", inbound.Id)
+		bridgeOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "BridgeList").CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("read SoftEther BridgeList: %w: %s", err, sanitizeSecretLog(strings.TrimSpace(string(bridgeOut))))
+		}
+		if !softEtherBridgeListContains(string(bridgeOut), hub, device) {
+			return fmt.Errorf("cannot adopt SoftEther bridge %s/%s: exact Hub/device pair not found", hub, device)
+		}
+		resources = append(resources, resource{kind: "bridge", key: hub + "/" + device})
+	}
+	// All inventory checks have succeeded. Persist the complete ownership set and
+	// bindings atomically so a DB failure cannot leave a partially adopted inbound.
+	return db.Transaction(func(tx *gorm.DB) error {
+		for _, item := range resources {
+			var owned model.SoftEtherResourceOwnership
+			err := tx.Where("resource_type = ? AND resource_key = ?", item.kind, item.key).First(&owned).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				owned = model.SoftEtherResourceOwnership{ResourceType: item.kind, ResourceKey: item.key, CreatedAt: time.Now().Unix()}
+				if err := tx.Create(&owned).Error; err != nil {
+					return fmt.Errorf("record adopted SoftEther %s %q: %w", item.kind, item.key, err)
+				}
+			} else if err != nil {
+				return fmt.Errorf("read ownership for SoftEther %s %q: %w", item.kind, item.key, err)
+			}
+			if err := persistSoftEtherResourceBinding(tx, owned.Id, inboundID); err != nil {
+				return fmt.Errorf("bind adopted SoftEther %s %q to inbound %d: %w", item.kind, item.key, inboundID, err)
+			}
+		}
+		return nil
+	})
+}
+
+func persistSoftEtherResourceOwnership(db *gorm.DB, resourceType, resourceKey string, inboundID int) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		var owned model.SoftEtherResourceOwnership
+		err := tx.Where("resource_type = ? AND resource_key = ?", resourceType, resourceKey).First(&owned).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			owned = model.SoftEtherResourceOwnership{ResourceType: resourceType, ResourceKey: resourceKey, CreatedAt: time.Now().Unix()}
+			if err := tx.Create(&owned).Error; err != nil { return err }
+		} else if err != nil { return err }
+		return persistSoftEtherResourceBinding(tx, owned.Id, inboundID)
+	})
+}
+
+func persistSoftEtherResourceBinding(tx *gorm.DB, resourceID, inboundID int) error {
+	var binding model.SoftEtherResourceBinding
+	err := tx.Where("resource_id = ? AND inbound_id = ?", resourceID, inboundID).First(&binding).Error
+	if err == nil { return nil }
+	if !errors.Is(err, gorm.ErrRecordNotFound) { return err }
+	return tx.Create(&model.SoftEtherResourceBinding{ResourceID: resourceID, InboundID: inboundID, CreatedAt: time.Now().Unix()}).Error
+}
+
+func softEtherResourceIsOwned(db *gorm.DB, resourceType, resourceKey string, inboundID int) (bool, error) {
+	if db == nil { return false, fmt.Errorf("SoftEther ownership database unavailable") }
+	var owned model.SoftEtherResourceOwnership
+	if err := db.Where("resource_type = ? AND resource_key = ?", resourceType, resourceKey).First(&owned).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) { return false, nil }
+		return false, err
+	}
+	var count int64
+	if err := db.Model(&model.SoftEtherResourceBinding{}).Where("resource_id = ? AND inbound_id = ?", owned.Id, inboundID).Count(&count).Error; err != nil { return false, err }
+	return count == 1, nil
+}
+
 func runVpncmdChecked(vpncmd string, allowAlreadyExists bool, args ...string) error {
 	out, err := exec.Command(vpncmd, args...).CombinedOutput()
 	if err == nil {
@@ -333,7 +784,11 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 	var ss SettingService
 	var radiusSecret string
 	if database.GetDB() != nil {
-		radiusSecret, _ = ss.GetRadiusSecret()
+		var secretErr error
+		radiusSecret, secretErr = ss.GetRadiusSecret()
+		if secretErr != nil {
+			return fmt.Errorf("read SoftEther RADIUS secret: %w", secretErr)
+		}
 	}
 	var firstErr error
 	recordErr := func(err error) {
@@ -344,23 +799,42 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 			}
 		}
 	}
+	desiredByHub := make(map[string]map[string]bool)
+	disabledByHub := make(map[string]map[string]bool)
+	cleanupSafe := true
 	for _, ib := range inbounds {
 		st, err := s.parseSettings(ib)
 		if err != nil {
+			cleanupSafe = false
 			recordErr(fmt.Errorf("inbound %d settings invalid: %w", ib.Id, err))
 			continue
 		}
 		hub := st.effectiveHub(ib.Id)
 		if !ib.Enable {
-			_ = exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "HubDelete", hub).Run()
-			if ib.Port > 0 {
-				_ = exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "ListenerDelete", strconv.Itoa(ib.Port)).Run()
-			}
+			// Hub and Listener resources may be shared with manually configured
+			// SoftEther services. The current schema has no durable ownership marker
+			// for either resource, so startup reconciliation must never delete them
+			// based only on an inbound being disabled or a name/port being unused.
+			// This intentionally prefers a possible orphan over deleting user-owned
+			// infrastructure. Cleanup can be re-enabled once ownership is persisted.
 			continue
 		}
-		recordErr(runVpncmdChecked(vpncmd, true, "localhost", "/SERVER", "/CMD", "HubCreate", hub, "/PASSWORD:"))
+		hubManaged, hubErr := ensureSoftEtherResourceOwned(vpncmd, "hub", hub, ib.Id, "localhost", "/SERVER", "/CMD", "HubCreate", hub, "/PASSWORD:")
+		if hubErr != nil {
+			recordErr(hubErr)
+			continue
+		}
+		if !hubManaged {
+			recordErr(fmt.Errorf("refusing to modify unowned SoftEther hub %q; explicit owner adoption is required", hub))
+			continue
+		}
 		if ib.Port > 0 {
-			recordErr(runVpncmdChecked(vpncmd, true, "localhost", "/SERVER", "/CMD", "ListenerCreate", strconv.Itoa(ib.Port)))
+			listenerManaged, listenerErr := ensureSoftEtherResourceOwned(vpncmd, "listener", strconv.Itoa(ib.Port), ib.Id, "localhost", "/SERVER", "/CMD", "ListenerCreate", strconv.Itoa(ib.Port))
+			if listenerErr != nil {
+				recordErr(listenerErr)
+			} else if !listenerManaged {
+				recordErr(fmt.Errorf("SoftEther listener %d already exists without a panel ownership record; leaving it untouched", ib.Port))
+			}
 		}
 		if st.authMode() == "radius" && radiusSecret != "" {
 			recordErr(runVpncmdScript(vpncmd, "/HUB:"+hub, "RadiusServerSet 127.0.0.1:1812 /SECRET:"+radiusSecret+" /RETRY_INTERVAL:500\n"))
@@ -387,48 +861,70 @@ func (s *SoftEtherService) syncRuntimeHubs(inbounds []*model.Inbound) error {
 				tapDev := fmt.Sprintf("se%d", ib.Id)
 				kernelTap := "tap_" + tapDev
 				vhIP := fmt.Sprintf("%d.%d.%d.254", ip4[0], ip4[1], ip4[2])
-				recordErr(runVpncmdChecked(vpncmd, true, "localhost", "/SERVER", "/CMD", "BridgeCreate", hub, "/DEVICE:"+tapDev, "/TAP:yes"))
-				_ = exec.Command("ip", "addr", "replace", fmt.Sprintf("%s/%d", gw, prefix), "dev", kernelTap).Run()
-				_ = exec.Command("ip", "link", "set", kernelTap, "up").Run()
-				recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "SecureNatEnable"))
-				recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "SecureNatHostSet", "/MAC:none", "/IP:"+vhIP, "/MASK:"+maskStr))
-				recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "NatDisable"))
-				recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "DhcpSet",
-					"/START:"+startIP, "/END:"+endIP, "/MASK:"+maskStr, "/EXPIRE:7200",
-					"/GW:"+gw, "/DNS:"+dns1, "/DNS2:"+dns2, "/DOMAIN:none", "/LOG:no"))
+				bridgeKey := hub + "/" + tapDev
+				bridgeManaged, bridgeErr := ensureSoftEtherResourceOwned(vpncmd, "bridge", bridgeKey, ib.Id, "localhost", "/SERVER", "/CMD", "BridgeCreate", hub, "/DEVICE:"+tapDev, "/TAP:yes")
+				if bridgeErr != nil {
+					recordErr(bridgeErr)
+				} else if !bridgeManaged {
+					recordErr(fmt.Errorf("SoftEther bridge %q already exists without a panel ownership record; leaving TAP and Hub networking settings untouched", bridgeKey))
+				} else {
+					_ = exec.Command("ip", "addr", "replace", fmt.Sprintf("%s/%d", gw, prefix), "dev", kernelTap).Run()
+					_ = exec.Command("ip", "link", "set", kernelTap, "up").Run()
+					recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "SecureNatEnable"))
+					recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "SecureNatHostSet", "/MAC:none", "/IP:"+vhIP, "/MASK:"+maskStr))
+					recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "NatDisable"))
+					recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "DhcpSet",
+						"/START:"+startIP, "/END:"+endIP, "/MASK:"+maskStr, "/EXPIRE:7200",
+						"/GW:"+gw, "/DNS:"+dns1, "/DNS2:"+dns2, "/DOMAIN:none", "/LOG:no"))
+				}
 			}
 		}
-		desired := map[string]bool{}
+		if desiredByHub[hub] == nil {
+			desiredByHub[hub] = make(map[string]bool)
+		}
+		desired := desiredByHub[hub]
 		for _, cl := range st.Clients {
 			id := strings.TrimSpace(cl.ID)
 			if id == "" {
 				continue
 			}
 			if !cl.Enable {
-				_ = exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserDelete", id).Run()
+				if disabledByHub[hub] == nil {
+					disabledByHub[hub] = make(map[string]bool)
+				}
+				disabledByHub[hub][id] = true
 				continue
 			}
 			desired[id] = true
-			recordErr(runVpncmdChecked(vpncmd, true, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserCreate", id, "/GROUP:none", "/REALNAME:none", "/NOTE:vpn-ui"))
+			// Full startup reconciliation must enforce the same ownership boundary
+			// as client-only reconciliation. A manually-created SoftEther account
+			// may share a client ID; never adopt it or change its credentials.
+			wasManaged, ownershipErr := ensureSoftEtherUserManaged(vpncmd, hub, id)
+			if ownershipErr != nil {
+				recordErr(ownershipErr)
+				continue
+			}
+			if err := runVpncmdChecked(vpncmd, wasManaged, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserCreate", id, "/GROUP:none", "/REALNAME:none", "/NOTE:vpn-ui"); err != nil {
+				recordErr(err)
+				// Never apply authentication changes after a failed create. In
+				// particular, an AlreadyExists collision after an absent preflight
+				// must not modify the account that appeared in the meantime.
+				continue
+			}
 			if st.authMode() == "radius" {
 				recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserRadiusSet", id, "/ALIAS:none"))
 			} else if cl.Password != "" {
 				recordErr(runVpncmdScript(vpncmd, "/HUB:"+hub, "UserPasswordSet "+id+" /PASSWORD:"+cl.Password+"\n"))
 			}
 		}
-		// Remove stale vpn-ui users deleted from the inbound.
-		if listOut, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserList").CombinedOutput(); err == nil {
-			for _, ln := range strings.Split(string(listOut), "\n") {
-				if strings.Contains(ln, "User Name") {
-					parts := strings.SplitN(ln, "|", 2)
-					if len(parts) == 2 {
-						u := strings.TrimSpace(parts[1])
-						if u != "" && !desired[u] {
-							recordErr(runVpncmdChecked(vpncmd, false, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "UserDelete", u))
-						}
-					}
-				}
-			}
+	}
+	// Do not remove accounts when a settings parse failure makes the hub's full
+	// desired-user set unknowable. For shared hubs, enabled identities always win
+	// over a disabled duplicate from another inbound.
+	if cleanupSafe {
+		recordErr(deleteDisabledSoftEtherUsers(vpncmd, disabledByHub, desiredByHub))
+		for hub, desired := range desiredByHub {
+			recordErr(deleteStaleVpnUIUsers(vpncmd, hub, desired))
 		}
 	}
 	return firstErr
@@ -537,48 +1033,171 @@ func SoftEtherHealthCheck() (bool, string) {
 		}
 		return false, "softether vpnserver process is stopped"
 	}
-	if vpncmd := softetherBin("vpncmd"); vpncmd != "" {
-		out, err := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "ServerInfoGet").CombinedOutput()
-		if err != nil {
-			return false, "vpncmd ServerInfoGet failed: " + sanitizeSecretLog(strings.TrimSpace(string(out)))
+	vpncmd := softetherBin("vpncmd")
+	if vpncmd == "" {
+		return false, "softether vpncmd binary not found"
+	}
+	out, err := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "ServerInfoGet").CombinedOutput()
+	if err != nil {
+		return false, "vpncmd ServerInfoGet failed: " + sanitizeSecretLog(strings.TrimSpace(string(out)))
+	}
+	inbounds, err := (&SoftEtherService{}).GetSoftEtherInbounds()
+	if err != nil {
+		return false, "read SoftEther inbounds failed: " + err.Error()
+	}
+	var hubList, listenerList, bridgeList string
+	for _, ib := range inbounds {
+		if !ib.Enable {
+			continue
 		}
-		if inbounds, ierr := (&SoftEtherService{}).GetSoftEtherInbounds(); ierr == nil {
-			var hubList, listenerList string
-			for _, ib := range inbounds {
-				if !ib.Enable {
-					continue
+		st, serr := (&SoftEtherService{}).parseSettings(ib)
+		if serr != nil {
+			return false, fmt.Sprintf("softether inbound %d settings invalid: %v", ib.Id, serr)
+		}
+		hub := st.effectiveHub(ib.Id)
+		if hubList == "" {
+			ho, herr := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "HubList").CombinedOutput()
+			if herr != nil {
+				return false, "vpncmd HubList failed: " + sanitizeSecretLog(strings.TrimSpace(string(ho)))
+			}
+			hubList = string(ho)
+		}
+		if !softEtherHubListContains(hubList, hub) {
+			return false, fmt.Sprintf("softether hub %s missing for inbound %d", hub, ib.Id)
+		}
+		if ib.Port > 0 {
+			if listenerList == "" {
+				lo, lerr := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "ListenerList").CombinedOutput()
+				if lerr != nil {
+					return false, "vpncmd ListenerList failed: " + sanitizeSecretLog(strings.TrimSpace(string(lo)))
 				}
-				if hubList == "" {
-					ho, herr := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "HubList").CombinedOutput()
-					if herr != nil {
-						return false, "vpncmd HubList failed: " + sanitizeSecretLog(strings.TrimSpace(string(ho)))
-					}
-					hubList = string(ho)
+				listenerList = string(lo)
+			}
+			if !softEtherListenerListContains(listenerList, ib.Port) {
+				return false, fmt.Sprintf("softether listener port %d missing for inbound %d", ib.Port, ib.Id)
+			}
+		}
+		if netAddr, _ := softetherBlockFor(ib, st); netAddr != nil && netAddr.To4() != nil {
+			if bridgeList == "" {
+				bo, berr := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "BridgeList").CombinedOutput()
+				if berr != nil {
+					return false, "vpncmd BridgeList failed: " + sanitizeSecretLog(strings.TrimSpace(string(bo)))
 				}
-				st, serr := (&SoftEtherService{}).parseSettings(ib)
-				if serr != nil {
-					return false, fmt.Sprintf("softether inbound %d settings invalid: %v", ib.Id, serr)
-				}
-				hub := st.effectiveHub(ib.Id)
-				if !strings.Contains(hubList, hub) {
-					return false, fmt.Sprintf("softether hub %s missing for inbound %d", hub, ib.Id)
-				}
-				if ib.Port > 0 {
-					if listenerList == "" {
-						lo, lerr := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "ListenerList").CombinedOutput()
-						if lerr != nil {
-							return false, "vpncmd ListenerList failed: " + sanitizeSecretLog(strings.TrimSpace(string(lo)))
-						}
-						listenerList = string(lo)
-					}
-					if !strings.Contains(listenerList, strconv.Itoa(ib.Port)) {
-						return false, fmt.Sprintf("softether listener port %d missing for inbound %d", ib.Port, ib.Id)
-					}
-				}
+				bridgeList = string(bo)
+			}
+			device := fmt.Sprintf("se%d", ib.Id)
+			if !softEtherBridgeListContains(bridgeList, hub, device) {
+				return false, fmt.Sprintf("softether bridge %s/%s missing for inbound %d", hub, device, ib.Id)
 			}
 		}
 	}
 	return true, "softether vpnserver healthy"
+}
+
+func softEtherKeyValueContains(output, key, expected string) bool {
+	for _, line := range strings.Split(output, "\n") {
+		parts := strings.SplitN(line, "|", 2)
+		if len(parts) == 2 && strings.EqualFold(strings.TrimSpace(parts[0]), key) && strings.TrimSpace(parts[1]) == expected {
+			return true
+		}
+	}
+	return false
+}
+
+func softEtherTableRows(output string) [][]string {
+	lines := strings.Split(output, "\n")
+	for i, line := range lines {
+		if !strings.Contains(line, "|") || i+1 >= len(lines) {
+			continue
+		}
+		separator := lines[i+1]
+		if !strings.Contains(separator, "+") || !strings.Contains(separator, "-") {
+			continue
+		}
+		header := strings.Split(line, "|")
+		for j := range header { header[j] = strings.TrimSpace(header[j]) }
+		rows := [][]string{header}
+		for _, next := range lines[i+2:] {
+			if !strings.Contains(next, "|") { break }
+			row := strings.Split(next, "|")
+			for j := range row { row[j] = strings.TrimSpace(row[j]) }
+			rows = append(rows, row)
+		}
+		return rows
+	}
+	return nil
+}
+
+// HubList's Item|Value output is a sequence of independently delimited records.
+func softEtherHubListContains(output, hub string) bool {
+	lines := strings.Split(output, "\n")
+	var currentHub, currentStatus string
+	flush := func() bool {
+		ok := currentHub == hub && strings.EqualFold(currentStatus, "Online")
+		currentHub, currentStatus = "", ""
+		return ok
+	}
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.Contains(trimmed, "+") && strings.Contains(trimmed, "-") {
+			if flush() { return true }
+			continue
+		}
+		parts := strings.SplitN(line, "|", 2)
+		if len(parts) != 2 { continue }
+		key, value := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
+		switch {
+		case strings.EqualFold(key, "Virtual Hub Name"):
+			if currentHub != "" && flush() { return true }
+			currentHub = value
+		case strings.EqualFold(key, "Status"):
+			currentStatus = value
+		}
+	}
+	return flush()
+}
+
+func softEtherListenerListContains(output string, port int) bool {
+	if port <= 0 { return false }
+	rows := softEtherTableRows(output)
+	if len(rows) < 2 { return false }
+	portCol, statusCol := -1, -1
+	for i, header := range rows[0] {
+		switch {
+		case strings.EqualFold(header, "Port Number"): portCol = i
+		case strings.EqualFold(header, "Status"): statusCol = i
+		}
+	}
+	if portCol < 0 || statusCol < 0 { return false }
+	for _, row := range rows[1:] {
+		if portCol >= len(row) || statusCol >= len(row) { continue }
+		fields := strings.Fields(row[portCol])
+		if len(fields) == 2 && strings.EqualFold(fields[0], "TCP") && fields[1] == strconv.Itoa(port) && strings.EqualFold(row[statusCol], "Listening") {
+			return true
+		}
+	}
+	return false
+}
+
+func softEtherBridgeListContains(output, hub, device string) bool {
+	rows := softEtherTableRows(output)
+	if len(rows) < 2 { return false }
+	hubCol, deviceCol, statusCol := -1, -1, -1
+	for i, header := range rows[0] {
+		switch {
+		case strings.EqualFold(header, "Virtual Hub Name"): hubCol = i
+		case strings.EqualFold(header, "Network Adapter or Tap Device Name"): deviceCol = i
+		case strings.EqualFold(header, "Status"): statusCol = i
+		}
+	}
+	if hubCol < 0 || deviceCol < 0 || statusCol < 0 { return false }
+	for _, row := range rows[1:] {
+		if hubCol < len(row) && deviceCol < len(row) && statusCol < len(row) &&
+			row[hubCol] == hub && row[deviceCol] == device && strings.EqualFold(row[statusCol], "Operating") {
+			return true
+		}
+	}
+	return false
 }
 
 func sanitizeSecretLog(s string) string {

@@ -174,7 +174,11 @@ func TestCharonNeededAndSharedRadiusForIpsecAndIkev2(t *testing.T) {
 		t.Fatalf("create ipsec inbound: %v", err)
 	}
 
-	if !charonNeeded() {
+	needed, err := charonNeeded()
+	if err != nil {
+		t.Fatalf("charonNeeded() error: %v", err)
+	}
+	if !needed {
 		t.Fatalf("charonNeeded() = false for ipsec-only inbound, want true")
 	}
 
@@ -190,6 +194,44 @@ func TestCharonNeededAndSharedRadiusForIpsecAndIkev2(t *testing.T) {
 	ip, denied := rs.getClientIP("ikev2", 0, "ipsec_alice", "", 0)
 	if denied || ip == nil || !strings.HasPrefix(ip.String(), "10.10.2.") {
 		t.Fatalf("getClientIP = (%v, denied=%v), want 10.10.2.x and denied=false", ip, denied)
+	}
+}
+
+
+func TestCharonNeededFailsClosedOnMalformedGREInboundSettings(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "charon_gre_settings_error.db")); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+
+	if err := database.GetDB().Create(&model.Inbound{
+		Id: 710, Protocol: model.GRE, Tag: "gre-710", Enable: true, Settings: "{invalid-json",
+	}).Error; err != nil {
+		t.Fatalf("create malformed GRE inbound: %v", err)
+	}
+	if needed, err := charonNeeded(); err == nil {
+		t.Fatalf("charonNeeded() = (%v, nil), want malformed GRE settings error", needed)
+	}
+}
+
+func TestCharonNeededKeepsGRERequirementWhenPSKIsMissing(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "charon_gre_missing_psk.db")); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+
+	if err := database.GetDB().Create(&model.Inbound{
+		Id: 711, Protocol: model.GRE, Tag: "gre-711", Enable: true,
+		Settings: `{"ipsecEnable":true,"ipsecPsk":""}`,
+	}).Error; err != nil {
+		t.Fatalf("create GRE inbound: %v", err)
+	}
+	needed, err := charonNeeded()
+	if err != nil {
+		t.Fatalf("charonNeeded(): %v", err)
+	}
+	if !needed {
+		t.Fatal("charonNeeded() = false with GRE IPsec enabled but PSK missing; shared charon must remain required")
 	}
 }
 
@@ -254,7 +296,11 @@ func TestSharedCharonLifecycleAndAmbiguity(t *testing.T) {
 
 	// Disable ikev2 inbound -> charonNeeded() must stay true for ipsec, and resolver must pick ipsec!
 	db.Model(&model.Inbound{}).Where("id = ?", 602).Update("enable", false)
-	if !charonNeeded() {
+	needed, err := charonNeeded()
+	if err != nil {
+		t.Fatalf("charonNeeded() error after disabling IKEv2: %v", err)
+	}
+	if !needed {
 		t.Fatalf("charonNeeded() must remain true when ikev2 is disabled and ipsec is enabled")
 	}
 	ib, ident, err := rs.resolveIkev2AuthInboundAndIdentity(db, 0, "shared_user")
@@ -264,7 +310,11 @@ func TestSharedCharonLifecycleAndAmbiguity(t *testing.T) {
 
 	// Disable ipsec inbound -> charonNeeded() becomes false.
 	db.Model(&model.Inbound{}).Where("id = ?", 601).Update("enable", false)
-	if charonNeeded() {
+	needed, err = charonNeeded()
+	if err != nil {
+		t.Fatalf("charonNeeded() error after disabling IPsec: %v", err)
+	}
+	if needed {
 		t.Fatalf("charonNeeded() must be false when both ikev2 and ipsec are disabled")
 	}
 }
@@ -277,11 +327,15 @@ func TestSoftEtherLocalBridgeTapAndUserSync(t *testing.T) {
 	tmp := t.TempDir()
 	logFile := filepath.Join(tmp, "vpncmd.log")
 	vpncmdPath := filepath.Join(tmp, "vpncmd")
-	script := "#!/bin/sh\necho \"$*\" >> " + logFile + "\nif echo \"$*\" | grep -q UserList; then echo 'User Name |stale_user'; fi\nexit 0\n"
+	script := "#!/bin/sh\necho \"$*\" >> " + logFile + "\nif echo \"$*\" | grep -q UserList; then echo 'User Name | stale_user'; fi\nif echo \"$*\" | grep -q UserGet; then echo 'Description | vpn-ui'; fi\nexit 0\n"
 	if err := os.WriteFile(vpncmdPath, []byte(script), 0o755); err != nil {
 		t.Fatalf("write mock vpncmd: %v", err)
 	}
 	t.Setenv("PATH", tmp+":"+os.Getenv("PATH"))
+	var settingService SettingService
+	if err := settingService.SetRadiusSecret("test-radius-secret"); err != nil {
+		t.Fatalf("set test RADIUS secret: %v", err)
+	}
 
 	seSt, _ := json.Marshal(softetherSettings{
 		HubName:  "VPN_77",
@@ -290,7 +344,9 @@ func TestSoftEtherLocalBridgeTapAndUserSync(t *testing.T) {
 		Clients:  []ikev2Client{{ID: "se_alice", Password: "pw", Email: "se_alice@test", Enable: true}},
 	})
 	svc := &SoftEtherService{}
-	svc.syncRuntimeHubs([]*model.Inbound{{Id: 77, Protocol: model.SOFTETHER, Port: 5555, Enable: true, Settings: string(seSt)}})
+	if err := svc.syncRuntimeHubs([]*model.Inbound{{Id: 77, Protocol: model.SOFTETHER, Port: 5555, Enable: true, Settings: string(seSt)}}); err != nil {
+		t.Fatalf("syncRuntimeHubs: %v", err)
+	}
 
 	raw, err := os.ReadFile(logFile)
 	if err != nil {
@@ -615,5 +671,203 @@ func TestSoftEtherSyncPropagatesVpncmdError(t *testing.T) {
 	svc := &SoftEtherService{}
 	if err := svc.syncRuntimeHubs([]*model.Inbound{{Id: 99, Protocol: model.SOFTETHER, Port: 5599, Enable: true, Settings: string(seSt)}}); err == nil {
 		t.Fatalf("expected syncRuntimeHubs to return error when vpncmd fails")
+	}
+}
+
+func TestCharonNeededFailsClosedWhenVpnOutboundSettingsAreUnreadable(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "charon_outbound_setting_error.db")); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+
+	var settings SettingService
+	if err := settings.setString(vpnOutboundsSettingKey, "{invalid"); err != nil {
+		t.Fatalf("write malformed vpn outbound setting: %v", err)
+	}
+	if needed, err := charonNeeded(); err == nil {
+		t.Fatalf("charonNeeded() = (%v, nil), want decode error for malformed vpn outbound settings", needed)
+	}
+
+	for _, raw := range []string{
+		`[{"kind":"l2tp","enable":true,"settings":[]}]`,
+		`[{"kind":"gre","enable":true,"settings":[]}]`,
+	} {
+		if err := settings.setString(vpnOutboundsSettingKey, raw); err != nil {
+			t.Fatalf("write malformed nested vpn outbound settings: %v", err)
+		}
+		if needed, err := charonNeeded(); err == nil {
+			t.Fatalf("charonNeeded() = (%v, nil), want nested outbound settings decode error for %s", needed, raw)
+		}
+	}
+	if err := settings.setString(vpnOutboundsSettingKey, ""); err != nil {
+		t.Fatalf("clear vpn outbound setting: %v", err)
+	}
+	if err := database.GetDB().Migrator().DropTable(&model.Setting{}); err != nil {
+		t.Fatalf("drop settings table: %v", err)
+	}
+	if needed, err := charonNeeded(); err == nil {
+		t.Fatalf("charonNeeded() = (%v, nil), want database error when vpn outbound settings are unreadable", needed)
+	}
+	if _, err := buildCharonConf(); err == nil {
+		t.Fatal("buildCharonConf() must return the RADIUS setting read error")
+	}
+}
+
+
+// A malformed enabled inbound can hide a custom HubName that aliases a generated
+// hub scheduled for retirement. Runtime cleanup must fail closed rather than delete
+// a hub/listener based on an incomplete view of the configured inbounds.
+func TestSoftEtherInvalidInboundSettingsPreventDestructiveCleanup(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "se_cleanup.db")); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+	tmp := t.TempDir()
+	logFile := filepath.Join(tmp, "vpncmd.log")
+	vpncmdPath := filepath.Join(tmp, "vpncmd")
+	script := "#!/bin/sh\necho \"$*\" >> " + logFile + "\nexit 0\n"
+	if err := os.WriteFile(vpncmdPath, []byte(script), 0o755); err != nil {
+		t.Fatalf("write mock vpncmd: %v", err)
+	}
+	t.Setenv("PATH", tmp+":"+os.Getenv("PATH"))
+	var settingService SettingService
+	if err := settingService.SetRadiusSecret("test-radius-secret"); err != nil {
+		t.Fatalf("set test RADIUS secret: %v", err)
+	}
+
+	disabledSettings, _ := json.Marshal(softetherSettings{})
+	inbounds := []*model.Inbound{
+		{Id: 77, Protocol: model.SOFTETHER, Port: 5555, Enable: false, Settings: string(disabledSettings)},
+		// If this inbound were readable, its custom HubName could be VPN_77.
+		{Id: 78, Protocol: model.SOFTETHER, Port: 5556, Enable: true, Settings: "{invalid-json"},
+	}
+	if err := (&SoftEtherService{}).syncRuntimeHubs(inbounds); err == nil {
+		t.Fatal("expected invalid enabled inbound settings to fail reconciliation")
+	}
+	if raw, err := os.ReadFile(logFile); err == nil {
+		out := string(raw)
+		if strings.Contains(out, "HubDelete") || strings.Contains(out, "ListenerDelete") {
+			t.Fatalf("destructive cleanup ran with an incomplete inbound view:\n%s", out)
+		}
+	} else if !os.IsNotExist(err) {
+		t.Fatalf("read vpncmd log: %v", err)
+	}
+}
+
+
+// Full startup reconciliation must not adopt a manually-created account whose name
+// collides with a panel client ID, nor change its authentication configuration.
+func TestSoftEtherFullSyncDoesNotModifyUnmanagedUser(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "se_unmanaged.db")); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+	tmp := t.TempDir()
+	logFile := filepath.Join(tmp, "vpncmd.log")
+	vpncmdPath := filepath.Join(tmp, "vpncmd")
+	script := "#!/bin/sh\necho \"$*\" >> " + logFile + "\ncase \"$*\" in *UserList*) echo 'User Name |shared_manual';; *UserGet*) echo 'Description |manually-created';; esac\nexit 0\n"
+	if err := os.WriteFile(vpncmdPath, []byte(script), 0o755); err != nil {
+		t.Fatalf("write mock vpncmd: %v", err)
+	}
+	t.Setenv("PATH", tmp+":"+os.Getenv("PATH"))
+	var settingService SettingService
+	if err := settingService.SetRadiusSecret("test-radius-secret"); err != nil {
+		t.Fatalf("set RADIUS secret: %v", err)
+	}
+	settings, _ := json.Marshal(softetherSettings{
+		HubName: "VPN_MANUAL_COLLISION", AuthMode: "radius",
+		Clients: []ikev2Client{{ID: "shared_manual", Email: "manual@test", Enable: true}},
+	})
+	if err := (&SoftEtherService{}).syncRuntimeHubs([]*model.Inbound{{
+		Id: 991, Protocol: model.SOFTETHER, Port: 5991, Enable: true, Settings: string(settings),
+	}}); err == nil {
+		t.Fatal("expected full sync to report an unmanaged client ID collision")
+	}
+	raw, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("read vpncmd log: %v", err)
+	}
+	out := string(raw)
+	for _, forbidden := range []string{"UserCreate shared_manual", "UserRadiusSet shared_manual", "UserPasswordSet shared_manual", "UserDelete shared_manual"} {
+		if strings.Contains(out, forbidden) {
+			t.Fatalf("full sync modified unmanaged user via %q:\n%s", forbidden, out)
+		}
+	}
+	if !strings.Contains(out, "UserGet shared_manual") {
+		t.Fatalf("full sync did not verify ownership before modifying the colliding account:\n%s", out)
+	}
+}
+
+ 
+// Disabled inbounds do not prove ownership of their Hub or Listener. Until
+// durable ownership metadata exists, full sync must preserve both resources.
+func TestSoftEtherDisabledInboundPreservesUnownedHubAndListener(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "se_disabled_cleanup.db")); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+	tmp := t.TempDir()
+	logFile := filepath.Join(tmp, "vpncmd.log")
+	vpncmdPath := filepath.Join(tmp, "vpncmd")
+	script := "#!/bin/sh\necho \"$*\" >> " + logFile + "\nexit 0\n"
+	if err := os.WriteFile(vpncmdPath, []byte(script), 0o755); err != nil {
+		t.Fatalf("write mock vpncmd: %v", err)
+	}
+	t.Setenv("PATH", tmp+":"+os.Getenv("PATH"))
+	settings, err := json.Marshal(softetherSettings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inbound := &model.Inbound{Id: 177, Protocol: model.SOFTETHER, Port: 5177, Enable: false, Settings: string(settings)}
+	if err := (&SoftEtherService{}).syncRuntimeHubs([]*model.Inbound{inbound}); err != nil {
+		t.Fatalf("syncRuntimeHubs: %v", err)
+	}
+	if raw, err := os.ReadFile(logFile); err == nil {
+		out := string(raw)
+		if strings.Contains(out, "HubDelete") || strings.Contains(out, "ListenerDelete") {
+			t.Fatalf("disabled inbound caused deletion without ownership proof:\\n%s", out)
+		}
+	} else if !os.IsNotExist(err) {
+		t.Fatalf("read vpncmd log: %v", err)
+	}
+}
+
+ 
+// If a manual account appears after the UserList preflight, UserCreate's
+// AlreadyExists response is a collision, not proof that the account is managed.
+func TestSoftEtherFullSyncRejectsUserCreatedAfterOwnershipPreflight(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "se_preflight_race.db")); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+	tmp := t.TempDir()
+	logFile := filepath.Join(tmp, "vpncmd.log")
+	vpncmdPath := filepath.Join(tmp, "vpncmd")
+	script := "#!/bin/sh\necho \"$*\" >> " + logFile + "\ncase \"$*\" in *UserList*) exit 0;; *UserCreate*) echo 'User already exists' >&2; exit 1;; esac\nexit 0\n"
+	if err := os.WriteFile(vpncmdPath, []byte(script), 0o755); err != nil {
+		t.Fatalf("write mock vpncmd: %v", err)
+	}
+	t.Setenv("PATH", tmp+":"+os.Getenv("PATH"))
+	var settingService SettingService
+	if err := settingService.SetRadiusSecret("test-radius-secret"); err != nil {
+		t.Fatalf("set RADIUS secret: %v", err)
+	}
+	settings, _ := json.Marshal(softetherSettings{
+		HubName: "VPN_PREFLIGHT_RACE", AuthMode: "radius",
+		Clients: []ikev2Client{{ID: "appeared_after_check", Email: "race@test", Enable: true}},
+	})
+	err := (&SoftEtherService{}).syncRuntimeHubs([]*model.Inbound{{
+		Id: 992, Protocol: model.SOFTETHER, Port: 5992, Enable: true, Settings: string(settings),
+	}})
+	if err == nil {
+		t.Fatal("expected UserCreate AlreadyExists after an absent preflight to be reported as a collision")
+	}
+	raw, readErr := os.ReadFile(logFile)
+	if readErr != nil {
+		t.Fatalf("read vpncmd log: %v", readErr)
+	}
+	out := string(raw)
+	if strings.Contains(out, "UserRadiusSet appeared_after_check") || strings.Contains(out, "UserPasswordSet appeared_after_check") {
+		t.Fatalf("full sync changed credentials after an ownership preflight race:\\n%s", out)
 	}
 }

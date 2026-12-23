@@ -471,15 +471,13 @@ func (s *AccountService) SyncInboundAccounts(tx *gorm.DB, inboundId int, creator
 				Where("inbound_id = ?", inboundId).Distinct().Pluck("account_id", &orphaned).Error; derr != nil {
 				return derr
 			}
-			var orphanAccounts []model.Account
-			if len(orphaned) > 0 {
-				if err := tx.Where("id IN ?", orphaned).Find(&orphanAccounts).Error; err != nil { return err }
-			}
 			if derr := tx.Where("inbound_id = ?", inboundId).Delete(&model.AccountInbound{}).Error; derr != nil {
 				return derr
 			}
-			for i := range orphanAccounts {
-				if err := refundRemovedInboundQuotaMembershipsTx(tx, &orphanAccounts[i], []int{inboundId}, "orphaned_inbound_membership_removed"); err != nil {
+			if GroupsMigrated(tx) {
+				// The inbound is only a technical child of its group. Remove that
+				// mapping, but preserve AccountGroup membership and its quota allocation.
+				if err := tx.Where("inbound_id = ?", inboundId).Delete(&model.GroupInbound{}).Error; err != nil {
 					return err
 				}
 			}
@@ -548,11 +546,6 @@ func (s *AccountService) SyncInboundAccounts(tx *gorm.DB, inboundId int, creator
 		if err := tx.Where("account_id IN ? AND inbound_id = ?", dropped, inboundId).
 			Delete(&model.AccountInbound{}).Error; err != nil {
 			return err
-		}
-		for i := range droppedAccounts {
-			if err := refundRemovedInboundQuotaMembershipsTx(tx, &droppedAccounts[i], []int{inboundId}, "inbound_sync_membership_removed"); err != nil {
-				return err
-			}
 		}
 	}
 	if err := deleteLastTrashClients(tx, inboundId, dropped); err != nil {
@@ -1214,6 +1207,9 @@ func shadowsocksUserKey(inbound *model.Inbound) string {
 // an account off every inbound it has - has to name it, and calls
 // ApplyMembershipsFrom directly.
 func (s *AccountService) ApplyMemberships(email string, wanted []int, removable []int, explicit bool) ([]int, error) {
+	if GroupsMigrated(database.GetDB()) {
+		return nil, errors.New("direct inbound membership changes are disabled; manage client membership through groups")
+	}
 	anchor := 0
 	if len(wanted) > 0 {
 		anchor = wanted[0]
@@ -1254,6 +1250,9 @@ func (s *AccountService) ApplyMembershipsFrom(email string, anchorInboundId int,
 	if len(wanted) == 0 && !explicit {
 		return nil, nil
 	}
+	if GroupsMigrated(database.GetDB()) {
+		return nil, errors.New("direct inbound membership changes are disabled; manage client membership through groups")
+	}
 	var touched []int
 	err := database.AccountAuditTransaction(database.GetDB(), func(tx *gorm.DB) error {
 		// Mirror the inbound the legacy write just touched, so the account row and
@@ -1277,10 +1276,6 @@ func (s *AccountService) ApplyMembershipsFrom(email string, anchorInboundId int,
 			}
 			return common.NewErrorf("no account for %q after the write", email)
 		}
-		beforeInboundIDs, err := accountInboundIDsTx(tx, account.Id)
-		if err != nil {
-			return err
-		}
 		// The caller said nothing about memberships, so the SET is left exactly as it
 		// is; only the account-wide fields it just changed are pushed back out.
 		if explicit {
@@ -1299,18 +1294,9 @@ func (s *AccountService) ApplyMembershipsFrom(email string, anchorInboundId int,
 		if err != nil {
 			return err
 		}
-		allInboundIDs, err := accountInboundIDsTx(tx, account.Id)
-		if err != nil {
-			return err
-		}
-		if err := refundRemovedInboundQuotaMembershipsTx(tx, account, removedInboundIDs(beforeInboundIDs, allInboundIDs), "direct_membership_removed"); err != nil {
-			return err
-		}
-		quotaTouched, err := enforceAccountInboundQuotaCoverageTx(tx, account, allInboundIDs)
-		if err != nil {
-			return err
-		}
-		touched = unionGroupIDs(changed, quotaTouched)
+		// This is the pre-group compatibility path only. Once GroupsMigrated is
+		// true, the guard above requires AccountGroup changes through GroupService.
+		touched = changed
 		// Bring the mirror back in step with what the projection just wrote.
 		for _, inboundId := range touched {
 			if err := s.syncClientOnInbound(tx, inboundId, email, 0); err != nil {
@@ -1993,9 +1979,6 @@ func (s *AccountService) DropMembership(tx *gorm.DB, inboundId int, email string
 		}
 	}
 	if err := tx.Where("account_id = ? AND inbound_id = ?", account.Id, inboundId).Delete(&model.AccountInbound{}).Error; err != nil {
-		return err
-	}
-	if err := refundRemovedInboundQuotaMembershipsTx(tx, &account, []int{inboundId}, "account_membership_dropped"); err != nil {
 		return err
 	}
 	return deleteLastTrashClients(tx, inboundId, []int{account.Id})

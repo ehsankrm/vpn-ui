@@ -34,6 +34,9 @@ func openAuditFixesTestDB(t *testing.T) *gorm.DB {
 		&model.Inbound{},
 		&model.Account{},
 		&model.AccountInbound{},
+		&model.ClientGroup{},
+		&model.GroupInbound{},
+		&model.AccountGroup{},
 		&model.Quota{},
 		&model.QuotaGroupScope{},
 		&model.QuotaCreditLot{},
@@ -421,25 +424,29 @@ func TestQuotaClientDeleteRefundResolvesRepresentativeOwner(t *testing.T) {
 	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.ResellerClient{Email: account.Email, UserId: rep.Id}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: 17}).Error; err != nil { t.Fatal(err) }
-	quota := model.Quota{OwnerUserID: rep.Id, Name: "rep-delete", GroupID: 17, State: model.QuotaStateActive}
+	const groupID = 117 // Deliberately differs from Inbound ID.
+	if err := db.Create(&model.ClientGroup{ID: groupID, Name: "delete-group"}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.GroupInbound{GroupID: groupID, InboundID: 17}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: groupID}).Error; err != nil { t.Fatal(err) }
+	quota := model.Quota{OwnerUserID: rep.Id, Name: "rep-delete", GroupID: groupID, State: model.QuotaStateActive}
 	if err := db.Create(&quota).Error; err != nil { t.Fatal(err) }
 	lot := model.QuotaCreditLot{LotKey: "rep-delete-lot", QuotaID: quota.Id, OwnerUserID: rep.Id, GrantedBytes: 1000, AvailableBytes: 0, ConsumedBytes: 400, State: model.QuotaLotAvailable, CreatedAt: now}
 	if err := db.Create(&lot).Error; err != nil { t.Fatal(err) }
-	allocation := model.QuotaAllocation{QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email, GroupID: 17, AssignedBytes: 1000, ConsumedBytes: 400, State: model.QuotaAllocationActive, CreatedAt: now}
+	allocation := model.QuotaAllocation{QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email, GroupID: groupID, AssignedBytes: 1000, ConsumedBytes: 400, State: model.QuotaAllocationActive, CreatedAt: now}
 	if err := db.Create(&allocation).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.QuotaAllocationSource{AllocationID: allocation.Id, CreditLotID: lot.Id, AssignedBytes: 1000, ConsumedBytes: 400, CreatedAt: now}).Error; err != nil { t.Fatal(err) }
 
 	var refunded int64
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		var err error
-		refunded, err = RefundQuotaClientByEmailTx(tx, 17, account.Email, "delete", "rep-delete-1")
+		refunded, err = RefundQuotaClientByEmailTx(tx, groupID, account.Email, "delete", "rep-delete-1")
 		return err
 	}); err != nil { t.Fatal(err) }
 	if refunded != 0 { t.Fatalf("refund must not run while the inbound membership still exists: %d", refunded) }
-	if err := db.Where("account_id = ? AND inbound_id = ?", account.Id, 17).Delete(&model.AccountInbound{}).Error; err != nil { t.Fatal(err) }
+	if err := db.Where("account_id = ? AND group_id = ?", account.Id, groupID).Delete(&model.AccountGroup{}).Error; err != nil { t.Fatal(err) }
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		var err error
-		refunded, err = RefundQuotaClientByEmailTx(tx, 17, account.Email, "delete", "rep-delete-1")
+		refunded, err = RefundQuotaClientByEmailTx(tx, groupID, account.Email, "delete", "rep-delete-1")
 		return err
 	}); err != nil {
 		t.Fatalf("representative allocation refund after membership removal failed: %v", err)

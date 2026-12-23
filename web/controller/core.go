@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
@@ -251,12 +252,24 @@ func (a *CoreController) saveCoreConfig(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.core.toasts.configSaved"), err)
 		return
 	}
-	jsonMsgObj(c, I18nWeb(c, "pages.core.toasts.configSaved"), gin.H{
+	response := gin.H{
 		"health": health,
 		// The refreshed list, so the editor re-renders against what the generator
 		// actually produced rather than against what it had before the save.
 		"targets": a.coreService.CoreConfigTargets(core),
-	}, nil)
+	}
+	if health == nil || !health.OK {
+		// Keep the health payload available to the UI while marking the operation
+		// unsuccessful in the API envelope. A failed/incomplete rollback must never
+		// be presented as a successful save.
+		failure := "core configuration apply failed"
+		if health != nil && health.Logs != "" {
+			failure = health.Logs
+		}
+		jsonMsgObj(c, I18nWeb(c, "pages.core.toasts.configSaved"), response, errors.New(failure))
+		return
+	}
+	jsonMsgObj(c, I18nWeb(c, "pages.core.toasts.configSaved"), response, nil)
 }
 
 func (a *CoreController) installCore(c *gin.Context)   { a.runCoreAction(c, "install") }

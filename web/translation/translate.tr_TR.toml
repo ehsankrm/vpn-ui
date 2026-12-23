@@ -2731,3 +2731,17 @@ showOnSub = "Abonelik sayfasında adil kullanımı göster"
 invalid = "Adil kullanım için sınırsız paket, pozitif bir eşik ve indirme ile yükleme hızları gerekir."
 active = "Düşük hız etkin"
 inactive = "Eşiğe ulaşılmadı"
+
+
+[pages.quotaDashboard]
+visibilityTitle = "Kota panosu görünümünü yönet"
+visibilityHelp = "Bu hesap için kota panosunun hangi bölümlerinin görüntüleneceğini seçin."
+visibilityNote = "Bu ayar yalnızca bilgilerin görünümünü denetler; kota sınırlarını, bakiyeyi, izinleri veya mali hesaplamaları değiştirmez."
+visibilityAll = "Tüm bölümleri göster"
+visibilitySummary = "Kota ve bakiye özeti"
+visibilityConsumption = "Kullanım, aşım ve iade edilen tutarlar"
+visibilityCapacity = "İstemci tahsisleri ve kalan kapasite"
+visibilityLimits = "Hız, dönemsel sınırlar, gruplar ve süre"
+visibilityHistory = "İşlem geçmişi ve defter"
+visibilityRenewal = "Otomatik yenileme ve yenileme sayacı"
+visibilitySaved = "Pano görünüm ayarları kaydedildi."

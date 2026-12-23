@@ -171,16 +171,18 @@ func (s *GreService) buildGreSwanctlConn(inbound *model.Inbound, settings *greSe
 // greInboundHasIpsec reports whether a gre inbound has IPsec enabled. Unlike L2TP, absence
 // means FALSE: GRE's raw mode is the baseline every router supports, so encryption is opt-in
 // rather than opt-out.
-func greInboundHasIpsec(inbound *model.Inbound) bool {
+func greInboundHasIpsec(inbound *model.Inbound) (bool, error) {
 	if inbound == nil {
-		return false
+		return false, fmt.Errorf("nil GRE inbound")
 	}
 	var st struct {
-		IpsecEnable bool   `json:"ipsecEnable"`
-		IpsecPsk    string `json:"ipsecPsk"`
+		IpsecEnable bool `json:"ipsecEnable"`
 	}
 	if err := json.Unmarshal([]byte(inbound.Settings), &st); err != nil {
-		return false
+		return false, err
 	}
-	return st.IpsecEnable && strings.TrimSpace(st.IpsecPsk) != ""
+	// The enable flag, not the presence of a currently usable PSK, determines whether
+	// this inbound owns a shared-charon requirement. A missing PSK is a configuration
+	// problem to report elsewhere; it must never make charon look safe to stop.
+	return st.IpsecEnable, nil
 }

@@ -360,7 +360,7 @@ func TestQuotaUpdateClientAndDeleteRefundEnforcement(t *testing.T) {
 		t.Fatal(err)
 	}
 	qt := model.Quota{
-		Id: 90, OwnerUserID: owner.Id, Name: "UpdateQuota", GroupID: 5,
+		Id: 90, OwnerUserID: owner.Id, Name: "UpdateQuota", GroupID: 505,
 		MaxClients: 1, SpeedLimitDownBytesPerSecond: 1024000, SpeedLimitUpBytesPerSecond: 512000,
 		State: model.QuotaStateActive, CreatedAt: now,
 	}
@@ -379,14 +379,17 @@ func TestQuotaUpdateClientAndDeleteRefundEnforcement(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.Account{Id: 701, Email: "upd@test", OwnerAdminID: owner.Id}).Error; err != nil {
-		t.Fatal(err)
-	}
+	if err := db.AutoMigrate(&model.Inbound{}, &model.AccountInbound{}, &model.ClientGroup{}, &model.GroupInbound{}, &model.AccountGroup{}); err != nil { t.Fatal(err) }
+	if err := db.Create(&model.ClientGroup{ID: 505, Name: "update-group"}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.GroupInbound{GroupID: 505, InboundID: 5}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.Account{Id: 701, Email: "upd@test", OwnerAdminID: owner.Id}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.AccountGroup{AccountID: 701, GroupID: 505}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.AccountInbound{AccountId: 701, InboundId: 5}).Error; err != nil { t.Fatal(err) }
 
 	okDown := 1000.0
 	okUp := 500.0
 	if err := db.Transaction(func(tx *gorm.DB) error {
-		return EnforceQuotaClientCreateTx(tx, owner.Id, 5, []model.Client{{
+		return EnforceQuotaClientCreateForGroupTx(tx, owner.Id, 505, []model.Client{{
 			Email: "upd@test", TotalGB: 4 * oneGiB, Enable: true,
 			SpeedLimitDown: &okDown, SpeedLimitUp: &okUp,
 		}}, "create-upd")
@@ -397,7 +400,7 @@ func TestQuotaUpdateClientAndDeleteRefundEnforcement(t *testing.T) {
 	// 1. Speed limit exceeding quota cap must fail.
 	tooFast := 2000.0
 	if err := db.Transaction(func(tx *gorm.DB) error {
-		return EnforceQuotaClientUpdateTx(tx, 5,
+		return EnforceQuotaClientUpdateTx(tx, 505,
 			model.Client{Email: "upd@test", TotalGB: 4 * oneGiB, Enable: true},
 			model.Client{Email: "upd@test", TotalGB: 4 * oneGiB, Enable: true, SpeedLimitDown: &tooFast, SpeedLimitUp: &okUp},
 			"spd-fail")
@@ -407,7 +410,7 @@ func TestQuotaUpdateClientAndDeleteRefundEnforcement(t *testing.T) {
 
 	// 2. Increasing volume beyond remaining 6 GiB free balance must fail.
 	if err := db.Transaction(func(tx *gorm.DB) error {
-		return EnforceQuotaClientUpdateTx(tx, 5,
+		return EnforceQuotaClientUpdateTx(tx, 505,
 			model.Client{Email: "upd@test", TotalGB: 4 * oneGiB, Enable: true},
 			model.Client{Email: "upd@test", TotalGB: 12 * oneGiB, Enable: true, SpeedLimitDown: &okDown, SpeedLimitUp: &okUp},
 			"vol-fail")
@@ -417,7 +420,7 @@ func TestQuotaUpdateClientAndDeleteRefundEnforcement(t *testing.T) {
 
 	// 3. Valid increase 4 GiB -> 6 GiB succeeds (free becomes 4 GiB).
 	if err := db.Transaction(func(tx *gorm.DB) error {
-		return EnforceQuotaClientUpdateTx(tx, 5,
+		return EnforceQuotaClientUpdateTx(tx, 505,
 			model.Client{Email: "upd@test", TotalGB: 4 * oneGiB, Enable: true},
 			model.Client{Email: "upd@test", TotalGB: 6 * oneGiB, Enable: true, SpeedLimitDown: &okDown, SpeedLimitUp: &okUp},
 			"vol-inc")
@@ -439,7 +442,7 @@ func TestQuotaUpdateClientAndDeleteRefundEnforcement(t *testing.T) {
 	if err := db.Where("allocation_id = ?", debugAllocation.Id).Order("id ASC").Find(&debugSources).Error; err != nil { t.Fatal(err) }
 	t.Logf("before volume reduce: allocation=%+v sourceSlices=%+v", debugAllocation, debugSources)
 	if err := db.Transaction(func(tx *gorm.DB) error {
-		return EnforceQuotaClientUpdateTx(tx, 5,
+		return EnforceQuotaClientUpdateTx(tx, 505,
 			model.Client{Email: "upd@test", TotalGB: 6 * oneGiB, Enable: true},
 			model.Client{Email: "upd@test", TotalGB: 3 * oneGiB, Enable: true, SpeedLimitDown: &okDown, SpeedLimitUp: &okUp},
 			"vol-dec")
@@ -447,18 +450,20 @@ func TestQuotaUpdateClientAndDeleteRefundEnforcement(t *testing.T) {
 		t.Fatalf("volume reduce failed: %v", err)
 	}
 
-	// 5. Delete via RefundQuotaClientByEmailTx refunds remaining 1 GiB unused, replay returns 0.
+	// 5. Delete the commercial group membership, then refund the remaining 1 GiB unused.
 	var r1, r2 int64
+	if err := db.Where("account_id = ? AND group_id = ?", 701, 505).Delete(&model.AccountGroup{}).Error; err != nil { t.Fatal(err) }
+	if err := db.Where("account_id = ? AND inbound_id = ?", 701, 5).Delete(&model.AccountInbound{}).Error; err != nil { t.Fatal(err) }
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		var err error
-		r1, err = RefundQuotaClientByEmailTx(tx, 5, "upd@test", "client_deleted", "del-upd-1")
+		r1, err = RefundQuotaClientByEmailTx(tx, 505, "upd@test", "client_deleted", "del-upd-1")
 		return err
 	}); err != nil || r1 != oneGiB {
 		t.Fatalf("expected 1 GiB refund on delete, got %d err=%v", r1, err)
 	}
 	_ = db.Transaction(func(tx *gorm.DB) error {
 		var err error
-		r2, err = RefundQuotaClientByEmailTx(tx, 5, "upd@test", "client_deleted", "del-upd-1")
+		r2, err = RefundQuotaClientByEmailTx(tx, 505, "upd@test", "client_deleted", "del-upd-1")
 		return err
 	})
 	if r2 != 0 {

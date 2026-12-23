@@ -64,6 +64,9 @@
                         <a-icon @click="e => e.preventDefault()" type="more"
                           :style="{ fontSize: '16px', cursor: 'pointer' }"></a-icon>
                         <a-menu slot="overlay" :theme="themeSwitcher.currentTheme">
+                          {{ if .perms.superAdmin }}<a-menu-item @click="quotaVisibilityModal.show(reseller.id,reseller.username)">
+                            <a-icon type="eye"></a-icon><span>{{ i18n "pages.quotaDashboard.visibilityTitle" }}</span>
+                          </a-menu-item>{{ end }}
                           <a-menu-item @click="openEdit(reseller)">
                             <a-icon type="edit"></a-icon>
                             <span>{{ i18n "edit" }}</span>
@@ -170,7 +173,7 @@
                   </div>
                 </template>
 
-                <div v-if="quotaDash.owners && quotaDash.owners.length" :style="{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '12px', marginBottom: '16px' }">
+                <div v-if="(quotaVisibility.summary || quotaVisibility.consumption || quotaVisibility.clientCapacity) && quotaDash.owners && quotaDash.owners.length" :style="{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '12px', marginBottom: '16px' }">
                   <div v-for="o in quotaDash.owners" :key="'owner-' + o.ownerUserId" :style="{ border: '1px solid var(--border, #e8e8e8)', borderRadius: '8px', padding: '12px' }">
                     <div :style="{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }">
                       <strong>[[ o.ownerUsername ]]</strong>
@@ -199,19 +202,19 @@
                       </div>
                     </div>
                     <div style="font-size: 12px; line-height: 1.7;">
-                      <div>Initial Credit: <b>[[ fmtBytes(q.initialCreditBytes) ]]</b> | Assigned to Clients: <b>[[ fmtBytes(q.clientAssignedBytes) ]]</b></div>
-                      <div>Consumed: <b>[[ fmtBytes(q.consumedBytes) ]]</b> | Refunded: <b>[[ fmtBytes(q.refundedBytes) ]]</b> | Adjustments: <b>[[ fmtBytes(q.adjustmentBytes) ]]</b></div>
-                      <div>Total Balance: <b>[[ fmtBytes(q.totalBalanceBytes) ]]</b> | Unallocated (Free): <b>[[ fmtBytes(q.unallocatedBalanceBytes) ]]</b></div>
-                      <div>Client Real Remaining: <b>[[ fmtBytes(q.clientRealRemainingBytes) ]]</b> | Reserved: <b>[[ fmtBytes(q.reservedBytes) ]]</b></div>
-                      <div>Clients: <b>[[ q.clientCount ]] / [[ q.maxClients || '∞' ]]</b> | Capacity Left: <b>[[ q.maxClients > 0 ? q.remainingClientCapacity : '∞' ]]</b> | Groups: <b>[[ (q.allowedGroupIds || []).join(', ') || '-' ]]</b></div>
-                      <div>Limits (D/M/Y): [[ fmtBytes(q.dailyLimitBytes) ]] / [[ fmtBytes(q.monthlyLimitBytes) ]] / [[ fmtBytes(q.yearlyLimitBytes) ]]</div>
-                      <div>Speed (Up/Down): <b>[[ fmtMbps(q.speedLimitUpBytesPerSecond) ]]</b> / <b>[[ fmtMbps(q.speedLimitDownBytesPerSecond) ]]</b> <span class="bo-muted">([[ fmtBytes(q.speedLimitUpBytesPerSecond) ]]/s / [[ fmtBytes(q.speedLimitDownBytesPerSecond) ]]/s)</span></div>
-                      <div>Auto-Renew: <b>[[ q.autoRenewEnabled ? ('ON (' + q.autoRenewCount + '/' + (q.autoRenewLimit || '∞') + ')') : 'OFF' ]]</b></div>
-                      <div class="bo-muted">Start: [[ fmtUnix(q.startsAt) ]] | Expires: [[ fmtUnix(q.expiresAt) ]]</div>
+                      <div v-if="quotaVisibility.summary">Initial Credit: <b>[[ fmtBytes(q.initialCreditBytes) ]]</b> | Assigned to Clients: <b>[[ fmtBytes(q.clientAssignedBytes) ]]</b></div>
+                      <div v-if="quotaVisibility.consumption">Consumed: <b>[[ fmtBytes(q.consumedBytes) ]]</b> | Refunded: <b>[[ fmtBytes(q.refundedBytes) ]]</b> | Adjustments: <b>[[ fmtBytes(q.adjustmentBytes) ]]</b></div>
+                      <div v-if="quotaVisibility.summary">Total Balance: <b>[[ fmtBytes(q.totalBalanceBytes) ]]</b> | Unallocated (Free): <b>[[ fmtBytes(q.unallocatedBalanceBytes) ]]</b></div>
+                      <div v-if="quotaVisibility.clientCapacity">Client Real Remaining: <b>[[ fmtBytes(q.clientRealRemainingBytes) ]]</b> | Reserved: <b>[[ fmtBytes(q.reservedBytes) ]]</b></div>
+                      <div v-if="quotaVisibility.clientCapacity">Clients: <b>[[ q.clientCount ]] / [[ q.maxClients || '∞' ]]</b> | Capacity Left: <b>[[ q.maxClients > 0 ? q.remainingClientCapacity : '∞' ]]</b> | Groups: <b>[[ (q.allowedGroupIds || []).join(', ') || '-' ]]</b></div>
+                      <div v-if="quotaVisibility.limitsSpeed">Limits (D/M/Y): [[ fmtBytes(q.dailyLimitBytes) ]] / [[ fmtBytes(q.monthlyLimitBytes) ]] / [[ fmtBytes(q.yearlyLimitBytes) ]]</div>
+                      <div v-if="quotaVisibility.limitsSpeed">Speed (Up/Down): <b>[[ fmtMbps(q.speedLimitUpBytesPerSecond) ]]</b> / <b>[[ fmtMbps(q.speedLimitDownBytesPerSecond) ]]</b> <span class="bo-muted">([[ fmtBytes(q.speedLimitUpBytesPerSecond) ]]/s / [[ fmtBytes(q.speedLimitDownBytesPerSecond) ]]/s)</span></div>
+                      <div v-if="quotaVisibility.autoRenew">Auto-Renew: <b>[[ q.autoRenewEnabled ? ('ON (' + q.autoRenewCount + '/' + (q.autoRenewLimit || '∞') + ')') : 'OFF' ]]</b></div>
+                      <div v-if="quotaVisibility.limitsSpeed" class="bo-muted">Start: [[ fmtUnix(q.startsAt) ]] | Expires: [[ fmtUnix(q.expiresAt) ]]</div>
                     </div>
                     <div :style="{ marginTop: '10px', display: 'flex', justifyContent: 'flex-end', gap: '8px' }">
-                      <a-button size="small" icon="eye" @click="openQuotaDetails(q)">Details</a-button>
-                      <a-button size="small" icon="unordered-list" @click="openQuotaLedger(q)">Ledger History ([[ q.history ? q.history.totalEntries : 0 ]])</a-button>
+                      <a-button size="small" icon="eye" v-if="quotaVisibility.summary || quotaVisibility.clientCapacity || quotaVisibility.history || quotaVisibility.limitsSpeed || quotaVisibility.autoRenew" @click="openQuotaDetails(q)">Details</a-button>
+                      <a-button size="small" icon="unordered-list" v-if="quotaVisibility.history" @click="openQuotaLedger(q)">Ledger History ([[ q.history ? q.history.totalEntries : 0 ]])</a-button>
                     </div>
                   </div>
                 </div>
@@ -284,19 +287,19 @@
                       Speed: [[ fmtMbps(quotaDetails.data.quota.speedLimitDownBytesPerSecond) ]]
                     </div>
                     <a-tabs default-active-key="allocs" size="small">
-                      <a-tab-pane key="allocs" :tab="'Clients (' + (quotaDetails.data.allocations || []).length + ')'">
+                      <a-tab-pane v-if="quotaVisibility.clientCapacity" key="allocs" :tab="'Clients (' + (quotaDetails.data.allocations || []).length + ')'">
                         <div v-for="a in (quotaDetails.data.allocations || [])" :key="'al-' + a.id" style="font-size:12px; padding:8px 0; border-bottom:1px solid var(--border, rgba(128,128,128,0.2));">
                           <div><b>[[ a.accountEmail ]]</b> ([[ a.state ]]) — Assigned: [[ fmtBytes(a.assignedBytes) ]] | Consumed: [[ fmtBytes(a.consumedBytes) ]] | Reserved: [[ fmtBytes(a.reservedBytes) ]]</div>
                           <div class="bo-muted">Package: [[ fmtBytes(a.packageQuotaBytes) ]] | Expires: [[ fmtUnix(a.expiresAt) ]] | Auto-Renew: [[ a.autoRenewEnabled ? ('ON (' + a.autoRenewCount + '/' + (a.autoRenewLimit || '∞') + ')') : 'OFF' ]]</div>
-                          <div style="margin-top:4px;"><a-button size="small" @click="openAllocationAutoRenew(quotaDetails.data.quota, a)">Configure Auto-Renew</a-button></div>
+                          <div style="margin-top:4px;"><a-button v-if="quotaVisibility.autoRenew" size="small" @click="openAllocationAutoRenew(quotaDetails.data.quota, a)">Configure Auto-Renew</a-button></div>
                         </div>
                       </a-tab-pane>
-                      <a-tab-pane key="lots" :tab="'Lots &amp; Renewals (' + (quotaDetails.data.lots || []).length + ')'">
+                      <a-tab-pane v-if="quotaVisibility.summary" key="lots" :tab="'Lots &amp; Renewals (' + (quotaDetails.data.lots || []).length + ')'">
                         <div v-for="l in (quotaDetails.data.lots || [])" :key="'lt-' + l.id" style="font-size:12px; padding:4px 0; border-bottom:1px solid var(--border, rgba(128,128,128,0.2));">
                           Lot #[[ l.id ]] ([[ l.lotKey ]] / [[ l.state ]]) — Granted: [[ fmtBytes(l.grantedBytes) ]] | Available: [[ fmtBytes(l.availableBytes) ]] | Reserved: [[ fmtBytes(l.reservedBytes) ]]
                         </div>
                       </a-tab-pane>
-                      <a-tab-pane key="ops" :tab="'Operations (' + (quotaDetails.data.operations || []).length + ')'">
+                      <a-tab-pane v-if="quotaVisibility.history" key="ops" :tab="'Operations (' + (quotaDetails.data.operations || []).length + ')'">
                         <div v-for="op in (quotaDetails.data.operations || [])" :key="'op-' + op.id" style="font-size:12px; padding:4px 0; border-bottom:1px solid var(--border, rgba(128,128,128,0.2));">
                           #[[ op.id ]] [[ op.operationType ]] ([[ op.state ]]) — [[ fmtUnix(op.createdAt) ]]
                         </div>
@@ -500,6 +503,7 @@
           </a-radio>
         </a-radio-group>
       </a-modal>
+{{template "modals/quotaDashboardVisibility" .}}
 {{template "page/shell_end" . }}
 
 {{template "page/body_scripts" .}}
@@ -514,7 +518,7 @@
     mixins: [MediaQueryMixin],
     el: '#app',
     data: {
-      themeSwitcher, pgRole, resellerModal,
+      themeSwitcher, pgRole, resellerModal, quotaVisibilityModal,
       pageTitle: '{{ i18n "pages.resellers.title" }}',
       pageClass: '',
       spinning: false,
@@ -530,6 +534,7 @@
       // Cascade-or-keep choice for deleting a reseller that still owns accounts;
       // mode defaults to the non-destructive 'keep'.
       del: { visible: false, confirmLoading: false, id: 0, username: '', clientCount: 0, mode: 'keep' },
+      quotaVisibility: {summary:true,consumption:true,clientCapacity:true,limitsSpeed:true,history:true,autoRenew:true},
       quotaDash: { loading: false, ownerFilter: undefined, quotas: [], owners: [] },
       quotaLedger: { visible: false, loading: false, quotaId: 0, quotaName: '', category: 'all', rows: [], more: false, nextBefore: 0 },
       quotaDetails: { visible: false, loading: false, quotaName: '', data: null },
@@ -575,6 +580,12 @@
         const n = Number(ts) || 0;
         if (n <= 0) return '-';
         return new Date(n * 1000).toLocaleString();
+      },
+      async loadQuotaVisibility() {
+        try {
+          const msg = await HttpUtil.get("/panel/api/quota/dashboard/preferences");
+          if (msg && msg.success && msg.obj) this.quotaVisibility = Object.assign({}, this.quotaVisibility, msg.obj);
+        } catch (e) { /* default to the backward-compatible full view */ }
       },
       async loadQuotaDashboard() {
         this.quotaDash.loading = true;
@@ -886,6 +897,7 @@
       await resellerModal.loadRoles();
       await this.loadGroups();
       await this.loadResellers(true);
+      await this.loadQuotaVisibility();
       await this.loadQuotaDashboard();
       await this.loadQuotaAlertSettings();
       await this.loadQuotaNotifications();

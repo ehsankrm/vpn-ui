@@ -402,9 +402,15 @@ func localEnabledCoreInbounds() map[string]int {
 		if name != "xray" {
 			counts["xray"]++
 		}
+		greNeedsIpsec := false
+		if inbound.Protocol == model.GRE {
+			// A malformed GRE settings record must not make shared IPsec look unused.
+			needs, err := greInboundHasIpsec(&inbound)
+			greNeedsIpsec = err != nil || needs
+		}
 		if inbound.Protocol == model.IKEV2 ||
 			(inbound.Protocol == model.L2TP && l2tpInboundHasIpsec(&inbound)) ||
-			(inbound.Protocol == model.GRE && greInboundHasIpsec(&inbound)) {
+			(inbound.Protocol == model.GRE && greNeedsIpsec) {
 			counts["ipsec"]++
 		}
 		if anyCoreUsesRadius([]string{name}) {
@@ -546,12 +552,20 @@ func (s *CoreService) ipsecStatus() CoreStatus {
 		switch {
 		case procMgr.IsRunning(ikev2ProcName):
 			cs.State = CoreRunning
-		case !charonNeeded():
-			cs.State = CoreIdle
 		default:
-			cs.State = CoreStopped
-			if !ok {
-				cs.Detail = detail
+			needed, needErr := charonNeeded()
+			if needErr != nil {
+				cs.State = CoreStopped
+				cs.Detail = "could not determine shared charon requirements: " + needErr.Error()
+				cs.HealthOK = false
+				cs.HealthDetail = cs.Detail
+			} else if !needed {
+				cs.State = CoreIdle
+			} else {
+				cs.State = CoreStopped
+				if !ok {
+					cs.Detail = detail
+				}
 			}
 		}
 		return cs

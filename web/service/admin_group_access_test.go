@@ -15,15 +15,11 @@ func TestGroupsAdministratorUpgradePreservesScopeAndIndependentPermissions(t *te
 	b := seedInboundWithClients(t, model.Trojan, 45102, []map[string]any{})
 	accounts.MigrationAccounts()
 	gs := &GroupService{}
-	// Simulate the previous release, including a manually expanded group.
+	// Simulate the previous release. Each inbound already has one distinct group.
 	if err := gs.migrateV1(); err != nil {
 		t.Fatal(err)
 	}
 	if err := gs.migrateImportedGroupsAndGrants(); err != nil {
-		t.Fatal(err)
-	}
-	groups := mustGroups(t)
-	if _, _, err := gs.Save(groupRoot(t), groups[0].ID, "Previously expanded", []int{a.Id, b.Id}); err != nil {
 		t.Fatal(err)
 	}
 	role := model.AdminRole{Name: "Legacy inbound editor", Permissions: model.PermEditInbound | model.PermAccessInbounds}
@@ -78,8 +74,18 @@ func TestGroupsAdministratorUpgradePreservesScopeAndIndependentPermissions(t *te
 	if err != nil || len(assigned) != 1 {
 		t.Fatal(assigned, err)
 	}
-	if assigned[0] == groups[0].ID {
-		t.Fatal("partial old grant was widened to the expanded group")
+	assignedInboundIDs, err := groupInboundIDs(db, assigned)
+	if err != nil || !reflect.DeepEqual(assignedInboundIDs, []int{a.Id}) {
+		t.Fatal("legacy inbound-only grant was not mapped to its exact group", assignedInboundIDs, err)
+	}
+	// Move b out of its original group before adding it to a's group. An
+	// inbound cannot be attached to two groups, even when expanding admin scope.
+	for _, candidate := range mustGroups(t) {
+		if candidate.ID != assigned[0] && reflect.DeepEqual(candidate.InboundIDs, []int{b.Id}) {
+			if _, _, err := gs.Save(groupRoot(t), candidate.ID, candidate.Name, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	if _, _, err := gs.Save(groupRoot(t), assigned[0], "Admin access", []int{a.Id, b.Id}); err != nil {
 		t.Fatal(err)
@@ -159,6 +165,9 @@ func TestGroupsAdministratorCreatePendingInboundAndExplicitRevocation(t *testing
 	}
 	if ok, _ := svc.CanAccessInbound(ib.Id, admin.Id); !ok {
 		t.Fatal("administrator lost infrastructure control of disabled group")
+	}
+	if ok, err := svc.CanAccessAllInbounds([]int{ib.Id}, admin.Id); err != nil || !ok {
+		t.Fatalf("administrator lost bulk infrastructure control of disabled group: allowed=%v err=%v", ok, err)
 	}
 	if err := svc.UpdateAdmin(admin.Id, AdminSpec{Username: admin.Username, Enable: true, Permissions: admin.Permissions, GroupIDs: &empty}); err != nil {
 		t.Fatal(err)

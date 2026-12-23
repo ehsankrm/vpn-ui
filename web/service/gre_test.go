@@ -398,7 +398,6 @@ func TestGreNftViewAlwaysCoversTheCatchAll(t *testing.T) {
 	}
 	ib := buildGreInbound(t, 5, "{}")
 	ib.Listen = "198.51.100.2"
-
 	view := s.NftView(ib, settings)
 	cat := greCatName(mustIP("198.51.100.2"))
 	addrs, present := view.Allowed[cat]
@@ -450,28 +449,34 @@ func TestGreSwanctlConnIsTransportModeScopedToProtocol47(t *testing.T) {
 	}
 }
 
-func TestGreInboundHasIpsecRequiresBothToggleAndKey(t *testing.T) {
-	// charonNeeded() gates on this. Returning true without a key would start charon with
-	// a connection that can never authenticate anyone.
+func TestGreInboundHasIpsecUsesToggleAndPropagatesMalformedSettings(t *testing.T) {
 	cases := []struct {
+		name     string
 		settings string
 		want     bool
+		wantErr  bool
 	}{
-		{`{"ipsecEnable":true,"ipsecPsk":"k"}`, true},
-		{`{"ipsecEnable":true,"ipsecPsk":""}`, false},
-		{`{"ipsecEnable":true}`, false},
-		{`{"ipsecEnable":false,"ipsecPsk":"k"}`, false},
-		{`{}`, false},
-		{`not json`, false},
+		{"enabled with key", `{"ipsecEnable":true,"ipsecPsk":"k"}`, true, false},
+		// The toggle owns the shared-charon dependency even if the PSK needs repair.
+		{"enabled without key", `{"ipsecEnable":true,"ipsecPsk":""}`, true, false},
+		{"enabled without key field", `{"ipsecEnable":true}`, true, false},
+		{"disabled with key", `{"ipsecEnable":false,"ipsecPsk":"k"}`, false, false},
+		{"missing toggle", `{}`, false, false},
+		{"malformed settings", `not json`, false, true},
 	}
 	for _, c := range cases {
-		got := greInboundHasIpsec(&model.Inbound{Protocol: model.GRE, Settings: c.settings})
-		if got != c.want {
-			t.Errorf("greInboundHasIpsec(%s) = %v, want %v", c.settings, got, c.want)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			got, err := greInboundHasIpsec(&model.Inbound{Protocol: model.GRE, Settings: c.settings})
+			if (err != nil) != c.wantErr {
+				t.Fatalf("greInboundHasIpsec error = %v, wantErr %v", err, c.wantErr)
+			}
+			if got != c.want {
+				t.Errorf("greInboundHasIpsec(%s) = %v, want %v", c.settings, got, c.want)
+			}
+		})
 	}
-	if greInboundHasIpsec(nil) {
-		t.Error("greInboundHasIpsec(nil) must be false")
+	if got, err := greInboundHasIpsec(nil); err == nil || got {
+		t.Errorf("greInboundHasIpsec(nil) = (%v, %v), want (false, error)", got, err)
 	}
 }
 
@@ -797,8 +802,7 @@ func TestCatchAllHonoursSmallestInboundMtu(t *testing.T) {
 		// this account has none, so the plan is computed without any netlink call.
 		s.planInbound(plan, ib, settings, mustIP(local), map[string]bool{})
 	}
-	if got := plan.catMtu[cat]; got != 1388 {
-		t.Errorf("catch-all MTU = %d, want the smallest requested (1388)", got)
+	if got := plan.catMtu[cat]; got != 1388 {		t.Errorf("catch-all MTU = %d, want the smallest requested (1388)", got)
 	}
 
 	// An inbound that leaves MTU unset now resolves to the default for the encapsulation it

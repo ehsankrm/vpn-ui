@@ -805,8 +805,8 @@ func TestStageGMigrationPreservesActiveClientChargedBytesAndHistory(t *testing.T
 
 func TestMultiInboundSameQuotaReuseAndNoPrematureRefund(t *testing.T) {
 	db := openStagesEFGTestDB(t)
-	if err := db.AutoMigrate(&model.Inbound{}, &model.AccountInbound{}); err != nil {
-		t.Fatalf("automigrate Inbound/AccountInbound: %v", err)
+	if err := db.AutoMigrate(&model.Inbound{}, &model.AccountInbound{}, &model.ClientGroup{}, &model.GroupInbound{}, &model.AccountGroup{}); err != nil {
+		t.Fatalf("automigrate group and inbound membership: %v", err)
 	}
 	const giB = int64(1) << 30
 	now := time.Now().Unix()
@@ -816,7 +816,7 @@ func TestMultiInboundSameQuotaReuseAndNoPrematureRefund(t *testing.T) {
 		t.Fatal(err)
 	}
 	qt := model.Quota{
-		Id: 201, OwnerUserID: owner.Id, Name: "MultiInboundQuota", GroupID: 12,
+		Id: 201, OwnerUserID: owner.Id, Name: "MultiInboundQuota", GroupID: 1200,
 		MaxClients: 1, State: model.QuotaStateActive, CreatedAt: now,
 	}
 	if err := db.Create(&qt).Error; err != nil {
@@ -828,12 +828,9 @@ func TestMultiInboundSameQuotaReuseAndNoPrematureRefund(t *testing.T) {
 	if err := db.Create(&model.Inbound{Id: 102, UserId: owner.Id, Tag: "in-102", Port: 20102, Protocol: model.VLESS, Enable: true}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.QuotaGroupScope{QuotaID: qt.Id, GroupID: 101}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&model.QuotaGroupScope{QuotaID: qt.Id, GroupID: 102}).Error; err != nil {
-		t.Fatal(err)
-	}
+	if err := db.Create(&model.ClientGroup{ID: 1200, Name: "multi-inbound"}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&[]model.GroupInbound{{GroupID: 1200, InboundID: 101}, {GroupID: 1200, InboundID: 102}}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: qt.Id, GroupID: 1200}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.QuotaCreditLot{
 		LotKey: "lot-201", QuotaID: qt.Id, OwnerUserID: owner.Id,
 		GrantedBytes: 10 * giB, AvailableBytes: 10 * giB, State: model.QuotaLotAvailable, CreatedAt: now,
@@ -847,12 +844,11 @@ func TestMultiInboundSameQuotaReuseAndNoPrematureRefund(t *testing.T) {
 		t.Fatal(err)
 	}
 	acc := model.Account{Id: 301, Email: "multi@test", OwnerAdminID: owner.Id, Enable: true}
-	if err := db.Create(&acc).Error; err != nil {
-		t.Fatal(err)
-	}
+	if err := db.Create(&acc).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.AccountGroup{AccountID: acc.Id, GroupID: 1200}).Error; err != nil { t.Fatal(err) }
 
 	if err := db.Transaction(func(tx *gorm.DB) error {
-		if err := EnforceQuotaClientCreateTx(tx, owner.Id, 101, []model.Client{{Email: "multi@test", TotalGB: 4 * giB, Enable: true}}, "c1"); err != nil {
+		if err := EnforceQuotaClientCreateForGroupTx(tx, owner.Id, 1200, []model.Client{{Email: "multi@test", TotalGB: 4 * giB, Enable: true}}, "c1"); err != nil {
 			return err
 		}
 		return tx.Create(&model.AccountInbound{AccountId: acc.Id, InboundId: 101}).Error
@@ -862,7 +858,7 @@ func TestMultiInboundSameQuotaReuseAndNoPrematureRefund(t *testing.T) {
 
 	// Second inbound in the same quota must reuse the existing allocation without double-charging or hitting MaxClients=1.
 	if err := db.Transaction(func(tx *gorm.DB) error {
-		if err := EnforceQuotaClientCreateTx(tx, owner.Id, 102, []model.Client{{Email: "multi@test", TotalGB: 4 * giB, Enable: true}}, "c2"); err != nil {
+		if err := EnforceQuotaClientCreateForGroupTx(tx, owner.Id, 1200, []model.Client{{Email: "multi@test", TotalGB: 4 * giB, Enable: true}}, "c2"); err != nil {
 			return err
 		}
 		return tx.Create(&model.AccountInbound{AccountId: acc.Id, InboundId: 102}).Error
@@ -885,24 +881,28 @@ func TestMultiInboundSameQuotaReuseAndNoPrematureRefund(t *testing.T) {
 			return err
 		}
 		var err error
-		r1, err = RefundQuotaClientByEmailTx(tx, 101, "multi@test", "client_deleted", "del-101")
+		r1, err = RefundQuotaClientByEmailTx(tx, 1200, "multi@test", "client_deleted", "del-101")
 		return err
 	}); err != nil || r1 != 0 {
 		t.Fatalf("expected 0 premature refund while inbound 102 active, got %d err=%v", r1, err)
 	}
 
-	// Deleting the last inbound 102 in the quota must refund the 4 GiB.
+	// Even after both technical inbound projections are gone, the commercial
+	// account/group membership keeps the allocation. Refund only when that group
+	// membership itself is removed.
 	var r2 int64
 	if err := db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("account_id = ? AND inbound_id = ?", acc.Id, 102).Delete(&model.AccountInbound{}).Error; err != nil {
-			return err
-		}
+		if err := tx.Where("account_id = ? AND inbound_id = ?", acc.Id, 102).Delete(&model.AccountInbound{}).Error; err != nil { return err }
 		var err error
-		r2, err = RefundQuotaClientByEmailTx(tx, 102, "multi@test", "client_deleted", "del-102")
+		r2, err = RefundQuotaClientByEmailTx(tx, 1200, "multi@test", "client_deleted", "del-102")
 		return err
-	}); err != nil || r2 != 4*giB {
-		t.Fatalf("expected 4 GiB refund when last inbound deleted, got %d err=%v", r2, err)
-	}
+	}); err != nil || r2 != 0 { t.Fatalf("group membership must retain allocation until explicitly removed, got %d err=%v", r2, err) }
+	if err := db.Where("account_id = ? AND group_id = ?", acc.Id, 1200).Delete(&model.AccountGroup{}).Error; err != nil { t.Fatal(err) }
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		r2, err = RefundQuotaClientByEmailTx(tx, 1200, "multi@test", "client_deleted", "del-group")
+		return err
+	}); err != nil || r2 != 4*giB { t.Fatalf("expected 4 GiB refund when group membership is removed, got %d err=%v", r2, err) }
 }
 
 func TestRecordCoreQuotaLedgerNoOverdrawOnLastAllocation(t *testing.T) {
@@ -1529,8 +1529,8 @@ func TestCoreQuotaLegacyGroupFallbackMatchesRadiusAttribution(t *testing.T) {
 
 func TestRefundQuotaClientByEmailIgnoresLegacyGroupOutsideExplicitScope(t *testing.T) {
 	db := openStagesEFGTestDB(t)
-	if err := db.AutoMigrate(&model.Inbound{}, &model.AccountInbound{}); err != nil {
-		t.Fatalf("automigrate inbound membership: %v", err)
+	if err := db.AutoMigrate(&model.Inbound{}, &model.AccountInbound{}, &model.ClientGroup{}, &model.GroupInbound{}, &model.AccountGroup{}); err != nil {
+		t.Fatalf("automigrate group and inbound membership: %v", err)
 	}
 	const giB = int64(1) << 30
 	now := time.Now().Unix()
@@ -1540,7 +1540,7 @@ func TestRefundQuotaClientByEmailIgnoresLegacyGroupOutsideExplicitScope(t *testi
 	}
 	quota := model.Quota{
 		Id: 961, OwnerUserID: owner.Id, Name: "scoped-refund",
-		GroupID: 101, MaxClients: 1, State: model.QuotaStateActive, CreatedAt: now,
+		GroupID: 1101, MaxClients: 1, State: model.QuotaStateActive, CreatedAt: now,
 	}
 	if err := db.Create(&quota).Error; err != nil {
 		t.Fatal(err)
@@ -1550,10 +1550,10 @@ func TestRefundQuotaClientByEmailIgnoresLegacyGroupOutsideExplicitScope(t *testi
 			t.Fatal(err)
 		}
 	}
-	// The legacy GroupID points at 101, but the explicit scope allows ONLY 102.
-	if err := db.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: 102}).Error; err != nil {
-		t.Fatal(err)
-	}
+	// The legacy anchor is group 1101, but explicit scope allows only group 1102.
+	if err := db.Create(&[]model.ClientGroup{{ID: 1101, Name: "outside"}, {ID: 1102, Name: "inside"}}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&[]model.GroupInbound{{GroupID: 1101, InboundID: 101}, {GroupID: 1102, InboundID: 102}}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: 1102}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.QuotaCreditLot{
 		LotKey: "refund-scope-lot", QuotaID: quota.Id, OwnerUserID: owner.Id,
 		GrantedBytes: 10 * giB, AvailableBytes: 10 * giB, State: model.QuotaLotAvailable, CreatedAt: now,
@@ -1565,14 +1565,12 @@ func TestRefundQuotaClientByEmailIgnoresLegacyGroupOutsideExplicitScope(t *testi
 		t.Fatal(err)
 	}
 	if err := db.Transaction(func(tx *gorm.DB) error {
-		if err := EnforceQuotaClientCreateTx(tx, owner.Id, 102, []model.Client{{Email: account.Email, TotalGB: 4 * giB, Enable: true}}, "refund-scope-create"); err != nil {
+		if err := EnforceQuotaClientCreateForGroupTx(tx, owner.Id, 1102, []model.Client{{Email: account.Email, TotalGB: 4 * giB, Enable: true}}, "refund-scope-create"); err != nil {
 			return err
 		}
-		if err := tx.Create(&model.AccountInbound{AccountId: account.Id, InboundId: 102}).Error; err != nil {
-			return err
-		}
-		// This membership remains after deleting 102, but is outside the quota's scope.
-		return tx.Create(&model.AccountInbound{AccountId: account.Id, InboundId: 101}).Error
+		if err := tx.Create(&[]model.AccountInbound{{AccountId: account.Id, InboundId: 102}, {AccountId: account.Id, InboundId: 101}}).Error; err != nil { return err }
+		if err := tx.Create(&[]model.AccountGroup{{AccountID: account.Id, GroupID: 1102}, {AccountID: account.Id, GroupID: 1101}}).Error; err != nil { return err }
+		return nil
 	}); err != nil {
 		t.Fatalf("create scoped allocation and memberships: %v", err)
 	}
@@ -1582,7 +1580,8 @@ func TestRefundQuotaClientByEmailIgnoresLegacyGroupOutsideExplicitScope(t *testi
 			return err
 		}
 		var err error
-		refunded, err = RefundQuotaClientByEmailTx(tx, 102, account.Email, "client_deleted", "refund-scope-delete")
+		if err := tx.Where("account_id = ? AND group_id = ?", account.Id, 1102).Delete(&model.AccountGroup{}).Error; err != nil { return err }
+		refunded, err = RefundQuotaClientByEmailTx(tx, 1102, account.Email, "client_deleted", "refund-scope-delete")
 		return err
 	}); err != nil {
 		t.Fatalf("refund after deleting last in-scope group: %v", err)

@@ -302,14 +302,17 @@ func TestUpdateInboundAndDelInboundEnforceAndRefundQuota(t *testing.T) {
 		t.Fatalf("UpdateInbound remove client failed: %v", err)
 	}
 
-	// 5. DelInbound refunds remaining c1 (4 GiB) -> total=10 GiB, unallocated=10 GiB, balanced=true.
+	// 5. Deleting the technical Inbound does not remove the client's commercial
+	// AccountGroup membership. The 4 GiB allocation remains reserved for that group
+	// until the client is explicitly removed from the group itself.
 	if _, err := inbSvc.DelInbound(inb.Id); err != nil {
 		t.Fatalf("DelInbound failed: %v", err)
 	}
 	dash, err := database.GetQuotaDashboard(db, &model.User{Id: 1, IsSuperAdmin: true}, 0, false, 10)
 	if err != nil || len(dash.Quotas) != 1 || !dash.Quotas[0].AccountingBalanced ||
-		dash.Quotas[0].TotalBalanceBytes != 10*oneGiB || dash.Quotas[0].UnallocatedBalanceBytes != 10*oneGiB {
-		t.Fatalf("expected balanced 10 GiB after DelInbound, got %+v err=%v", dash, err)
+		dash.Quotas[0].TotalBalanceBytes != 10*oneGiB || dash.Quotas[0].UnallocatedBalanceBytes != 6*oneGiB ||
+		dash.Quotas[0].ClientAssignedBytes != 4*oneGiB {
+		t.Fatalf("expected group allocation to survive technical inbound deletion, got %+v err=%v", dash, err)
 	}
 }
 

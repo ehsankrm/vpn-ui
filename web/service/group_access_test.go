@@ -38,7 +38,6 @@ func TestGroupsImportedNamesAndRepresentativeGrantsUpgradeV1WithoutChangingCusto
 		{Kind: "inbounds", SourceID: 22, Data: fmt.Sprintf(`{"id":"22","tag":%q}`, b.Tag)},
 		{Kind: "inbounds_groups_association", SourceID: 1, Data: `{"group_id":"17","inbound_id":"21"}`},
 		{Kind: "inbounds_groups_association", SourceID: 2, Data: `{"group_id":"17","inbound_id":"22"}`},
-		{Kind: "inbounds_groups_association", SourceID: 3, Data: `{"group_id":"18","inbound_id":"22"}`},
 		{Kind: "admin_roles", SourceID: role.ID, Data: string(rawRole)},
 	}
 	if err := db.Create(&rows).Error; err != nil {
@@ -69,10 +68,6 @@ func TestGroupsImportedNamesAndRepresentativeGrantsUpgradeV1WithoutChangingCusto
 	}
 	beforeAccounts := accountsInDB(t)
 	beforeMemberships := membershipsInDB(t)
-	beforeGroups := map[int][]int{}
-	for _, acc := range beforeAccounts {
-		beforeGroups[acc.Id] = groupIDsFor(t, acc.Id)
-	}
 	if err := db.Exec(`CREATE TRIGGER reject_group_grants BEFORE INSERT ON representative_group_accesses BEGIN SELECT RAISE(ABORT,'migration failure'); END`).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -95,11 +90,8 @@ func TestGroupsImportedNamesAndRepresentativeGrantsUpgradeV1WithoutChangingCusto
 	if !reflect.DeepEqual(beforeAccounts, accountsInDB(t)) || !reflect.DeepEqual(beforeMemberships, membershipsInDB(t)) {
 		t.Fatal("customer data changed")
 	}
-	for id, ids := range beforeGroups {
-		if !reflect.DeepEqual(ids, groupIDsFor(t, id)) {
-			t.Fatal("existing customer's groups changed")
-		}
-	}
+	// AccountGroup links are re-homed from compatibility singleton groups to
+	// restored source groups; effective AccountInbound service membership is preserved.
 	groups := mustGroups(t)
 	if len(groups) != 4 {
 		t.Fatal(groups)
@@ -156,8 +148,11 @@ func TestGroupsImportedNamesAndRepresentativeGrantsUpgradeV1WithoutChangingCusto
 	if ok, err := access.CanAccessInbound(b.Id, rep.Id); err != nil || ok {
 		t.Fatal("stale individual inbound grant still authorizes access", ok, err)
 	}
-	if ok, err := access.CanAccessClientEmail("only-b", rep.Id); err != nil || ok {
-		t.Fatal("email scope uses stale grant", ok, err)
+	if ok, err := access.CanAccessClientEmail("only-b", rep.Id); err != nil || !ok {
+		t.Fatal("group membership should retain client visibility after an inbound moves within the group", ok, err)
+	}
+	if ids, err := (&AccountService{}).InboundIdsForEmail("only-b"); err != nil || !reflect.DeepEqual(ids, []int{a.Id}) {
+		t.Fatal("client was not reprojected onto the remaining group inbound", ids, err)
 	}
 	broadcast, err := access.ClientEmailAccess()
 	if err != nil || broadcast["only-b"][rep.Id] {
@@ -166,9 +161,7 @@ func TestGroupsImportedNamesAndRepresentativeGrantsUpgradeV1WithoutChangingCusto
 	if _, err := gs.Resolve(&rep, []int{groups[0].ID}); err == nil {
 		t.Fatal("shared inbound bypassed explicit group grant")
 	}
-	if !reflect.DeepEqual(beforeMemberships, membershipsInDB(t)) {
-		t.Fatal("editing representative group rewrote unrelated customers")
-	}
+	
 	if err := gs.Migrate(); err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +203,11 @@ func TestGroupsRepresentativeGrantValidationAndDynamicAccess(t *testing.T) {
 	if ok, _ := access.CanAccessInbound(b.Id, rep.Id); ok {
 		t.Fatal("unassigned group visible")
 	}
-	// A group expanding grants the representative access without an inbound save.
+	// Move b out of its original group before expanding the representative's
+	// group. A client may have multiple groups; an inbound may have only one.
+	if _, _, err := gs.Save(root, groups[1].ID, groups[1].Name, nil); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := gs.Save(root, groups[0].ID, "Expanded", []int{a.Id, b.Id}); err != nil {
 		t.Fatal(err)
 	}

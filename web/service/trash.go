@@ -249,9 +249,15 @@ func deleteLastTrashClients(tx *gorm.DB, inboundID int, candidates []int) error 
 		return nil
 	}
 	var ids []int
-	if err := tx.Model(&model.Account{}).Where("id IN ?", candidates).
-		Where("NOT EXISTS (SELECT 1 FROM account_inbounds WHERE account_id = accounts.id AND inbound_id <> ?)", inboundID).
-		Pluck("id", &ids).Error; err != nil {
+	query := tx.Model(&model.Account{}).Where("id IN ?", candidates).
+		Where("NOT EXISTS (SELECT 1 FROM account_inbounds WHERE account_id = accounts.id AND inbound_id <> ?)", inboundID)
+	if GroupsMigrated(tx) {
+		// An account can legitimately remain assigned to a group that currently
+		// has no other Inbound. Its commercial identity and quota survive that
+		// technical deletion; only a group operation may remove the account link.
+		query = query.Where("NOT EXISTS (SELECT 1 FROM account_groups WHERE account_id = accounts.id)")
+	}
+	if err := query.Pluck("id", &ids).Error; err != nil {
 		return err
 	}
 	for _, id := range ids {
@@ -280,6 +286,19 @@ func (s *InboundService) finishTrashRemovals(tx *gorm.DB, removed map[string][]i
 		}
 		if account != nil {
 			if len(remaining) == 0 {
+				if GroupsMigrated(tx) {
+					var groupCount int64
+					if err := tx.Model(&model.AccountGroup{}).Where("account_id = ?", account.Id).Count(&groupCount).Error; err != nil {
+						return err
+					}
+					if groupCount > 0 {
+						if err := tx.Where("account_id = ? AND inbound_id IN ?", account.Id, inboundIDs).
+							Delete(&model.AccountInbound{}).Error; err != nil {
+							return err
+						}
+						continue
+					}
+				}
 				if err := archiveTrashClient(tx, account.Id); err != nil {
 					return err
 				}
@@ -311,6 +330,21 @@ func (s *InboundService) finishTrashRemovals(tx *gorm.DB, removed map[string][]i
 }
 
 func removeTrashClient(tx *gorm.DB, account model.Account) ([]int, error) {
+	if GroupsMigrated(tx) {
+		var groupIDs []int
+		if err := tx.Model(&model.AccountGroup{}).Where("account_id = ?", account.Id).
+			Order("group_id ASC").Pluck("group_id", &groupIDs).Error; err != nil {
+			return nil, err
+		}
+		if len(groupIDs) > 0 {
+			if err := tx.Where("account_id = ?", account.Id).Delete(&model.AccountGroup{}).Error; err != nil {
+				return nil, err
+			}
+			if err := refundRemovedGroupQuotaMembershipsTx(tx, &account, groupIDs, "trash_client_deleted"); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if err := deleteAccountsAndGroups(tx, []int{account.Id}); err != nil {
 		return nil, err
 	}

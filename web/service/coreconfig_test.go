@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -180,4 +181,63 @@ func TestCoreConfigProcNamesCoverTheHookedCores(t *testing.T) {
 			t.Errorf("core %q has an editor but no process to watch after a save", core)
 		}
 	}
+}
+
+
+func TestCoreConfigErrorJoinPreservesBothIPsecGenerationFailures(t *testing.T) {
+	confErr := errors.New("strongswan.conf write failed")
+	ipsecErr := errors.New("IPsec connection generation failed")
+	joined := joinCoreConfigGenerationErrors(confErr, ipsecErr)
+	if !errors.Is(joined, confErr) || !errors.Is(joined, ipsecErr) {
+		t.Fatalf("joined IPsec generation error lost a cause: %v", joined)
+	}
+	if !errors.Is(joinCoreConfigGenerationErrors(nil, ipsecErr), ipsecErr) {
+		t.Fatal("single IPsec generation failure was not preserved")
+	}
+}
+
+
+// TestRestoreCoreConfigOverrideRequiresPersistedRestoreAndSuccessfulApply pins the
+// meaning of Reverted: it is true only after both restoring storage and re-applying
+// the previous config have succeeded.
+func TestRestoreCoreConfigOverrideRequiresPersistedRestoreAndSuccessfulApply(t *testing.T) {
+	key := coreConfigKey("l2tp", 0, "xl2tpd.conf")
+	previous := CoreConfigOverride{Mode: CoreConfigModeReplace, Text: "old config"}
+	t.Run("persistence failure does not apply", func(t *testing.T) {
+		calls := 0
+		ok, err := restoreCoreConfigOverride(map[string]CoreConfigOverride{
+			key: {Mode: CoreConfigModeReplace, Text: "new config"},
+		}, key, previous, true, func(map[string]CoreConfigOverride) error {
+			return errors.New("database unavailable")
+		}, func() error { calls++; return nil })
+		if ok || err == nil || !strings.Contains(err.Error(), "restore override") {
+			t.Fatalf("expected incomplete restore, got reverted=%v err=%v", ok, err)
+		}
+		if calls != 0 { t.Fatalf("apply ran %d times after persistence failed", calls) }
+	})
+	t.Run("apply failure is not a complete revert", func(t *testing.T) {
+		var persisted map[string]CoreConfigOverride
+		ok, err := restoreCoreConfigOverride(map[string]CoreConfigOverride{
+			key: {Mode: CoreConfigModeReplace, Text: "new config"},
+		}, key, previous, true, func(m map[string]CoreConfigOverride) error {
+			persisted = make(map[string]CoreConfigOverride, len(m))
+			for k, v := range m { persisted[k] = v }
+			return nil
+		}, func() error { return errors.New("restart failed") })
+		if ok || err == nil || !strings.Contains(err.Error(), "re-apply previous config") {
+			t.Fatalf("expected incomplete apply, got reverted=%v err=%v", ok, err)
+		}
+		if got := persisted[key]; got != previous {
+			t.Fatalf("previous override was not persisted: %+v", got)
+		}
+	})
+	t.Run("both steps succeed", func(t *testing.T) {
+		ok, err := restoreCoreConfigOverride(map[string]CoreConfigOverride{
+			key: {Mode: CoreConfigModeReplace, Text: "new config"},
+		}, key, previous, true, func(m map[string]CoreConfigOverride) error {
+			if m[key] != previous { t.Fatalf("persist received wrong override: %+v", m[key]) }
+			return nil
+		}, func() error { return nil })
+		if !ok || err != nil { t.Fatalf("expected complete revert, got reverted=%v err=%v", ok, err) }
+	})
 }

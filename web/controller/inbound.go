@@ -138,6 +138,8 @@ func (a *InboundController) initRouter(g *gin.RouterGroup) {
 	g.POST("/deleteExpiredAccounts", requirePerm(model.PermDeleteClient), a.deleteExpiredAccounts)
 	g.POST("/delDepletedClients/:id", requirePerm(model.PermDeleteClient), owns, a.delDepletedClients)
 	g.POST("/import", requirePerm(model.PermCreateInbound), a.importInbound)
+	// Legacy SoftEther resources are adopted only through an explicit Main Admin action.
+	g.POST("/softether/adopt/:id", requirePerm(model.PermEditInbound), a.adoptSoftEtherInboundResources)
 	g.POST("/onlines", read, a.onlines)
 	g.POST("/onlineMemberships", read, a.onlineMemberships)
 	g.POST("/lastOnline", read, a.lastOnline)
@@ -210,7 +212,12 @@ func (a *InboundController) l2tpChanged(clientOnly bool) {
 		service.ResetAllocations("l2tp")
 	}
 	a.l2tpService.KillDisabledSessions()
-	a.xrayService.SetToNeedRestart()
+	// Client-only changes are applied by this protocol's own live reconciliation;
+	// restarting Xray would disconnect unrelated users. Inbound-level changes may
+	// alter the Xray routing/config graph and still request a core restart.
+	if !clientOnly {
+		a.xrayService.SetToNeedRestart()
+	}
 }
 
 // onPptpChanged regenerates PPTP configs and restarts services when a PPTP inbound is modified.
@@ -233,7 +240,12 @@ func (a *InboundController) pptpChanged(clientOnly bool) {
 		service.ResetAllocations("pptp")
 	}
 	a.pptpService.KillDisabledSessions()
-	a.xrayService.SetToNeedRestart()
+	// Client-only changes are applied by this protocol's own live reconciliation;
+	// restarting Xray would disconnect unrelated users. Inbound-level changes may
+	// alter the Xray routing/config graph and still request a core restart.
+	if !clientOnly {
+		a.xrayService.SetToNeedRestart()
+	}
 }
 
 // onOpenVpnChanged regenerates OpenVPN configs and restarts services when an OpenVPN inbound is modified.
@@ -260,7 +272,12 @@ func (a *InboundController) openVpnChanged(clientOnly bool) {
 	}
 	a.openvpnService.KillDisabledSessions()
 	// OpenVPN routes through Xray via dokodemo-door, so Xray routing must refresh.
-	a.xrayService.SetToNeedRestart()
+	// Client-only changes are applied by this protocol's own live reconciliation;
+	// restarting Xray would disconnect unrelated users. Inbound-level changes may
+	// alter the Xray routing/config graph and still request a core restart.
+	if !clientOnly {
+		a.xrayService.SetToNeedRestart()
+	}
 }
 
 // onOcservChanged regenerates OpenConnect configs and restarts services when an
@@ -284,7 +301,12 @@ func (a *InboundController) ocservChanged(clientOnly bool) {
 		service.ResetAllocations("openconnect")
 	}
 	a.ocservService.KillDisabledSessions()
-	a.xrayService.SetToNeedRestart()
+	// Client-only changes are applied by this protocol's own live reconciliation;
+	// restarting Xray would disconnect unrelated users. Inbound-level changes may
+	// alter the Xray routing/config graph and still request a core restart.
+	if !clientOnly {
+		a.xrayService.SetToNeedRestart()
+	}
 }
 
 // onSstpChanged regenerates SSTP (accel-ppp) configs and restarts services when an
@@ -309,7 +331,12 @@ func (a *InboundController) sstpChanged(clientOnly bool) {
 		service.ResetAllocations("sstp")
 	}
 	a.sstpService.KillDisabledSessions()
-	a.xrayService.SetToNeedRestart()
+	// Client-only changes are applied by this protocol's own live reconciliation;
+	// restarting Xray would disconnect unrelated users. Inbound-level changes may
+	// alter the Xray routing/config graph and still request a core restart.
+	if !clientOnly {
+		a.xrayService.SetToNeedRestart()
+	}
 }
 
 // onIkev2Changed regenerates strongSwan config and reloads the shared charon when an
@@ -335,7 +362,12 @@ func (a *InboundController) ikev2Changed(clientOnly bool) {
 		service.ResetAllocations("ikev2")
 	}
 	a.ikev2Service.KillDisabledSessions()
-	a.xrayService.SetToNeedRestart()
+	// Client-only changes are applied by this protocol's own live reconciliation;
+	// restarting Xray would disconnect unrelated users. Inbound-level changes may
+	// alter the Xray routing/config graph and still request a core restart.
+	if !clientOnly {
+		a.xrayService.SetToNeedRestart()
+	}
 }
 
 func (a *InboundController) onIpsecChanged()       { a.ipsecChanged(false) }
@@ -354,7 +386,12 @@ func (a *InboundController) ipsecChanged(clientOnly bool) {
 	if !clientOnly || expanded {
 		service.ResetAllocations("ipsec")
 	}
-	a.xrayService.SetToNeedRestart()
+	// Client-only changes are applied by this protocol's own live reconciliation;
+	// restarting Xray would disconnect unrelated users. Inbound-level changes may
+	// alter the Xray routing/config graph and still request a core restart.
+	if !clientOnly {
+		a.xrayService.SetToNeedRestart()
+	}
 }
 
 func (a *InboundController) onSoftEtherChanged()       { a.softetherChanged(false) }
@@ -367,13 +404,22 @@ func (a *InboundController) softetherChanged(clientOnly bool) {
 	if err := a.softetherService.SetupRouting(); err != nil {
 		logger.Warning("SoftEther: routing setup failed:", err)
 	}
-	if err := a.softetherService.RestartServices(); err != nil {
-		logger.Warning("SoftEther: service restart failed:", err)
+	if !clientOnly || expanded {
+		if err := a.softetherService.RestartServices(); err != nil {
+			logger.Warning("SoftEther: service restart failed:", err)
+		}
+	} else if err := a.softetherService.ReconcileClientChanges(); err != nil {
+		logger.Warning("SoftEther: client reconciliation failed:", err)
 	}
 	if !clientOnly || expanded {
 		service.ResetAllocations("softether")
 	}
-	a.xrayService.SetToNeedRestart()
+	// Client-only changes are applied by this protocol's own live reconciliation;
+	// restarting Xray would disconnect unrelated users. Inbound-level changes may
+	// alter the Xray routing/config graph and still request a core restart.
+	if !clientOnly {
+		a.xrayService.SetToNeedRestart()
+	}
 }
 
 // onMtprotoChanged regenerates the telemt config when an MTProto inbound is modified.
@@ -460,7 +506,12 @@ func (a *InboundController) wgcChanged(clientOnly bool) {
 		logger.Warning("WireGuard: routing setup failed:", err)
 	}
 	_ = expanded
-	a.xrayService.SetToNeedRestart()
+	// Client-only changes are applied by this protocol's own live reconciliation;
+	// restarting Xray would disconnect unrelated users. Inbound-level changes may
+	// alter the Xray routing/config graph and still request a core restart.
+	if !clientOnly {
+		a.xrayService.SetToNeedRestart()
+	}
 }
 
 // onAwgChanged / onAwgClientChanged reconcile AmneziaWG identically to wg-c (see wgcChanged):
@@ -478,7 +529,12 @@ func (a *InboundController) awgChanged(clientOnly bool) {
 		logger.Warning("AmneziaWG: routing setup failed:", err)
 	}
 	_ = expanded
-	a.xrayService.SetToNeedRestart()
+	// Client-only changes are applied by this protocol's own live reconciliation;
+	// restarting Xray would disconnect unrelated users. Inbound-level changes may
+	// alter the Xray routing/config graph and still request a core restart.
+	if !clientOnly {
+		a.xrayService.SetToNeedRestart()
+	}
 }
 
 // onGreChanged / onGreClientChanged reconcile GRE the same way (see awgChanged): grow the
@@ -498,7 +554,12 @@ func (a *InboundController) greChanged(clientOnly bool) {
 	}
 	_ = expanded
 	_ = clientOnly
-	a.xrayService.SetToNeedRestart()
+	// Client-only changes are applied by this protocol's own live reconciliation;
+	// restarting Xray would disconnect unrelated users. Inbound-level changes may
+	// alter the Xray routing/config graph and still request a core restart.
+	if !clientOnly {
+		a.xrayService.SetToNeedRestart()
+	}
 }
 
 type CopyInboundClientsRequest struct {
@@ -1464,6 +1525,25 @@ func (a *InboundController) delInboundClient(c *gin.Context) {
 		return
 	}
 
+	if service.GroupsMigrated(database.GetDB()) {
+		groupInboundIDs, groupErr := a.groupInboundIDsForClientRemoval(id)
+		if groupErr != nil {
+			jsonMsg(c, I18nWeb(c, "somethingWentWrong"), groupErr)
+			return
+		}
+		needRestart, deleteErr := a.inboundService.DelInboundClient(id, clientId, clientAuditOperation(c))
+		if deleteErr != nil {
+			jsonMsg(c, I18nWeb(c, "somethingWentWrong"), deleteErr)
+			return
+		}
+		// The service has already removed AccountGroup membership, projected the
+		// remaining groups and refunded the group allocation in one transaction.
+		// Reconcile every technical Inbound that belonged to that group.
+		a.reconcileForInbounds(groupInboundIDs, needRestart || len(groupInboundIDs) > 1)
+		jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.clientDeleteSuccess"), nil)
+		return
+	}
+
 	// Read while the traffic row still exists: the delete destroys it, and a
 	// refund priced afterwards would see no consumption and return the whole
 	// charge.
@@ -1481,7 +1561,25 @@ func (a *InboundController) delInboundClient(c *gin.Context) {
 	// refund that ran before a delete which then failed would be balance paid out for
 	// an account still live and still selling. A no-op for a house-owned account.
 	a.refundDeletedClient(email, used, usedKnown)
+
+	// SoftEther has a separate live runtime. Do not report a successful deletion
+	// until the targeted vpncmd operation has completed. The database removal and
+	// quota refund above are already committed, so a runtime failure is reported as
+	// a partial failure rather than pretending the operation was fully successful.
+	var softEtherRuntimeErr error
+	if oldInbound != nil && oldInbound.Protocol == model.SOFTETHER {
+		softEtherRuntimeErr = a.softetherService.DeleteRuntimeClient(oldInbound, clientId)
+		if softEtherRuntimeErr != nil {
+			logger.Warning("SoftEther: explicit deleted-client reconciliation failed:", softEtherRuntimeErr)
+		}
+		a.onSoftEtherClientChanged()
+		if softEtherRuntimeErr != nil {
+			jsonMsg(c, "Client removed from panel, but SoftEther runtime cleanup failed", softEtherRuntimeErr)
+			return
+		}
+	}
 	jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.inboundClientDeleteSuccess"), nil)
+
 	if oldInbound != nil && oldInbound.Protocol == model.L2TP {
 		a.onL2tpChanged()
 	} else if oldInbound != nil && oldInbound.Protocol == model.PPTP {
@@ -1504,6 +1602,9 @@ func (a *InboundController) delInboundClient(c *gin.Context) {
 		a.onMtprotoChanged()
 	} else if oldInbound != nil && oldInbound.Protocol == model.SSH {
 		a.onSshChanged()
+	} else if oldInbound != nil && oldInbound.Protocol == model.SOFTETHER {
+		// The targeted runtime deletion was completed and checked before the success
+		// response above; reconcile the remaining enabled clients without a restart.
 	} else if oldInbound != nil && oldInbound.Protocol == model.WireGuard {
 		// Xray-native, so it still wants the restart below, but its peers are built
 		// from key material that has to exist first.
@@ -3246,6 +3347,34 @@ func (a *InboundController) delInboundClientByEmail(c *gin.Context) {
 		return
 	}
 
+	oldInbound, err := a.inboundService.GetInbound(inboundId)
+	if err != nil {
+		jsonMsg(c, "Failed to load inbound before client deletion", err)
+		return
+	}
+	if service.GroupsMigrated(database.GetDB()) {
+		groupInboundIDs, groupErr := a.groupInboundIDsForClientRemoval(inboundId)
+		if groupErr != nil {
+			jsonMsg(c, "Failed to resolve group before client deletion", groupErr)
+			return
+		}
+		needRestart, deleteErr := a.inboundService.DelInboundClientByEmail(inboundId, email, clientAuditOperation(c))
+		if deleteErr != nil {
+			jsonMsg(c, "Failed to delete client by email", deleteErr)
+			return
+		}
+		a.reconcileForInbounds(groupInboundIDs, needRestart || len(groupInboundIDs) > 1)
+		jsonMsg(c, "Client deleted successfully", nil)
+		return
+	}
+	softEtherClientID := ""
+	if oldInbound != nil && oldInbound.Protocol == model.SOFTETHER {
+		softEtherClientID, err = softEtherClientIDForEmail(oldInbound, email)
+		if err != nil {
+			jsonMsg(c, "Failed to resolve SoftEther runtime client before deletion", err)
+			return
+		}
+	}
 	used, usedKnown := a.usageBeforeDelete(email)
 	needRestart, err := a.inboundService.DelInboundClientByEmail(inboundId, email, clientAuditOperation(c))
 	if err == nil {
@@ -3259,9 +3388,75 @@ func (a *InboundController) delInboundClientByEmail(c *gin.Context) {
 	// priced against had to be read before, for the same reason.
 	a.refundDeletedClient(email, used, usedKnown)
 
+	if oldInbound != nil && oldInbound.Protocol == model.SOFTETHER {
+		if err := a.softetherService.DeleteRuntimeClient(oldInbound, softEtherClientID); err != nil {
+			logger.Warning("SoftEther: explicit by-email runtime deletion failed:", err)
+			a.onSoftEtherClientChanged()
+			jsonMsg(c, "Client removed from panel, but SoftEther runtime cleanup failed", err)
+			return
+		}
+		a.onSoftEtherClientChanged()
+		jsonMsg(c, "Client deleted successfully", nil)
+		return
+	}
+
 	jsonMsg(c, "Client deleted successfully", nil)
 	// Reconcile protocol daemons and WireGuard peers after deleting by email.
 	a.reconcileForInbounds([]int{inboundId}, needRestart)
+}
+
+
+func (a *InboundController) groupInboundIDsForClientRemoval(inboundID int) ([]int, error) {
+	db := database.GetDB()
+	var link model.GroupInbound
+	if err := db.Where("inbound_id = ?", inboundID).First(&link).Error; err != nil {
+		return nil, fmt.Errorf("inbound %d has no canonical group mapping: %w", inboundID, err)
+	}
+	var ids []int
+	if err := db.Model(&model.GroupInbound{}).Where("group_id = ?", link.GroupID).
+		Order("inbound_id ASC").Pluck("inbound_id", &ids).Error; err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 { return nil, fmt.Errorf("group %d has no inbound mappings", link.GroupID) }
+	var groupInbounds []model.Inbound
+	if err := db.Where("id IN ?", ids).Find(&groupInbounds).Error; err != nil { return nil, err }
+	for _, inbound := range groupInbounds {
+		if strings.EqualFold(string(inbound.Protocol), "softether") {
+			return nil, fmt.Errorf("client deletion for group %d is blocked until SoftEther Hub/Listener ownership is verified", link.GroupID)
+		}
+	}
+	return ids, nil
+}
+
+func softEtherClientIDForEmail(inbound *model.Inbound, email string) (string, error) {
+	if inbound == nil { return "", fmt.Errorf("SoftEther inbound is nil") }
+	var settings struct {
+		Clients []struct { ID string `json:"id"`; Email string `json:"email"` } `json:"clients"`
+	}
+	if err := json.Unmarshal([]byte(inbound.Settings), &settings); err != nil {
+		return "", fmt.Errorf("parse SoftEther inbound %d settings before delete: %w", inbound.Id, err)
+	}
+	wanted := strings.TrimSpace(email)
+	if wanted == "" {
+		return "", fmt.Errorf("empty client email")
+	}
+	identities := make(map[string]struct{})
+	for _, client := range settings.Clients {
+		id := strings.TrimSpace(client.ID)
+		if strings.EqualFold(strings.TrimSpace(client.Email), wanted) && id != "" {
+			identities[id] = struct{}{}
+		}
+	}
+	if len(identities) == 0 {
+		return "", fmt.Errorf("SoftEther client %q not found in inbound %d", email, inbound.Id)
+	}
+	if len(identities) > 1 {
+		return "", fmt.Errorf("SoftEther client email %q maps to multiple runtime identities in inbound %d", email, inbound.Id)
+	}
+	for id := range identities {
+		return id, nil
+	}
+	return "", fmt.Errorf("SoftEther client %q has no runtime identity in inbound %d", email, inbound.Id)
 }
 
 // callerOwnsInbound reports whether the logged-in admin may act on this inbound.
@@ -3487,6 +3682,11 @@ func (a *InboundController) applyClientMemberships(c *gin.Context, email string,
 	var changed []int
 	if present {
 		changed, err = (&service.GroupService{}).Apply(session.GetLoginUser(c), email, anchorInboundId, groups, clientAuditOperation(c))
+	} else if service.GroupsMigrated(database.GetDB()) {
+		// AccountInbound is only a runtime projection after group migration.
+		// With no new group selection, refresh the existing group membership
+		// without replacing it from a potentially stale client-side snapshot.
+		changed, err = (&service.GroupService{}).Reproject(session.GetLoginUser(c), email, anchorInboundId, clientAuditOperation(c))
 	} else {
 		changed, err = accountService.ApplyMembershipsFrom(email, anchorInboundId, inboundIds, removable, explicit, clientAuditOperation(c))
 	}
@@ -3713,7 +3913,24 @@ func (a *InboundController) refundBulkDeleted(targets []service.BulkClientTarget
 // it after every operation rather than only on load. Answers IsReseller false and
 // zeroes for an admin, which is not an error: they sell out of no balance.
 func (a *InboundController) resellerBalance(c *gin.Context) {
-	jsonObj(c, resellerService.BalanceFor(session.GetLoginUser(c)), nil)
+	user := session.GetLoginUser(c)
+	balance := resellerService.BalanceFor(user)
+	if user != nil && !user.IsSuperAdmin && balance.IsReseller {
+		pref, err := loadQuotaDashboardPreference(database.GetDB(), user.Id)
+		if err != nil {
+			jsonObj(c, nil, err)
+			return
+		}
+		if !pref.Summary {
+			balance.Unlimited = false
+			balance.AllowanceBytes = 0
+			balance.AvailableBytes = 0
+		}
+		if !pref.Consumption {
+			balance.SpentBytes = 0
+		}
+	}
+	jsonObj(c, balance, nil)
 }
 
 // refundDeletedClient credits the unused part of a deleted account back to the
@@ -3821,4 +4038,34 @@ func (a *InboundController) renameUnservedAccount(c *gin.Context) {
 // protocol runtimes as a panel client edit.
 func ReconcileClientMemberships(ids []int) {
 	(&InboundController{}).reconcileForInbounds(ids, len(ids) > 0)
+}
+
+
+func (a *InboundController) adoptSoftEtherInboundResources(c *gin.Context) {
+	user := session.GetLoginUser(c)
+	if user == nil || !user.IsSuperAdmin {
+		jsonMsg(c, "Only the Main Admin may adopt legacy SoftEther resources", fmt.Errorf("not allowed"))
+		return
+	}
+	var req struct {
+		Confirm bool `json:"confirm" form:"confirm"`
+	}
+	if err := c.ShouldBind(&req); err != nil {
+		jsonMsg(c, "Invalid SoftEther adoption request", err)
+		return
+	}
+	if !req.Confirm {
+		jsonMsg(c, "Explicit confirmation is required before adopting SoftEther resources", fmt.Errorf("confirmation required"))
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		jsonMsg(c, "Invalid SoftEther inbound ID", fmt.Errorf("invalid inbound ID"))
+		return
+	}
+	if err := a.softetherService.AdoptInboundResources(id, true); err != nil {
+		jsonMsg(c, "SoftEther resource adoption failed", err)
+		return
+	}
+	jsonMsg(c, "Existing SoftEther resources were adopted after exact inventory verification", nil)
 }

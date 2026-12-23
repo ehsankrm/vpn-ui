@@ -473,41 +473,108 @@ func (s *AdminService) ReassignInbounds(fromId, toId int) (int64, error) {
 // listed in the table (they see everything by role), so callers must check
 // IsSuperAdmin first; this returns only explicit grants.
 func (s *AdminService) AccessibleInboundIds(userId int) ([]int, error) {
+	db := database.GetDB()
+	var user model.User
+	if err := db.First(&user, userId).Error; err != nil { if errors.Is(err, gorm.ErrRecordNotFound) { return nil, nil }; return nil, err }
+	if user.IsSuperAdmin { return nil, nil }
+	if user.GroupAccess {
+		var groupIDs []int
+		var err error
+		if user.IsRepresentativeAccount() {
+			err = db.Model(&model.RepresentativeGroupAccess{}).Where("user_id = ?", userId).Pluck("group_id", &groupIDs).Error
+		} else {
+			err = db.Model(&model.AdminGroupAccess{}).Where("user_id = ?", userId).Pluck("group_id", &groupIDs).Error
+		}
+		if err != nil { return nil, err }
+		var ids []int
+		if len(groupIDs) == 0 { return ids, nil }
+		err = db.Model(&model.GroupInbound{}).Where("group_id IN ?", groupIDs).Distinct().Order("inbound_id").Pluck("inbound_id", &ids).Error
+		return ids, err
+	}
 	var ids []int
-	err := effectiveInboundAccess(database.GetDB()).
-		Where("user_id = ?", userId).Pluck("inbound_id", &ids).Error
+	err := effectiveInboundAccess(db).Where("user_id = ?", userId).Pluck("inbound_id", &ids).Error
 	return ids, err
 }
 
 // CanAccessInbound reports whether userId has been granted this inbound.
 func (s *AdminService) CanAccessInbound(inboundId, userId int) (bool, error) {
+	db := database.GetDB()
+	var user model.User
+	if err := db.First(&user, userId).Error; err != nil { if errors.Is(err, gorm.ErrRecordNotFound) { return false, nil }; return false, err }
+	if user.IsSuperAdmin { return true, nil }
+	if user.GroupAccess {
+		var groupIDs []int
+		if err := db.Model(&model.GroupInbound{}).Where("inbound_id = ?", inboundId).Pluck("group_id", &groupIDs).Error; err != nil { return false, err }
+		if len(groupIDs) == 0 {
+			var pending int64
+			if err := db.Model(&model.InboundAccess{}).Where("user_id = ? AND inbound_id = ? AND pending_group = ?", userId, inboundId, true).Count(&pending).Error; err != nil { return false, err }
+			return pending > 0, nil
+		}
+		if len(groupIDs) != 1 { return false, nil }
+		var group model.ClientGroup
+		if err := db.First(&group, groupIDs[0]).Error; err != nil { if errors.Is(err, gorm.ErrRecordNotFound) { return false, nil }; return false, err }
+		// Disabled groups block representatives and client use, but an explicitly granted
+		// administrator retains infrastructure control for repair and reconfiguration.
+		if group.Disabled && user.IsRepresentativeAccount() { return false, nil }
+		var n int64
+		query := db.Model(&model.AdminGroupAccess{}).Where("user_id = ? AND group_id = ?", userId, groupIDs[0])
+		if user.IsRepresentativeAccount() {
+			query = db.Model(&model.RepresentativeGroupAccess{}).Where("user_id = ? AND group_id = ?", userId, groupIDs[0])
+		}
+		if err := query.Count(&n).Error; err != nil { return false, err }
+		return n > 0, nil
+	}
 	var n int64
-	err := effectiveInboundAccess(database.GetDB()).
-		Where("inbound_id = ? AND user_id = ?", inboundId, userId).Count(&n).Error
+	err := effectiveInboundAccess(db).Where("inbound_id = ? AND user_id = ?", inboundId, userId).Count(&n).Error
 	return n > 0, err
 }
 
 // CanAccessAllInbounds reports whether userId has been granted every one of ids.
 // Used by the paths whose targets come from the request body rather than the path.
 func (s *AdminService) CanAccessAllInbounds(ids []int, userId int) (bool, error) {
-	if len(ids) == 0 {
-		return true, nil
-	}
-	// Distinct: a body may name the same inbound twice, which would undercount.
-	uniq := make(map[int]struct{}, len(ids))
-	for _, id := range ids {
-		uniq[id] = struct{}{}
-	}
+	if len(ids) == 0 { return true, nil }
+	uniq := make(map[int]bool, len(ids))
+	for _, id := range ids { uniq[id] = true }
 	want := make([]int, 0, len(uniq))
-	for id := range uniq {
-		want = append(want, id)
+	for id := range uniq { want = append(want, id) }
+	db := database.GetDB()
+	var user model.User
+	if err := db.First(&user, userId).Error; err != nil { return false, err }
+	if user.IsSuperAdmin { return true, nil }
+	if user.GroupAccess {
+		var links []model.GroupInbound
+		if err := db.Where("inbound_id IN ?", want).Find(&links).Error; err != nil { return false, err }
+		if len(links) > len(want) { return false, nil }
+		mapped := map[int]bool{}
+		groupSet := map[int]bool{}
+		for _, link := range links { mapped[link.InboundID] = true; groupSet[link.GroupID] = true }
+		for _, inboundID := range want {
+			if mapped[inboundID] { continue }
+			var pending int64
+			if err := db.Model(&model.InboundAccess{}).Where("user_id = ? AND inbound_id = ? AND pending_group = ?", userId, inboundID, true).Count(&pending).Error; err != nil { return false, err }
+			if pending == 0 { return false, nil }
+		}
+		groupIDs := make([]int, 0, len(groupSet))
+		for id := range groupSet {
+			var group model.ClientGroup
+			if err := db.First(&group, id).Error; err != nil { if errors.Is(err, gorm.ErrRecordNotFound) { return false, nil }; return false, err }
+			// Disabled groups block representatives and client use, but an explicitly granted
+		// administrator retains infrastructure control for repair and reconfiguration.
+		if group.Disabled && user.IsRepresentativeAccount() { return false, nil }
+			groupIDs = append(groupIDs, id)
+		}
+		if len(groupIDs) == 0 { return true, nil }
+		var n int64
+		query := db.Model(&model.AdminGroupAccess{}).Where("user_id = ? AND group_id IN ?", userId, groupIDs)
+		if user.IsRepresentativeAccount() {
+			query = db.Model(&model.RepresentativeGroupAccess{}).Where("user_id = ? AND group_id IN ?", userId, groupIDs)
+		}
+		if err := query.Count(&n).Error; err != nil { return false, err }
+		return int(n) == len(groupIDs), nil
 	}
 	var n int64
-	err := effectiveInboundAccess(database.GetDB()).
-		Where("inbound_id IN (?) AND user_id = ?", want, userId).Count(&n).Error
-	if err != nil {
-		return false, err
-	}
+	err := effectiveInboundAccess(db).Where("inbound_id IN ? AND user_id = ?", want, userId).Count(&n).Error
+	if err != nil { return false, err }
 	return int(n) == len(want), nil
 }
 
@@ -525,7 +592,32 @@ func (s *AdminService) CanAccessAllInbounds(ids []int, userId int) (bool, error)
 // question the same way; two access checks that disagree are how a route ends up
 // enforcing something the payload producer never scoped for.
 func (s *AdminService) CanAccessClientEmail(email string, userId int) (bool, error) {
-	return canAccessClientEmail(database.GetDB(), email, userId)
+	db := database.GetDB()
+	var user model.User
+	if err := db.First(&user, userId).Error; err != nil { return false, err }
+	if user.IsSuperAdmin { return true, nil }
+	if user.GroupAccess {
+		var account model.Account
+		if err := db.Where("LOWER(TRIM(email)) = ?", accountKey(email)).First(&account).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) { return false, nil }
+			return false, err
+		}
+		var groupIDs []int
+		if err := db.Table("account_groups").
+			Select("account_groups.group_id").
+			Joins("JOIN client_groups cg ON cg.id = account_groups.group_id AND cg.disabled = ?", false).
+			Joins("JOIN group_inbounds gi ON gi.group_id = account_groups.group_id").
+			Where("account_groups.account_id = ?", account.Id).Distinct().Pluck("account_groups.group_id", &groupIDs).Error; err != nil { return false, err }
+		if len(groupIDs) == 0 { return false, nil }
+		var n int64
+		query := db.Model(&model.AdminGroupAccess{}).Where("user_id = ? AND group_id IN ?", userId, groupIDs)
+		if user.IsRepresentativeAccount() {
+			query = db.Model(&model.RepresentativeGroupAccess{}).Where("user_id = ? AND group_id IN ?", userId, groupIDs)
+		}
+		if err := query.Count(&n).Error; err != nil { return false, err }
+		return n > 0, nil
+	}
+	return canAccessClientEmail(db, email, userId)
 }
 
 func canAccessClientEmail(db *gorm.DB, email string, userId int) (bool, error) {
@@ -631,16 +723,40 @@ func (s *AdminService) RevokeInboundEverywhere(inboundId int) error {
 func (s *AdminService) ClientEmailAccess() (map[string]map[int]bool, error) {
 	db := database.GetDB()
 
+	var users []model.User
+	if err := db.Select("id", "group_access").Find(&users).Error; err != nil { return nil, err }
+	groupMode := map[int]bool{}
+	for _, user := range users { groupMode[user.Id] = user.GroupAccess }
 	var grants []model.InboundAccess
-	if err := effectiveInboundAccess(db).Find(&grants).Error; err != nil {
-		return nil, err
-	}
+	if err := effectiveInboundAccess(db).Find(&grants).Error; err != nil { return nil, err }
 	adminsByInbound := make(map[int]map[int]bool, len(grants))
 	for _, g := range grants {
-		if adminsByInbound[g.InboundId] == nil {
-			adminsByInbound[g.InboundId] = map[int]bool{}
-		}
+		if groupMode[g.UserId] { continue } // GroupAccess users are authorized only by group grants.
+		if adminsByInbound[g.InboundId] == nil { adminsByInbound[g.InboundId] = map[int]bool{} }
 		adminsByInbound[g.InboundId][g.UserId] = true
+	}
+	var groupGrants []model.AdminGroupAccess
+	if err := db.Find(&groupGrants).Error; err != nil { return nil, err }
+	adminsByGroup := map[int]map[int]bool{}
+	for _, grant := range groupGrants {
+		if !groupMode[grant.UserID] { continue }
+		if adminsByGroup[grant.GroupID] == nil { adminsByGroup[grant.GroupID] = map[int]bool{} }
+		adminsByGroup[grant.GroupID][grant.UserID] = true
+	}
+	type accountGroupEmailRow struct { Email string; GroupID int }
+	var groupMembers []accountGroupEmailRow
+	if err := db.Table("account_groups").
+		Select("accounts.email AS email, account_groups.group_id AS group_id").
+		Joins("JOIN accounts ON accounts.id = account_groups.account_id").
+		Joins("JOIN client_groups cg ON cg.id = account_groups.group_id AND cg.disabled = ?", false).
+		Joins("JOIN group_inbounds gi ON gi.group_id = account_groups.group_id").
+		Find(&groupMembers).Error; err != nil { return nil, err }
+	groupIDsByKey := map[string]map[int]bool{}
+	for _, member := range groupMembers {
+		key := accountKey(member.Email)
+		if key == "" { continue }
+		if groupIDsByKey[key] == nil { groupIDsByKey[key] = map[int]bool{} }
+		groupIDsByKey[key][member.GroupID] = true
 	}
 
 	// key -> inbounds serving it, and key -> every spelling seen. Built from the
@@ -719,9 +835,10 @@ func (s *AdminService) ClientEmailAccess() (map[string]map[int]bool, error) {
 	for key, ids := range idsByKey {
 		admins := map[int]bool{}
 		for id := range ids {
-			for userId := range adminsByInbound[id] {
-				admins[userId] = true
-			}
+			for userId := range adminsByInbound[id] { admins[userId] = true }
+		}
+		for groupID := range groupIDsByKey[key] {
+			for userId := range adminsByGroup[groupID] { admins[userId] = true }
 		}
 		if len(admins) == 0 {
 			continue

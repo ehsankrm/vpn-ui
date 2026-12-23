@@ -101,6 +101,33 @@ func TestGroupsMigrationPreservesEveryExistingMembership(t *testing.T) {
 		t.Fatal("direct inbound assignment bypassed group authority")
 	}
 }
+func TestGroupInboundUniquenessIsEnforcedInDatabase(t *testing.T) {
+	accounts := newAccountsDB(t)
+	a := seedInboundWithClients(t, model.VLESS, 43211, []map[string]any{})
+	b := seedInboundWithClients(t, model.Trojan, 43212, []map[string]any{})
+	accounts.MigrationAccounts()
+	gs := &GroupService{}
+	if err := gs.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	groups := mustGroups(t)
+	if len(groups) != 2 {
+		t.Fatalf("expected one group per inbound, got %+v", groups)
+	}
+	var target int
+	for _, group := range groups {
+		if reflect.DeepEqual(group.InboundIDs, []int{b.Id}) {
+			target = group.ID
+		}
+	}
+	if target <= 0 {
+		t.Fatalf("group for second inbound not found: %+v", groups)
+	}
+	if err := database.GetDB().Create(&model.GroupInbound{GroupID: target, InboundID: a.Id}).Error; err == nil {
+		t.Fatal("database accepted an inbound linked to a second group")
+	}
+}
+
 func TestGroupsDynamicUnionAndEmptyGroupPreserveAccounts(t *testing.T) {
 	accounts := newAccountsDB(t)
 	a := seedInboundWithClients(t, model.VLESS, 43201, []map[string]any{{"email": "a", "id": "11111111-1111-4111-8111-111111111111", "enable": true, "subId": "same-sub"}, {"email": "b", "id": "22222222-2222-4222-8222-222222222222", "enable": true}})
@@ -111,41 +138,49 @@ func TestGroupsDynamicUnionAndEmptyGroupPreserveAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := groupRoot(t)
-	g := mustGroups(t)[0]
+	groups := mustGroups(t)
+	var g, other GroupView
+	for _, candidate := range groups {
+		if reflect.DeepEqual(candidate.InboundIDs, []int{a.Id}) {
+			g = candidate
+		}
+		if reflect.DeepEqual(candidate.InboundIDs, []int{b.Id}) {
+			other = candidate
+		}
+	}
+	if g.ID == 0 || other.ID == 0 {
+		t.Fatalf("expected one distinct group per inbound: %+v", groups)
+	}
 	if err := database.GetDB().Model(&model.Account{}).Where("1=1").Update("password", "preserved-password").Error; err != nil {
 		t.Fatal(err)
 	}
 	before := accountsInDB(t)
-	_, changed, err := gs.Save(root, g.ID, "Shared", []int{a.Id, b.Id})
-	if err != nil {
+
+	// A client may belong to multiple groups, but an Inbound itself may belong
+	// to exactly one group. The migrated memberships already cover both groups.
+	if _, err := gs.Apply(root, "a", 0, []int{g.ID, other.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if len(changed) != 2 && len(changed) != 1 {
-		t.Fatal("no projection changes", changed)
+	if _, _, err := gs.Save(root, other.ID, "Merged group", []int{a.Id, b.Id}); err != nil {
+		t.Fatalf("moving an inbound into an existing group should succeed atomically: %v", err)
 	}
-	for _, email := range []string{"a", "b"} {
-		ids, err := accounts.InboundIdsForEmail(email)
-		if err != nil || !reflect.DeepEqual(ids, []int{a.Id, b.Id}) {
-			t.Fatal("group not applied to all members", email, ids, err)
-		}
-	}
-	overlap, _, err := gs.Save(root, 0, "Overlap", []int{b.Id})
-	if err != nil {
+	if _, _, err := gs.Save(root, g.ID, "Shared", []int{a.Id}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := gs.Apply(root, "a", 0, []int{g.ID, overlap.ID}); err != nil {
-		t.Fatal(err)
+	ids, err := accounts.InboundIdsForEmail("a")
+	if err != nil || !reflect.DeepEqual(ids, []int{a.Id, b.Id}) {
+		t.Fatal("multi-group account did not retain both distinct inbound services", ids, err)
 	}
 	if _, _, err := gs.Save(root, g.ID, "Shared", nil); err != nil {
 		t.Fatal(err)
 	}
-	ids, _ := accounts.InboundIdsForEmail("a")
+	ids, _ = accounts.InboundIdsForEmail("a")
 	if !reflect.DeepEqual(ids, []int{b.Id}) {
-		t.Fatal("overlap membership removed", ids)
+		t.Fatal("membership from the other group was removed", ids)
 	}
 	ids, _ = accounts.InboundIdsForEmail("b")
 	if len(ids) != 0 {
-		t.Fatal("removed inbound remained", ids)
+		t.Fatal("removed group service remained", ids)
 	}
 	for _, old := range before {
 		stored := noInboundAccount(t, accounts, old.Email)
@@ -175,7 +210,7 @@ func TestGroupsDynamicUnionAndEmptyGroupPreserveAccounts(t *testing.T) {
 	}
 	ids, _ = accounts.InboundIdsForEmail("a")
 	if !reflect.DeepEqual(ids, []int{b.Id}) {
-		t.Fatal("disabled group removed overlapping membership", ids)
+		t.Fatal("disabled group removed access from the other group", ids)
 	}
 	for _, old := range before {
 		stored := noInboundAccount(t, accounts, old.Email)
@@ -194,6 +229,41 @@ func TestGroupsDynamicUnionAndEmptyGroupPreserveAccounts(t *testing.T) {
 		t.Fatal("re-enabled group lost its members", ids)
 	}
 }
+
+
+func TestGroupSaveReassignsInboundAndReprojectsBothGroups(t *testing.T) {
+	accounts := newAccountsDB(t)
+	inboundA := seedInboundWithClients(t, model.VLESS, 43231, []map[string]any{
+		{"email":"move-a", "id":"11111111-1111-4111-8111-111111111131", "enable":true},
+	})
+	inboundB := seedInboundWithClients(t, model.Trojan, 43232, []map[string]any{
+		{"email":"move-b", "password":"move-b-pass", "enable":true},
+	})
+	accounts.MigrationAccounts()
+	gs := &GroupService{}
+	if err := gs.Migrate(); err != nil { t.Fatal(err) }
+	root := groupRoot(t)
+	groups := mustGroups(t)
+	var groupA, groupB GroupView
+	for _, group := range groups {
+		if reflect.DeepEqual(group.InboundIDs, []int{inboundA.Id}) { groupA = group }
+		if reflect.DeepEqual(group.InboundIDs, []int{inboundB.Id}) { groupB = group }
+	}
+	if groupA.ID == 0 || groupB.ID == 0 { t.Fatalf("expected singleton groups: %+v", groups) }
+	if _, _, err := gs.Save(root, groupB.ID, "Combined", []int{inboundA.Id, inboundB.Id}); err != nil {
+		t.Fatalf("reassign inbound to destination group: %v", err)
+	}
+	var links []model.GroupInbound
+	if err := database.GetDB().Where("inbound_id = ?", inboundA.Id).Find(&links).Error; err != nil { t.Fatal(err) }
+	if len(links) != 1 || links[0].GroupID != groupB.ID { t.Fatalf("inbound must have exactly one destination group: %+v", links) }
+	idsA, err := accounts.InboundIdsForEmail("move-a")
+	if err != nil { t.Fatal(err) }
+	if len(idsA) != 0 { t.Fatalf("source-group member must not silently gain destination services: %v", idsA) }
+	idsB, err := accounts.InboundIdsForEmail("move-b")
+	if err != nil { t.Fatal(err) }
+	if !reflect.DeepEqual(idsB, []int{inboundA.Id, inboundB.Id}) { t.Fatalf("destination-group member should receive both inbounds: %v", idsB) }
+}
+
 func TestGroupsMutationRollsBackAllUsersOnAdmissionFailure(t *testing.T) {
 	accounts := newAccountsDB(t)
 	a := seedInboundWithClients(t, model.VLESS, 43301, []map[string]any{{"email": "a", "id": "11111111-1111-4111-8111-111111111111", "enable": true}, {"email": "b", "id": "22222222-2222-4222-8222-222222222222", "enable": true}})
@@ -203,6 +273,13 @@ func TestGroupsMutationRollsBackAllUsersOnAdmissionFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := seedInboundWithClients(t, model.Trojan, 43302, []map[string]any{})
+	for _, candidate := range mustGroups(t) {
+		if reflect.DeepEqual(candidate.InboundIDs, []int{b.Id}) {
+			if _, _, err := gs.Save(groupRoot(t), candidate.ID, candidate.Name, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	before := snapshotUntouchedTables(t)
 	links := membershipsInDB(t)
 	// Failure after at least one account has been projected exercises rollback of
@@ -454,37 +531,28 @@ func setupQuotaScopedGroupApply(t *testing.T, scopeSecondGroup bool) (*GroupServ
 	if err := database.GetDB().Model(&model.Account{}).Where("id = ?", account.Id).Update("owner_admin_id", root.Id).Error; err != nil {
 		t.Fatal(err)
 	}
-	quota := model.Quota{OwnerUserID: root.Id, Name: "multi-group", GroupID: a.Id, State: model.QuotaStateActive, MaxClients: 10, CreatedAt: 1, UpdatedAt: 1}
-	if err := database.GetDB().Create(&quota).Error; err != nil {
-		t.Fatal(err)
-	}
-	scopedInboundIDs := []int{a.Id}
-	if scopeSecondGroup {
-		scopedInboundIDs = append(scopedInboundIDs, b.Id)
-	}
-	for _, inboundID := range scopedInboundIDs {
-		if err := database.GetDB().Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: inboundID, CreatedAt: 1}).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	const grant int64 = 50000
-	lot := model.QuotaCreditLot{LotKey: "multi-group-lot", QuotaID: quota.Id, OwnerUserID: root.Id, GrantedByUserID: root.Id, GrantedBytes: grant, AvailableBytes: grant, State: model.QuotaLotAvailable, CreatedAt: 1}
-	if err := database.GetDB().Create(&lot).Error; err != nil {
-		t.Fatal(err)
-	}
 	groups := mustGroups(t)
 	groupFor := func(inboundID int) int {
 		for _, group := range groups {
 			for _, id := range group.InboundIDs {
-				if id == inboundID {
-					return group.ID
-				}
+				if id == inboundID { return group.ID }
 			}
 		}
 		t.Fatalf("no group found for inbound %d", inboundID)
 		return 0
 	}
-	return gs, root, account, groupFor(a.Id), groupFor(b.Id), grant
+	groupA, groupB := groupFor(a.Id), groupFor(b.Id)
+	quota := model.Quota{OwnerUserID: root.Id, Name: "multi-group", GroupID: groupA, State: model.QuotaStateActive, MaxClients: 10, CreatedAt: 1, UpdatedAt: 1}
+	if err := database.GetDB().Create(&quota).Error; err != nil { t.Fatal(err) }
+	scopedGroupIDs := []int{groupA}
+	if scopeSecondGroup { scopedGroupIDs = append(scopedGroupIDs, groupB) }
+	for _, groupID := range scopedGroupIDs {
+		if err := database.GetDB().Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: groupID, CreatedAt: 1}).Error; err != nil { t.Fatal(err) }
+	}
+	const grant int64 = 50000
+	lot := model.QuotaCreditLot{LotKey: "multi-group-lot", QuotaID: quota.Id, OwnerUserID: root.Id, GrantedByUserID: root.Id, GrantedBytes: grant, AvailableBytes: grant, State: model.QuotaLotAvailable, CreatedAt: 1}
+	if err := database.GetDB().Create(&lot).Error; err != nil { t.Fatal(err) }
+	return gs, root, account, groupA, groupB, grant
 }
 
 func TestGroupApplySharesOneQuotaAllocationAcrossAllScopedGroups(t *testing.T) {
@@ -573,12 +641,12 @@ func TestRepresentativeCanAssignClientAcrossMultipleQuotaScopedGroups(t *testing
 			t.Fatal(err)
 		}
 	}
-	quota := model.Quota{OwnerUserID: rep.Id, Name: "rep-multi-group", GroupID: a.Id, State: model.QuotaStateActive, MaxClients: 10, CreatedAt: 1, UpdatedAt: 1}
+	quota := model.Quota{OwnerUserID: rep.Id, Name: "rep-multi-group", GroupID: groupA, State: model.QuotaStateActive, MaxClients: 10, CreatedAt: 1, UpdatedAt: 1}
 	if err := db.Create(&quota).Error; err != nil {
 		t.Fatal(err)
 	}
-	for _, inboundID := range []int{a.Id, b.Id} {
-		if err := db.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: inboundID, CreatedAt: 1}).Error; err != nil {
+	for _, groupID := range []int{groupA, groupB} {
+		if err := db.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: groupID, CreatedAt: 1}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -660,52 +728,43 @@ func TestGroupApplyDoesNotChargeActorQuotaForUnownedLegacyAccount(t *testing.T) 
 
 
 func TestDirectInboundMembershipWriteEnforcesSharedQuotaCoverage(t *testing.T) {
-	gs, root, account, groupA, groupB, grant := setupQuotaScopedGroupApply(t, true)
-	_ = gs
-	_ = groupA
-	_ = groupB
+	_, root, account, groupA, _, grant := setupQuotaScopedGroupApply(t, true)
 	db := database.GetDB()
-	if err := db.Where("key = ?", groupsMigrationKey).Delete(&model.Setting{}).Error; err != nil { t.Fatal(err) }
-	inboundIDs, err := (&AccountService{}).InboundIdsForEmail(account.Email)
-	if err != nil || len(inboundIDs) != 1 { t.Fatalf("unexpected initial inbound set: %v err=%v", inboundIDs, err) }
-	var second model.Inbound
-	if err := db.Where("id <> ?", inboundIDs[0]).First(&second).Error; err != nil { t.Fatal(err) }
-	if _, err := (&AccountService{}).ApplyMembershipsFrom(account.Email, inboundIDs[0], []int{inboundIDs[0], second.Id}, nil, true, database.AccountAudit{ActorID: root.Id}); err != nil {
-		t.Fatalf("direct inbound membership write bypassed or failed quota coverage: %v", err)
-	}
-	var allocations []model.QuotaAllocation
-	if err := db.Where("account_id = ?", account.Id).Find(&allocations).Error; err != nil { t.Fatal(err) }
-	if len(allocations) != 1 || allocations[0].AssignedBytes != account.TotalGB {
-		t.Fatalf("direct inbound write must create one shared allocation, got %+v", allocations)
-	}
-	var lot model.QuotaCreditLot
-	if err := db.Where("lot_key = ?", "multi-group-lot").First(&lot).Error; err != nil { t.Fatal(err) }
-	if lot.AvailableBytes != grant-account.TotalGB { t.Fatalf("direct inbound write double charged quota: %d", lot.AvailableBytes) }
-}
-
-func TestDirectInboundMembershipWriteRollsBackWhenQuotaScopeIsMissing(t *testing.T) {
-	gs, root, account, groupA, groupB, grant := setupQuotaScopedGroupApply(t, false)
-	_ = gs
-	_ = groupA
-	_ = groupB
-	db := database.GetDB()
-	if err := db.Where("key = ?", groupsMigrationKey).Delete(&model.Setting{}).Error; err != nil { t.Fatal(err) }
 	inboundIDs, err := (&AccountService{}).InboundIdsForEmail(account.Email)
 	if err != nil || len(inboundIDs) != 1 { t.Fatalf("unexpected initial inbound set: %v err=%v", inboundIDs, err) }
 	var second model.Inbound
 	if err := db.Where("id <> ?", inboundIDs[0]).First(&second).Error; err != nil { t.Fatal(err) }
 	if _, err := (&AccountService{}).ApplyMembershipsFrom(account.Email, inboundIDs[0], []int{inboundIDs[0], second.Id}, nil, true, database.AccountAudit{ActorID: root.Id}); err == nil {
-		t.Fatal("direct inbound membership outside quota scope was accepted")
+		t.Fatal("direct inbound membership write must be rejected after group migration")
 	}
-	inboundIDs, err = (&AccountService{}).InboundIdsForEmail(account.Email)
-	if err != nil || len(inboundIDs) != 1 { t.Fatalf("failed direct membership did not roll back: %v err=%v", inboundIDs, err) }
+	if got := groupIDsFor(t, account.Id); !reflect.DeepEqual(got, []int{groupA}) { t.Fatalf("direct inbound write changed group membership: %v", got) }
 	var allocations int64
-	if err := db.Model(&model.QuotaAllocation{}).Count(&allocations).Error; err != nil || allocations != 0 {
-		t.Fatalf("failed direct membership left allocations: %d err=%v", allocations, err)
+	if err := db.Model(&model.QuotaAllocation{}).Where("account_id = ?", account.Id).Count(&allocations).Error; err != nil || allocations != 0 {
+		t.Fatalf("rejected direct inbound write created allocations: %d err=%v", allocations, err)
 	}
 	var lot model.QuotaCreditLot
 	if err := db.Where("lot_key = ?", "multi-group-lot").First(&lot).Error; err != nil { t.Fatal(err) }
-	if lot.AvailableBytes != grant { t.Fatalf("failed direct membership consumed quota: %d", lot.AvailableBytes) }
+	if lot.AvailableBytes != grant { t.Fatalf("rejected direct inbound write consumed quota: %d", lot.AvailableBytes) }
+}
+
+func TestDirectInboundMembershipWriteRollsBackWhenQuotaScopeIsMissing(t *testing.T) {
+	_, root, account, groupA, _, grant := setupQuotaScopedGroupApply(t, false)
+	db := database.GetDB()
+	inboundIDs, err := (&AccountService{}).InboundIdsForEmail(account.Email)
+	if err != nil || len(inboundIDs) != 1 { t.Fatalf("unexpected initial inbound set: %v err=%v", inboundIDs, err) }
+	var second model.Inbound
+	if err := db.Where("id <> ?", inboundIDs[0]).First(&second).Error; err != nil { t.Fatal(err) }
+	if _, err := (&AccountService{}).ApplyMembershipsFrom(account.Email, inboundIDs[0], []int{inboundIDs[0], second.Id}, nil, true, database.AccountAudit{ActorID: root.Id}); err == nil {
+		t.Fatal("direct inbound membership must be rejected regardless of quota scope after group migration")
+	}
+	if got := groupIDsFor(t, account.Id); !reflect.DeepEqual(got, []int{groupA}) { t.Fatalf("rejected write changed group membership: %v", got) }
+	var allocations int64
+	if err := db.Model(&model.QuotaAllocation{}).Count(&allocations).Error; err != nil || allocations != 0 {
+		t.Fatalf("rejected write left allocations: %d err=%v", allocations, err)
+	}
+	var lot model.QuotaCreditLot
+	if err := db.Where("lot_key = ?", "multi-group-lot").First(&lot).Error; err != nil { t.Fatal(err) }
+	if lot.AvailableBytes != grant { t.Fatalf("rejected write consumed quota: %d", lot.AvailableBytes) }
 }
 
 
@@ -720,9 +779,9 @@ func TestMultiQuotaGroupAssignmentKeepsStrictestSpeedCap(t *testing.T) {
 	if inboundA <= 0 || inboundB <= 0 { t.Fatal("missing inbound ids for test groups") }
 	if err := db.Model(&model.Quota{}).Where("owner_user_id = ? AND name = ?", root.Id, "multi-group").
 		Update("speed_limit_down_bytes_per_second", 1024).Error; err != nil { t.Fatal(err) }
-		secondQuota := model.Quota{OwnerUserID: root.Id, Name: "second-group", GroupID: inboundB, State: model.QuotaStateActive, MaxClients: 10, SpeedLimitDownBytesPerSecond: 2048, CreatedAt: 2, UpdatedAt: 2}
+		secondQuota := model.Quota{OwnerUserID: root.Id, Name: "second-group", GroupID: groupB, State: model.QuotaStateActive, MaxClients: 10, SpeedLimitDownBytesPerSecond: 2048, CreatedAt: 2, UpdatedAt: 2}
 	if err := db.Create(&secondQuota).Error; err != nil { t.Fatal(err) }
-	if err := db.Create(&model.QuotaGroupScope{QuotaID: secondQuota.Id, GroupID: inboundB, CreatedAt: 2}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: secondQuota.Id, GroupID: groupB, CreatedAt: 2}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.QuotaCreditLot{LotKey: "second-group-lot", QuotaID: secondQuota.Id, OwnerUserID: root.Id, GrantedByUserID: root.Id, GrantedBytes: 50000, AvailableBytes: 50000, State: model.QuotaLotAvailable, CreatedAt: 2}).Error; err != nil { t.Fatal(err) }
 
 	if _, err := gs.Apply(root, account.Email, 0, []int{groupA, groupB}); err != nil { t.Fatal(err) }

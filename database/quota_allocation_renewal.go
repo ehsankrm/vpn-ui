@@ -30,7 +30,7 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 	nowSeconds := now / 1000
 	var ids []int
 	if err := db.Model(&model.QuotaAllocation{}).
-		Where("auto_renew_enabled = ? AND state = ?", true, model.QuotaAllocationActive).
+		Where("auto_renew_enabled = ? AND state IN ?", true, []string{model.QuotaAllocationActive, model.QuotaAllocationExhausted}).
 		Where("(auto_renew_limit = 0 OR auto_renew_count < auto_renew_limit)").
 		Where("(expires_at > 0 AND expires_at <= ?) OR (COALESCE(auto_renew_quota_bytes, package_quota_bytes) > 0 AND assigned_bytes > 0 AND assigned_bytes - consumed_bytes - reserved_bytes <= 0)", nowSeconds).
 		Order("id ASC").Pluck("id", &ids).Error; err != nil {
@@ -45,7 +45,8 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&allocation, id).Error; err != nil {
 				return err
 			}
-			if !allocation.AutoRenewEnabled || allocation.State != model.QuotaAllocationActive ||
+			if !allocation.AutoRenewEnabled ||
+				(allocation.State != model.QuotaAllocationActive && allocation.State != model.QuotaAllocationExhausted) ||
 				(allocation.AutoRenewLimit > 0 && allocation.AutoRenewCount >= allocation.AutoRenewLimit) {
 				return nil
 			}
@@ -57,6 +58,12 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 				allocation.AssignedBytes-allocation.ConsumedBytes-allocation.ReservedBytes <= 0
 			timeDue := allocation.ExpiresAt > 0 && allocation.ExpiresAt <= nowSeconds
 			if !volumeDue && !timeDue {
+				return nil
+			}
+			// Collector exhaustion is a terminal allocation state until a funded
+			// renewal succeeds. Do not renew an exhausted row merely because a stale
+			// expiry timestamp happens to be due; it must still be volume-due.
+			if allocation.State == model.QuotaAllocationExhausted && !volumeDue {
 				return nil
 			}
 			// A live reservation has an unresolved consumer. Never refund or renew
@@ -85,6 +92,14 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 				return err
 			}
 			if quota.State != model.QuotaStateActive || quota.OwnerUserID <= 0 {
+				return nil
+			}
+			// Period limits are a separate hard ceiling from the allocation's own
+			// package volume. Auto-renew must never bypass a daily/monthly/yearly
+			// quota suspension by moving an exhausted allocation back to active.
+			if period, _, _, err := CheckQuotaPeriodLimitsTx(tx, &quota, nowSeconds); err != nil {
+				return err
+			} else if period != "" {
 				return nil
 			}
 			var owner model.User
@@ -199,11 +214,12 @@ func RenewDueQuotaAllocations(db *gorm.DB, now int64) ([]int, error) {
 				"last_renewal_automatic": true,
 				"auto_renew_count": gorm.Expr("auto_renew_count + 1"),
 				"auto_renew_enabled": gorm.Expr("auto_renew_limit = 0 OR auto_renew_count + 1 < auto_renew_limit"),
+				"state": model.QuotaAllocationActive,
 				"updated_at": nowSeconds,
 			}
 			result := tx.Model(&model.QuotaAllocation{}).
-				Where("id = ? AND auto_renew_enabled = ? AND auto_renew_count = ? AND state = ?",
-					allocation.Id, true, allocation.AutoRenewCount, model.QuotaAllocationActive).
+				Where("id = ? AND auto_renew_enabled = ? AND auto_renew_count = ? AND state IN ?",
+					allocation.Id, true, allocation.AutoRenewCount, []string{model.QuotaAllocationActive, model.QuotaAllocationExhausted}).
 				Updates(updates)
 			if result.Error != nil {
 				return result.Error
@@ -286,8 +302,9 @@ func ConfigureQuotaAllocationAutoRenew(db *gorm.DB, caller *model.User, quotaID,
 			Where("id = ? AND quota_id = ?", allocationID, quotaID).First(&allocation).Error; err != nil {
 			return err
 		}
-		if allocation.State != model.QuotaAllocationActive || quota.State != model.QuotaStateActive {
-			return fmt.Errorf("%w: only active allocations in active quotas can auto-renew", ErrQuotaAllocationAutoRenew)
+		if (allocation.State != model.QuotaAllocationActive && allocation.State != model.QuotaAllocationExhausted) ||
+			quota.State != model.QuotaStateActive {
+			return fmt.Errorf("%w: only active or exhausted allocations in active quotas can auto-renew", ErrQuotaAllocationAutoRenew)
 		}
 		newLimit := allocation.AutoRenewLimit
 		if limit != nil {

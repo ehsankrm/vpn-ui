@@ -35,6 +35,7 @@ func initModels() error {
 		&model.TrustedDevice{},
 		&model.TrustedDevicePolicy{},
 		&model.TrustedDevicePreference{},
+		&model.QuotaDashboardPreference{},
 		&model.AdminRole{},
 		&model.Inbound{},
 		&model.InboundAccess{},
@@ -112,6 +113,8 @@ func initModels() error {
 		&model.RadiusRequestDedup{},
 		&model.QuotaAlertSetting{},
 		&model.QuotaNotification{},
+		&model.SoftEtherResourceOwnership{},
+		&model.SoftEtherResourceBinding{},
 	}
 	for _, model := range models {
 		if err := db.AutoMigrate(model); err != nil {

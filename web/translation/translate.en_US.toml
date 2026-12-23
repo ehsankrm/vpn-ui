@@ -2733,3 +2733,17 @@ showOnSub = "Show fair use on the subscription page"
 invalid = "Fair use requires an unlimited data package, a positive threshold, and download and upload rates."
 active = "Reduced speed active"
 inactive = "Threshold not reached"
+
+
+[pages.quotaDashboard]
+visibilityTitle = "Quota dashboard visibility"
+visibilityHelp = "Choose which quota dashboard sections this account can see."
+visibilityNote = "This only controls visibility. It does not change quota limits, balances, permissions or accounting."
+visibilityAll = "Show all sections"
+visibilitySummary = "Quota and credit summary"
+visibilityConsumption = "Consumption, overage and refunds"
+visibilityCapacity = "Client allocations and remaining capacity"
+visibilityLimits = "Speed, period limits, groups and validity"
+visibilityHistory = "Transaction history and ledger"
+visibilityRenewal = "Automatic renewal and renewal counters"
+visibilitySaved = "Dashboard visibility settings saved."

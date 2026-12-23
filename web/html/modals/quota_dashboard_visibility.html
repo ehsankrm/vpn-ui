@@ -1,0 +1,58 @@
+{{define "modals/quotaDashboardVisibility"}}
+<a-modal id="quota-dashboard-visibility-modal" :visible="quotaVisibilityModal.visible"
+  title='{{ i18n "pages.quotaDashboard.visibilityTitle" }}'
+  @ok="quotaVisibilityModal.save()" @cancel="quotaVisibilityModal.visible = false"
+  :confirm-loading="quotaVisibilityModal.loading"
+  :mask-closable="false" :class="themeSwitcher.currentTheme">
+  <p class="bo-muted">{{ i18n "pages.quotaDashboard.visibilityHelp" }}</p>
+  <a-alert type="info" show-icon message='{{ i18n "pages.quotaDashboard.visibilityNote" }}'
+    :style="{ marginBottom: '12px' }"></a-alert>
+  <a-checkbox :checked="quotaVisibilityModal.allSelected" :indeterminate="quotaVisibilityModal.someSelected"
+    @change="quotaVisibilityModal.toggleAll($event.target.checked)">
+    {{ i18n "pages.quotaDashboard.visibilityAll" }}
+  </a-checkbox>
+  <a-divider :style="{ margin: '8px 0' }"></a-divider>
+  <a-checkbox-group v-model="quotaVisibilityModal.selected" style="width:100%">
+    <a-row>
+      <a-col :span="24" v-for="item in quotaVisibilityModal.items" :key="item.key">
+        <a-checkbox :value="item.key">[[ item.label ]]</a-checkbox>
+      </a-col>
+    </a-row>
+  </a-checkbox-group>
+</a-modal>
+<script>
+const quotaVisibilityModal = {
+  visible:false, loading:false, userId:0, username:'', selected:[],
+  items:[
+    {key:'summary',label:'{{ i18n "pages.quotaDashboard.visibilitySummary" }}'},
+    {key:'consumption',label:'{{ i18n "pages.quotaDashboard.visibilityConsumption" }}'},
+    {key:'clientCapacity',label:'{{ i18n "pages.quotaDashboard.visibilityCapacity" }}'},
+    {key:'limitsSpeed',label:'{{ i18n "pages.quotaDashboard.visibilityLimits" }}'},
+    {key:'history',label:'{{ i18n "pages.quotaDashboard.visibilityHistory" }}'},
+    {key:'autoRenew',label:'{{ i18n "pages.quotaDashboard.visibilityRenewal" }}'},
+  ],
+  get allSelected(){return this.selected.length===this.items.length;},
+  get someSelected(){return this.selected.length>0&&!this.allSelected;},
+  toggleAll(enabled){this.selected=enabled?this.items.map(x=>x.key):[];},
+  async show(id,username){
+    this.userId=id;this.username=username||'';this.visible=true;this.loading=true;
+    try{
+      const msg=await HttpUtil.get('/panel/api/quota/dashboard/preferences/'+id);
+      if(!msg||!msg.success) throw new Error((msg&&msg.msg)||'Unable to load visibility settings');
+      this.selected=this.items.filter(x=>msg.obj&&msg.obj[x.key]===true).map(x=>x.key);
+    }catch(error){Vue.prototype.$message && Vue.prototype.$message.error(error.message||'Unable to load visibility settings');}
+    finally{this.loading=false;}
+  },
+  async save(){
+    if(this.loading)return;this.loading=true;
+    const payload={};for(const item of this.items)payload[item.key]=this.selected.includes(item.key);
+    try{
+      const msg=await HttpUtil.post('/panel/api/quota/dashboard/preferences/'+this.userId,payload);
+      if(msg&&msg.success){this.visible=false;Vue.prototype.$message&&Vue.prototype.$message.success('{{ i18n "pages.quotaDashboard.visibilitySaved" }}');}
+      else Vue.prototype.$message&&Vue.prototype.$message.error((msg&&msg.msg)||'Unable to save visibility settings');
+    }catch(error){Vue.prototype.$message&&Vue.prototype.$message.error(error.message||'Unable to save visibility settings');}
+    finally{this.loading=false;}
+  }
+};
+</script>
+{{end}}

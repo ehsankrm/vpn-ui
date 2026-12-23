@@ -425,14 +425,14 @@
     {{ end }}
 
     {{ if .reseller.isReseller }}
-    <article class="bo-tile bo-t-vpnui" data-testid="representative-quota" aria-label='{{ i18n "pages.resellers.totalTraffic" }}'>
+    <article v-if="quotaVisibility.summary || quotaVisibility.consumption" class="bo-tile bo-t-vpnui" data-testid="representative-quota" aria-label='{{ i18n "pages.resellers.totalTraffic" }}'>
       <div class="bo-tile-head"><h3 class="bo-tile-title">{{ i18n "pages.resellers.totalTraffic" }}</h3></div>
       <div class="bo-vpnui-body">
-        <div class="ai-kv"><span class="k">{{ i18n "pages.resellers.totalTraffic" }}</span>
+        <div class="ai-kv" v-if="quotaVisibility.summary"><span class="k">{{ i18n "pages.resellers.totalTraffic" }}</span>
           <span class="v num">[[ quotaBalance.unlimited ? '{{ i18n "pages.resellers.unlimited" }}' : SizeFormatter.sizeFormat(quotaBalance.allowanceBytes || 0) ]]</span></div>
-        <div class="ai-kv"><span class="k">{{ i18n "pages.resellers.used" }}</span>
+        <div class="ai-kv" v-if="quotaVisibility.consumption"><span class="k">{{ i18n "pages.resellers.used" }}</span>
           <span class="v num">[[ SizeFormatter.sizeFormat(quotaBalance.spentBytes || 0) ]]</span></div>
-        <div class="ai-kv"><span class="k">{{ i18n "pages.resellers.available" }}</span>
+        <div class="ai-kv" v-if="quotaVisibility.summary"><span class="k">{{ i18n "pages.resellers.available" }}</span>
           <span class="v num">[[ quotaBalance.unlimited ? '{{ i18n "pages.resellers.unlimited" }}' : SizeFormatter.sizeFormat(quotaBalance.availableBytes || 0) ]]</span></div>
       </div>
     </article>
@@ -1863,6 +1863,7 @@
       // '' means every interface, which is what the aggregate netIO already is.
       ifaceFilter: '',
       quotaBalance: Object.assign({}, RESELLER),
+      quotaVisibility: {summary:true,consumption:true,clientCapacity:true,limitsSpeed:true,history:true,autoRenew:true},
       overviewRevoked: false,
       userStats: { total: 0, online: 0, disabled: 0 },
       userStatsTimer: null,
@@ -2265,6 +2266,13 @@
           const msg = await HttpUtil.get('/panel/api/server/serverName');
           if (msg && msg.success && msg.obj) this.serverName = msg.obj.serverName || '';
         } catch (e) { /* best-effort */ }
+      },
+      async fetchQuotaVisibility() {
+        if (!RESELLER.isReseller) return;
+        try {
+          const msg = await HttpUtil.get("/panel/api/quota/dashboard/preferences");
+          if (msg && msg.success && msg.obj) this.quotaVisibility = Object.assign({}, this.quotaVisibility, msg.obj);
+        } catch (e) { /* default to the backward-compatible full view */ }
       },
       async fetchQuotaBalance() {
         if (!RESELLER.isReseller || this._quotaPending) return;
@@ -3500,6 +3508,7 @@
         if (!document.hidden) this.getCoreStatuses();
       }, 10000);
       this.checkDistroSupport();
+      this.fetchQuotaVisibility();
       this.fetchUserStats();
       this.userStatsTimer = setInterval(() => {
         if (!document.hidden) this.fetchUserStats();
