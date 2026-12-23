@@ -17,7 +17,7 @@ cleanup() {
   if [[ "$status" -ne 0 ]]; then
     echo "SoftEther server diagnostics after OpenVPN smoke-test failure:" >&2
     echo "Install directory: $install_dir" >&2
-    find "$install_dir" -maxdepth 3 -type f -name '*.log' -print -exec tail -n 120 {} \; >&2 || true
+    sudo find "$install_dir" -maxdepth 3 -type f -name '*.log' -print -exec tail -n 120 {} \; >&2 || true
     sudo ss -ltnup >&2 || true
     ps -ef | grep '[v]pnserver' >&2 || true
   fi
