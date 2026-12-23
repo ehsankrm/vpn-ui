@@ -96,14 +96,27 @@ const {chromium}=require('playwright');
    await page.waitForFunction(()=>!resellerModal.visible);
   }
   if(process.env.REPRESENTATIVE_EDIT_KIND==='owner'){
+   await page.evaluate(()=>{
+    window.__quotaVisibilityShowCalls=0;
+    const originalShow=quotaVisibilityModal.show;
+    quotaVisibilityModal.show=function(...args){
+     window.__quotaVisibilityShowCalls++;
+     return originalShow.apply(this,args);
+    };
+   });
    const tile=page.locator('.bo-rs').filter({hasText:'editable-representative'});
    await tile.locator('.ant-dropdown-trigger').click();
    const visibilityAction=page.locator('.ant-dropdown-menu-item:visible').filter({has:page.locator('.anticon-eye')});
    await visibilityAction.waitFor();
+   const visibilityGet=page.waitForResponse(r=>r.url().includes('/panel/api/quota/dashboard/preferences/')&&r.request().method()==='GET');
    await visibilityAction.click();
-   const visibility=page.locator('.ant-modal-root#quota-dashboard-visibility-modal');
-   await visibility.waitFor();
+   await page.waitForFunction(()=>window.__quotaVisibilityShowCalls===1);
+   const visibilityResponse=await visibilityGet;
+   const visibilityEnvelope=await visibilityResponse.json();
+   assert.equal(visibilityEnvelope.success,true,JSON.stringify(visibilityEnvelope));
    await page.waitForFunction(()=>quotaVisibilityModal.visible&&!quotaVisibilityModal.loading&&quotaVisibilityModal.selected.length===6);
+   const visibility=page.locator('.ant-modal-root#quota-dashboard-visibility-modal');
+   await visibility.waitFor({state:'visible'});
    assert.equal(await page.locator('#quota-dashboard-visibility-modal .ant-checkbox-group .ant-checkbox-wrapper').count(),6);
    await page.locator('#quota-dashboard-visibility-modal .ant-checkbox-group .ant-checkbox-wrapper').first().click();
    assert.equal(await page.evaluate(()=>quotaVisibilityModal.selected.length),5);
