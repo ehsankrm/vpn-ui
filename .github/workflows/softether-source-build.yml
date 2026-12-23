@@ -1,0 +1,54 @@
+name: SoftEther source build
+
+on:
+  pull_request:
+    branches:
+      - release/v1.1.4-final
+      - fix/panel-quota-enforcement-and-renewal
+    paths:
+      - web/service/softether.go
+      - web/service/softether_source_build_test.go
+      - .github/workflows/softether-source-build.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            expected_machine: "Advanced Micro Devices X86-64"
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            expected_machine: "AArch64"
+    steps:
+      - name: Install official SoftEther build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake gcc g++ make pkg-config libncurses-dev libssl-dev libsodium-dev libreadline-dev zlib1g-dev
+      - name: Download and verify official SoftEther source release
+        run: |
+          curl --fail --location --retry 3 --retry-all-errors \
+            https://github.com/SoftEtherVPN/SoftEtherVPN/releases/download/5.2.5192/SoftEtherVPN-5.2.5192.tar.xz \
+            --output /tmp/SoftEtherVPN-5.2.5192.tar.xz
+          echo "2f0c529afbc6d2327a5be43d7a0efdbdb913f90c8eaa05d813bec8f0191523a0  /tmp/SoftEtherVPN-5.2.5192.tar.xz" | sha256sum --check
+      - name: Build vpnserver and vpncmd from pinned source
+        run: |
+          mkdir -p "$RUNNER_TEMP/softether"
+          tar -xJf /tmp/SoftEtherVPN-5.2.5192.tar.xz -C "$RUNNER_TEMP/softether" --strip-components=1
+          cd "$RUNNER_TEMP/softether"
+          ./configure
+          make -C build -j2
+          test -x build/vpnserver
+          test -x build/vpncmd
+          test -s build/hamcore.se2
+          readelf -h build/vpnserver | grep -F "${{ matrix.expected_machine }}"
+          readelf -h build/vpncmd | grep -F "${{ matrix.expected_machine }}"
