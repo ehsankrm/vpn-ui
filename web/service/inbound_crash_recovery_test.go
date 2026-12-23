@@ -2,7 +2,9 @@ package service
 
 import (
 	"encoding/json"
+	"net"
 	"os"
+	"strconv"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -126,12 +128,16 @@ func TestInboundCrashHelper(t *testing.T) {
 		}
 		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
 	case "add_inbound_sigkill":
+		port, err := strconv.Atoi(os.Getenv("VPNUI_CRASH_ADD_INBOUND_PORT"))
+		if err != nil || port < 1 || port > 65535 {
+			t.Fatalf("invalid crash-test AddInbound port %q: %v", os.Getenv("VPNUI_CRASH_ADD_INBOUND_PORT"), err)
+		}
 		newInb := model.Inbound{
 			UserId:   owner.Id,
 			Remark:   "crash-vless-2",
 			Enable:   true,
 			Listen:   "127.0.0.1",
-			Port:     42112,
+			Port:     port,
 			Protocol: model.VLESS,
 			Tag:      "inbound-42112",
 			Settings: `{"clients":[{"id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","email":"c3@crash.test","enable":true}],"decryption":"none","fallbacks":[]}`,
@@ -256,6 +262,18 @@ func TestInboundQuotaCrashRecoveryWithSIGKILL(t *testing.T) {
 				"VPNUI_CRASH_DB_DIR="+dbDir,
 				"VPNUI_CRASH_SCENARIO="+tc.scenario,
 			)
+			if tc.scenario == "add_inbound_sigkill" {
+				// Use a currently free ephemeral port instead of a fixed CI-host port.
+				listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
+				if listenErr != nil {
+				t.Fatalf("reserve ephemeral AddInbound test port: %v", listenErr)
+				}
+				port := listener.Addr().(*net.TCPAddr).Port
+				if closeErr := listener.Close(); closeErr != nil {
+					t.Fatalf("release ephemeral AddInbound test port: %v", closeErr)
+				}
+				cmd.Env = append(cmd.Env, "VPNUI_CRASH_ADD_INBOUND_PORT="+strconv.Itoa(port))
+			}
 			out, err := cmd.CombinedOutput()
 			if err == nil || !strings.Contains(err.Error(), "signal: killed") {
 				t.Fatalf("expected SIGKILL exit, got err=%v output=%s", err, string(out))

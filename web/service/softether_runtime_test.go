@@ -226,6 +226,15 @@ func TestSoftEtherHealthListParsersRequireExactResources(t *testing.T) {
 }
 
 
+func TestStageSoftEtherBuildArtifactsForRealRuntime(t *testing.T) {
+	buildDir := strings.TrimSpace(os.Getenv("VPNUI_SOFTETHER_BUILD_DIR"))
+	installDir := strings.TrimSpace(os.Getenv("VPNUI_SOFTETHER_INSTALL_DIR"))
+	if buildDir == "" || installDir == "" { t.Skip("set VPNUI_SOFTETHER_BUILD_DIR and VPNUI_SOFTETHER_INSTALL_DIR to stage a real source build") }
+	if err := installSoftEtherBuildArtifacts(buildDir, installDir); err != nil { t.Fatalf("stage SoftEther runtime artifacts: %v", err) }
+	for _, path := range []string{filepath.Join(installDir, "vpnserver"), filepath.Join(installDir, "vpncmd"), filepath.Join(installDir, "hamcore.se2"), filepath.Join(installDir, "lib", "libcedar.so"), filepath.Join(installDir, "lib", "libmayaqua.so")} {
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || info.Size() == 0 { t.Fatalf("staged runtime artifact %s invalid: info=%v err=%v", path, info, err) }
+	}
+}
 // TestAdoptSoftEtherInboundResourcesAgainstRealServer exercises the inventory
 // parser and adoption transaction against an actual pinned SoftEther server.
 // The dedicated source-build workflow sets VPNUI_SOFTETHER_REAL_VPNCMD and
