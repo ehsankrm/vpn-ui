@@ -637,3 +637,5 @@ func migratePanelOwner() {
 		log.Printf("owner migration failed: %v", err)
 	}
 }
+
+// CI-only trigger: validate quota persistence and database invariants on the main-line PR.
