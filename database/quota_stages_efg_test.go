@@ -2010,8 +2010,8 @@ func TestStageGMigrationSupportsOneClientAcrossMultipleGroups(t *testing.T) {
 
 	var quota model.Quota
 	if err := db.First(&quota, result.CreatedQuotaIDs[0]).Error; err != nil { t.Fatal(err) }
-	if quota.MaxClients != 1 {
-		t.Fatalf("expected max-client capacity to match the one migrated client, got %d", quota.MaxClients)
+	if quota.MaxClients != 0 {
+		t.Fatalf("legacy prepaid reseller balance must not inherit an artificial client-count cap, got %d", quota.MaxClients)
 	}
 	var scopes []model.QuotaGroupScope
 	if err := db.Where("quota_id = ?", quota.Id).Order("group_id").Find(&scopes).Error; err != nil { t.Fatal(err) }
@@ -2028,6 +2028,95 @@ func TestStageGMigrationSupportsOneClientAcrossMultipleGroups(t *testing.T) {
 	if err := db.First(&lot, result.CreatedLotIDs[0]).Error; err != nil { t.Fatal(err) }
 	if lot.GrantedBytes != tenGiB || lot.ConsumedBytes != oneGiB || lot.AvailableBytes != eightGiB {
 		t.Fatalf("unexpected owner/client remaining balance: %+v", lot)
+	}
+}
+
+
+// A migrated prepaid representative must be able to spend the remaining legacy
+// balance on a NEW client, not only preserve allocations that existed before upgrade.
+func TestStageGMigratedLegacyResellerBalanceCanFundNewClient(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	const oneGiB = int64(1024 * 1024 * 1024)
+	const twoGiB = 2 * oneGiB
+	const threeGiB = 3 * oneGiB
+	const fiveGiB = 5 * oneGiB
+	const tenGiB = 10 * oneGiB
+
+	owner := model.User{Id: 1, Username: "legacy-owner", IsSuperAdmin: true}
+	reseller := model.User{Id: 2, Username: "legacy-prepaid-reseller", IsReseller: true}
+	for _, user := range []model.User{owner, reseller} {
+		if err := db.Create(&user).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Create(&model.ResellerProfile{
+		UserId: reseller.Id, AllowanceBytes: tenGiB, SpentBytes: twoGiB, CreatedBy: owner.Id,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	inbound := model.Inbound{
+		Id: 81, UserId: reseller.Id, Tag: "legacy-prepaid-group",
+		Port: 2081, Protocol: model.VLESS, Enable: true,
+	}
+	if err := db.Create(&inbound).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := migrateStageGForTest(t, db, StageGMigrationOptions{
+		OperationKey: "mig-legacy-new-client", ActorUserID: owner.Id,
+	})
+	if err != nil {
+		t.Fatalf("migrate legacy balance: %v", err)
+	}
+	if result.MigratedQuotas != 1 || result.MigratedLots != 1 || len(result.Skipped) != 0 {
+		t.Fatalf("legacy reseller balance was not migrated cleanly: %+v", result)
+	}
+	var quota model.Quota
+	if err := db.First(&quota, result.CreatedQuotaIDs[0]).Error; err != nil {
+		t.Fatal(err)
+	}
+	var scopes []model.QuotaGroupScope
+	if err := db.Where("quota_id = ?", quota.Id).Find(&scopes).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(scopes) != 1 {
+		t.Fatalf("expected one canonical group scope, got %+v", scopes)
+	}
+
+	account := model.Account{Id: 82, OwnerAdminID: reseller.Id, OwnerConfirmed: true, Email: "new-after-migration@example.test"}
+	if err := db.Create(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: inbound.Id}).Error; err != nil {
+		t.Fatal(err)
+	}
+	clients := []model.Client{{Email: account.Email, TotalGB: threeGiB}}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		return EnforceQuotaClientCreateForGroupTx(tx, reseller.Id, scopes[0].GroupID, clients, "legacy-new-client-create")
+	}); err != nil {
+		t.Fatalf("remaining legacy credit should fund a new 3 GiB client: %v", err)
+	}
+
+	var lot model.QuotaCreditLot
+	if err := db.First(&lot, result.CreatedLotIDs[0]).Error; err != nil {
+		t.Fatal(err)
+	}
+	if lot.AvailableBytes != fiveGiB || lot.ReservedBytes != 0 {
+		t.Fatalf("expected 5 GiB unallocated after funding the new client, got %+v", lot)
+	}
+	var allocation model.QuotaAllocation
+	if err := db.Where("quota_id = ? AND account_id = ?", quota.Id, account.Id).First(&allocation).Error; err != nil {
+		t.Fatal(err)
+	}
+	if allocation.AssignedBytes != threeGiB || allocation.State != model.QuotaAllocationActive {
+		t.Fatalf("new client allocation was not funded from the migrated balance: %+v", allocation)
+	}
+	var source model.QuotaAllocationSource
+	if err := db.Where("allocation_id = ?", allocation.Id).First(&source).Error; err != nil {
+		t.Fatal(err)
+	}
+	if source.AssignedBytes != threeGiB || source.CreditLotID != lot.Id {
+		t.Fatalf("new client funding provenance is incorrect: %+v", source)
 	}
 }
 
