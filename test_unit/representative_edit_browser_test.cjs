@@ -92,6 +92,8 @@ const {chromium}=require('playwright');
    await page.waitForFunction(()=>resellerModal.visible&&!resellerModal.rolesLoading);
    assert.deepEqual(await page.evaluate(()=>resellerModal.reseller.groupIds),[groups[0].id],'opening an existing representative must preserve the manually chosen subset');
    assert.equal(await page.locator('#reseller-modal .ant-checkbox-wrapper').filter({hasText:groups[1].name}).locator('input').isChecked(),false);
+   await page.evaluate(()=>resellerModal.close());
+   await page.waitForFunction(()=>!resellerModal.visible);
   }
   if(process.env.REPRESENTATIVE_EDIT_KIND==='owner'){
    const tile=page.locator('.bo-rs').filter({hasText:'editable-representative'});
