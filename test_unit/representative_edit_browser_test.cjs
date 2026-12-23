@@ -92,6 +92,48 @@ const {chromium}=require('playwright');
    await page.waitForFunction(()=>resellerModal.visible&&!resellerModal.rolesLoading);
    assert.deepEqual(await page.evaluate(()=>resellerModal.reseller.groupIds),[groups[0].id],'opening an existing representative must preserve the manually chosen subset');
    assert.equal(await page.locator('#reseller-modal .ant-checkbox-wrapper').filter({hasText:groups[1].name}).locator('input').isChecked(),false);
+   await page.evaluate(()=>resellerModal.close());
+   await page.waitForFunction(()=>!resellerModal.visible);
+  }
+  if(process.env.REPRESENTATIVE_EDIT_KIND==='owner'){
+   await page.evaluate(()=>{
+    window.__quotaVisibilityShowCalls=0;
+    const originalShow=quotaVisibilityModal.show;
+    quotaVisibilityModal.show=function(...args){
+     window.__quotaVisibilityShowCalls++;
+     return originalShow.apply(this,args);
+    };
+   });
+   const tile=page.locator('.bo-rs').filter({hasText:'editable-representative'});
+   await tile.locator('.ant-dropdown-trigger').click();
+   const visibilityAction=page.locator('.ant-dropdown-menu-item:visible').filter({has:page.locator('.anticon-eye')});
+   await visibilityAction.waitFor();
+   const visibilityGet=page.waitForResponse(r=>r.url().includes('/panel/api/quota/dashboard/preferences/')&&r.request().method()==='GET');
+   await visibilityAction.click();
+   await page.waitForFunction(()=>window.__quotaVisibilityShowCalls===1);
+   const visibilityResponse=await visibilityGet;
+   const visibilityEnvelope=await visibilityResponse.json();
+   assert.equal(visibilityEnvelope.success,true,JSON.stringify(visibilityEnvelope));
+   await page.waitForFunction(()=>quotaVisibilityModal.visible&&!quotaVisibilityModal.loading&&quotaVisibilityModal.selected.length===6);
+   const visibility=page.locator('.ant-modal-root#quota-dashboard-visibility-modal');
+   await visibility.waitFor({state:'visible'});
+   assert.equal(await page.locator('#quota-dashboard-visibility-modal .ant-checkbox-group .ant-checkbox-wrapper').count(),6);
+   await page.locator('#quota-dashboard-visibility-modal .ant-checkbox-group .ant-checkbox-wrapper').first().click();
+   assert.equal(await page.evaluate(()=>quotaVisibilityModal.selected.length),5);
+   assert.equal(await page.evaluate(()=>quotaVisibilityModal.someSelected),true,'partial selection must be indeterminate');
+   const savedVisibility=page.waitForResponse(r=>r.url().includes('/panel/api/quota/dashboard/preferences/')&&r.request().method()==='POST');
+   await visibility.locator('.ant-modal-footer button.ant-btn-primary').click();
+   const savedVisibilityResponse=await savedVisibility;
+   const savedVisibilityEnvelope=await savedVisibilityResponse.json();
+   assert.equal(savedVisibilityEnvelope.success,true,JSON.stringify(savedVisibilityEnvelope));
+   await page.waitForFunction(()=>!quotaVisibilityModal.visible);
+   await tile.locator('.ant-dropdown-trigger').click();
+   await page.locator('.ant-dropdown-menu-item:visible').filter({has:page.locator('.anticon-eye')}).click();
+   await page.waitForFunction(()=>quotaVisibilityModal.visible&&!quotaVisibilityModal.loading&&quotaVisibilityModal.selected.length===5);
+   assert.equal(await page.evaluate(()=>quotaVisibilityModal.selected.includes('summary')),false,'saved visibility must be read back from the API');
+   await page.evaluate(()=>quotaVisibilityModal.toggleAll(true));
+   assert.equal(await page.evaluate(()=>quotaVisibilityModal.allSelected),true,'Select All must restore all six categories');
+   await page.evaluate(()=>quotaVisibilityModal.visible=false);
   }
   assert.deepEqual(errors,[]);
   console.log('Representative edit saved through the actual confirm button: '+process.env.REPRESENTATIVE_EDIT_KIND);
