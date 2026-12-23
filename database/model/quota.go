@@ -143,6 +143,10 @@ type Quota struct {
 	UpdatedAt                    int64  `json:"updatedAt" gorm:"not null;default:0"`
 }
 
+// TableName preserves the established singular table name used by existing databases.
+func (Quota) TableName() string { return "quota" }
+
+
 // QuotaGroupScope maps a quota to every group whose traffic may draw from it.
 // An empty scope set preserves the legacy single GroupID field on Quota.
 type QuotaGroupScope struct {
