@@ -33,10 +33,10 @@ trap cleanup EXIT
 # by vpncmd as an option and rejected by SoftEther's command parser.
 config_name="vpnui-openvpn-${user}.zip"
 "$VPNUI_SOFTETHER_VPNCMD" 127.0.0.1:443 /SERVER "/CMD:OpenVpnMakeConfig $config_name"
-config_zip="$(find "$(dirname "$VPNUI_SOFTETHER_VPNCMD")" -type f -name "$config_name" -print -quit)"
-if [[ -z "$config_zip" ]]; then
-  echo "SoftEther did not create the OpenVPN configuration archive: $config_name" >&2
-  find "$(dirname "$VPNUI_SOFTETHER_VPNCMD")" -maxdepth 3 -type f -name '*.zip' -print >&2
+config_zip="$(dirname "$VPNUI_SOFTETHER_VPNCMD")/$config_name"
+if [[ ! -f "$config_zip" ]]; then
+  echo "SoftEther did not create the OpenVPN configuration archive: $config_zip" >&2
+  ls -la "$(dirname "$VPNUI_SOFTETHER_VPNCMD")" >&2
   exit 1
 fi
 unzip -q "$config_zip" -d "$tmp/config"
