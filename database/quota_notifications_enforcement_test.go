@@ -151,7 +151,6 @@ func TestQuotaAlertSettingsAllSevenEventsFailureRetryAndRBAC(t *testing.T) {
 
 func TestQuotaBackendEnforcementLimitsConcurrencyAndUnusedRefund(t *testing.T) {
 	db := openNotificationsEnforcementTestDB(t)
-	ensureStageEInboundGroupMapping(t, db, 3)
 	now := time.Now().Unix()
 	const oneGiB = int64(1) << 30
 
@@ -229,6 +228,8 @@ func TestQuotaBackendEnforcementLimitsConcurrencyAndUnusedRefund(t *testing.T) {
 	if err := db.Where("quota_id = ? AND state = ?", qt.Id, "active").Order("id ASC").First(&allocC1).Error; err != nil {
 		t.Fatal(err)
 	}
+	ensureStageEInboundGroupMapping(t, db, 3)
+
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		return RecordCoreQuotaLedgerTx(tx, "consume-c1", []*xray.ClientTraffic{{
 			Email: allocC1.AccountEmail, InboundId: 3, Up: oneGiB / 2, Down: oneGiB / 2,

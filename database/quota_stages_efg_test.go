@@ -211,7 +211,6 @@ func TestStageEMtprotoCheckpointPreventsPanelRestartDoubleCount(t *testing.T) {
 
 func TestStageECoreQuotaLedgerTxDebitsAndPreservesLegacy(t *testing.T) {
 	db := openStagesEFGTestDB(t)
-	ensureStageEInboundGroupMapping(t, db, 5)
 	ensureStageGTestInboundGroupMapping(t, db, 5, 1)
 	now := time.Now().Unix()
 
@@ -241,6 +240,8 @@ func TestStageECoreQuotaLedgerTxDebitsAndPreservesLegacy(t *testing.T) {
 		{Email: accQuota.Email, InboundId: 5, Up: 400, Down: 600},
 		{Email: accLegacy.Email, InboundId: 5, Up: 100, Down: 200},
 	}
+
+	ensureStageEInboundGroupMapping(t, db, 5)
 
 	// Apply with deterministic sourceKey and replay twice -> single debit of 1000.
 	for i := 0; i < 2; i++ {
@@ -592,7 +593,6 @@ func TestStageGMigrationIdempotentSkipsAmbiguousAndRollback(t *testing.T) {
 
 func TestStageEMtprotoPeekAndTxAtomicRollbackAndNoDoubleCount(t *testing.T) {
 	db := openStagesEFGTestDB(t)
-	ensureStageEInboundGroupMapping(t, db, 15)
 	ensureStageGTestInboundGroupMapping(t, db, 15, 1)
 	now := time.Now().Unix()
 
@@ -620,6 +620,8 @@ func TestStageEMtprotoPeekAndTxAtomicRollbackAndNoDoubleCount(t *testing.T) {
 	if !ok || du != 1000 || dd != 2000 {
 		t.Fatalf("peek1: got (%d,%d,%v) want (1000,2000,true)", du, dd, ok)
 	}
+
+	ensureStageEInboundGroupMapping(t, db, 15)
 
 	// Simulate crash/rollback inside AddTraffic transaction after checkpoint write.
 	_ = db.Transaction(func(tx *gorm.DB) error {
@@ -757,7 +759,6 @@ func TestStageGMigrationHardenedEdgeCases(t *testing.T) {
 
 func TestStageEXrayPeekAndTxAtomicRollbackAndRestart(t *testing.T) {
 	db := openStagesEFGTestDB(t)
-	ensureStageEInboundGroupMapping(t, db, 8)
 	ensureStageGTestInboundGroupMapping(t, db, 8, 1)
 	now := time.Now().Unix()
 
@@ -786,6 +787,8 @@ func TestStageEXrayPeekAndTxAtomicRollbackAndRestart(t *testing.T) {
 	if !ok1 || du1 != 1000 || dd1 != 2000 {
 		t.Fatalf("peek1: got (%d,%d,%v) want (1000,2000,true)", du1, dd1, ok1)
 	}
+
+	ensureStageEInboundGroupMapping(t, db, 8)
 
 	// 2. Simulate crash/rollback between GetTraffic(false) and AddTraffic commit.
 	_ = db.Transaction(func(tx *gorm.DB) error {
@@ -1164,7 +1167,6 @@ func TestMultiInboundSameQuotaReuseAndNoPrematureRefund(t *testing.T) {
 
 func TestRecordCoreQuotaLedgerNoOverdrawOnLastAllocation(t *testing.T) {
 	db := openStagesEFGTestDB(t)
-	ensureStageEInboundGroupMapping(t, db, 150)
 	if err := db.AutoMigrate(&model.Inbound{}); err != nil {
 		t.Fatalf("automigrate Inbound: %v", err)
 	}
@@ -1211,6 +1213,8 @@ func TestRecordCoreQuotaLedgerNoOverdrawOnLastAllocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedQuotaAllocationSourceForTest(t,db,alloc,lot)
+
+	ensureStageEInboundGroupMapping(t, db, 150)
 
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		du, dd, seq, ok, err := RecordXrayCounterCheckpointTx(tx, "xray:client:over@test", 2*giB, 0)
@@ -1345,7 +1349,6 @@ func TestStageGMigrationRejectsReusedForeignPendingAndRolledBackOperationKeys(t 
 
 func TestStageEExpiredAllocationIsUnmappedAndNeverDebited(t *testing.T) {
 	db := openStagesEFGTestDB(t)
-	ensureStageEInboundGroupMapping(t, db, 44)
 	ensureStageGTestInboundGroupMapping(t, db, 44, 1)
 	now := time.Now().Unix()
 	account := model.Account{Id: 801, Email: "expired-core@example.test"}
@@ -1364,6 +1367,8 @@ func TestStageEExpiredAllocationIsUnmappedAndNeverDebited(t *testing.T) {
 	if err := db.Create(&allocation).Error; err != nil {
 		t.Fatal(err)
 	}
+	ensureStageEInboundGroupMapping(t, db, 44)
+
 	if err := RecordCoreQuotaLedgerTx(db, "expired-core-source", []*xray.ClientTraffic{{
 		Email: account.Email, InboundId: 44, Up: 200, Down: 300,
 	}}); err != nil {
@@ -1395,7 +1400,6 @@ func TestStageEExpiredAllocationIsUnmappedAndNeverDebited(t *testing.T) {
 
 func TestStageECoreQuotaDebitsOldestQuotaBeforeAllocationPriority(t *testing.T) {
 	db := openStagesEFGTestDB(t)
-	ensureStageEInboundGroupMapping(t, db, 45)
 	ensureStageGTestInboundGroupMapping(t, db, 45, 1)
 	account := model.Account{Id: 901, Email: "quota-age-core@example.test"}
 	if err := db.Create(&account).Error; err != nil {
@@ -1425,6 +1429,8 @@ func TestStageECoreQuotaDebitsOldestQuotaBeforeAllocationPriority(t *testing.T) 
 		if a.Id == 0 { t.Fatal("allocation ID was not assigned") }
 		if a.QuotaID == older.Id { seedQuotaAllocationSourceForTest(t,db,a,oldLot) } else { seedQuotaAllocationSourceForTest(t,db,a,newLot) }
 	}
+	ensureStageEInboundGroupMapping(t, db, 45)
+
 	if err := RecordCoreQuotaLedgerTx(db, "quota-age-core", []*xray.ClientTraffic{{
 		Email: account.Email, InboundId: 45, Up: 150, Down: 0,
 	}}); err != nil {
@@ -1605,8 +1611,6 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 
 func TestCoreQuotaExplicitGroupScopesAreAuthoritative(t *testing.T) {
 	db := openStagesEFGTestDB(t)
-	ensureStageEInboundGroupMapping(t, db, 902)
-	ensureStageEInboundGroupMapping(t, db, 901)
 	if err := db.AutoMigrate(&model.Inbound{}); err != nil {
 		t.Fatalf("automigrate Inbound: %v", err)
 	}
@@ -1653,6 +1657,9 @@ func TestCoreQuotaExplicitGroupScopesAreAuthoritative(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedQuotaAllocationSourceForTest(t, db, allocation, lot)
+
+	ensureStageEInboundGroupMapping(t, db, 901)
+	ensureStageEInboundGroupMapping(t, db, 902)
 
 	// A traffic event on the legacy/base GroupID is outside the explicit scope
 	// and must not consume this quota.
@@ -1727,7 +1734,6 @@ func TestFindOwnerQuotaForInboundTxExplicitScopesOverrideLegacyGroupID(t *testin
 
 func TestCoreQuotaLegacyGroupFallbackMatchesRadiusAttribution(t *testing.T) {
 	db := openStagesEFGTestDB(t)
-	ensureStageEInboundGroupMapping(t, db, 903)
 	if err := db.AutoMigrate(&model.Inbound{}); err != nil {
 		t.Fatalf("automigrate Inbound: %v", err)
 	}
@@ -1776,6 +1782,8 @@ func TestCoreQuotaLegacyGroupFallbackMatchesRadiusAttribution(t *testing.T) {
 		seedQuotaAllocationSourceForTest(t, db, allocation, lot)
 		records = append(records, &xray.ClientTraffic{Email: account.Email, InboundId: 903, Up: 100, CheckpointSource: "xray"})
 	}
+	ensureStageEInboundGroupMapping(t, db, 903)
+
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		return RecordCoreQuotaLedgerTx(tx, "legacy-group-fallback", records)
 	}); err != nil {
