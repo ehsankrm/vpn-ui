@@ -20,13 +20,27 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"github.com/mhsanaei/3x-ui/v2/logger"
 	"github.com/mhsanaei/3x-ui/v2/web/controller"
+	"github.com/mhsanaei/3x-ui/v2/web/global"
 	weblocale "github.com/mhsanaei/3x-ui/v2/web/locale"
+	"github.com/robfig/cron/v3"
 	"github.com/mhsanaei/3x-ui/v2/web/service"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
 	"github.com/op/go-logging"
 	"github.com/pelletier/go-toml/v2"
 	"golang.org/x/text/language"
 )
+
+// representativeBrowserWebServer supplies the scheduler dependency used by
+// NewServerController when the browser harness registers the production API routes.
+// The scheduler is deliberately not started: these tests exercise HTTP handlers,
+// not background server polling.
+type representativeBrowserWebServer struct {
+	scheduler *cron.Cron
+}
+
+func (s *representativeBrowserWebServer) GetCron() *cron.Cron { return s.scheduler }
+func (s *representativeBrowserWebServer) GetCtx() context.Context { return context.Background() }
+func (s *representativeBrowserWebServer) GetWSHub() any { return nil }
 
 func TestRepresentativeEditBrowserRuntime(t *testing.T) {
 	if os.Getenv("RUN_NODE_UI_BROWSER") != "1" {
@@ -127,6 +141,11 @@ func TestRepresentativeEditBrowserRuntime(t *testing.T) {
 					c.Next()
 				})
 				controller.NewXUIController(r.Group("/test"))
+				// NewAPIController also constructs ServerController, whose background
+				// task registers with the process-wide web-server scheduler.
+				previousWebServer := global.GetWebServer()
+				global.SetWebServer(&representativeBrowserWebServer{scheduler: cron.New()})
+				t.Cleanup(func() { global.SetWebServer(previousWebServer) })
 				// The production server registers panel pages and panel APIs separately.
 				// Include the API controller so the browser exercises real quota preference routes.
 				controller.NewAPIController(r.Group("/test"), nil)
