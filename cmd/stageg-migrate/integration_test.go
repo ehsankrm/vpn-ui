@@ -331,6 +331,12 @@ func TestStageGRunnerUpgradesV113Database(t *testing.T) {
 	); err != nil {
 		t.Fatalf("apply quota schema after v1.1.3 upgrade: %v", err)
 	}
+	requiredQuotaTables := []string{"quotas", "quota_group_scopes", "quota_credit_lots", "quota_allocations", "quota_allocation_sources", "quota_operations", "quota_ledger_entries"}
+	for _, table := range requiredQuotaTables {
+		if !db.Migrator().HasTable(table) {
+			t.Fatalf("current GORM migration did not create required table %q", table)
+		}
+	}
 
 	var owner model.User
 	if err := db.Where("is_super_admin = ? AND is_panel_owner = ?", true, true).First(&owner).Error; err != nil {
@@ -365,6 +371,19 @@ func TestStageGRunnerUpgradesV113Database(t *testing.T) {
 	if err := database.CloseDB(); err != nil {
 		t.Fatalf("close upgraded v1.1.3 database before CLI: %v", err)
 	}
+	// Reopen independently to prove the schema is on disk, not only in a live
+	// GORM connection or a pending WAL transaction.
+	persistedDB, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("reopen upgraded v1.1.3 database: %v", err)
+	}
+	for _, table := range requiredQuotaTables {
+		if !persistedDB.Migrator().HasTable(table) {
+			t.Fatalf("upgraded v1.1.3 database lost required table %q after close", table)
+		}
+	}
+	persistedSQL, _ := persistedDB.DB()
+	_ = persistedSQL.Close()
 	raw, err = os.ReadFile(dbPath)
 	if err != nil {
 		t.Fatal(err)
