@@ -9,8 +9,13 @@ const {chromium}=require('playwright');
   const panelOwner=!process.env.REPRESENTATIVE_EDIT_KIND.includes('delegated');
   await page.goto(process.env.REPRESENTATIVE_EDIT_URL,{waitUntil:'networkidle'});
   await page.waitForFunction(()=>typeof app!=='undefined'&&Array.isArray(app.resellers)&&app.resellers.length===1);
+  await page.waitForFunction(()=>document.querySelector('.bo-topbar-title')?.textContent.trim().length>0);
+  assert.equal((await page.locator('.bo-topbar-title').innerText()).trim(),process.env.REPRESENTATIVE_EDIT_EXPECTED_PAGE_TITLE,
+   'the actual Chromium page heading must use the requested locale');
   await page.evaluate(()=>app.openEdit(app.resellers[0]));
   await page.locator('#reseller-modal .ant-modal').waitFor();
+  assert.equal((await page.locator('#reseller-modal .ant-modal-title').innerText()).trim(),process.env.REPRESENTATIVE_EDIT_EXPECTED_MODAL_TITLE,
+   'the actual Chromium edit modal title must use the requested locale');
   if(panelOwner) await page.getByTestId('allow-client-freeze').locator('input').check();
   if(process.env.REPRESENTATIVE_EDIT_KIND==='owner'){
    await page.waitForFunction(()=>resellerModal.availableGroups.length===2);
