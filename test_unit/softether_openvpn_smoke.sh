@@ -12,6 +12,7 @@ user="vpnui-ci-$(date +%s)"
 password="VpnUiCi-OpenVpn-91a7"
 pid_file="$tmp/openvpn.pid"
 log_file="$tmp/openvpn.log"
+dhcp_client_started=false
 cleanup() {
   status=$?
   if [[ "$status" -ne 0 ]]; then
@@ -21,7 +22,7 @@ cleanup() {
     sudo ss -ltnup >&2 || true
     ps -ef | grep '[v]pnserver' >&2 || true
   fi
-  if [[ -n "${tun_if:-}" ]]; then
+  if [[ "${dhcp_client_started:-false}" == true && -n "${tun_if:-}" ]]; then
     sudo dhclient -r "$tun_if" >/dev/null 2>&1 || true
   fi
   if [[ -s "$pid_file" ]]; then
@@ -114,18 +115,29 @@ if [[ "$connected" != true ]]; then
   sudo ss -lunp >&2 || true
   exit 1
 fi
-tun_if="$(ip -o link show | awk -F': ' '/^[0-9]+: tap[0-9]+:/ {split($2,a,":"); print a[1]; exit}')"
+tun_if="$(ip -o link show | awk -F': ' '$2 ~ /^(tun|tap)[0-9]+:/ {split($2,a,":"); print a[1]; exit}')"
 if [[ -z "$tun_if" ]]; then
-  echo "OpenVPN connected but did not create a TAP interface" >&2
+  echo "OpenVPN connected but did not create a TUN/TAP interface" >&2
   ip -brief link >&2 || true
   sudo cat "$log_file" >&2 || true
   exit 1
 fi
-# SoftEther exports an OpenVPN L2/TAP profile. OpenVPN completes the
-# tunnel handshake but does not run a DHCP client on Linux; request the
-# SecureNAT lease explicitly before asserting the expected subnet.
-sudo dhclient -1 -v "$tun_if"
-tun_ip="$(ip -o -4 addr show dev "$tun_if" | awk '$4 ~ /^192\.168\.30\./ {print $4; exit}')"
+# SoftEther exports either a routed TUN or bridged TAP profile. TUN gets its
+# SecureNAT address from OpenVPN's pushed ifconfig; TAP needs DHCP on Linux.
+if grep -Eq '^dev[[:space:]]+tap([0-9]+)?([[:space:]]|$)' "$ovpn"; then
+  sudo dhclient -1 -v "$tun_if"
+  dhcp_client_started=true
+elif ! grep -Eq '^dev[[:space:]]+tun([0-9]+)?([[:space:]]|$)' "$ovpn"; then
+  echo "Unsupported OpenVPN device type in exported profile" >&2
+  grep -n '^dev' "$ovpn" >&2 || true
+  exit 1
+fi
+tun_ip=""
+for _ in $(seq 1 10); do
+  tun_ip="$(ip -o -4 addr show dev "$tun_if" | awk '$4 ~ /^192\.168\.30\./ {print $4; exit}')"
+  [[ -n "$tun_ip" ]] && break
+  sleep 1
+done
 if [[ -z "$tun_ip" ]]; then
   echo "OpenVPN connected but SoftEther SecureNAT did not assign a 192.168.30.x address" >&2
   ip -brief -4 addr >&2 || true
