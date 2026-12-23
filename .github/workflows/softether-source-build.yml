@@ -10,6 +10,7 @@ on:
       - web/service/softether.go
       - web/service/softether_source_build_test.go
       - web/service/softether_runtime_test.go
+      - test_unit/softether_openvpn_smoke.sh
       - .github/workflows/softether-source-build.yml
   workflow_dispatch:
 
