@@ -155,8 +155,28 @@ const {chromium}=require('playwright');
    const result=await(await moved).json();
    assert.equal(result.success,true,JSON.stringify(result));
    assert.equal(result.obj.applied,2);
-   await page.waitForFunction(count=>['existing-user','new-group-user'].every(email=>
-    app.clients.some(row=>row.email===email&&row.memberships.length===count&&row.groupIds.length===1)),membershipCount);
+   const inspectMemberships=async()=>page.evaluate(async base=>{
+    const emails=['existing-user','new-group-user'];
+    const pick=rows=>emails.map(email=>{
+     const row=(rows||[]).find(item=>item.email===email);
+     return row?{email:row.email,memberships:row.memberships,groupIds:row.groupIds}:null;
+    });
+    const apiResponse=await(await fetch(base+'panel/api/clients/list')).json();
+    return {ui:pick(app.clients),api:pick(apiResponse.obj&&apiResponse.obj.rows)};
+   },base);
+   try {
+    await page.waitForFunction(count=>['existing-user','new-group-user'].every(email=>
+     app.clients.some(row=>row.email===email&&Array.isArray(row.memberships)&&row.memberships.length===count&&Array.isArray(row.groupIds)&&row.groupIds.length===1)),membershipCount);
+   } catch(error) {
+    const snapshot=await inspectMemberships();
+    throw new Error('bulk move membership state mismatch after '+source+' -> '+destination+
+     ' (expected '+membershipCount+'): '+JSON.stringify(snapshot)+'; '+error.message);
+   }
+   const snapshot=await inspectMemberships();
+   for(const rows of [snapshot.ui,snapshot.api]) {
+    assert.ok(rows.every(row=>row&&Array.isArray(row.memberships)&&row.memberships.length===membershipCount&&Array.isArray(row.groupIds)&&row.groupIds.length===1),
+     'bulk move must refresh both browser state and API membership data: '+JSON.stringify(snapshot));
+   }
   }
   const hostile="<b>[[constructor.constructor('window.brandExecuted=1')()]]</b>";
   await page.request.post(base+'fixtures/brand',{form:{brandName:hostile}});
