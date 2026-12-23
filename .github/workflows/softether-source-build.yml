@@ -50,7 +50,7 @@ jobs:
       - name: Install official SoftEther build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake gcc g++ make pkg-config libncurses-dev libssl-dev libsodium-dev libreadline-dev zlib1g-dev openvpn unzip iputils-ping
+          sudo apt-get install -y cmake gcc g++ make pkg-config libncurses-dev libssl-dev libsodium-dev libreadline-dev zlib1g-dev openvpn unzip iputils-ping isc-dhcp-client
       - name: Download and verify official SoftEther source release
         run: |
           curl --fail --location --retry 3 --retry-all-errors \
