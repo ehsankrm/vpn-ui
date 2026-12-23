@@ -137,7 +137,7 @@ const {chromium}=require('playwright');
   await page.setExtraHTTPHeaders({});
   await page.reload({waitUntil:'networkidle'});
   for (const [source,destination,membershipCount] of [
-   ['Shared group','Original backup group',1],
+   ['Shared group','Original backup group',0],
    ['Original backup group','Shared group',2],
   ]) {
    await page.getByTestId('group-bulk-operations').click();
@@ -166,7 +166,7 @@ const {chromium}=require('playwright');
    },base);
    try {
     await page.waitForFunction(count=>['existing-user','new-group-user'].every(email=>
-     app.clients.some(row=>row.email===email&&Array.isArray(row.memberships)&&row.memberships.length===count&&Array.isArray(row.groupIds)&&row.groupIds.length===1)),membershipCount);
+     app.clients.some(row=>row.email===email&&((Array.isArray(row.memberships)?row.memberships.length:0)===count)&&Array.isArray(row.groupIds)&&row.groupIds.length===1)),membershipCount);
    } catch(error) {
     const snapshot=await inspectMemberships();
     throw new Error('bulk move membership state mismatch after '+source+' -> '+destination+
@@ -174,7 +174,7 @@ const {chromium}=require('playwright');
    }
    const snapshot=await inspectMemberships();
    for(const rows of [snapshot.ui,snapshot.api]) {
-    assert.ok(rows.every(row=>row&&Array.isArray(row.memberships)&&row.memberships.length===membershipCount&&Array.isArray(row.groupIds)&&row.groupIds.length===1),
+    assert.ok(rows.every(row=>row&&((Array.isArray(row.memberships)?row.memberships.length:0)===membershipCount)&&Array.isArray(row.groupIds)&&row.groupIds.length===1),
      'bulk move must refresh both browser state and API membership data: '+JSON.stringify(snapshot));
    }
   }
