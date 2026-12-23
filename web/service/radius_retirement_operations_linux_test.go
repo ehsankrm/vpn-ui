@@ -1435,7 +1435,24 @@ func TestNewLocalRadiusRetirementWorkerAndCollectorConcurrencyRace(t *testing.T)
 	if collectErr != nil {
 		t.Fatalf("collector failed: %v", collectErr)
 	}
-	if !worked && workerErr != nil {
+	if workerErr != nil && errors.Is(workerErr, database.ErrRadiusAllocationPendingCollectorBatch) {
+		// The worker may successfully claim the intent while the concurrent
+		// collector has staged (but not yet committed/acknowledged) its source
+		// batch. FoldTraffic must fail closed in that window and durably schedule
+		// a retry. The collector retry above must drain the staged batch before
+		// the worker is allowed to fold the final counters.
+		var pendingBatches int64
+		if err := env.db.Model(&model.NFTCollectorPendingBatch{}).
+			Where("source_key = ? AND state = ?", "nft:local", "pending").
+			Count(&pendingBatches).Error; err != nil {
+			t.Fatalf("count staged NFT collector batches: %v", err)
+		}
+		if pendingBatches != 0 {
+			t.Fatalf("collector retry left %d staged NFT batches pending", pendingBatches)
+		}
+		env.now = env.now.Add(localW.retryDelay)
+		worked, workerErr = worker.RunOne(context.Background())
+	} else if !worked && workerErr != nil {
 		// If ClaimNextRadiusRetirement hit SQLITE_BUSY during Collector's concurrent
 		// DEFERRED transaction, the next tick must still claim and complete cleanly
 		// without double-counting.
