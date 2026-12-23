@@ -86,7 +86,7 @@ func TestExtractSoftEtherTarballBuildsAndStagesSourceArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	configure := filepath.Join(archiveRoot, "configure")
-	if err := os.WriteFile(configure, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+	if err := os.WriteFile(configure, []byte("#!/bin/sh\ntest \"$CMAKE_FLAGS\" = \"-DOQS_ENABLE=OFF\" || exit 4\nexit 0\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	tarPath := filepath.Join(tmp, "source.tar.xz")
