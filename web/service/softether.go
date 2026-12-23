@@ -1636,7 +1636,11 @@ func UninstallSoftEther(emit func(ProvisionStep), purgeUsers bool) error {
 		for _, binName := range []string{"vpnserver", "vpncmd", "hamcore.se2"} {
 			_ = os.Remove(filepath.Join(softetherInstallDir, binName))
 		}
-		_ = os.RemoveAll(filepath.Join(softetherInstallDir, "lib"))
+		libDir := filepath.Join(softetherInstallDir, "lib")
+		for _, libName := range []string{"libcedar.so", "libmayaqua.so"} {
+			_ = os.Remove(filepath.Join(libDir, libName))
+		}
+		_ = os.Remove(libDir)
 		emit(ProvisionStep{Name: "softether uninstall", OK: true, Msg: "binaries removed; user configs preserved"})
 	} else {
 		_ = os.RemoveAll(softetherInstallDir)
