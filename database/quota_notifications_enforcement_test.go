@@ -151,6 +151,7 @@ func TestQuotaAlertSettingsAllSevenEventsFailureRetryAndRBAC(t *testing.T) {
 
 func TestQuotaBackendEnforcementLimitsConcurrencyAndUnusedRefund(t *testing.T) {
 	db := openNotificationsEnforcementTestDB(t)
+	ensureStageEInboundGroupMapping(t, db, 3)
 	now := time.Now().Unix()
 	const oneGiB = int64(1) << 30
 

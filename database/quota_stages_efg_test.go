@@ -137,6 +137,34 @@ func ensureStageGTestGroupMappings(t *testing.T, db *gorm.DB) {
 		ensureStageGTestInboundGroupMapping(t, db, inbound.Id, inbound.UserId)
 	}
 }
+
+func ensureStageEInboundGroupMapping(t *testing.T, db *gorm.DB, inboundID int) {
+	t.Helper()
+	var owner model.User
+	if err := db.First(&owner, 1).Error; err == gorm.ErrRecordNotFound {
+		owner = model.User{Id: 1, Username: "stage-e-inbound-owner", Password: "fixture-password-hash", Enable: true, IsSuperAdmin: true, IsPanelOwner: true}
+		if err := db.Create(&owner).Error; err != nil {
+			t.Fatalf("seed Stage E inbound owner: %v", err)
+		}
+	} else if err != nil {
+		t.Fatalf("load Stage E inbound owner: %v", err)
+	}
+	var inbound model.Inbound
+	if err := db.First(&inbound, inboundID).Error; err == gorm.ErrRecordNotFound {
+		inbound = model.Inbound{
+			Id: inboundID, UserId: owner.Id, Tag: fmt.Sprintf("stage-e-inbound-%d", inboundID),
+			Remark: "Stage E canonical group fixture", Port: 10000 + inboundID,
+			Protocol: model.VLESS, Enable: true, Settings: "{}", StreamSettings: "{}",
+		}
+		if err := db.Create(&inbound).Error; err != nil {
+			t.Fatalf("seed Stage E inbound %d: %v", inboundID, err)
+		}
+	} else if err != nil {
+		t.Fatalf("load Stage E inbound %d: %v", inboundID, err)
+	}
+	ensureStageGTestGroupMappings(t, db)
+}
+
 func migrateStageGForTest(t *testing.T, db *gorm.DB, opts StageGMigrationOptions) (*StageGMigrationResult, error) {
 	t.Helper()
 	ensureStageGTestGroupMappings(t, db)
@@ -183,6 +211,7 @@ func TestStageEMtprotoCheckpointPreventsPanelRestartDoubleCount(t *testing.T) {
 
 func TestStageECoreQuotaLedgerTxDebitsAndPreservesLegacy(t *testing.T) {
 	db := openStagesEFGTestDB(t)
+	ensureStageEInboundGroupMapping(t, db, 5)
 	ensureStageGTestInboundGroupMapping(t, db, 5, 1)
 	now := time.Now().Unix()
 
@@ -563,6 +592,7 @@ func TestStageGMigrationIdempotentSkipsAmbiguousAndRollback(t *testing.T) {
 
 func TestStageEMtprotoPeekAndTxAtomicRollbackAndNoDoubleCount(t *testing.T) {
 	db := openStagesEFGTestDB(t)
+	ensureStageEInboundGroupMapping(t, db, 15)
 	ensureStageGTestInboundGroupMapping(t, db, 15, 1)
 	now := time.Now().Unix()
 
@@ -727,6 +757,7 @@ func TestStageGMigrationHardenedEdgeCases(t *testing.T) {
 
 func TestStageEXrayPeekAndTxAtomicRollbackAndRestart(t *testing.T) {
 	db := openStagesEFGTestDB(t)
+	ensureStageEInboundGroupMapping(t, db, 8)
 	ensureStageGTestInboundGroupMapping(t, db, 8, 1)
 	now := time.Now().Unix()
 
@@ -1133,6 +1164,7 @@ func TestMultiInboundSameQuotaReuseAndNoPrematureRefund(t *testing.T) {
 
 func TestRecordCoreQuotaLedgerNoOverdrawOnLastAllocation(t *testing.T) {
 	db := openStagesEFGTestDB(t)
+	ensureStageEInboundGroupMapping(t, db, 150)
 	if err := db.AutoMigrate(&model.Inbound{}); err != nil {
 		t.Fatalf("automigrate Inbound: %v", err)
 	}
@@ -1313,6 +1345,7 @@ func TestStageGMigrationRejectsReusedForeignPendingAndRolledBackOperationKeys(t 
 
 func TestStageEExpiredAllocationIsUnmappedAndNeverDebited(t *testing.T) {
 	db := openStagesEFGTestDB(t)
+	ensureStageEInboundGroupMapping(t, db, 44)
 	ensureStageGTestInboundGroupMapping(t, db, 44, 1)
 	now := time.Now().Unix()
 	account := model.Account{Id: 801, Email: "expired-core@example.test"}
@@ -1362,6 +1395,7 @@ func TestStageEExpiredAllocationIsUnmappedAndNeverDebited(t *testing.T) {
 
 func TestStageECoreQuotaDebitsOldestQuotaBeforeAllocationPriority(t *testing.T) {
 	db := openStagesEFGTestDB(t)
+	ensureStageEInboundGroupMapping(t, db, 45)
 	ensureStageGTestInboundGroupMapping(t, db, 45, 1)
 	account := model.Account{Id: 901, Email: "quota-age-core@example.test"}
 	if err := db.Create(&account).Error; err != nil {
@@ -1571,6 +1605,8 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 
 func TestCoreQuotaExplicitGroupScopesAreAuthoritative(t *testing.T) {
 	db := openStagesEFGTestDB(t)
+	ensureStageEInboundGroupMapping(t, db, 902)
+	ensureStageEInboundGroupMapping(t, db, 901)
 	if err := db.AutoMigrate(&model.Inbound{}); err != nil {
 		t.Fatalf("automigrate Inbound: %v", err)
 	}
@@ -1691,6 +1727,7 @@ func TestFindOwnerQuotaForInboundTxExplicitScopesOverrideLegacyGroupID(t *testin
 
 func TestCoreQuotaLegacyGroupFallbackMatchesRadiusAttribution(t *testing.T) {
 	db := openStagesEFGTestDB(t)
+	ensureStageEInboundGroupMapping(t, db, 903)
 	if err := db.AutoMigrate(&model.Inbound{}); err != nil {
 		t.Fatalf("automigrate Inbound: %v", err)
 	}
