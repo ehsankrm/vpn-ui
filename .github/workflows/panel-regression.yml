@@ -79,7 +79,7 @@ jobs:
           mkdir -p v113/ci-create-v113-fixture
           cp .ci/stageg-v113-fixture/main.go v113/ci-create-v113-fixture/main.go
           cd v113
-          go run ./ci-create-v113-fixture "$RUNNER_TEMP/vpn-ui-v1.1.3.db"
+          GOWORK=off go run ./ci-create-v113-fixture "$RUNNER_TEMP/vpn-ui-v1.1.3.db"
       - name: Upgrade v1.1.3 database and verify DryRun, Apply, Rollback
         env:
           VPNUI_STAGEG_V113_DB: ${{ runner.temp }}/vpn-ui-v1.1.3.db
