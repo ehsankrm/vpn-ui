@@ -115,7 +115,7 @@ if [[ "$connected" != true ]]; then
   sudo ss -lunp >&2 || true
   exit 1
 fi
-tun_if="$(ip -o link show | awk -F': ' '$2 ~ /^(tun|tap)[0-9]+:/ {split($2,a,":"); print a[1]; exit}')"
+tun_if="$(ip -o link show | awk -F': ' '{name=$2; sub(/@.*/, "", name); if (name ~ /^(tun|tap)[0-9]+$/) {print name; exit}}' )"
 if [[ -z "$tun_if" ]]; then
   echo "OpenVPN connected but did not create a TUN/TAP interface" >&2
   ip -brief link >&2 || true
