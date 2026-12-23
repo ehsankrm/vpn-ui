@@ -73,6 +73,11 @@ jobs:
           VPNUI_SOFTETHER_BUILD_DIR="$RUNNER_TEMP/softether/build" \
           VPNUI_SOFTETHER_INSTALL_DIR="$RUNNER_TEMP/softether/installed" \
             go test ./web/service -run TestStageSoftEtherBuildArtifactsForRealRuntime -count=1
+      - name: Verify staged runtime library resolution
+        if: matrix.arch == 'amd64'
+        run: |
+          ldd "$RUNNER_TEMP/softether/installed/vpnserver" | tee "$RUNNER_TEMP/softether/installed/ldd.txt"
+          if grep -F 'not found' "$RUNNER_TEMP/softether/installed/ldd.txt"; then exit 1; fi
       - name: Start staged SoftEther server for adoption test
         if: matrix.arch == 'amd64'
         run: |

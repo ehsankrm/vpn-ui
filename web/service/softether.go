@@ -1569,6 +1569,7 @@ func UninstallSoftEther(emit func(ProvisionStep), purgeUsers bool) error {
 	if emit == nil {
 		emit = func(ProvisionStep) {}
 	}
+	ensureSoftEtherLibraryPath()
 	_ = (&SoftEtherService{}).StopServices()
 	if commandExists("systemctl") {
 		_ = exec.Command("systemctl", "disable", softetherSystemdUnit).Run()

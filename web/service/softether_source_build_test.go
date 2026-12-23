@@ -41,7 +41,10 @@ func TestInstallSoftEtherBuildArtifactsPreservesConfigAndReplacesBinaries(t *tes
 		if err := os.WriteFile(filepath.Join(buildDir, name), []byte(value), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(destDir, name), []byte("old-"+value), 0600); err != nil {
+		destPath := filepath.Join(destDir, name)
+		if strings.HasSuffix(name, ".so") { destPath = filepath.Join(destDir, "lib", name) }
+		if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil { t.Fatal(err) }
+		if err := os.WriteFile(destPath, []byte("old-"+value), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
