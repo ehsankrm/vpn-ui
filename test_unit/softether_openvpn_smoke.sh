@@ -57,8 +57,12 @@ chmod 600 "$tmp/auth.txt"
 
 # route-nopull prevents the test tunnel from replacing the GitHub runner's
 # default route. The tunnel interface and its SecureNAT gateway remain usable.
+# The exported profile already declares "dev tun". Do not override it with an
+# arbitrary device name: OpenVPN interprets --dev as a device type (tun/tap),
+# not an interface name. SoftEther also pushes a Windows-only option that
+# Linux OpenVPN must ignore.
 sudo openvpn --config "$ovpn" --auth-user-pass "$tmp/auth.txt" --route-nopull \
-  --dev vpnui-tun --data-ciphers AES-128-CBC:AES-256-CBC \
+  --pull-filter ignore "block-outside-dns" --data-ciphers AES-128-CBC:AES-256-CBC \
   --data-ciphers-fallback AES-128-CBC --connect-timeout 10 --connect-retry-max 1 \
   --verb 3 --log "$log_file" --writepid "$pid_file" --daemon
 
@@ -83,6 +87,13 @@ if [[ "$connected" != true ]]; then
   sudo ss -lunp >&2 || true
   exit 1
 fi
-ip -4 addr show dev vpnui-tun | grep -E 'inet 192\.168\.30\.'
-ping -I vpnui-tun -c 3 -W 2 192.168.30.1
+tun_if="$(ip -o -4 addr show | awk '$4 ~ /^192\.168\.30\./ {print $2; exit}')"
+if [[ -z "$tun_if" ]]; then
+  echo "OpenVPN connected but SoftEther SecureNAT did not assign a 192.168.30.x address" >&2
+  ip -brief -4 addr >&2 || true
+  sudo cat "$log_file" >&2 || true
+  exit 1
+fi
+ip -4 addr show dev "$tun_if" | grep -E 'inet 192\.168\.30\.'
+ping -I "$tun_if" -c 3 -W 2 192.168.30.1
 echo "SoftEther OpenVPN client handshake and SecureNAT gateway reachability passed"
