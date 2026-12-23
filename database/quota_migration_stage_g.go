@@ -27,6 +27,44 @@ func checkedAddNonNegativeInt64(a, b int64) (int64, bool) {
 	return a + b, true
 }
 
+
+func loadStageGInboundGroupMap(tx *gorm.DB) (map[int]int, error) {
+	if tx == nil || !tx.Migrator().HasTable(&model.GroupInbound{}) || !tx.Migrator().HasTable(&model.ClientGroup{}) {
+		return nil, errors.New("Stage G requires the canonical client_groups and group_inbounds tables")
+	}
+	var links []model.GroupInbound
+	if err := tx.Order("inbound_id ASC, group_id ASC").Find(&links).Error; err != nil {
+		return nil, fmt.Errorf("load canonical inbound-to-group mappings: %w", err)
+	}
+	inboundToGroup := make(map[int]int, len(links))
+	groupSet := make(map[int]bool)
+	for _, link := range links {
+		if link.InboundID <= 0 || link.GroupID <= 0 {
+			return nil, fmt.Errorf("invalid canonical inbound/group mapping: %+v", link)
+		}
+		if previous := inboundToGroup[link.InboundID]; previous != 0 && previous != link.GroupID {
+			return nil, fmt.Errorf("inbound %d belongs to multiple groups (%d and %d)", link.InboundID, previous, link.GroupID)
+		}
+		inboundToGroup[link.InboundID] = link.GroupID
+		groupSet[link.GroupID] = true
+	}
+	if len(groupSet) > 0 {
+		groupIDs := make([]int, 0, len(groupSet))
+		for groupID := range groupSet {
+			groupIDs = append(groupIDs, groupID)
+		}
+		sort.Ints(groupIDs)
+		var existing []int
+		if err := tx.Model(&model.ClientGroup{}).Where("id IN ?", groupIDs).Pluck("id", &existing).Error; err != nil {
+			return nil, fmt.Errorf("verify canonical group records: %w", err)
+		}
+		if len(existing) != len(groupIDs) {
+			return nil, fmt.Errorf("group_inbounds contains %d group IDs but only %d matching client_groups exist", len(groupIDs), len(existing))
+		}
+	}
+	return inboundToGroup, nil
+}
+
 // StageGMigrationOptions controls controlled migration from legacy ResellerProfile
 // and ClientTraffic structures into Stage A/B Quota, QuotaCreditLot, and QuotaLedgerEntry.
 type StageGMigrationOptions struct {
@@ -134,6 +172,10 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 	}
 
 	err := db.Transaction(func(tx *gorm.DB) error {
+		inboundToGroup, err := loadStageGInboundGroupMap(tx)
+		if err != nil {
+			return err
+		}
 		if !opts.DryRun {
 			op := model.QuotaOperation{
 				OperationKey:  opKey,
@@ -152,7 +194,7 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 
 		for _, u := range users {
 			if !u.IsReseller {
-				if err := migrateLegacyOwnerAccountsQuotaTx(tx, u, knownAccountOwnerSQL+" = ? AND "+resellerAccountOwnerSQL+" IS NULL", opts, now, out); err != nil {
+				if err := migrateLegacyOwnerAccountsQuotaTx(tx, u, knownAccountOwnerSQL+" = ? AND "+resellerAccountOwnerSQL+" IS NULL", inboundToGroup, opts, now, out); err != nil {
 					return err
 				}
 				continue
@@ -168,7 +210,7 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				// Consumption-based representatives have no prepaid owner balance to
 				// transfer. Preserve their current per-client finite quotas as the
 				// initial shared quota; do not convert UsageBase into prepaid credit.
-				if err := migrateLegacyOwnerAccountsQuotaTx(tx, u, resellerAccountOwnerSQL+" = ?", opts, now, out); err != nil {
+				if err := migrateLegacyOwnerAccountsQuotaTx(tx, u, resellerAccountOwnerSQL+" = ?", inboundToGroup, opts, now, out); err != nil {
 					return err
 				}
 				continue
@@ -200,7 +242,7 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 					})
 					continue
 				}
-				if err := migrateLegacyOwnerAccountsQuotaTx(tx, u, resellerAccountOwnerSQL+" = ?", opts, now, out); err != nil {
+				if err := migrateLegacyOwnerAccountsQuotaTx(tx, u, resellerAccountOwnerSQL+" = ?", inboundToGroup, opts, now, out); err != nil {
 					return err
 				}
 				continue
@@ -327,14 +369,23 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 					Scan(&groupRows).Error; err != nil {
 					return err
 				}
+				missingMembership := false
 				groupsByEmail := make(map[string]map[int]bool, len(activeEmails))
 				for _, row := range groupRows {
+					groupID, ok := inboundToGroup[row.InboundID]
+					if !ok {
+						out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+							Entity: "reseller_profile", ID: u.Id,
+							Reason: fmt.Sprintf("active client inbound %d has no canonical group mapping", row.InboundID),
+						})
+						missingMembership = true
+						break
+					}
 					if groupsByEmail[row.Email] == nil {
 						groupsByEmail[row.Email] = make(map[int]bool)
 					}
-					groupsByEmail[row.Email][row.InboundID] = true
+					groupsByEmail[row.Email][groupID] = true
 				}
-				missingMembership := false
 				for _, email := range activeEmails {
 					groups := groupsByEmail[email]
 					if len(groups) == 0 {
@@ -479,6 +530,19 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 					provableGroups = append(provableGroups, gid)
 				}
 			}
+			addInboundGroup := func(inboundID int) bool {
+				groupID, ok := inboundToGroup[inboundID]
+				if !ok {
+					out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+						Entity: "reseller_profile", ID: u.Id,
+						Reason: fmt.Sprintf("inbound %d has no canonical group mapping", inboundID),
+					})
+					return false
+				}
+				addGroup(groupID)
+				return true
+			}
+			missingGroupMapping := false
 			if len(rcEmails) > 0 && tx.Migrator().HasTable(&model.Account{}) && tx.Migrator().HasTable(&model.AccountInbound{}) {
 				// ClientTraffic.InboundId is only the legacy HOME/display inbound, not
 				// proof that the account is served by that group. Only explicit
@@ -492,8 +556,14 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 					Pluck("account_inbounds.inbound_id", &aiInbounds).Error; err != nil {
 					return err
 				}
-				for _, gid := range aiInbounds {
-					addGroup(gid)
+				for _, inboundID := range aiInbounds {
+					if !addInboundGroup(inboundID) {
+						missingGroupMapping = true
+						break
+					}
+				}
+				if missingGroupMapping {
+					continue
 				}
 			}
 			if tx.Migrator().HasTable(&model.Inbound{}) {
@@ -504,8 +574,14 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 					Pluck("id", &ownedInbounds).Error; err != nil {
 					return err
 				}
-				for _, gid := range ownedInbounds {
-					addGroup(gid)
+				for _, inboundID := range ownedInbounds {
+					if !addInboundGroup(inboundID) {
+						missingGroupMapping = true
+						break
+					}
+				}
+				if missingGroupMapping {
+					continue
 				}
 			}
 			if len(provableGroups) == 0 {
@@ -536,7 +612,11 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				OwnerUserID: u.Id,
 				Name:        qtName,
 				GroupID:     provableGroups[0],
-				MaxClients:  len(rcRows),
+				// Legacy prepaid representatives had no separate client-count ceiling;
+				// their remaining allowance is the limiting resource after migration.
+				// Zero means unlimited count while EnforceQuotaClientCreate still checks
+				// available credit before accepting a new client.
+				MaxClients:  0,
 				State:       model.QuotaStateActive,
 				CreatedBy:   prof.CreatedBy,
 				CreatedAt:   now,
@@ -693,6 +773,7 @@ func migrateLegacyOwnerAccountsQuotaTx(
 	tx *gorm.DB,
 	owner model.User,
 	ownerPredicate string,
+	inboundToGroup map[int]int,
 	opts StageGMigrationOptions,
 	now int64,
 	out *StageGMigrationResult,
@@ -811,11 +892,19 @@ func migrateLegacyOwnerAccountsQuotaTx(
 	groupsByAccount := make(map[int]map[int]bool, len(accounts))
 	groupSet := make(map[int]bool)
 	for _, membership := range memberships {
+		groupID, ok := inboundToGroup[membership.InboundID]
+		if !ok {
+			out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+				Entity: "owner_accounts", ID: owner.Id,
+				Reason: fmt.Sprintf("account inbound %d has no canonical group mapping", membership.InboundID),
+			})
+			return nil
+		}
 		if groupsByAccount[membership.AccountID] == nil {
 			groupsByAccount[membership.AccountID] = make(map[int]bool)
 		}
-		groupsByAccount[membership.AccountID][membership.InboundID] = true
-		groupSet[membership.InboundID] = true
+		groupsByAccount[membership.AccountID][groupID] = true
+		groupSet[groupID] = true
 	}
 	// The initial pool must also be usable on groups the owner is allowed to
 	// create clients on, not only groups where an old client happened to exist.
@@ -825,8 +914,19 @@ func migrateLegacyOwnerAccountsQuotaTx(
 			Pluck("inbound_id", &grantedInboundIDs).Error; err != nil {
 			return err
 		}
-		for _, groupID := range grantedInboundIDs {
-			if groupID > 0 { groupSet[groupID] = true }
+		for _, inboundID := range grantedInboundIDs {
+			if inboundID <= 0 {
+				continue
+			}
+			groupID, ok := inboundToGroup[inboundID]
+			if !ok {
+				out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+					Entity: "owner_accounts", ID: owner.Id,
+					Reason: fmt.Sprintf("granted inbound %d has no canonical group mapping", inboundID),
+				})
+				return nil
+			}
+			groupSet[groupID] = true
 		}
 	}
 if owner.IsSuperAdmin || owner.IsPanelOwner {
@@ -834,8 +934,19 @@ if owner.IsSuperAdmin || owner.IsPanelOwner {
 		if err := tx.Model(&model.Inbound{}).Order("id ASC").Pluck("id", &additionalInboundIDs).Error; err != nil {
 			return err
 		}
-		for _, groupID := range additionalInboundIDs {
-			if groupID > 0 { groupSet[groupID] = true }
+		for _, inboundID := range additionalInboundIDs {
+			if inboundID <= 0 {
+				continue
+			}
+			groupID, ok := inboundToGroup[inboundID]
+			if !ok {
+				out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+					Entity: "owner_accounts", ID: owner.Id,
+					Reason: fmt.Sprintf("panel inbound %d has no canonical group mapping", inboundID),
+				})
+				return nil
+			}
+			groupSet[groupID] = true
 		}
 	}
 	for _, account := range accounts {
