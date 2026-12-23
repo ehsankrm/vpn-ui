@@ -128,8 +128,17 @@ const {chromium}=require('playwright');
    assert.equal(savedVisibilityEnvelope.success,true,JSON.stringify(savedVisibilityEnvelope));
    await page.waitForFunction(()=>!quotaVisibilityModal.visible);
    await tile.locator('.ant-dropdown-trigger').click();
+   const visibilityReadBack=page.waitForResponse(r=>r.url().includes('/panel/api/quota/dashboard/preferences/')&&r.request().method()==='GET');
    await page.locator('.ant-dropdown-menu-item:visible').filter({has:page.locator('.anticon-eye')}).click();
-   await page.waitForFunction(()=>quotaVisibilityModal.visible&&!quotaVisibilityModal.loading&&quotaVisibilityModal.selected.length===5);
+   const visibilityReadBackResponse=await visibilityReadBack;
+   const visibilityReadBackEnvelope=await visibilityReadBackResponse.json();
+   assert.equal(visibilityReadBackEnvelope.success,true,JSON.stringify(visibilityReadBackEnvelope));
+   try{
+    await page.waitForFunction(()=>quotaVisibilityModal.visible&&!quotaVisibilityModal.loading&&quotaVisibilityModal.selected.length===5);
+   }catch(error){
+    const state=await page.evaluate(()=>({visible:quotaVisibilityModal.visible,loading:quotaVisibilityModal.loading,selected:quotaVisibilityModal.selected,showCalls:window.__quotaVisibilityShowCalls}));
+    throw new Error('Quota visibility read-back state mismatch: '+JSON.stringify({state,api:visibilityReadBackEnvelope})+'; '+error.message);
+   }
    assert.equal(await page.evaluate(()=>quotaVisibilityModal.selected.includes('summary')),false,'saved visibility must be read back from the API');
    await page.evaluate(()=>quotaVisibilityModal.toggleAll(true));
    assert.equal(await page.evaluate(()=>quotaVisibilityModal.allSelected),true,'Select All must restore all six categories');
