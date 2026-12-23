@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -221,5 +222,105 @@ func TestSoftEtherHealthListParsersRequireExactResources(t *testing.T) {
 	offlineBridge := "Number|Virtual Hub Name|Network Adapter or Tap Device Name|Status\n------+----------------+----------------------------------+---------\n1|BRIDGE|se12|Offline\n"
 	if softEtherBridgeListContains(offlineBridge, "BRIDGE", "se12") {
 		t.Fatal("non-Operating bridge must not be healthy")
+	}
+}
+
+
+// TestAdoptSoftEtherInboundResourcesAgainstRealServer exercises the inventory
+// parser and adoption transaction against an actual pinned SoftEther server.
+// The dedicated source-build workflow sets VPNUI_SOFTETHER_REAL_VPNCMD and
+// starts an isolated server; ordinary unit-test runs skip this integration test.
+func TestAdoptSoftEtherInboundResourcesAgainstRealServer(t *testing.T) {
+	vpncmd := strings.TrimSpace(os.Getenv("VPNUI_SOFTETHER_REAL_VPNCMD"))
+	if vpncmd == "" {
+		t.Skip("set VPNUI_SOFTETHER_REAL_VPNCMD to run against a real SoftEther server")
+	}
+	runVPNCmd := func(args ...string) (string, error) {
+		t.Helper()
+		out, err := exec.Command(vpncmd, args...).CombinedOutput()
+		return string(out), err
+	}
+	if out, err := runVPNCmd("localhost", "/SERVER", "/CMD", "ServerInfoGet"); err != nil {
+		t.Fatalf("connect to real SoftEther server: %v: %s", err, strings.TrimSpace(out))
+	}
+
+	const hubName = "VPNUI_ADOPTION_INTEGRATION"
+	const listenerPort = 16666
+	if out, err := runVPNCmd("localhost", "/SERVER", "/CMD", "HubCreate", hubName, "/PASSWORD:temporary-integration-password"); err != nil {
+		t.Fatalf("create integration virtual hub: %v: %s", err, strings.TrimSpace(out))
+	}
+	hubCreated := true
+	listenerCreated := false
+	t.Cleanup(func() {
+		if listenerCreated {
+			if out, err := runVPNCmd("localhost", "/SERVER", "/CMD", "ListenerDelete", fmt.Sprint(listenerPort)); err != nil {
+				t.Logf("cleanup integration listener: %v: %s", err, strings.TrimSpace(out))
+			}
+		}
+		if hubCreated {
+			if out, err := runVPNCmd("localhost", "/SERVER", "/CMD", "HubDelete", hubName); err != nil {
+				t.Logf("cleanup integration hub: %v: %s", err, strings.TrimSpace(out))
+			}
+		}
+	})
+	if out, err := runVPNCmd("localhost", "/SERVER", "/CMD", "ListenerCreate", fmt.Sprint(listenerPort)); err != nil {
+		t.Fatalf("create integration listener: %v: %s", err, strings.TrimSpace(out))
+	}
+	listenerCreated = true
+
+	tmp := t.TempDir()
+	dbPath := filepath.Join(tmp, "softether-adoption.db")
+	if err := os.WriteFile(dbPath, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.InitDB(dbPath); err != nil {
+		t.Fatalf("initialize isolated adoption DB: %v", err)
+	}
+	t.Cleanup(func() { _ = database.CloseDB() })
+
+	inbound := model.Inbound{
+		Tag: "real-softether-adoption",
+		Remark: "Real SoftEther adoption integration",
+		Port: listenerPort,
+		Protocol: model.SOFTETHER,
+		Enable: true,
+		NodeID: 0,
+		Settings: fmt.Sprintf(`{"hubName":%q,"ipRanges":["fd12:3456::/64"]}`, hubName),
+	}
+	if err := database.GetDB().Create(&inbound).Error; err != nil {
+		t.Fatalf("create local SoftEther inbound: %v", err)
+	}
+	settings, err := (&SoftEtherService{}).parseSettings(&inbound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	netAddr, _ := softetherBlockFor(&inbound, settings)
+	if netAddr != nil && netAddr.To4() != nil {
+		t.Fatalf("integration fixture unexpectedly requires an IPv4 bridge: %s", netAddr)
+	}
+	if err := adoptSoftEtherInboundResources(database.GetDB(), vpncmd, inbound.Id, true); err != nil {
+		t.Fatalf("adopt real hub/listener inventory: %v", err)
+	}
+	for _, item := range []struct{ kind, key string }{{"hub", hubName}, {"listener", fmt.Sprint(listenerPort)}} {
+		ok, err := softEtherResourceIsOwned(database.GetDB(), item.kind, item.key, inbound.Id)
+		if err != nil || !ok {
+			t.Fatalf("real adopted %s %q ownership=%v err=%v", item.kind, item.key, ok, err)
+		}
+	}
+
+	mismatch := inbound
+	mismatch.Id = 0
+	mismatch.Tag = "real-softether-adoption-mismatch"
+	mismatch.Remark = "Mismatched real listener"
+	mismatch.Port = listenerPort + 1
+	if err := database.GetDB().Create(&mismatch).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := adoptSoftEtherInboundResources(database.GetDB(), vpncmd, mismatch.Id, true); err == nil {
+		t.Fatal("real server must reject adoption when the exact listener is absent")
+	}
+	var bindings int64
+	if err := database.GetDB().Model(&model.SoftEtherResourceBinding{}).Where("inbound_id = ?", mismatch.Id).Count(&bindings).Error; err != nil || bindings != 0 {
+		t.Fatalf("failed real adoption left %d ownership bindings, err=%v", bindings, err)
 	}
 }
