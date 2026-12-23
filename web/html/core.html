@@ -870,13 +870,12 @@
           text: this.cfgText,
         });
         this.cfgSaving = false;
-        if (msg && msg.success && msg.obj) {
+        if (msg && msg.obj) {
           this.cfgHealth = msg.obj.health || null;
           if (msg.obj.targets) this.cfgTargets = msg.obj.targets;
-          // On a revert the STORED override is back to what it was, but the
-          // operator's text stays in the editor: it is the thing they now have to
-          // fix, and refilling from the reverted store would silently throw it away.
-          if (!this.cfgHealth || !this.cfgHealth.reverted) this.applyCfgTarget();
+          // Keep the submitted text on every unsuccessful apply, including an
+          // incomplete rollback. Only a verified healthy save may refill the editor.
+          if (msg.success && this.cfgHealth && this.cfgHealth.ok) this.applyCfgTarget();
         }
         await this.loadStatus(false);
       },
