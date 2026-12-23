@@ -8,9 +8,9 @@ import (
 
 func TestSameAccountAndGroupAllocationsRemainIsolatedAcrossQuotas(t *testing.T) {
     db := quotaAllocationSourceTestDB(t)
-    const ownerID = int64(7)
-    const accountID = int64(42)
-    const groupID = int64(9)
+    const ownerID = 7
+    const accountID = 42
+    const groupID = 9
 
     quotas := []model.Quota{
         {OwnerUserID: ownerID, Name: "silver-overlap", GroupID: groupID, State: model.QuotaStateActive},
