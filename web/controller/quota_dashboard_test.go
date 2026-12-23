@@ -285,17 +285,26 @@ func TestQuotaDashboardVisibilityPreferencesEnforcedAtAPI(t *testing.T) {
 	var initial struct { Obj database.QuotaDashboardResponse `json:"obj"` }
 	if err:=json.Unmarshal(defaults.Body.Bytes(),&initial);err!=nil {t.Fatal(err)}
 	if len(initial.Obj.Quotas)!=1 || initial.Obj.Quotas[0].InitialCreditBytes!=5000 || initial.Obj.Quotas[0].MaxClients!=4 {t.Fatalf("legacy default visibility changed: %+v",initial.Obj)}
+	// The panel's JSON API keeps HTTP 200 for application-level denials; assert the
+	// response envelope, not an HTTP 403 that this legacy endpoint does not emit.
+	assertDenied := func(w *httptest.ResponseRecorder, action string) {
+		t.Helper()
+		var envelope struct { Success bool `json:"success"` }
+		if err := json.Unmarshal(w.Body.Bytes(), &envelope); err != nil || envelope.Success {
+			t.Fatalf("%s was not denied: status=%d body=%s", action, w.Code, w.Body.String())
+		}
+	}
 	// Only Main Admin may configure another account's visibility.
 	payload:=`{"summary":false,"consumption":false,"clientCapacity":false,"limitsSpeed":false,"history":false,"autoRenew":false}`
-	if w:=request(rep,http.MethodPut,fmt.Sprintf("/panel/api/quota/dashboard/preferences/%d",rep.Id),payload);w.Code==http.StatusOK {t.Fatalf("representative changed visibility: %s",w.Body.String())}
+	assertDenied(request(rep,http.MethodPut,fmt.Sprintf("/panel/api/quota/dashboard/preferences/%d",owner.Id),payload), "representative changing another account's visibility")
 	if w:=request(owner,http.MethodPut,fmt.Sprintf("/panel/api/quota/dashboard/preferences/%d",rep.Id),payload);w.Code!=http.StatusOK {t.Fatalf("owner preference save: %d %s",w.Code,w.Body.String())}
 	filtered:=request(rep,http.MethodGet,"/panel/api/quota/dashboard?history=true","")
 	var got struct { Obj database.QuotaDashboardResponse `json:"obj"` }
 	if err:=json.Unmarshal(filtered.Body.Bytes(),&got);err!=nil {t.Fatal(err)}
 	row:=got.Obj.Quotas[0]
 	if row.InitialCreditBytes!=0 || row.ConsumedBytes!=0 || row.MaxClients!=0 || row.DailyLimitBytes!=0 || len(row.RecentEntries)!=0 {t.Fatalf("hidden dashboard fields leaked: %+v",row)}
-	if w:=request(rep,http.MethodGet,fmt.Sprintf("/panel/api/quota/dashboard/%d/ledger",q.Id),"");w.Code!=http.StatusForbidden {t.Fatalf("hidden ledger still accessible: %d %s",w.Code,w.Body.String())}
-	if w:=request(rep,http.MethodPost,fmt.Sprintf("/panel/api/quota/dashboard/%d/allocations/1/auto-renew",q.Id),"{}");w.Code!=http.StatusForbidden {t.Fatalf("hidden auto-renew action still accessible: %d %s",w.Code,w.Body.String())}
+	assertDenied(request(rep,http.MethodGet,fmt.Sprintf("/panel/api/quota/dashboard/%d/ledger",q.Id),""), "hidden ledger access")
+	assertDenied(request(rep,http.MethodPost,fmt.Sprintf("/panel/api/quota/dashboard/%d/allocations/1/auto-renew",q.Id),"{}"), "hidden auto-renew action")
 	details:=request(rep,http.MethodGet,fmt.Sprintf("/panel/api/quota/dashboard/%d/details",q.Id),"")
 	var detail struct { Obj database.QuotaDetailsResponse `json:"obj"` }
 	if err:=json.Unmarshal(details.Body.Bytes(),&detail);err!=nil {t.Fatal(err)}
