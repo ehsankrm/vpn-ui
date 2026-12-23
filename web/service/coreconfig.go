@@ -739,29 +739,46 @@ func (s *CoreService) SaveCoreConfigOverride(core string, inboundId int, file, m
 	}
 
 	// A failed generator/restart is a failed save even when the old daemon process
-	// remains alive. Restore the exact previous override and re-apply the old config.
-	if hadPrevious {
-		overrides[key] = previous
-	} else {
-		delete(overrides, key)
-	}
-	var rollbackErr error
-	if err := setCoreConfigOverrides(overrides); err != nil {
-		rollbackErr = fmt.Errorf("restore override: %w", err)
-		logger.Warning("core config: could not revert the override:", err)
-	}
-	if err := s.ApplyCoreConfig(core); err != nil {
-		rollbackErr = errors.Join(rollbackErr, fmt.Errorf("re-apply previous config: %w", err))
-		logger.Warning("core config: reverting the override for", core, "reported:", err)
+	// remains alive. Restore the exact previous override, then re-apply it. A failed
+	// persistence restore must stop here: applying would still use the new override.
+	reverted, rollbackErr := restoreCoreConfigOverride(overrides, key, previous, hadPrevious,
+		setCoreConfigOverrides, func() error { return s.ApplyCoreConfig(core) })
+	if rollbackErr != nil {
+		logger.Warning("core config: rollback for", core, "reported:", rollbackErr)
 	}
 	logs := s.CoreLogs(core)
 	if applyErr != nil {
 		logs = fmt.Sprintf("Applying new config failed: %v\n%s", applyErr, logs)
 	}
 	if rollbackErr != nil {
-		logs = fmt.Sprintf("Rollback also reported an error: %v\n%s", rollbackErr, logs)
+		logs = fmt.Sprintf("Rollback incomplete: %v\n%s", rollbackErr, logs)
 	}
-	return &CoreConfigHealth{Reverted: true, Logs: logs}, nil
+	return &CoreConfigHealth{Reverted: reverted, Logs: logs}, nil
+}
+
+
+// restoreCoreConfigOverride restores the persisted override before re-applying the
+// previous generated config. Reverted is true only when BOTH operations succeed.
+func restoreCoreConfigOverride(
+	overrides map[string]CoreConfigOverride,
+	key string,
+	previous CoreConfigOverride,
+	hadPrevious bool,
+	persist func(map[string]CoreConfigOverride) error,
+	apply func() error,
+) (bool, error) {
+	if hadPrevious {
+		overrides[key] = previous
+	} else {
+		delete(overrides, key)
+	}
+	if err := persist(overrides); err != nil {
+		return false, fmt.Errorf("restore override: %w", err)
+	}
+	if err := apply(); err != nil {
+		return false, fmt.Errorf("re-apply previous config: %w", err)
+	}
+	return true, nil
 }
 
 // joinCoreConfigGenerationErrors preserves failures from both the shared charon

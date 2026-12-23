@@ -14,6 +14,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/web/service"
 	"github.com/mhsanaei/3x-ui/v2/web/session"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var allowedQuotaLedgerCategories = map[string]bool{
@@ -112,7 +113,24 @@ func saveQuotaDashboardPreference(c *gin.Context) {
 	var pref model.QuotaDashboardPreference
 	if err := c.ShouldBind(&pref); err != nil { jsonObj(c,nil,err); return }
 	pref.UserID = targetID
-	err = db.Select("*").Save(&pref).Error
+	// GORM applies a field's "default:true" tag when Create sees a zero-value bool.
+	// A first-time save that disables sections would therefore silently persist them
+	// as enabled. Use a map-based upsert so explicit false values reach SQLite.
+	values := map[string]any{
+		"user_id": targetID,
+		"summary": pref.Summary,
+		"consumption": pref.Consumption,
+		"client_capacity": pref.ClientCapacity,
+		"limits_speed": pref.LimitsSpeed,
+		"history": pref.History,
+		"auto_renew": pref.AutoRenew,
+	}
+	err = db.Table("quota_dashboard_preferences").Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "user_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{
+			"summary", "consumption", "client_capacity", "limits_speed", "history", "auto_renew",
+		}),
+	}).Create(values).Error
 	jsonObj(c,pref,err)
 }
 

@@ -297,7 +297,24 @@ func TestQuotaDashboardVisibilityPreferencesEnforcedAtAPI(t *testing.T) {
 	// Only Main Admin may configure another account's visibility.
 	payload:=`{"summary":false,"consumption":false,"clientCapacity":false,"limitsSpeed":false,"history":false,"autoRenew":false}`
 	assertDenied(request(rep,http.MethodPut,fmt.Sprintf("/panel/api/quota/dashboard/preferences/%d",owner.Id),payload), "representative changing another account's visibility")
-	if w:=request(owner,http.MethodPut,fmt.Sprintf("/panel/api/quota/dashboard/preferences/%d",rep.Id),payload);w.Code!=http.StatusOK {t.Fatalf("owner preference save: %d %s",w.Code,w.Body.String())}
+	saved:=request(owner,http.MethodPut,fmt.Sprintf("/panel/api/quota/dashboard/preferences/%d",rep.Id),payload)
+	var savedEnvelope struct {
+		Success bool `json:"success"`
+		Obj model.QuotaDashboardPreference `json:"obj"`
+	}
+	if err:=json.Unmarshal(saved.Body.Bytes(),&savedEnvelope);err!=nil || saved.Code!=http.StatusOK || !savedEnvelope.Success {
+		t.Fatalf("owner preference save failed: status=%d body=%s err=%v",saved.Code,saved.Body.String(),err)
+	}
+	if savedEnvelope.Obj.Summary || savedEnvelope.Obj.Consumption || savedEnvelope.Obj.ClientCapacity ||
+		savedEnvelope.Obj.LimitsSpeed || savedEnvelope.Obj.History || savedEnvelope.Obj.AutoRenew {
+		t.Fatalf("disabled preferences were not persisted as false: %+v",savedEnvelope.Obj)
+	}
+	readBack:=request(rep,http.MethodGet,fmt.Sprintf("/panel/api/quota/dashboard/preferences/%d",rep.Id),"")
+	var readBackEnvelope struct { Success bool `json:"success"`; Obj model.QuotaDashboardPreference `json:"obj"` }
+	if err:=json.Unmarshal(readBack.Body.Bytes(),&readBackEnvelope);err!=nil || !readBackEnvelope.Success ||
+		readBackEnvelope.Obj.Summary || readBackEnvelope.Obj.ClientCapacity || readBackEnvelope.Obj.History {
+		t.Fatalf("saved preferences did not round-trip: status=%d body=%s err=%v",readBack.Code,readBack.Body.String(),err)
+	}
 	filtered:=request(rep,http.MethodGet,"/panel/api/quota/dashboard?history=true","")
 	var got struct { Obj database.QuotaDashboardResponse `json:"obj"` }
 	if err:=json.Unmarshal(filtered.Body.Bytes(),&got);err!=nil {t.Fatal(err)}
