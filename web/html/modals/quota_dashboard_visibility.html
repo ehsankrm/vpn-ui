@@ -1,7 +1,7 @@
 {{define "modals/quotaDashboardVisibility"}}
 <a-modal id="quota-dashboard-visibility-modal" :visible="quotaVisibilityModal.visible"
   title='{{ i18n "pages.quotaDashboard.visibilityTitle" }}'
-  @ok="quotaVisibilityModal.save" @cancel="quotaVisibilityModal.visible = false"
+  @ok="quotaVisibilityModal.save()" @cancel="quotaVisibilityModal.visible = false"
   :confirm-loading="quotaVisibilityModal.loading"
   :mask-closable="false" :class="themeSwitcher.currentTheme">
   <p class="bo-muted">{{ i18n "pages.quotaDashboard.visibilityHelp" }}</p>
