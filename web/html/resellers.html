@@ -503,6 +503,7 @@
           </a-radio>
         </a-radio-group>
       </a-modal>
+{{template "modals/quotaDashboardVisibility" .}}
 {{template "page/shell_end" . }}
 
 {{template "page/body_scripts" .}}
@@ -510,7 +511,6 @@
 {{template "component/aThemeSwitch" .}}
 {{template "modals/representativeRoleModal" .}}
 {{template "modals/resellerModal" .}}
-{{template "modals/quotaDashboardVisibility" .}}
 
 <script>
   const app = new Vue({
