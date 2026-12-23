@@ -1615,3 +1615,5 @@ func (s *SoftEtherService) Evict(l rbridge.Live) error {
 	}
 	return exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+parts[0], "/CMD", "SessionDisconnect", parts[1]).Run()
 }
+
+// CI-only trigger: run amd64 and arm64 SoftEther runtime integration checks.
