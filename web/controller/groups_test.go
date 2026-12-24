@@ -15,7 +15,7 @@ import (
 
 func TestGroupsClientSelectionIsAuthoritativeAndNewInboundsStayUnusable(t *testing.T) {
 	env := newBulkMembershipEnv(t)
-	a := seedLegacyMembershipInbound(t, env.admin.Id, model.VLESS, 44101, `{"email":"existing","id":"11111111-1111-4111-8111-111111111111","enable":true}`)
+	a := seedMembershipInbound(t, env.admin.Id, model.VLESS, 44101, `{"email":"existing","id":"11111111-1111-4111-8111-111111111111","enable":true}`)
 	syncMembershipAccounts(t)
 	if err := database.GetDB().Create(&model.Setting{Key: "accountsMigratedAt", Value: "verified"}).Error; err != nil {
 		t.Fatal(err)
@@ -58,7 +58,7 @@ func TestGroupsClientSelectionIsAuthoritativeAndNewInboundsStayUnusable(t *testi
 }
 func TestGroupsManagementAndAccountIsolation(t *testing.T) {
 	env := newBulkMembershipEnv(t)
-	a := seedLegacyMembershipInbound(t, env.admin.Id, model.VLESS, 44201, `{"email":"private-account","id":"11111111-1111-4111-8111-111111111111","enable":true}`)
+	a := seedMembershipInbound(t, env.admin.Id, model.VLESS, 44201, `{"email":"private-account","id":"11111111-1111-4111-8111-111111111111","enable":true}`)
 	syncMembershipAccounts(t)
 	gs := &service.GroupService{}
 	group, _, err := gs.Save(env.admin, 0, "Private", []int{a.Id})
