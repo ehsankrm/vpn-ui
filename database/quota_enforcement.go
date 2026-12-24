@@ -121,7 +121,7 @@ func EnforceQuotaClientCreateForGroupTx(tx *gorm.DB, ownerID, groupID int, clien
 	if tx == nil || ownerID <= 0 || groupID <= 0 || len(clients) == 0 {
 		return nil
 	}
-	qt, err := FindOwnerQuotaForInboundTx(tx, ownerID, groupID)
+	qt, err := FindOwnerQuotaForGroupTx(tx, ownerID, groupID)
 	if err != nil || qt == nil {
 		return err
 	}
