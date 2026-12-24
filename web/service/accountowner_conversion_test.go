@@ -470,9 +470,9 @@ func TestConvertAdminToRepresentativeConvertsMultipleClientsInOneTransaction(t *
 	if err := db.Create(&group).Error; err != nil {
 		t.Fatal(err)
 	}
-	var accounts []model.Account
+	var accounts []*model.Account
 	for i, email := range []string{"conversion-multi-one", "conversion-multi-two"} {
-		in, _ := seedTwoInboundAccount(t, svc, email)
+		_, _ = seedTwoInboundAccount(t, svc, email)
 		var seededInbounds []model.Inbound
 		if err := db.Find(&seededInbounds).Error; err != nil {
 			t.Fatal(err)
