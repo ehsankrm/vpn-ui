@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"github.com/mhsanaei/3x-ui/v2/web/service"
 	"strconv"
