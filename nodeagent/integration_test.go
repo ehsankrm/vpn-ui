@@ -78,7 +78,7 @@ func TestNodeRealDataPlane(t *testing.T) {
 	if os.Getenv("RUN_NODE_INTEGRATION") != "1" {
 		t.Skip("enable with RUN_NODE_INTEGRATION=1 after building native Xray assets")
 	}
-	logger.InitLogger(logging.WARNING)
+	logger.InitLogger(logging.ERROR)
 	gin.SetMode(gin.ReleaseMode)
 	t.Setenv("VPNUI_DB_FOLDER", t.TempDir())
 	t.Setenv("VPNUI_BIN_FOLDER", t.TempDir())
