@@ -33,6 +33,17 @@ func seedTaggedInbound(t *testing.T, protocol model.Protocol, port int, clients 
 	if err := database.GetDB().Create(inbound).Error; err != nil {
 		t.Fatalf("create inbound: %v", err)
 	}
+	db := database.GetDB()
+	if err := db.AutoMigrate(&model.ClientGroup{}, &model.GroupInbound{}); err != nil {
+		t.Fatalf("migrate Group membership tables: %v", err)
+	}
+	group := &model.ClientGroup{Name: fmt.Sprintf("test-inbound-%d", port)}
+	if err := db.Create(group).Error; err != nil {
+		t.Fatalf("create Group for inbound %d: %v", inbound.Id, err)
+	}
+	if err := db.Create(&model.GroupInbound{GroupID: group.ID, InboundID: inbound.Id}).Error; err != nil {
+		t.Fatalf("map inbound %d to Group %d: %v", inbound.Id, group.ID, err)
+	}
 	return inbound
 }
 
