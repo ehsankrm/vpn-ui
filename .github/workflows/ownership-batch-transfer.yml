@@ -6,12 +6,10 @@ on:
       - "web/service/accountowner.go"
       - "web/html/admins.html"
       - "web/service/accountowner_batch_test.go"
-      - "web/service/accountowner_conversion_test.go"
       - "web/controller/clients.go"
       - "web/controller/admin_account_ownership_batch_test.go"
       - "web/controller/admin_account_conversion_test.go"
       - "web/controller/admin.go"
-      - ".github/workflows/ownership-batch-transfer.yml"
   workflow_dispatch:
 
 permissions:
