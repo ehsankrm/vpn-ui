@@ -21,8 +21,8 @@ import (
 // account. The second inbound is deliberately the one requiring a password.
 func TestGroupCreateChecksAllInboundCredentialsBeforeWriting(t *testing.T) {
 	env := newBulkMembershipEnv(t)
-	vless := seedMembershipInbound(t, env.admin.Id, model.VLESS, 48001, "")
-	ss := seedMembershipInbound(t, env.admin.Id, model.Shadowsocks, 48002, "")
+	vless := seedLegacyMembershipInbound(t, env.admin.Id, model.VLESS, 48001, "")
+	ss := seedLegacyMembershipInbound(t, env.admin.Id, model.Shadowsocks, 48002, "")
 	if err := database.GetDB().Model(ss).Update("settings", `{"method":"chacha20-ietf-poly1305","clients":[]}`).Error; err != nil {
 		t.Fatal(err)
 	}
