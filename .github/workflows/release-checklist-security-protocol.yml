@@ -1,0 +1,101 @@
+name: Release checklist security and protocol matrix
+on:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: release-security-protocol-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  core-safety:
+    name: Core security and protocol safety (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Apply pinned Xray security dependency patch
+        run: bash build/core/apply-security.sh
+      - name: Verify optional TCP timeout does not abort TPROXY
+        working-directory: third_party/Xray-core
+        run: sudo env PATH="$PATH" go test ./transport/internet -run 'TestTCPUserTimeoutUnsupported|TestListenerExplicitTCP|TestListenerTPROXY|TestListenerRejects' -count=1
+      - name: Verify Hysteria account validation and revocation
+        working-directory: third_party/Xray-core
+        run: go test -race ./transport/internet/hysteria ./proxy/hysteria/account -run 'TestManagedEmpty|TestRevokedHysteria|TestDuplicateHysteria|TestHysteriaAuth' -count=1
+      - name: Verify exact membership liveness and disconnect cleanup
+        working-directory: third_party/Xray-core
+        run: go test -race ./features/stats ./app/dispatcher ./app/stats ./app/stats/command ./common/clientactivity -count=1
+      - name: Verify bounded QUIC trailer decoding
+        working-directory: third_party/quic-go
+        run: go test ./http3 -run TestResponseTrailer -count=1
+      - name: Verify pinned CA names and transport destination fallback
+        working-directory: third_party/Xray-core
+        run: go test -race ./transport/internet/tls ./transport/internet/hysteria ./transport/internet/grpc -run 'TestPinnedCA|TestVerifyPeer|TestHysteriaTLS' -count=1
+      - name: Verify IP admission, eviction, reload and concurrent connection safety
+        working-directory: third_party/Xray-core
+        run: go test -race ./common/speedlimit -count=1
+  panel-security:
+    name: Panel security, ownership and protocol regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify authentication, sessions, origins and private backups
+        run: go test -race ./database ./web/session ./web/middleware ./web/controller ./web/service -run '^TestSecurity' -count=1
+      - name: Verify client renewal, preserved access and representative billing
+        run: go test -race ./web/service ./web/controller -run '^TestAccountRenew|^TestClientRenew' -count=1
+      - name: Verify representative role management and access boundaries
+        run: go test -race ./web/service ./web/controller ./web -run 'TestRepresentativeRole|TestRepresentativeEdit|TestGroups|TestCrossAdminIsolation|TestResellerIsolation|TestRepresentativeInbound|TestRepresentativeBoundaryPreservesAdministratorAccess|TestRepresentativeUpdate|TestRepresentativeClientRead' -count=1
+      - name: Verify ownership transfer and account invariants
+        run: go test -tags netgo,osusergo ./web/service ./web/controller -run 'TestAccountOwnershipTransfer|TestVerifiedProvisioned|TestMigrationAccountsVerifiesExistingImported|TestSaveAccount|TestLeavingAnAccount|TestIndependentAccount'
+      - name: Verify GRE and L2TP coexistence
+        run: go test -race ./web/service -run 'TestGre|TestL2tp' -count=1 -timeout 120s
+      - name: Verify panel translations and template integrity
+        run: |
+          go test ./web -run 'TestPersianInboundFormsRender|TestAllTemplatesParse|TestEditedTemplatesParse|TestTranslationsAreValidToml|TestTranslationKeyParity|TestAllLocaleMessagesRenderAndPreserveVariables|TestComponentLocaleCoverage'
+          go test -race ./web/locale ./web/service -run 'TestEnglishFallback|TestPersianBot|TestBotLocaleReload|TestTelegram|TestHTMLLocale|TestRequestLanguage' -count=1
+  node-cleanup:
+    name: Node uninstall and systemd cleanup safeguards
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify node uninstall cancellation and cleanup guards
+        run: |
+          bash test_unit/node_uninstall_test.sh
+          go test -race ./nodeagent ./web/service -run 'TestNodeUninstall|TestNodeCleanup|TestUnknownProvenance' -count=1
+      - name: Build node agent for systemd cleanup integration
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=1 go build -tags netgo,osusergo -trimpath -ldflags='-s -w -linkmode external -extldflags "-static"' -o dist/vpn-ui-node-amd64 ./cmd/vpn-ui-node
+          test "$(dist/vpn-ui-node-amd64 -v)" = "1.1.4"
+      - name: Verify real systemd cleanup
+        run: sudo bash test_unit/node_uninstall_systemd_test.sh "$PWD/dist/vpn-ui-node-amd64"
