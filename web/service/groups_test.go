@@ -35,9 +35,9 @@ func groupIDsFor(t *testing.T, accountID int) []int {
 }
 func TestGroupsMigrationPreservesEveryExistingMembership(t *testing.T) {
 	accounts := newAccountsDB(t)
-	a := seedInboundWithClients(t, model.VLESS, 43101, []map[string]any{{"email": "a", "id": "11111111-1111-4111-8111-111111111111", "enable": true, "subId": "same-sub", "totalGB": 12345, "expiryTime": 2000000000000}, {"email": "b", "id": "22222222-2222-4222-8222-222222222222", "enable": true}})
-	b := seedInboundWithClients(t, model.Trojan, 43102, []map[string]any{{"email": "a", "password": "unchanged-password", "enable": true, "subId": "same-sub", "totalGB": 12345, "expiryTime": 2000000000000}})
-	seedInboundWithClients(t, model.VMESS, 43103, []map[string]any{})
+	a := seedLegacyInboundWithClients(t, model.VLESS, 43101, []map[string]any{{"email": "a", "id": "11111111-1111-4111-8111-111111111111", "enable": true, "subId": "same-sub", "totalGB": 12345, "expiryTime": 2000000000000}, {"email": "b", "id": "22222222-2222-4222-8222-222222222222", "enable": true}})
+	b := seedLegacyInboundWithClients(t, model.Trojan, 43102, []map[string]any{{"email": "a", "password": "unchanged-password", "enable": true, "subId": "same-sub", "totalGB": 12345, "expiryTime": 2000000000000}})
+	seedLegacyInboundWithClients(t, model.VMESS, 43103, []map[string]any{})
 	accounts.MigrationAccounts()
 	if _, err := accounts.SetMembershipEnable("a", b.Id, false); err != nil {
 		t.Fatal(err)
@@ -85,7 +85,7 @@ func TestGroupsMigrationPreservesEveryExistingMembership(t *testing.T) {
 	if len(groupIDsFor(t, aa.Id)) != 2 || len(groupIDsFor(t, bb.Id)) != 1 {
 		t.Fatal("multi-inbound users did not receive exact groups")
 	}
-	later := seedInboundWithClients(t, model.Shadowsocks, 43104, []map[string]any{})
+	later := seedLegacyInboundWithClients(t, model.Shadowsocks, 43104, []map[string]any{})
 	if err := gs.Migrate(); err != nil {
 		t.Fatal(err)
 	}
@@ -103,8 +103,8 @@ func TestGroupsMigrationPreservesEveryExistingMembership(t *testing.T) {
 }
 func TestGroupsDynamicUnionAndEmptyGroupPreserveAccounts(t *testing.T) {
 	accounts := newAccountsDB(t)
-	a := seedInboundWithClients(t, model.VLESS, 43201, []map[string]any{{"email": "a", "id": "11111111-1111-4111-8111-111111111111", "enable": true, "subId": "same-sub"}, {"email": "b", "id": "22222222-2222-4222-8222-222222222222", "enable": true}})
-	b := seedInboundWithClients(t, model.Trojan, 43202, []map[string]any{})
+	a := seedLegacyInboundWithClients(t, model.VLESS, 43201, []map[string]any{{"email": "a", "id": "11111111-1111-4111-8111-111111111111", "enable": true, "subId": "same-sub"}, {"email": "b", "id": "22222222-2222-4222-8222-222222222222", "enable": true}})
+	b := seedLegacyInboundWithClients(t, model.Trojan, 43202, []map[string]any{})
 	accounts.MigrationAccounts()
 	gs := &GroupService{}
 	if err := gs.Migrate(); err != nil {
@@ -196,13 +196,13 @@ func TestGroupsDynamicUnionAndEmptyGroupPreserveAccounts(t *testing.T) {
 }
 func TestGroupsMutationRollsBackAllUsersOnAdmissionFailure(t *testing.T) {
 	accounts := newAccountsDB(t)
-	a := seedInboundWithClients(t, model.VLESS, 43301, []map[string]any{{"email": "a", "id": "11111111-1111-4111-8111-111111111111", "enable": true}, {"email": "b", "id": "22222222-2222-4222-8222-222222222222", "enable": true}})
+	a := seedLegacyInboundWithClients(t, model.VLESS, 43301, []map[string]any{{"email": "a", "id": "11111111-1111-4111-8111-111111111111", "enable": true}, {"email": "b", "id": "22222222-2222-4222-8222-222222222222", "enable": true}})
 	accounts.MigrationAccounts()
 	gs := &GroupService{}
 	if err := gs.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	b := seedInboundWithClients(t, model.Trojan, 43302, []map[string]any{})
+	b := seedLegacyInboundWithClients(t, model.Trojan, 43302, []map[string]any{})
 	before := snapshotUntouchedTables(t)
 	links := membershipsInDB(t)
 	// Failure after at least one account has been projected exercises rollback of
@@ -224,7 +224,7 @@ func TestGroupsMutationRollsBackAllUsersOnAdmissionFailure(t *testing.T) {
 }
 func TestGroupsMigrationRollsBackAndTranslatesImportedRoleAccess(t *testing.T) {
 	accounts := newAccountsDB(t)
-	a := seedInboundWithClients(t, model.VLESS, 43401, []map[string]any{{"email": "a", "id": "11111111-1111-4111-8111-111111111111", "enable": true}})
+	a := seedLegacyInboundWithClients(t, model.VLESS, 43401, []map[string]any{{"email": "a", "id": "11111111-1111-4111-8111-111111111111", "enable": true}})
 	accounts.MigrationAccounts()
 	role := model.RepresentativeRole{Name: "Imported", Access: `{"allowed_group_ids":[17],"require_template":false,"allowed_template_ids":[4]}`}
 	db := database.GetDB()
@@ -277,7 +277,7 @@ func TestGroupsFreshInstallationAndActualSingleAccountAdmission(t *testing.T) {
 	if len(mustGroups(t)) != 0 {
 		t.Fatal("fresh panel has compatibility groups")
 	}
-	a := seedInboundWithClients(t, model.VLESS, 43501, []map[string]any{{"email": "a", "id": "11111111-1111-4111-8111-111111111111", "enable": true}, {"email": "b", "id": "22222222-2222-4222-8222-222222222222", "enable": true}})
+	a := seedLegacyInboundWithClients(t, model.VLESS, 43501, []map[string]any{{"email": "a", "id": "11111111-1111-4111-8111-111111111111", "enable": true}, {"email": "b", "id": "22222222-2222-4222-8222-222222222222", "enable": true}})
 	if err := accounts.SyncInboundAccounts(database.GetDB(), a.Id); err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +290,7 @@ func TestGroupsFreshInstallationAndActualSingleAccountAdmission(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ike := seedInboundWithClients(t, model.IKEV2, 43502, []map[string]any{})
+	ike := seedLegacyInboundWithClients(t, model.IKEV2, 43502, []map[string]any{})
 	if err := database.GetDB().Model(ike).Update("settings", `{"authMode":"psk","psk":"secret","clients":[]}`).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -310,8 +310,8 @@ func TestGroupsFreshInstallationAndActualSingleAccountAdmission(t *testing.T) {
 }
 func TestGroupsRepresentativeSelectionRequiresRoleAndInboundGrants(t *testing.T) {
 	accounts := newAccountsDB(t)
-	a := seedInboundWithClients(t, model.VLESS, 43601, []map[string]any{})
-	b := seedInboundWithClients(t, model.Trojan, 43602, []map[string]any{})
+	a := seedLegacyInboundWithClients(t, model.VLESS, 43601, []map[string]any{})
+	b := seedLegacyInboundWithClients(t, model.Trojan, 43602, []map[string]any{})
 	accounts.MigrationAccounts()
 	gs := &GroupService{}
 	if err := gs.Migrate(); err != nil {
@@ -366,12 +366,12 @@ func TestGroupsRepresentativeSelectionRequiresRoleAndInboundGrants(t *testing.T)
 
 func TestMoveGroupMembersPreservesOtherGroupsAndRollsBack(t *testing.T) {
 	accounts := newAccountsDB(t)
-	source := seedInboundWithClients(t, model.VLESS, 43701, []map[string]any{
+	source := seedLegacyInboundWithClients(t, model.VLESS, 43701, []map[string]any{
 		{"email": "a", "id": "11111111-1111-4111-8111-111111111111", "enable": true},
 		{"email": "b", "id": "22222222-2222-4222-8222-222222222222", "enable": true},
 	})
-	destination := seedInboundWithClients(t, model.Trojan, 43702, []map[string]any{})
-	other := seedInboundWithClients(t, model.VMESS, 43703, []map[string]any{})
+	destination := seedLegacyInboundWithClients(t, model.Trojan, 43702, []map[string]any{})
+	other := seedLegacyInboundWithClients(t, model.VMESS, 43703, []map[string]any{})
 	accounts.MigrationAccounts()
 	gs := &GroupService{}
 	if err := gs.Migrate(); err != nil {
@@ -442,8 +442,8 @@ func TestMoveGroupMembersPreservesOtherGroupsAndRollsBack(t *testing.T) {
 func setupQuotaScopedGroupApply(t *testing.T, scopeSecondGroup bool) (*GroupService, *model.User, *model.Account, int, int, int64) {
 	t.Helper()
 	accounts := newAccountsDB(t)
-	a := seedInboundWithClients(t, model.VLESS, 43901, []map[string]any{{"email": "quota-multi", "id": "11111111-1111-4111-8111-111111111111", "enable": true, "totalGB": 12345, "expiryTime": 2000000000000}})
-	b := seedInboundWithClients(t, model.VMESS, 43902, []map[string]any{})
+	a := seedLegacyInboundWithClients(t, model.VLESS, 43901, []map[string]any{{"email": "quota-multi", "id": "11111111-1111-4111-8111-111111111111", "enable": true, "totalGB": 12345, "expiryTime": 2000000000000}})
+	b := seedLegacyInboundWithClients(t, model.VMESS, 43902, []map[string]any{})
 	accounts.MigrationAccounts()
 	db := database.GetDB()
 	if err := db.AutoMigrate(&model.ClientGroup{}, &model.GroupInbound{}, &model.AccountGroup{}); err != nil {
@@ -551,8 +551,8 @@ func TestGroupApplyRejectsMembershipOutsideEveryActiveQuotaScope(t *testing.T) {
 
 func TestRepresentativeCanAssignClientAcrossMultipleQuotaScopedGroups(t *testing.T) {
 	accounts := newAccountsDB(t)
-	a := seedInboundWithClients(t, model.VLESS, 43911, []map[string]any{{"email": "rep-multi", "id": "11111111-1111-4111-8111-111111111111", "enable": true, "totalGB": 12345, "expiryTime": 2000000000000}})
-	b := seedInboundWithClients(t, model.VMESS, 43912, []map[string]any{})
+	a := seedLegacyInboundWithClients(t, model.VLESS, 43911, []map[string]any{{"email": "rep-multi", "id": "11111111-1111-4111-8111-111111111111", "enable": true, "totalGB": 12345, "expiryTime": 2000000000000}})
+	b := seedLegacyInboundWithClients(t, model.VMESS, 43912, []map[string]any{})
 	accounts.MigrationAccounts()
 	db := database.GetDB()
 	if err := db.AutoMigrate(&model.ClientGroup{}, &model.GroupInbound{}, &model.AccountGroup{}); err != nil {
