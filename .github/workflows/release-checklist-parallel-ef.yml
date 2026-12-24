@@ -1,0 +1,91 @@
+name: Release checklist parallel E-F verification
+on:
+  pull_request:
+    branches: [release/v1.1.4-final]
+  push:
+    branches: [test/release-checklist-parallel-ef-20261224]
+permissions:
+  contents: read
+concurrency:
+  group: release-checklist-ef-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  ownership-transfer:
+    name: D - ownership and account transfer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Apply pinned Xray security dependency patch
+        run: bash build/core/apply-security.sh
+      - name: Verify service ownership transfer safeguards
+        run: go test ./web/service -run 'TestAccountOwnershipTransferPreservesUsageCredentialsAndVisibility' -count=1 -timeout 8m
+      - name: Verify controller ownership and batch creation paths
+        run: go test ./web/controller -run 'TestSuperAdminClientCreationAndTransferPreserveOwnershipAndUsage|TestSuperAdminUnservedClientKeepsCreatorAfterEdit|TestSuperAdminBatchCreationRecordsEachOwner' -count=1 -timeout 8m
+
+  migration-preservation:
+    name: C - migration traffic and usage preservation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Apply pinned Xray security dependency patch
+        run: bash build/core/apply-security.sh
+      - name: Verify central and parked traffic preservation
+        run: go test ./web/service -run 'TestMigrationPreservesCentralTrafficWithoutHomeInbound|TestXrayOutboundEditPreservesCentralAndMembershipTraffic|TestMigrationCleanupPreservesParkedCanonicalTraffic|TestImportMigrationUsageDisabledAndIdempotent' -count=1 -timeout 8m
+      - name: Verify migration usage controller path
+        run: go test ./web/controller -run 'MigrationUsage' -count=1 -timeout 8m
+      - name: Verify Stage G CLI package
+        run: go test ./cmd/stageg-migrate -count=1 -timeout 8m
+
+  l2tp-ipsec:
+    name: E - L2TP, IPsec and GRE configuration safeguards
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Apply pinned Xray security dependency patch
+        run: bash build/core/apply-security.sh
+      - name: Verify L2TP and GRE IKE separation
+        run: go test ./web/service -run 'TestGreAndL2tpUseSeparateIKEVersions|TestL2tpSwanctlConnStaysPanelWideWhenTheAddressCannotSelectAKey|TestL2tpSwanctlSplitsPerListenAddress|TestL2tpPskConflictOnlyWhenTheIkeListenerIsShared|TestL2tpDnsAndMtuConflictRegardlessOfListenAddress|TestL2tpIpsecPeersPreserveLegacyMissingEnableDefault|TestIpsecConfStaysPanelWideWhenTheAddressCannotSelectAKey|TestIpsecConfSplitsPerListenAddress|TestIpsecConnNames' -count=1 -timeout 8m
+
+  openconnect-mtproto:
+    name: E - OpenConnect and MTProto regressions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Apply pinned Xray security dependency patch
+        run: bash build/core/apply-security.sh
+      - name: Verify OpenConnect configuration and RADIUS lifecycle
+        run: go test ./web/service -run 'TestOcservConfigKeepsNatMappingsAlive|TestKillSessionsByEmailEvictsOpenConnectThroughOcserv|TestHandleAuthOpenconnectPAP|TestHandleAuthOpenconnectNoIPRejects|TestOcservAcctStopEndsSession|TestCleanStaleSessionsSparesLiveOcservSessions|TestOcservInterimRefreshesHeartbeat' -count=1 -timeout 8m
+      - name: Verify MTProto compatibility, routing, egress and online metrics
+        run: go test ./web/service -run 'TestMtproto|TestEgressConfigDetectsOnlyNonHotReloadableChanges' -count=1 -timeout 8m
