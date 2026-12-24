@@ -72,5 +72,5 @@ jobs:
       - name: Run Group membership and quota race regression tests
         run: >-
           go test -race ./web/service
-          -run 'Test(MoveGroupMembers|GroupApply|RepresentativeCanAssign|GroupDefinitionAddingInbound|BulkMoveMembers|DirectInboundMembership|MultiQuotaGroupAssignment|RemovingLastQuotaScopedGroup)'
+          -run 'Test(MoveGroupMembers|GroupApply|RepresentativeCanAssign|GroupDefinitionAddingInbound|BulkMoveMembers|DirectInboundMembership|MultiQuotaGroupAssignment|OverlappingQuotaScope|RemovingLastQuotaScopedGroup)'
           -count=1 -timeout 18m
