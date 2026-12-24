@@ -57,7 +57,7 @@ func FindOwnerQuotaForGroupTx(tx *gorm.DB, ownerID, groupID int) (*model.Quota, 
 	}
 	var quotas []model.Quota
 	if err := tx.Where("owner_user_id = ? AND state = ?", ownerID, model.QuotaStateActive).
-		Order("id ASC").Find(&quotas).Error; err != nil {
+		Order("created_at ASC, id ASC").Find(&quotas).Error; err != nil {
 		return nil, err
 	}
 	hasScopeTable := tx.Migrator().HasTable(&model.QuotaGroupScope{})
