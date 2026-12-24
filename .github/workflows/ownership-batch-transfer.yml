@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ownership-batch-transfer-${{ github.ref }}
+  group: ownership-batch-transfer-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 
 jobs:

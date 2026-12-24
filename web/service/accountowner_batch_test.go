@@ -269,3 +269,74 @@ func TestConvertAdminToRepresentativeRejectsMissingLegacyQuotaWithoutPartialChan
 		t.Fatalf("failed conversion left a reseller profile: count=%d err=%v", profiles, err)
 	}
 }
+
+
+// A legacy prepaid balance must never be treated as consumption-based credit
+// during ownership transfer. Reject atomically and preserve both owners' balances.
+func TestTransferOwnershipBatchRejectsLegacyPrepaidProfileWithoutChangingBalanceOrOwner(t *testing.T) {
+	svc := newAccountsDB(t)
+	db := database.GetDB()
+	var root model.User
+	if err := db.Where("is_panel_owner").First(&root).Error; err != nil {
+		t.Fatal(err)
+	}
+	role := model.RepresentativeRole{Name: "prepaid-transfer-role", Permissions: `{}`, Limits: `{}`, Access: `{}`}
+	if err := db.Create(&role).Error; err != nil {
+		t.Fatal(err)
+	}
+	oldOwner := model.User{Username: "prepaid-old-owner", Enable: true, IsReseller: true, RepresentativeRoleID: role.ID}
+	newOwner := model.User{Username: "prepaid-new-owner", Enable: true, IsReseller: true, RepresentativeRoleID: role.ID}
+	if err := db.Create(&oldOwner).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&newOwner).Error; err != nil {
+		t.Fatal(err)
+	}
+	oldProfile := model.ResellerProfile{
+		UserId: oldOwner.Id, ConsumptionBased: false, AllowanceBytes: 10 * gb, SpentBytes: 3 * gb,
+	}
+	newProfile := model.ResellerProfile{UserId: newOwner.Id, ConsumptionBased: true, Unlimited: true}
+	if err := db.Create(&oldProfile).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&newProfile).Error; err != nil {
+		t.Fatal(err)
+	}
+	in, _ := seedTwoInboundAccount(t, svc, "legacy-prepaid-transfer")
+	a, err := svc.GetAccountByEmail("legacy-prepaid-transfer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ResellerClient{
+		Email: a.Email, UserId: oldOwner.Id, InboundId: in.Id, AllTimeBase: 0,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.TransferOwnershipBatch(&root, []int{a.Id}, newOwner.Id); err == nil {
+		t.Fatal("legacy prepaid balance was incorrectly transferred as consumption-based credit")
+	}
+	var retained model.ResellerClient
+	if err := db.Where("email = ?", a.Email).First(&retained).Error; err != nil || retained.UserId != oldOwner.Id {
+		t.Fatalf("prepaid transfer changed client owner: %+v %v", retained, err)
+	}
+	var gotOld, gotNew model.ResellerProfile
+	if err := db.First(&gotOld, "user_id = ?", oldOwner.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&gotNew, "user_id = ?", newOwner.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gotOld.AllowanceBytes != 10*gb || gotOld.SpentBytes != 3*gb || gotOld.ConsumptionBased {
+		t.Fatalf("legacy prepaid balance changed: %+v", gotOld)
+	}
+	if gotNew.AllowanceBytes != 0 || gotNew.SpentBytes != 0 || !gotNew.ConsumptionBased {
+		t.Fatalf("target consumption balance changed: %+v", gotNew)
+	}
+	var after model.Account
+	if err := db.First(&after, a.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after.OwnerAdminID == newOwner.Id {
+		t.Fatalf("account ownership changed despite prepaid rejection: %+v", after)
+	}
+}
