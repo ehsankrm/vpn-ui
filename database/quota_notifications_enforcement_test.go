@@ -158,6 +158,7 @@ func TestQuotaBackendEnforcementLimitsConcurrencyAndUnusedRefund(t *testing.T) {
 	if err := db.Create(&owner).Error; err != nil {
 		t.Fatal(err)
 	}
+	ensureStageGTestInboundGroupMapping(t, db, 3, owner.Id)
 	// Quota with MaxClients=2, Free=10 GiB, SpeedDown=20 Mbps (2,500,000 B/s).
 	qt := model.Quota{
 		Id: 70, OwnerUserID: owner.Id, Name: "EnforcedQuota", GroupID: 3,
@@ -227,6 +228,8 @@ func TestQuotaBackendEnforcementLimitsConcurrencyAndUnusedRefund(t *testing.T) {
 	if err := db.Where("quota_id = ? AND state = ?", qt.Id, "active").Order("id ASC").First(&allocC1).Error; err != nil {
 		t.Fatal(err)
 	}
+	ensureStageEInboundGroupMapping(t, db, 3)
+
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		return RecordCoreQuotaLedgerTx(tx, "consume-c1", []*xray.ClientTraffic{{
 			Email: allocC1.AccountEmail, InboundId: 3, Up: oneGiB / 2, Down: oneGiB / 2,
