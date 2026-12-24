@@ -363,16 +363,35 @@ func removedInboundIDs(before, after []int) []int {
 }
 
 func refundRemovedInboundQuotaMembershipsTx(tx *gorm.DB, account *model.Account, removed []int, reason string) error {
-	if tx == nil || account == nil || account.Id <= 0 || len(removed) == 0 { return nil }
+	if tx == nil || account == nil || account.Id <= 0 || len(removed) == 0 {
+		return nil
+	}
+	// AccountInbound is only the serving projection. Resolve it to the authoritative
+	// Group and refund once per Group, never once per protocol endpoint.
+	groupIDs := make([]int, 0, len(removed))
+	seen := map[int]bool{}
 	for _, inboundID := range uniqueGroupIDs(removed) {
-		operationKey := fmt.Sprintf("membership-remove:%d:%d:%d", account.Id, inboundID, time.Now().UnixNano())
-		if _, err := database.RefundQuotaClientByEmailTx(tx, inboundID, account.Email, reason, operationKey); err != nil {
+		groupID, err := database.ResolveGroupIDForInboundTx(tx, inboundID)
+		if err != nil {
+			return err
+		}
+		if groupID > 0 && !seen[groupID] {
+			seen[groupID] = true
+			groupIDs = append(groupIDs, groupID)
+		}
+	}
+	sort.Ints(groupIDs)
+	for _, groupID := range groupIDs {
+		operationKey := fmt.Sprintf("membership-remove:%d:%d:%d", account.Id, groupID, time.Now().UnixNano())
+		if _, err := database.RefundQuotaClientByEmailForGroupTx(tx, groupID, account.Email, reason, operationKey); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// enforceAccountInboundQuotaCoverageTx accepts inbound projection IDs at the
+// service boundary, but resolves and enforces each distinct business Group once.
 func enforceAccountInboundQuotaCoverageTx(tx *gorm.DB, account *model.Account, inboundIDs []int) ([]int, error) {
 	if tx == nil || account == nil || len(inboundIDs) == 0 {
 		return nil, nil
@@ -399,8 +418,19 @@ func enforceAccountInboundQuotaCoverageTx(tx *gorm.DB, account *model.Account, i
 		return nil, nil
 	}
 
-	inboundIDs = uniqueGroupIDs(inboundIDs)
-	sort.Ints(inboundIDs)
+	groupIDs := make([]int, 0, len(inboundIDs))
+	seenGroups := map[int]bool{}
+	for _, inboundID := range uniqueGroupIDs(inboundIDs) {
+		groupID, err := database.ResolveGroupIDForInboundTx(tx, inboundID)
+		if err != nil {
+			return nil, err
+		}
+		if groupID > 0 && !seenGroups[groupID] {
+			seenGroups[groupID] = true
+			groupIDs = append(groupIDs, groupID)
+		}
+	}
+	sort.Ints(groupIDs)
 	client := model.Client{
 		Email: account.Email, TotalGB: account.TotalGB, ExpiryTime: account.ExpiryTime,
 		RenewalDuration: account.RenewalDuration, Enable: account.Enable,
@@ -409,15 +439,15 @@ func enforceAccountInboundQuotaCoverageTx(tx *gorm.DB, account *model.Account, i
 		UserLimitOverride: account.UserLimitOverride, WgConfigCount: account.WgConfigCount,
 		AwgConfigCount: account.AwgConfigCount, GreConfigCount: account.GreConfigCount,
 	}
-	for _, inboundID := range inboundIDs {
-		quota, err := database.FindOwnerQuotaForInboundTx(tx, ownerID, inboundID)
+	for _, groupID := range groupIDs {
+		quota, err := database.FindOwnerQuotaForGroupTx(tx, ownerID, groupID)
 		if err != nil {
 			return nil, err
 		}
 		if quota == nil {
-			return nil, fmt.Errorf("inbound %d is not covered by an active quota for owner %d", inboundID, ownerID)
+			return nil, fmt.Errorf("group %d is not covered by an active quota for owner %d", groupID, ownerID)
 		}
-		if err := database.EnforceQuotaClientCreateTx(tx, ownerID, inboundID, []model.Client{client}, ""); err != nil {
+		if err := database.EnforceQuotaClientCreateForGroupTx(tx, ownerID, groupID, []model.Client{client}, ""); err != nil {
 			return nil, err
 		}
 		// Each quota can lower the account-level speed cap. Carry the updated
