@@ -590,8 +590,6 @@ func (s *GroupService) Save(user *model.User, id int, name string, inboundIDs []
 				return err
 			}
 
-			beforeInboundIDs, err := accountInboundIDsTx(tx, aid)
-			if err != nil { return err }
 			changed, err := projectGroups(tx, aid)
 			if err != nil { return err }
 			afterInboundIDs, err := accountInboundIDsTx(tx, aid)
