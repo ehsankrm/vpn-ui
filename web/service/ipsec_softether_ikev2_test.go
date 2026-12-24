@@ -535,15 +535,39 @@ func TestRenameAccountUpdatesQuotaAllocationAndAllowsRefund(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = database.CloseDB() })
 	db := database.GetDB()
-	_ = db.AutoMigrate(&model.Quota{}, &model.QuotaCreditLot{}, &model.QuotaAllocation{}, &model.QuotaLedgerEntry{})
+	if err := db.AutoMigrate(&model.Quota{}, &model.QuotaCreditLot{}, &model.QuotaAllocation{}, &model.QuotaLedgerEntry{}, &model.ClientGroup{}, &model.GroupInbound{}, &model.AccountGroup{}); err != nil {
+		t.Fatalf("AutoMigrate quota and Group tables: %v", err)
+	}
 
 	const giB = int64(1) << 30
-	_ = db.Create(&model.User{Id: 10, Username: "r-owner", IsReseller: true}).Error
-	_ = db.Create(&model.Quota{Id: 1, OwnerUserID: 10, Name: "RQ", GroupID: 1, State: model.QuotaStateActive}).Error
-	_ = db.Create(&model.QuotaCreditLot{LotKey: "rl1", QuotaID: 1, OwnerUserID: 10, GrantedBytes: 10 * giB, AvailableBytes: 10 * giB, State: model.QuotaLotAvailable}).Error
-	_ = db.Create(&model.Inbound{Id: 1, UserId: 10, Tag: "vless-1", Port: 20001, Protocol: model.VLESS, Enable: true, Settings: `{"clients":[{"id":"u1","email":"old@test","enable":true,"totalGB":4294967296}]}`}).Error
-	_ = db.Create(&model.Account{Id: 1, Email: "old@test", OwnerAdminID: 10, Enable: true}).Error
-	_ = database.EnforceQuotaClientCreateTx(db, 10, 1, []model.Client{{Email: "old@test", TotalGB: 4 * giB, Enable: true}}, "r-create")
+	if err := db.Create(&model.User{Id: 10, Username: "r-owner", IsReseller: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	group := model.ClientGroup{Name: "rename-group"}
+	if err := db.Create(&group).Error; err != nil {
+		t.Fatalf("create Group: %v", err)
+	}
+	if err := db.Create(&model.Quota{Id: 1, OwnerUserID: 10, Name: "RQ", GroupID: group.ID, State: model.QuotaStateActive}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.QuotaCreditLot{LotKey: "rl1", QuotaID: 1, OwnerUserID: 10, GrantedBytes: 10 * giB, AvailableBytes: 10 * giB, State: model.QuotaLotAvailable}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Inbound{Id: 1, UserId: 10, Tag: "vless-1", Port: 20001, Protocol: model.VLESS, Enable: true, Settings: `{"clients":[{"id":"u1","email":"old@test","enable":true,"totalGB":4294967296}]}`}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.GroupInbound{GroupID: group.ID, InboundID: 1}).Error; err != nil {
+		t.Fatalf("map inbound to Group: %v", err)
+	}
+	if err := db.Create(&model.Account{Id: 1, Email: "old@test", OwnerAdminID: 10, Enable: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.AccountGroup{AccountID: 1, GroupID: group.ID}).Error; err != nil {
+		t.Fatalf("assign account to Group: %v", err)
+	}
+	if err := database.EnforceQuotaClientCreateTx(db, 10, 1, []model.Client{{Email: "old@test", TotalGB: 4 * giB, Enable: true}}, "r-create"); err != nil {
+		t.Fatalf("EnforceQuotaClientCreateTx failed: %v", err)
+	}
 
 	if _, err := (&AccountService{}).RenameAccount("old@test", "new@test"); err != nil {
 		t.Fatalf("RenameAccount failed: %v", err)
@@ -555,9 +579,12 @@ func TestRenameAccountUpdatesQuotaAllocationAndAllowsRefund(t *testing.T) {
 	if alloc.AccountEmail != "new@test" {
 		t.Fatalf("expected QuotaAllocation.AccountEmail=new@test, got %q", alloc.AccountEmail)
 	}
+	if err := db.Where("account_id = ? AND group_id = ?", 1, group.ID).Delete(&model.AccountGroup{}).Error; err != nil {
+		t.Fatalf("remove authoritative Group membership: %v", err)
+	}
 	refunded, err := database.RefundQuotaClientByEmailTx(db, 1, "new@test", "client_deleted", "r-del")
 	if err != nil || refunded != 4*giB {
-		t.Fatalf("expected 4 GiB refund after rename, got %d err=%v", refunded, err)
+		t.Fatalf("expected 4 GiB refund after rename and Group removal, got %d err=%v", refunded, err)
 	}
 }
 
