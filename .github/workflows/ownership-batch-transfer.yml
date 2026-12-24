@@ -20,6 +20,7 @@ jobs:
       controller: ${{ steps.filter.outputs.controller }}
       controller_code: ${{ steps.filter.outputs.controller_code }}
       browser: ${{ steps.filter.outputs.browser }}
+      prepaid_batch: ${{ steps.filter.outputs.prepaid_batch }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,6 +34,7 @@ jobs:
             echo "controller=true" >> "$GITHUB_OUTPUT"
             echo "controller_code=true" >> "$GITHUB_OUTPUT"
             echo "browser=true" >> "$GITHUB_OUTPUT"
+            echo "prepaid_batch=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           before="${{ github.event.before }}"
@@ -44,10 +46,15 @@ jobs:
           else
             echo "service_code=false" >> "$GITHUB_OUTPUT"
           fi
-          if grep -Eq '^(web/service/accountowner\.go|web/service/accountowner_batch_test\.go|web/service/accountowner_conversion_test\.go)$' <<<"$files"; then
+          if grep -Eq '^(web/service/accountowner\.go|web/service/accountowner_conversion_test\.go)$' <<<"$files"; then
             echo "service=true" >> "$GITHUB_OUTPUT"
           else
             echo "service=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -qx 'web/service/accountowner_batch_test.go' <<<"$files"; then
+            echo "prepaid_batch=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prepaid_batch=false" >> "$GITHUB_OUTPUT"
           fi
           if grep -Eq '^(web/controller/clients\.go|web/controller/admin\.go)$' <<<"$files"; then
             echo "controller_code=true" >> "$GITHUB_OUTPUT"
@@ -80,6 +87,23 @@ jobs:
           cache: true
       - name: Verify new multi-client and pre-paid ownership safeguards
         run: go test ./web/service -run '^(TestConvertAdminToRepresentativeConvertsMultipleClientsInOneTransaction|TestConvertAdminToRepresentativeRejectsExistingPrepaidRepresentativeOwnership)$' -count=1 -timeout 5m
+
+
+  legacy-prepaid-balance-transfer:
+    needs: changes
+    if: needs.changes.outputs.prepaid_batch == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify prepaid transfer rejection preserves both balances and owner
+        run: go test ./web/service -run '^TestTransferOwnershipBatchRejectsLegacyPrepaidProfileWithoutChangingBalanceOrOwner$' -count=1 -timeout 5m
 
   controller-batch-transfer:
     needs: changes

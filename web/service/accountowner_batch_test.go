@@ -271,7 +271,7 @@ func TestConvertAdminToRepresentativeRejectsMissingLegacyQuotaWithoutPartialChan
 }
 
 
-// A legacy prepaid balance must never be treated as consumption-based credit
+// A legacy prepaid balance must never be silently treated as consumption-based credit
 // during ownership transfer. Reject atomically and preserve both owners' balances.
 func TestTransferOwnershipBatchRejectsLegacyPrepaidProfileWithoutChangingBalanceOrOwner(t *testing.T) {
 	svc := newAccountsDB(t)
