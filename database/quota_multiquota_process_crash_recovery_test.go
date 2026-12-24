@@ -195,9 +195,9 @@ func TestMultiQuotaCollectorProcessCrashAfterCommitBeforeAck(t *testing.T) {
 	engine := &CollectorEngine{DB: reopened, Adapter: adapter, Mapper: stageDHMultiQuotaCrashMapper{
 		effects: []model.QuotaLedgerEntry{
 			{IdempotencyKey: "crash-silver:source-event-1", OwnerUserID: 81, QuotaID: silver.Id,
-				AllocationID: allocations[0].Id, CreditLotID: lots[0].Id, AccountID: 91, EntryType: "usage", DeltaBytes: -100},
+				AllocationID: allocations[0].Id, CreditLotID: lots[0].Id, AccountID: 91, EntryType: "usage", DeltaBytes: -100, CreatedAt: 1700000000},
 			{IdempotencyKey: "crash-bronze:source-event-1", OwnerUserID: 81, QuotaID: bronze.Id,
-				AllocationID: allocations[1].Id, CreditLotID: lots[1].Id, AccountID: 91, EntryType: "usage", DeltaBytes: -200},
+				AllocationID: allocations[1].Id, CreditLotID: lots[1].Id, AccountID: 91, EntryType: "usage", DeltaBytes: -200, CreatedAt: 1700000000},
 		},
 	}}
 	if err := engine.IngestOnce(context.Background()); err != nil {
