@@ -134,7 +134,9 @@ const {chromium}=require('playwright');
   await conversionDialog.waitFor({state:'visible'});
   const conversionDialogText=await conversionDialog.innerText();
   if(!conversionDialogText.includes('Browser conversion role'))throw Error('representative role was not offered in the conversion confirmation');
-  await conversionDialog.locator('.ant-modal-confirm-btns button.ant-btn-primary').click();
+  const conversionConfirm=conversionDialog.locator('.ant-modal-confirm-btns button.ant-btn-primary');
+  await conversionConfirm.waitFor({state:'visible'});
+  await conversionConfirm.click();
   await page.waitForFunction(()=>!app.admins.some(u=>u.username==='operator'));
   if(errors.length)throw Error('admin conversion browser errors: '+errors.join('\\n'));
 
