@@ -112,14 +112,23 @@ func (a *ClientsController) owners(c *gin.Context) {
 }
 func (a *ClientsController) transferOwner(c *gin.Context) {
 	var input struct {
-		AccountID int `json:"accountId" form:"accountId" binding:"required,gt=0"`
-		OwnerID   int `json:"ownerId" form:"ownerId" binding:"required,gt=0"`
+		AccountID  int   `json:"accountId" form:"accountId"`
+		AccountIDs []int `json:"accountIds" form:"accountIds"`
+		OwnerID    int   `json:"ownerId" form:"ownerId" binding:"required,gt=0"`
 	}
 	if err := c.ShouldBind(&input); err != nil {
 		jsonMsg(c, "Invalid account or owner", err)
 		return
 	}
-	err := accountService.TransferOwnership(session.GetLoginUser(c), input.AccountID, input.OwnerID)
+	if input.AccountID > 0 && len(input.AccountIDs) > 0 {
+		jsonMsg(c, "Provide accountId or accountIds, not both", errors.New("ambiguous account selection"))
+		return
+	}
+	ids := input.AccountIDs
+	if len(ids) == 0 && input.AccountID > 0 {
+		ids = []int{input.AccountID}
+	}
+	err := accountService.TransferOwnershipBatch(session.GetLoginUser(c), ids, input.OwnerID)
 	if err == nil {
 		(&service.XrayService{}).SetToNeedRestart()
 	}
