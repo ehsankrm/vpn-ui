@@ -93,3 +93,18 @@ jobs:
           export NODE_PATH=/tmp/vpn-ui-browser-tests/node_modules
           export NODE_UI_CHROME=$(node -e 'console.log(require("playwright").chromium.executablePath())')
           RUN_NODE_UI_BROWSER=1 go test ./web -run '^TestAdminRolesBrowserRuntime$' -count=1 -timeout 20m
+
+  representative-role-scope:
+    if: github.event_name == 'pull_request' && github.event.action == 'synchronize'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify conversion rejects Groups outside the selected role
+        run: go test ./web/service -run '^TestConvertAdminToRepresentativeRejectsGroupOutsideRepresentativeRoleScope$' -count=1 -timeout 5m
