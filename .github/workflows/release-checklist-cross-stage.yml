@@ -8,6 +8,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   quota-migration-usage:
+    if: github.event_name != 'pull_request' || github.event.action != 'synchronize'
     name: B-C quota, migration and usage continuity
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -25,6 +26,7 @@ jobs:
           go test -race ./web/service -run 'TestClientStatsForSeparatesSharedPool|TestAttachClientStats|TestAddClientTraffic|TestMigrationMembershipUsage|TestRepairMembershipUsage' -count=1 -timeout 10m
           go test -race ./web/service ./web/controller -run '^Test(Restore|MigrationPreservesCentralTrafficWithoutHomeInbound|MigrationCleanupPreservesParkedCanonicalTraffic|XrayOutboundEditPreservesCentralAndMembershipTraffic)' -count=1 -timeout 10m
   protocol-traffic-accounting:
+    if: github.event_name != 'pull_request' || github.event.action != 'synchronize'
     name: B-E real protocol traffic and account usage
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -65,6 +67,7 @@ jobs:
       - name: Verify real dedicated-node data plane
         run: sudo env "PATH=$PATH" RUN_NODE_INTEGRATION=1 go test ./nodeagent -run '^TestNodeRealDataPlane$' -count=1 -timeout 420s
   offline-install-update-rollback:
+    if: github.event_name != 'pull_request' || github.event.action != 'synchronize'
     name: C-E offline install, update and rollback
     runs-on: ubuntu-24.04
     timeout-minutes: 45
