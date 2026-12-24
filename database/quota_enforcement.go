@@ -248,8 +248,25 @@ func EnforceQuotaClientCreateForGroupTx(tx *gorm.DB, ownerID, groupID int, clien
 			}
 			switch existingAlloc.State {
 			case model.QuotaAllocationActive, QuotaAllocationPeriodSuspended, "exhausted":
-				// Existing allocations, including suspended or exhausted packages,
-				// are the same quota/account assignment across all its inbounds.
+				// One quota/account allocation is shared across all Groups in its scope.
+				// If its original Group membership was removed, re-anchor the allocation
+				// to the current Group; otherwise preserve the existing valid Group.
+				if existingAlloc.GroupID != groupID && tx.Migrator().HasTable(&model.AccountGroup{}) {
+					var originalGroupMembership int64
+					if err := tx.Model(&model.AccountGroup{}).
+						Where("account_id = ? AND group_id = ?", acc.Id, existingAlloc.GroupID).
+						Count(&originalGroupMembership).Error; err != nil {
+						return err
+					}
+					if originalGroupMembership == 0 {
+						if err := tx.Model(&model.QuotaAllocation{}).
+							Where("id = ?", existingAlloc.Id).
+							Update("group_id", groupID).Error; err != nil {
+							return err
+						}
+						existingAlloc.GroupID = groupID
+					}
+				}
 				// Still apply this quota's speed cap: a previous edit or older code
 				// may have left the shared account above the quota's limit.
 				updates := map[string]any{}
