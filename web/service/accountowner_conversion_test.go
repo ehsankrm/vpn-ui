@@ -20,7 +20,7 @@ func TestConvertAdminToRepresentativePreservesIdentityQuotaAndGroupOwnership(t *
 	if err := db.Create(&role).Error; err != nil {
 		t.Fatal(err)
 	}
-	admin := model.User{Username: "convert-admin-in-place", Password: "preserve-hash", Enable: true, Permissions: model.PermAccessInbounds, SessionVersion: 7}
+	admin := model.User{Username: "convert-admin-in-place", Password: "preserve-hash", Enable: true, Permissions: model.PermAccessInbounds, GroupAccess: true, SessionVersion: 7}
 	if err := db.Create(&admin).Error; err != nil {
 		t.Fatal(err)
 	}
