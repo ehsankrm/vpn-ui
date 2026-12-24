@@ -122,6 +122,25 @@ const {chromium}=require('playwright');
   for(const index of [1,3,4,5])if(await restoredOptions.nth(index).locator('input').isChecked())throw Error('disabled visibility option was restored as enabled: '+index);
   await page.evaluate(()=>{app.quotaVisibilityModal.visible=false});
   if(errors.length)throw Error('visibility modal browser errors: '+errors.join('\n'));
+  await page.waitForFunction(()=>app.representativeRoles && app.representativeRoles.length===1);
+  const conversionTarget=await page.evaluate(()=>app.admins.find(u=>u.username==='operator'));
+  if(!conversionTarget)throw Error('administrator conversion browser fixture is missing');
+  const conversionRow=page.locator('.ant-table-row').filter({hasText:'operator'}).last();
+  await conversionRow.locator('.anticon-more').click();
+  const conversionAction=page.getByTestId('convert-admin-to-representative');
+  await conversionAction.waitFor({state:'visible'});
+  await conversionAction.click();
+  const conversionDialog=page.locator('.ant-modal:visible').last();
+  await conversionDialog.waitFor({state:'visible'});
+  const conversionDialogText=await conversionDialog.innerText();
+  if(!conversionDialogText.includes('Browser conversion role'))throw Error('representative role was not offered in the conversion confirmation');
+  // Ant Design Modal.confirm renders its action buttons in ant-modal-confirm-btns.
+  const conversionConfirm=conversionDialog.locator('.ant-modal-confirm-btns button.ant-btn-primary');
+  await conversionConfirm.waitFor({state:'visible'});
+  await conversionConfirm.click();
+  await page.waitForFunction(()=>!app.admins.some(u=>u.username==='operator'));
+  if(errors.length)throw Error('admin conversion browser errors: '+errors.join('\\n'));
+
   await page.evaluate(()=>app.openEdit(app.admins.find(u=>u.isPanelOwner)));
   await page.locator('#admin-modal .ant-switch').nth(1).click();
   if(await page.evaluate(()=>adminModal.admin.isSuperAdmin))throw Error('actual switch did not demote owner');

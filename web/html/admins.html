@@ -74,6 +74,12 @@
                           <a-icon type="edit"></a-icon>
                           <span>{{ i18n "edit" }}</span>
                         </a-menu-item>
+                        <a-menu-item data-testid="convert-admin-to-representative"
+                          v-if="isPanelOwner && !admin.isPanelOwner && !admin.isSuperAdmin && !admin.isReseller"
+                          @click="convertAdminToRepresentative(admin)">
+                          <a-icon type="swap"></a-icon>
+                          <span>{{ i18n "pages.admins.convertRepresentative" }}</span>
+                        </a-menu-item>
                         <a-menu-item v-if="admin.inboundCount > 0" @click="openReassign(admin)">
                           <a-icon type="swap"></a-icon>
                           <span>{{ i18n "pages.admins.reassign" }}</span>
@@ -181,6 +187,7 @@
       spinning: false,
       admins: [],
       roles: [],
+      representativeRoles: [],
       isPanelOwner: {{ if .perms.panelOwner }}true{{ else }}false{{ end }},
       roleModal: {visible:false,loading:false,id:0,name:'',permissions:[]},
       roleColumns:[
@@ -250,6 +257,39 @@
       async loadRoles() {
         const msg=await HttpUtil.get('/panel/admins/roles');
         if (msg && msg.success) this.roles=msg.obj || [];
+      },
+      async loadRepresentativeRoles() {
+        const msg = await HttpUtil.get('/panel/resellers/roles');
+        if (msg && msg.success) this.representativeRoles = msg.obj || [];
+      },
+      convertAdminToRepresentative(admin) {
+        if (!this.isPanelOwner || !admin || admin.isPanelOwner || admin.isSuperAdmin || admin.isReseller) return;
+        if (!this.representativeRoles.length) {
+          this.$message.warning('{{ i18n "pages.admins.convertRepresentativeNoRoles" }}');
+          return;
+        }
+        let roleId = this.representativeRoles[0].id;
+        this.$confirm({
+          title: '{{ i18n "pages.admins.convertRepresentativeTitle" }}: ' + admin.username,
+          content: (h) => h('div', [
+            h('p', '{{ i18n "pages.admins.convertRepresentativeConfirm" }}'),
+            h('div', { style: { marginTop: '12px', marginBottom: '6px' } }, '{{ i18n "pages.admins.convertRepresentativeRole" }}'),
+            h('a-select', {
+              props: { defaultValue: roleId, style: 'width: 100%' },
+              on: { change: value => { roleId = value; } },
+            }, this.representativeRoles.map(role =>
+              h('a-select-option', { props: { value: role.id } }, role.name))),
+          ]),
+          class: themeSwitcher.currentTheme,
+          okText: '{{ i18n "pages.admins.convertRepresentative" }}',
+          cancelText: '{{ i18n "cancel" }}',
+          onOk: async () => {
+            const msg = await HttpUtil.post('/panel/admins/convert/' + admin.id + '/representative', {
+              representativeRoleId: roleId,
+            });
+            if (msg && msg.success) await Promise.all([this.loadAdmins(), this.loadRoles()]);
+          },
+        });
       },
       canEditRole(role) {return !role.ownerAssigned || this.isPanelOwner;},
       openRole(role) {this.roleModal={visible:true,loading:false,id:role ? role.id : 0,name:role ? role.name : '',permissions:role ? role.permissions.slice() : []};},
@@ -356,6 +396,7 @@
     async mounted() {
       await this.loadPermissions();
       await this.loadRoles();
+      await this.loadRepresentativeRoles();
       await this.loadGroups();
       await this.loadAdmins(true);
       await this.loadQuotaPolicies();
