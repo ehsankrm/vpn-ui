@@ -805,8 +805,8 @@ func TestStageGMigrationPreservesActiveClientChargedBytesAndHistory(t *testing.T
 
 func TestMultiInboundSameQuotaReuseAndNoPrematureRefund(t *testing.T) {
 	db := openStagesEFGTestDB(t)
-	if err := db.AutoMigrate(&model.Inbound{}, &model.AccountInbound{}); err != nil {
-		t.Fatalf("automigrate Inbound/AccountInbound: %v", err)
+	if err := db.AutoMigrate(&model.Inbound{}, &model.AccountInbound{}, &model.ClientGroup{}, &model.GroupInbound{}, &model.AccountGroup{}); err != nil {
+		t.Fatalf("automigrate Group membership tables: %v", err)
 	}
 	const giB = int64(1) << 30
 	now := time.Now().Unix()
@@ -815,23 +815,26 @@ func TestMultiInboundSameQuotaReuseAndNoPrematureRefund(t *testing.T) {
 	if err := db.Create(&owner).Error; err != nil {
 		t.Fatal(err)
 	}
+	group := model.ClientGroup{Name: "multi-inbound-group"}
+	if err := db.Create(&group).Error; err != nil {
+		t.Fatalf("create Group: %v", err)
+	}
+	for _, inb := range []model.Inbound{
+		{Id: 101, UserId: owner.Id, Tag: "in-101", Port: 20101, Protocol: model.VLESS, Enable: true},
+		{Id: 102, UserId: owner.Id, Tag: "in-102", Port: 20102, Protocol: model.VLESS, Enable: true},
+	} {
+		if err := db.Create(&inb).Error; err != nil {
+			t.Fatalf("create inbound %d: %v", inb.Id, err)
+		}
+		if err := db.Create(&model.GroupInbound{GroupID: group.ID, InboundID: inb.Id}).Error; err != nil {
+			t.Fatalf("map inbound %d to Group: %v", inb.Id, err)
+		}
+	}
 	qt := model.Quota{
-		Id: 201, OwnerUserID: owner.Id, Name: "MultiInboundQuota", GroupID: 12,
+		Id: 201, OwnerUserID: owner.Id, Name: "MultiInboundQuota", GroupID: group.ID,
 		MaxClients: 1, State: model.QuotaStateActive, CreatedAt: now,
 	}
 	if err := db.Create(&qt).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&model.Inbound{Id: 101, UserId: owner.Id, Tag: "in-101", Port: 20101, Protocol: model.VLESS, Enable: true}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&model.Inbound{Id: 102, UserId: owner.Id, Tag: "in-102", Port: 20102, Protocol: model.VLESS, Enable: true}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&model.QuotaGroupScope{QuotaID: qt.Id, GroupID: 101}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&model.QuotaGroupScope{QuotaID: qt.Id, GroupID: 102}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&model.QuotaCreditLot{
@@ -850,24 +853,20 @@ func TestMultiInboundSameQuotaReuseAndNoPrematureRefund(t *testing.T) {
 	if err := db.Create(&acc).Error; err != nil {
 		t.Fatal(err)
 	}
-
-	if err := db.Transaction(func(tx *gorm.DB) error {
-		if err := EnforceQuotaClientCreateTx(tx, owner.Id, 101, []model.Client{{Email: "multi@test", TotalGB: 4 * giB, Enable: true}}, "c1"); err != nil {
-			return err
-		}
-		return tx.Create(&model.AccountInbound{AccountId: acc.Id, InboundId: 101}).Error
-	}); err != nil {
-		t.Fatalf("first inbound create failed: %v", err)
+	if err := db.Create(&model.AccountGroup{AccountID: acc.Id, GroupID: group.ID}).Error; err != nil {
+		t.Fatalf("assign account to Group: %v", err)
 	}
 
-	// Second inbound in the same quota must reuse the existing allocation without double-charging or hitting MaxClients=1.
-	if err := db.Transaction(func(tx *gorm.DB) error {
-		if err := EnforceQuotaClientCreateTx(tx, owner.Id, 102, []model.Client{{Email: "multi@test", TotalGB: 4 * giB, Enable: true}}, "c2"); err != nil {
-			return err
+	for i, inboundID := range []int{101, 102} {
+		key := fmt.Sprintf("c%d", i+1)
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			if err := EnforceQuotaClientCreateTx(tx, owner.Id, inboundID, []model.Client{{Email: "multi@test", TotalGB: 4 * giB, Enable: true}}, key); err != nil {
+				return err
+			}
+			return tx.Create(&model.AccountInbound{AccountId: acc.Id, InboundId: inboundID}).Error
+		}); err != nil {
+			t.Fatalf("inbound %d create failed: %v", inboundID, err)
 		}
-		return tx.Create(&model.AccountInbound{AccountId: acc.Id, InboundId: 102}).Error
-	}); err != nil {
-		t.Fatalf("second inbound create in same quota failed: %v", err)
 	}
 
 	var lot model.QuotaCreditLot
@@ -877,31 +876,40 @@ func TestMultiInboundSameQuotaReuseAndNoPrematureRefund(t *testing.T) {
 	if lot.AvailableBytes != 6*giB {
 		t.Fatalf("expected 6 GiB unallocated (no double charge), got %d", lot.AvailableBytes)
 	}
-
-	// Deleting inbound 101 while inbound 102 remains in the same quota must NOT refund yet.
-	var r1 int64
-	if err := db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("account_id = ? AND inbound_id = ?", acc.Id, 101).Delete(&model.AccountInbound{}).Error; err != nil {
-			return err
-		}
-		var err error
-		r1, err = RefundQuotaClientByEmailTx(tx, 101, "multi@test", "client_deleted", "del-101")
-		return err
-	}); err != nil || r1 != 0 {
-		t.Fatalf("expected 0 premature refund while inbound 102 active, got %d err=%v", r1, err)
+	var allocations int64
+	if err := db.Model(&model.QuotaAllocation{}).Where("quota_id = ? AND account_id = ?", qt.Id, acc.Id).Count(&allocations).Error; err != nil {
+		t.Fatal(err)
+	}
+	if allocations != 1 {
+		t.Fatalf("expected one shared Group allocation across two Inbounds, got %d", allocations)
 	}
 
-	// Deleting the last inbound 102 in the quota must refund the 4 GiB.
-	var r2 int64
+	// Removing an Inbound projection must not release quota while AccountGroup remains.
+	for _, inboundID := range []int{101, 102} {
+		var refunded int64
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Where("account_id = ? AND inbound_id = ?", acc.Id, inboundID).Delete(&model.AccountInbound{}).Error; err != nil {
+				return err
+			}
+			var err error
+			refunded, err = RefundQuotaClientByEmailTx(tx, inboundID, "multi@test", "client_deleted", fmt.Sprintf("del-%d", inboundID))
+			return err
+		}); err != nil || refunded != 0 {
+			t.Fatalf("expected 0 refund after removing inbound %d while Group membership remains, got %d err=%v", inboundID, refunded, err)
+		}
+	}
+
+	// Only removing the authoritative Group membership releases the allocation.
+	var refunded int64
 	if err := db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("account_id = ? AND inbound_id = ?", acc.Id, 102).Delete(&model.AccountInbound{}).Error; err != nil {
+		if err := tx.Where("account_id = ? AND group_id = ?", acc.Id, group.ID).Delete(&model.AccountGroup{}).Error; err != nil {
 			return err
 		}
 		var err error
-		r2, err = RefundQuotaClientByEmailTx(tx, 102, "multi@test", "client_deleted", "del-102")
+		refunded, err = RefundQuotaClientByEmailForGroupTx(tx, group.ID, "multi@test", "group_membership_removed", "del-group")
 		return err
-	}); err != nil || r2 != 4*giB {
-		t.Fatalf("expected 4 GiB refund when last inbound deleted, got %d err=%v", r2, err)
+	}); err != nil || refunded != 4*giB {
+		t.Fatalf("expected 4 GiB refund after last Group membership removed, got %d err=%v", refunded, err)
 	}
 }
 
