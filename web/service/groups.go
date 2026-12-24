@@ -61,19 +61,37 @@ func (s *GroupService) migrateV1() error {
 		byInbound := map[int]int{}
 		byTag := map[string]int{}
 		for _, ib := range inbounds {
-			name := strings.TrimSpace(ib.Remark)
-			if name == "" {
-				name = ib.Tag
-			}
-			if name == "" {
-				name = "Inbound"
-			}
-			group := model.ClientGroup{Name: fmt.Sprintf("%s (#%d)", name, ib.Id)}
-			if err := tx.Create(&group).Error; err != nil {
+			// A partially prepared database or a test fixture may already carry the
+			// canonical mapping. Reuse exactly one existing Group instead of creating
+			// a second mapping that would make quota scope ambiguous. Multiple mappings
+			// are not repaired heuristically: they are unsafe and must fail closed.
+			var links []model.GroupInbound
+			if err := tx.Where("inbound_id = ?", ib.Id).Order("group_id").Find(&links).Error; err != nil {
 				return err
 			}
-			if err := tx.Create(&model.GroupInbound{GroupID: group.ID, InboundID: ib.Id}).Error; err != nil {
-				return err
+			if len(links) > 1 {
+				return fmt.Errorf("inbound %d already belongs to %d groups before migration", ib.Id, len(links))
+			}
+			var group model.ClientGroup
+			if len(links) == 1 {
+				if err := tx.First(&group, links[0].GroupID).Error; err != nil {
+					return fmt.Errorf("inbound %d has a dangling Group mapping: %w", ib.Id, err)
+				}
+			} else {
+				name := strings.TrimSpace(ib.Remark)
+				if name == "" {
+					name = ib.Tag
+				}
+				if name == "" {
+					name = "Inbound"
+				}
+				group = model.ClientGroup{Name: fmt.Sprintf("%s (#%d)", name, ib.Id)}
+				if err := tx.Create(&group).Error; err != nil {
+					return err
+				}
+				if err := tx.Create(&model.GroupInbound{GroupID: group.ID, InboundID: ib.Id}).Error; err != nil {
+					return err
+				}
 			}
 			byInbound[ib.Id] = group.ID
 			byTag[ib.Tag] = group.ID
