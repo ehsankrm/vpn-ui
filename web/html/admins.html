@@ -74,7 +74,8 @@
                           <a-icon type="edit"></a-icon>
                           <span>{{ i18n "edit" }}</span>
                         </a-menu-item>
-                        <a-menu-item v-if="isPanelOwner && !admin.isPanelOwner && !admin.isSuperAdmin && !admin.isReseller"
+                        <a-menu-item data-testid="convert-admin-to-representative"
+                          v-if="isPanelOwner && !admin.isPanelOwner && !admin.isSuperAdmin && !admin.isReseller"
                           @click="convertAdminToRepresentative(admin)">
                           <a-icon type="swap"></a-icon>
                           <span>{{ i18n "pages.admins.convertRepresentative" }}</span>
