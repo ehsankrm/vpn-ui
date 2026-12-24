@@ -29,39 +29,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Verify multi-client transfer, rollback and validation
-        run: go test ./web/service -run '^TestTransferOwnershipBatchUsesGroupAccessWithoutInboundGrants
-
-  controller-batch-transfer:
-    if: github.event_name != 'pull_request' || github.event.action != 'synchronize'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
-          submodules: recursive
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Verify multi-client ownership API
-        run: go test ./web/controller -run '^TestSuperAdminBatchOwnershipEndpoint' -count=1 -timeout 5m
-
-  ownership-static-analysis:
-    if: github.event_name != 'pull_request' || github.event.action != 'synchronize'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
-          submodules: recursive
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Vet ownership packages
-        run: go vet ./web/service ./web/controller
- -count=1 -timeout 5m
+      - name: Verify Group-scoped multi-client transfer
+        run: go test ./web/service -run '^TestTransferOwnershipBatchUsesGroupAccessWithoutInboundGrants$' -count=1 -timeout 5m
 
   controller-batch-transfer:
     if: github.event_name != 'pull_request' || github.event.action != 'synchronize'
