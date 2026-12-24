@@ -38,6 +38,7 @@ func TestAdminRolesBrowserRuntime(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	defaultLocalizer := i18n.NewLocalizer(bundle, "en-US")
 	for _, lang := range langs {
 		t.Run(lang, func(t *testing.T) {
 			localizer := i18n.NewLocalizer(bundle, strings.ReplaceAll(lang, "_", "-"))
@@ -86,7 +87,13 @@ func TestAdminRolesBrowserRuntime(t *testing.T) {
 				c.Set("LOGIN_USER_ROW", current())
 				c.Set("base_path", "/test/")
 				c.Set("I18n", func(_ weblocale.I18nType, key string, args ...string) string {
-					value, _ := localizer.Localize(&i18n.LocalizeConfig{MessageID: key})
+					value, err := localizer.Localize(&i18n.LocalizeConfig{MessageID: key})
+					if err != nil {
+						value, err = defaultLocalizer.Localize(&i18n.LocalizeConfig{MessageID: key})
+					}
+					if err != nil {
+						t.Errorf("missing translation %q in %s and English fallback: %v", key, lang, err)
+					}
 					return value
 				})
 				c.Next()
