@@ -655,8 +655,8 @@ func TestBulkMoveMembersEnforcesDestinationGroupQuota(t *testing.T) {
 	}
 	var allocations []model.QuotaAllocation
 	if err := database.GetDB().Where("account_id = ?", account.Id).Find(&allocations).Error; err != nil { t.Fatal(err) }
-	if len(allocations) != 1 || allocations[0].AssignedBytes != account.TotalGB {
-		t.Fatalf("bulk group move bypassed or duplicated quota allocation: %+v", allocations)
+	if len(allocations) != 1 || allocations[0].AssignedBytes != account.TotalGB || allocations[0].GroupID != groupB {
+		t.Fatalf("bulk group move must retain one allocation anchored to the destination Group: %+v", allocations)
 	}
 }
 
