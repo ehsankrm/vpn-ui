@@ -881,3 +881,114 @@ func TestConvertAdminToRepresentativeRejectsClientMissingAllocationForOneGroup(t
 		t.Fatalf("failed conversion left partial owner rows: profiles=%d clients=%d", profiles, resellerClients)
 	}
 }
+
+
+// A successful multi-Group conversion must preserve one active allocation
+// per client Group and grant only those Group scopes to the new representative.
+func TestConvertAdminToRepresentativePreservesAllocationsForEveryClientGroup(t *testing.T) {
+	svc := newAccountsDB(t)
+	db := database.GetDB()
+	var root model.User
+	if err := db.Where("is_panel_owner = ?", true).First(&root).Error; err != nil {
+		t.Fatal(err)
+	}
+	role := model.RepresentativeRole{Name: "conversion-multigroup-complete-role", Permissions: `{}`, Limits: `{}`, Access: `{}`}
+	if err := db.Create(&role).Error; err != nil {
+		t.Fatal(err)
+	}
+	admin := model.User{Username: "convert-admin-multigroup-complete", Password: "stable-hash", Enable: true, GroupAccess: true}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	_, _ = seedTwoInboundAccount(t, svc, "conversion-multigroup-complete-client")
+	account, err := svc.GetAccountByEmail("conversion-multigroup-complete-client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.Account{}).Where("id = ?", account.Id).Updates(map[string]any{
+		"owner_admin_id": admin.Id, "owner_confirmed": true, "total_gb": 10 * gb,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	var memberships []model.AccountInbound
+	if err := db.Where("account_id = ?", account.Id).Order("inbound_id").Find(&memberships).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(memberships) < 2 {
+		t.Fatalf("fixture requires at least two inbound memberships, got %d", len(memberships))
+	}
+	groups := []model.ClientGroup{{Name: "conversion-multigroup-complete-a"}, {Name: "conversion-multigroup-complete-b"}}
+	for i := range groups {
+		if err := db.Create(&groups[i]).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.AdminGroupAccess{UserID: admin.Id, GroupID: groups[i].ID}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: groups[i].ID}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, membership := range memberships {
+		group := groups[i%2]
+		if err := db.Create(&model.GroupInbound{GroupID: group.ID, InboundID: membership.InboundId}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, group := range groups {
+		quota := model.Quota{
+			OwnerUserID: admin.Id, Name: fmt.Sprintf("multigroup-complete-%d", i), GroupID: group.ID,
+			MaxClients: 1, State: model.QuotaStateActive, CreatedBy: root.Id,
+		}
+		if err := db.Create(&quota).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.QuotaAllocation{
+			QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email,
+			GroupID: group.ID, AssignedBytes: 10 * gb, State: model.QuotaAllocationActive,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := (&AccountService{}).ConvertAdminToRepresentative(&root, admin.Id, role.ID); err != nil {
+		t.Fatalf("conversion with complete allocation coverage should succeed: %v", err)
+	}
+	var converted model.User
+	if err := db.First(&converted, admin.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !converted.IsReseller || converted.RepresentativeRoleID != role.ID || converted.SessionVersion != admin.SessionVersion+1 {
+		t.Fatalf("converted account role/session state mismatch: %+v", converted)
+	}
+	var ownerRows, representativeGroups, directInboundGrants, clientGroups, activeAllocations int64
+	for _, check := range []struct {
+		model any
+		query string
+		dest  *int64
+	}{
+		{&model.ResellerClient{}, "user_id = ? AND email = ?", &ownerRows},
+		{&model.RepresentativeGroupAccess{}, "user_id = ?", &representativeGroups},
+		{&model.InboundAccess{}, "user_id = ?", &directInboundGrants},
+		{&model.AccountGroup{}, "account_id = ?", &clientGroups},
+		{&model.QuotaAllocation{}, "account_id = ? AND state <> ?", &activeAllocations},
+	} {
+		var err error
+		if check.model == (*model.QuotaAllocation)(nil) {
+			err = db.Model(check.model).Where(check.query, account.Id, model.QuotaAllocationReleased).Count(check.dest).Error
+		} else if check.model == (*model.ResellerClient)(nil) {
+			err = db.Model(check.model).Where(check.query, admin.Id, account.Email).Count(check.dest).Error
+		} else if check.model == (*model.AccountGroup)(nil) {
+			err = db.Model(check.model).Where(check.query, account.Id).Count(check.dest).Error
+		} else {
+			err = db.Model(check.model).Where(check.query, admin.Id).Count(check.dest).Error
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ownerRows != 1 || representativeGroups != 2 || directInboundGrants != 0 || clientGroups != 2 || activeAllocations != 2 {
+		t.Fatalf("multi-Group conversion mismatch: ownerRows=%d representativeGroups=%d directInboundGrants=%d clientGroups=%d activeAllocations=%d",
+			ownerRows, representativeGroups, directInboundGrants, clientGroups, activeAllocations)
+	}
+}
