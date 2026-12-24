@@ -2,7 +2,6 @@ package service
 
 import (
 	"encoding/json"
-	"fmt"
 	"testing"
 
 	"github.com/mhsanaei/3x-ui/v2/database"
@@ -12,8 +11,8 @@ import (
 // The VPN protocols joined the subscription after their accounts already existed, so
 // their stored clients can carry no subId at all, and an account without one has no
 // subscription link: the sub endpoints cannot find it and the panel shows it nothing.
-// MigrationSubIds closes that gap on startup. What these cover is that it closes it
-// for exactly those accounts and touches nothing else.
+// MigrationSubIds fills that gap on startup. These tests cover that it closes it for
+// exactly those accounts and touches nothing else.
 
 func seedInboundWithClients(t *testing.T, protocol model.Protocol, port int, clients []map[string]any) *model.Inbound {
 	t.Helper()
@@ -25,24 +24,14 @@ func seedInboundWithClients(t *testing.T, protocol model.Protocol, port int, cli
 		UserId: 1, Tag: string(protocol) + "-inbound", Port: port,
 		Protocol: protocol, Enable: true, Settings: string(settings),
 	}
-	db := database.GetDB()
-	if err := db.Create(inbound).Error; err != nil {
+	if err := database.GetDB().Create(inbound).Error; err != nil {
 		t.Fatalf("create inbound: %v", err)
 	}
-	// Every ordinary test inbound belongs to one real business Group. The account
-	// may still have no AccountGroup membership (the parked-account fixtures rely
-	// on that distinction), but quota paths must never infer a Group from an
-	// Inbound ID or silently accept an unmapped inbound.
-	if err := db.AutoMigrate(&model.ClientGroup{}, &model.GroupInbound{}); err != nil {
-		t.Fatalf("migrate Group membership tables: %v", err)
-	}
-	group := &model.ClientGroup{Name: fmt.Sprintf("test-inbound-%d", inbound.Id)}
-	if err := db.Create(group).Error; err != nil {
-		t.Fatalf("create Group for inbound %d: %v", inbound.Id, err)
-	}
-	if err := db.Create(&model.GroupInbound{GroupID: group.ID, InboundID: inbound.Id}).Error; err != nil {
-		t.Fatalf("map inbound %d to Group %d: %v", inbound.Id, group.ID, err)
-	}
+	// Deliberately do not create Group/GroupInbound rows here. This is a shared
+	// low-level inbound fixture used by migration tests as well as protocol tests.
+	// Group-aware tests must explicitly create their business Groups or call
+	// GroupService.Migrate; silently pre-grouping every inbound changes the
+	// migration's input state and masks missing/legacy Group mappings.
 	return inbound
 }
 
