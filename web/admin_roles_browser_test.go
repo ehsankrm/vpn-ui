@@ -64,6 +64,13 @@ func TestAdminRolesBrowserRuntime(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			representativeRole := model.RepresentativeRole{
+				Name: "Browser conversion role", Permissions: `{}`, Limits: `{}`, Access: `{}`,
+			}
+			if err := db.Create(&representativeRole).Error; err != nil {
+				t.Fatal(err)
+			}
+
 			current := func() *model.User {
 				var u model.User
 				db.First(&u, owner.Id)
@@ -85,6 +92,9 @@ func TestAdminRolesBrowserRuntime(t *testing.T) {
 				c.Next()
 			})
 			controller.NewAdminController(router.Group("/test/panel"))
+			router.GET("/test/panel/resellers/roles", func(c *gin.Context) {
+				c.JSON(http.StatusOK, gin.H{"success": true, "obj": []model.RepresentativeRole{representativeRole}})
+			})
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if strings.HasPrefix(r.URL.Path, "/test/assets/") {
 					http.StripPrefix("/test/", http.FileServer(http.FS(assetsFS))).ServeHTTP(w, r)
