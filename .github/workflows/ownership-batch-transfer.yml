@@ -1,0 +1,58 @@
+name: Ownership Batch Transfer
+on:
+  pull_request:
+    branches: [release/v1.1.4-final, fix/panel-quota-enforcement-and-renewal]
+    paths:
+      - "web/service/accountowner.go"
+      - "web/service/accountowner_batch_test.go"
+      - "web/controller/clients.go"
+      - "web/controller/admin_account_ownership_batch_test.go"
+      - ".github/workflows/ownership-batch-transfer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ownership-batch-transfer-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  service-batch-transfer:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify multi-client transfer, rollback and validation
+        run: go test ./web/service -run '^TestTransferOwnershipBatch' -count=1 -timeout 5m
+
+  controller-batch-transfer:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify multi-client ownership API
+        run: go test ./web/controller -run '^TestSuperAdminBatchOwnershipEndpoint' -count=1 -timeout 5m
+
+  ownership-static-analysis:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Vet ownership packages
+        run: go vet ./web/service ./web/controller
