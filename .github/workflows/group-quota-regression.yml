@@ -9,6 +9,7 @@ on:
       - "web/service/accountproject.go"
       - "web/service/reseller_membership_test.go"
       - "web/service/ipsec_softether_ikev2_test.go"
+      - "web/service/inbound_subid_test.go"
       - "database/quota_stages_efg_test.go"
       - ".github/workflows/group-quota-regression.yml"
   push:
