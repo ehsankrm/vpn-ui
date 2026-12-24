@@ -33,6 +33,9 @@ func TestTransferOwnershipBatchMovesMultipleClientsAtomically(t *testing.T) {
 	var ids []int
 	for i, email := range []string{"batch-transfer-one", "batch-transfer-two"} {
 		in, _ := seedTwoInboundAccount(t, svc, email)
+		if err := db.Model(&model.Inbound{}).Where("id = ?", in.Id).Update("tag", "batch-"+email).Error; err != nil {
+			t.Fatal(err)
+		}
 		a, err := svc.GetAccountByEmail(email)
 		if err != nil {
 			t.Fatal(err)

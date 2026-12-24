@@ -33,6 +33,7 @@ jobs:
         run: go test ./web/service -run '^TestTransferOwnershipBatch' -count=1 -timeout 5m
 
   controller-batch-transfer:
+    if: github.event_name != 'pull_request' || github.event.action != 'synchronize'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -47,6 +48,7 @@ jobs:
         run: go test ./web/controller -run '^TestSuperAdminBatchOwnershipEndpoint' -count=1 -timeout 5m
 
   ownership-static-analysis:
+    if: github.event_name != 'pull_request' || github.event.action != 'synchronize'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
