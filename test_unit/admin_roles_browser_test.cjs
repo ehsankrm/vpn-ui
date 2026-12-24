@@ -134,6 +134,7 @@ const {chromium}=require('playwright');
   await conversionDialog.waitFor({state:'visible'});
   const conversionDialogText=await conversionDialog.innerText();
   if(!conversionDialogText.includes('Browser conversion role'))throw Error('representative role was not offered in the conversion confirmation');
+  // Ant Design Modal.confirm renders its action buttons in ant-modal-confirm-btns.
   const conversionConfirm=conversionDialog.locator('.ant-modal-confirm-btns button.ant-btn-primary');
   await conversionConfirm.waitFor({state:'visible'});
   await conversionConfirm.click();
