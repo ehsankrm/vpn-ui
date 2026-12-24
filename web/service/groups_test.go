@@ -612,8 +612,8 @@ func TestRepresentativeCanAssignClientAcrossMultipleQuotaScopedGroups(t *testing
 	if err := db.Where("quota_id = ? AND account_id = ?", quota.Id, account.Id).Find(&allocations).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(allocations) != 1 || allocations[0].AssignedBytes != account.TotalGB {
-		t.Fatal("representative did not receive one shared quota allocation", allocations)
+	if len(allocations) != 1 || allocations[0].AssignedBytes != account.TotalGB || allocations[0].GroupID != groupA {
+		t.Fatal("representative did not receive one Group-scoped quota allocation", allocations)
 	}
 	var lot model.QuotaCreditLot
 	if err := db.Where("lot_key = ?", "rep-multi-group-lot").First(&lot).Error; err != nil {
