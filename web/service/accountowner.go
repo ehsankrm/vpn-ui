@@ -272,28 +272,9 @@ func (s *AccountService) ConvertAdminToRepresentative(actor *model.User, adminID
 			Order("id ASC").Find(&accounts).Error; err != nil {
 			return err
 		}
-		accountIDs := make([]int, 0, len(accounts))
-		for _, account := range accounts {
-			accountIDs = append(accountIDs, account.Id)
-		}
-
-		// Existing accounts may be funded by the initial Stage G quota or by
-		// any later named quota assigned to this same owner. Keep every quota
-		// row attached to the stable User ID, and refuse conversion only when a
-		// current client has no allocation in any quota owned by this admin.
-		if len(accountIDs) > 0 {
-			ownedQuotaIDs := tx.Model(&model.Quota{}).
-				Select("id").Where("owner_user_id = ?", adminID)
-			var allocated int64
-			if err := tx.Model(&model.QuotaAllocation{}).
-				Where("quota_id IN (?) AND account_id IN ?", ownedQuotaIDs, accountIDs).
-				Distinct("account_id").Count(&allocated).Error; err != nil {
-				return err
-			}
-			if allocated != int64(len(accountIDs)) {
-				return fmt.Errorf("owner quotas cover %d of %d client accounts", allocated, len(accountIDs))
-			}
-		}
+		// Quota coverage is Group-scoped: a client assigned to multiple Groups
+		// must retain an allocation in each Group, not merely one allocation
+		// somewhere under the same owner.
 
 		// Convert the administrator's existing access into Group grants only.
 		// Every inbound must resolve to exactly one business Group.
@@ -368,6 +349,25 @@ func (s *AccountService) ConvertAdminToRepresentative(actor *model.User, adminID
 					return fmt.Errorf("administrator lacks access to client %s Group %d", account.Email, membership.GroupID)
 				}
 				accountGroups[account.Id][membership.GroupID] = true
+			}
+		}
+
+		if len(accountGroups) > 0 {
+			ownedQuotaIDs := tx.Model(&model.Quota{}).
+				Select("id").Where("owner_user_id = ?", adminID)
+			for accountID, groups := range accountGroups {
+				for groupID := range groups {
+					var allocated int64
+					if err := tx.Model(&model.QuotaAllocation{}).
+						Where("quota_id IN (?) AND account_id = ? AND group_id = ? AND state <> ?",
+							ownedQuotaIDs, accountID, groupID, model.QuotaAllocationReleased).
+						Count(&allocated).Error; err != nil {
+						return err
+					}
+					if allocated == 0 {
+						return fmt.Errorf("owner has no quota allocation for client %d in Group %d", accountID, groupID)
+					}
+				}
 			}
 		}
 
