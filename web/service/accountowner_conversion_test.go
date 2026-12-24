@@ -672,3 +672,119 @@ func TestConvertAdminToRepresentativeRejectsExistingPrepaidRepresentativeOwnersh
 		t.Fatalf("prepaid ownership rollback failed: newAdminProfiles=%d priorOwnerRows=%d", adminProfiles, ownerRows)
 	}
 }
+
+
+// A post-migration admin may have no Stage G legacy quota at all: all current
+// clients can be funded by later named quotas. Conversion must preserve those
+// allocations instead of requiring a legacy-owner quota by name.
+func TestConvertAdminToRepresentativeAcceptsPostMigrationQuotaWithoutLegacyQuota(t *testing.T) {
+	svc := newAccountsDB(t)
+	db := database.GetDB()
+	var root model.User
+	if err := db.Where("is_panel_owner = ?", true).First(&root).Error; err != nil {
+		t.Fatal(err)
+	}
+	role := model.RepresentativeRole{Name: "conversion-post-migration-role", Permissions: `{}`, Limits: `{}`, Access: `{}`}
+	if err := db.Create(&role).Error; err != nil {
+		t.Fatal(err)
+	}
+	admin := model.User{Username: "convert-admin-post-migration", Password: "stable-hash", Enable: true, GroupAccess: true}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	_, _ = seedTwoInboundAccount(t, svc, "conversion-post-migration-client")
+	account, err := svc.GetAccountByEmail("conversion-post-migration-client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.Account{}).Where("id = ?", account.Id).Updates(map[string]any{
+		"owner_admin_id": admin.Id, "owner_confirmed": true, "total_gb": 10 * gb,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	group := model.ClientGroup{Name: "conversion-post-migration-group"}
+	if err := db.Create(&group).Error; err != nil {
+		t.Fatal(err)
+	}
+	var memberships []model.AccountInbound
+	if err := db.Where("account_id = ?", account.Id).Order("inbound_id").Find(&memberships).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(memberships) == 0 {
+		t.Fatal("account has no inbound membership")
+	}
+	for _, membership := range memberships {
+		if err := db.Create(&model.GroupInbound{GroupID: group.ID, InboundID: membership.InboundId}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Create(&model.AdminGroupAccess{UserID: admin.Id, GroupID: group.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: group.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	var traffic xray.ClientTraffic
+	if err := db.Where("email = ?", account.Email).First(&traffic).Error; err != nil {
+		t.Fatal(err)
+	}
+	traffic.AllTime = 123456
+	if err := db.Save(&traffic).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// This is a regular named quota created after the legacy migration window.
+	// There deliberately is no "legacy-owner-{adminID}" quota or allocation.
+	quota := model.Quota{
+		OwnerUserID: admin.Id, Name: "post-stageg-gold", GroupID: group.ID,
+		MaxClients: 1, State: model.QuotaStateActive, CreatedBy: root.Id,
+	}
+	if err := db.Create(&quota).Error; err != nil {
+		t.Fatal(err)
+	}
+	lot := model.QuotaCreditLot{
+		LotKey: fmt.Sprintf("conversion-post-stageg-lot-%d", admin.Id),
+		QuotaID: quota.Id, OwnerUserID: admin.Id, GrantedByUserID: root.Id,
+		GrantedBytes: 10 * gb, State: model.QuotaLotAvailable,
+	}
+	if err := db.Create(&lot).Error; err != nil {
+		t.Fatal(err)
+	}
+	allocation := model.QuotaAllocation{
+		QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email,
+		GroupID: group.ID, AssignedBytes: 10 * gb, State: model.QuotaAllocationActive,
+	}
+	if err := db.Create(&allocation).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.QuotaAllocationSource{
+		AllocationID: allocation.Id, CreditLotID: lot.Id, AssignedBytes: 10 * gb,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.QuotaLedgerEntry{
+		IdempotencyKey: fmt.Sprintf("conversion-post-stageg-ledger-%d", admin.Id),
+		OwnerUserID: admin.Id, QuotaID: quota.Id, CreditLotID: lot.Id,
+		EntryType: "lot_grant", DeltaBytes: 10 * gb,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := (&AccountService{}).ConvertAdminToRepresentative(&root, admin.Id, role.ID); err != nil {
+		t.Fatalf("conversion should preserve the client's later named-quota allocation: %v", err)
+	}
+	var preserved model.QuotaAllocation
+	if err := db.Where("quota_id = ? AND account_id = ?", quota.Id, account.Id).First(&preserved).Error; err != nil {
+		t.Fatal(err)
+	}
+	if preserved.Id != allocation.Id || preserved.AssignedBytes != 10*gb || preserved.State != model.QuotaAllocationActive {
+		t.Fatalf("later named-quota allocation changed during conversion: %+v", preserved)
+	}
+	var convertedClient model.ResellerClient
+	if err := db.Where("email = ? AND user_id = ?", account.Email, admin.Id).First(&convertedClient).Error; err != nil {
+		t.Fatal(err)
+	}
+	if convertedClient.AllTimeBase != traffic.AllTime {
+		t.Fatalf("historical traffic baseline changed: got=%d want=%d", convertedClient.AllTimeBase, traffic.AllTime)
+	}
+}

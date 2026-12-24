@@ -277,24 +277,21 @@ func (s *AccountService) ConvertAdminToRepresentative(actor *model.User, adminID
 			accountIDs = append(accountIDs, account.Id)
 		}
 
-		// Stage G's one initial owner quota is the source of truth for the
-		// existing accounts. Refuse conversion if any current client is missing
-		// its migrated allocation; never mint a replacement balance here.
+		// Existing accounts may be funded by the initial Stage G quota or by
+		// any later named quota assigned to this same owner. Keep every quota
+		// row attached to the stable User ID, and refuse conversion only when a
+		// current client has no allocation in any quota owned by this admin.
 		if len(accountIDs) > 0 {
-			var legacyQuota model.Quota
-			quotaName := fmt.Sprintf("legacy-owner-%d", adminID)
-			if err := tx.Where("owner_user_id = ? AND name = ? AND state = ?", adminID, quotaName, model.QuotaStateActive).
-				First(&legacyQuota).Error; err != nil {
-				return fmt.Errorf("initial legacy owner quota is not ready: %w", err)
-			}
+			ownedQuotaIDs := tx.Model(&model.Quota{}).
+				Select("id").Where("owner_user_id = ?", adminID)
 			var allocated int64
 			if err := tx.Model(&model.QuotaAllocation{}).
-				Where("quota_id = ? AND account_id IN ?", legacyQuota.Id, accountIDs).
+				Where("quota_id IN (?) AND account_id IN ?", ownedQuotaIDs, accountIDs).
 				Distinct("account_id").Count(&allocated).Error; err != nil {
 				return err
 			}
 			if allocated != int64(len(accountIDs)) {
-				return fmt.Errorf("legacy owner quota covers %d of %d client accounts", allocated, len(accountIDs))
+				return fmt.Errorf("owner quotas cover %d of %d client accounts", allocated, len(accountIDs))
 			}
 		}
 
