@@ -4,6 +4,7 @@ on:
     branches: [release/v1.1.4-final, fix/panel-quota-enforcement-and-renewal]
     paths:
       - "web/service/accountowner.go"
+      - "web/html/admins.html"
       - "web/service/accountowner_batch_test.go"
       - "web/service/accountowner_conversion_test.go"
       - "web/controller/clients.go"
@@ -22,7 +23,6 @@ concurrency:
 
 jobs:
   service-batch-transfer:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.action != 'synchronize')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
