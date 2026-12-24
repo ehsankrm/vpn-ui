@@ -25,10 +25,39 @@ func (s *AccountService) OwnershipChoices(actor *model.User) ([]AccountOwnerChoi
 	return rows, err
 }
 func (s *AccountService) TransferOwnership(actor *model.User, accountID, newOwnerID int) error {
+	return s.TransferOwnershipBatch(actor, []int{accountID}, newOwnerID)
+}
+
+// TransferOwnershipBatch moves every requested client in one audited transaction.
+// A validation or ledger failure for any client rolls back the entire batch.
+func (s *AccountService) TransferOwnershipBatch(actor *model.User, accountIDs []int, newOwnerID int) error {
 	if actor == nil || !actor.IsSuperAdmin {
 		return errors.New("only the panel owner can transfer accounts")
 	}
+	if len(accountIDs) == 0 || len(accountIDs) > 500 {
+		return errors.New("select between 1 and 500 clients")
+	}
+	seen := make(map[int]struct{}, len(accountIDs))
+	for _, id := range accountIDs {
+		if id <= 0 {
+			return errors.New("invalid account id")
+		}
+		if _, ok := seen[id]; ok {
+			return errors.New("duplicate account id")
+		}
+		seen[id] = struct{}{}
+	}
 	return database.AccountAuditTransaction(database.GetDB(), func(tx *gorm.DB) error {
+		for _, id := range accountIDs {
+			if err := s.transferOwnershipTx(tx, actor, id, newOwnerID); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, database.AccountAudit{ActorID: actor.Id})
+}
+
+func (s *AccountService) transferOwnershipTx(tx *gorm.DB, actor *model.User, accountID, newOwnerID int) error {
 		var a model.Account
 		if err := tx.First(&a, accountID).Error; err != nil {
 			return err
@@ -180,5 +209,4 @@ func (s *AccountService) TransferOwnership(actor *model.User, accountID, newOwne
 			return database.RepairLegacyOwnerEvents(tx, accountID, target.Id, target.Username)
 		}
 		return nil
-	}, database.AccountAudit{ActorID: actor.Id})
 }
