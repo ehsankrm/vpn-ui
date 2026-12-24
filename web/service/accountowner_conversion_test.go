@@ -7,6 +7,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"github.com/mhsanaei/3x-ui/v2/xray"
+	"gorm.io/gorm/clause"
 )
 
 func TestConvertAdminToRepresentativePreservesIdentityQuotaAndGroupOwnership(t *testing.T) {
