@@ -21,6 +21,7 @@ jobs:
       controller_code: ${{ steps.filter.outputs.controller_code }}
       browser: ${{ steps.filter.outputs.browser }}
       prepaid_batch: ${{ steps.filter.outputs.prepaid_batch }}
+      conversion_race: ${{ steps.filter.outputs.conversion_race }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,12 +36,18 @@ jobs:
             echo "controller_code=true" >> "$GITHUB_OUTPUT"
             echo "browser=true" >> "$GITHUB_OUTPUT"
             echo "prepaid_batch=true" >> "$GITHUB_OUTPUT"
+            echo "conversion_race=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           before="${{ github.event.before }}"
           after="${{ github.event.after }}"
           files="$(git diff --name-only "$before" "$after" 2>/dev/null || git show --pretty="" --name-only "$after")"
           printf '%s\n' "$files"
+          if grep -qx ".github/workflows/ownership-batch-transfer.yml" <<<"$files" || grep -qx "web/service/accountowner_conversion_test.go" <<<"$files" || grep -qx "web/service/accountowner.go" <<<"$files"; then
+            echo "conversion_race=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "conversion_race=false" >> "$GITHUB_OUTPUT"
+          fi
           if grep -Eq '^web/service/accountowner\.go$' <<<"$files"; then
             echo "service_code=true" >> "$GITHUB_OUTPUT"
           else
@@ -136,6 +143,39 @@ jobs:
           cache: true
       - name: Vet ownership packages
         run: go vet ./web/service ./web/controller
+
+
+  ownership-service-race:
+    needs: changes
+    if: needs.changes.outputs.conversion_race == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Race detector for multi-client ownership conversion and rollback
+        run: go test -race ./web/service -run '^TestConvertAdminToRepresentative' -count=1 -timeout 10m
+
+  ownership-controller-race:
+    needs: changes
+    if: needs.changes.outputs.conversion_race == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Race detector for owner-only conversion endpoint and access denial
+        run: go test -race ./web/controller -run '^(TestPanelOwnerAdminConversionEndpointPreservesAdminIdentity|TestNonPanelOwnerCannotConvertAdministrator)$' -count=1 -timeout 10m
 
   admin-conversion-browser:
     needs: changes
