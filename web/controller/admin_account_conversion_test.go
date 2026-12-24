@@ -79,7 +79,7 @@ func TestNonPanelOwnerCannotConvertAdministrator(t *testing.T) {
 		t.Fatal(err)
 	}
 	status, result := postAdminRepresentativeConversion(t, env.admin, admin.Id, role.ID)
-	if status != http.StatusForbidden || result["success"] == true {
+	if result["success"] == true || result["msg"] != "pages.admins.ownerOnly" {
 		t.Fatalf("non-panel owner conversion was not denied: status=%d response=%+v", status, result)
 	}
 	var unchanged model.User
