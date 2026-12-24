@@ -4,12 +4,18 @@ on:
     branches: [release/v1.1.4-final, fix/panel-quota-enforcement-and-renewal]
     paths:
       - "web/service/accountowner.go"
-      - "web/html/admins.html"
       - "web/service/accountowner_batch_test.go"
+      - "web/service/accountowner_conversion_test.go"
       - "web/controller/clients.go"
       - "web/controller/admin_account_ownership_batch_test.go"
       - "web/controller/admin_account_conversion_test.go"
       - "web/controller/admin.go"
+      - "web/html/admins.html"
+      - "web/admin_roles_browser_test.go"
+      - "test_unit/admin_roles_browser_test.cjs"
+      - "web/translation/translate.en_US.toml"
+      - "web/translation/translate.fa_IR.toml"
+      - ".github/workflows/ownership-batch-transfer.yml"
   workflow_dispatch:
 
 permissions:
@@ -21,6 +27,7 @@ concurrency:
 
 jobs:
   service-batch-transfer:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.action != 'synchronize')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -35,6 +42,7 @@ jobs:
         run: go test ./web/service -run '^TestConvertAdminToRepresentative' -count=1 -timeout 5m
 
   controller-batch-transfer:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.action != 'synchronize')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -49,6 +57,7 @@ jobs:
         run: go test ./web/controller -run '^(TestPanelOwnerAdminConversionEndpointPreservesAdminIdentity|TestNonPanelOwnerCannotConvertAdministrator)$' -count=1 -timeout 5m
 
   ownership-static-analysis:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.action != 'synchronize')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -61,3 +70,26 @@ jobs:
           cache: true
       - name: Vet ownership packages
         run: go vet ./web/service ./web/controller
+
+  admin-conversion-browser:
+    if: github.event_name == 'pull_request' && github.event.action == 'synchronize'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install Chromium browser test runtime
+        run: |
+          npm install --prefix /tmp/vpn-ui-browser-tests playwright@1.62.1 --no-audit --no-fund
+          /tmp/vpn-ui-browser-tests/node_modules/.bin/playwright install --with-deps chromium
+      - name: Verify admin-to-representative conversion in all panel locales
+        run: |
+          export NODE_PATH=/tmp/vpn-ui-browser-tests/node_modules
+          export NODE_UI_CHROME=$(node -e 'console.log(require("playwright").chromium.executablePath())')
+          RUN_NODE_UI_BROWSER=1 go test ./web -run '^TestAdminRolesBrowserRuntime$' -count=1 -timeout 20m
