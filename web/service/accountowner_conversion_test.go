@@ -449,3 +449,226 @@ func TestConvertAdminToRepresentativeRejectsGroupOutsideRepresentativeRoleScope(
 			profiles, owners, representativeGrants, adminGrants)
 	}
 }
+
+
+func TestConvertAdminToRepresentativeConvertsMultipleClientsInOneTransaction(t *testing.T) {
+	svc := newAccountsDB(t)
+	db := database.GetDB()
+	var root model.User
+	if err := db.Where("is_panel_owner = ?", true).First(&root).Error; err != nil {
+		t.Fatal(err)
+	}
+	role := model.RepresentativeRole{Name: "conversion-multi-role", Permissions: `{}`, Limits: `{}`, Access: `{}`}
+	if err := db.Create(&role).Error; err != nil {
+		t.Fatal(err)
+	}
+	admin := model.User{Username: "convert-admin-multi", Password: "stable", Enable: true, GroupAccess: true, SessionVersion: 5}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	group := model.ClientGroup{Name: "conversion-multi-group"}
+	if err := db.Create(&group).Error; err != nil {
+		t.Fatal(err)
+	}
+	var accounts []model.Account
+	for i, email := range []string{"conversion-multi-one", "conversion-multi-two"} {
+		in, _ := seedTwoInboundAccount(t, svc, email)
+		var seededInbounds []model.Inbound
+		if err := db.Find(&seededInbounds).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, seededInbound := range seededInbounds {
+			if err := db.Model(&model.Inbound{}).Where("id = ?", seededInbound.Id).
+				Update("tag", fmt.Sprintf("multi-%s-%s", email, seededInbound.Tag)).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		account, err := svc.GetAccountByEmail(email)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Model(&model.Account{}).Where("id = ?", account.Id).
+			Updates(map[string]any{"owner_admin_id": admin.Id, "owner_confirmed": true, "total_gb": 4 * gb}).Error; err != nil {
+			t.Fatal(err)
+		}
+		var memberships []model.AccountInbound
+		if err := db.Where("account_id = ?", account.Id).Order("inbound_id").Find(&memberships).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(memberships) == 0 {
+			t.Fatalf("client %s has no inbound membership", email)
+		}
+		for _, membership := range memberships {
+			if err := db.Model(&model.Inbound{}).Where("id = ?", membership.InboundId).Update("user_id", admin.Id).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.GroupInbound{
+				GroupID: group.ID, InboundID: membership.InboundId,
+			}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: group.ID}).Error; err != nil {
+			t.Fatal(err)
+		}
+		var traffic xray.ClientTraffic
+		if err := db.Where("email = ?", account.Email).First(&traffic).Error; err != nil {
+			t.Fatal(err)
+		}
+		traffic.AllTime = int64(i+1) * gb
+		if err := db.Save(&traffic).Error; err != nil {
+			t.Fatal(err)
+		}
+		accounts = append(accounts, account)
+	}
+	if err := db.Create(&model.AdminGroupAccess{UserID: admin.Id, GroupID: group.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	quota := model.Quota{
+		OwnerUserID: admin.Id, Name: fmt.Sprintf("legacy-owner-%d", admin.Id),
+		GroupID: group.ID, MaxClients: 2, State: model.QuotaStateActive, CreatedBy: root.Id,
+	}
+	if err := db.Create(&quota).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, account := range accounts {
+		if err := db.Create(&model.QuotaAllocation{
+			QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email,
+			GroupID: group.ID, AssignedBytes: 4 * gb, State: model.QuotaAllocationActive,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := (&AccountService{}).ConvertAdminToRepresentative(&root, admin.Id, role.ID); err != nil {
+		t.Fatal(err)
+	}
+	var convertedClients []model.ResellerClient
+	if err := db.Where("user_id = ?", admin.Id).Order("email").Find(&convertedClients).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(convertedClients) != 2 {
+		t.Fatalf("converted %d clients, want 2: %+v", len(convertedClients), convertedClients)
+	}
+	for i, account := range accounts {
+		if convertedClients[i].Email != account.Email || convertedClients[i].AllTimeBase != int64(i+1)*gb {
+			t.Fatalf("client %d conversion baseline mismatch: %+v", i, convertedClients[i])
+		}
+	}
+	var representativeGroups, directInboundGrants, clientGroups int64
+	if err := db.Model(&model.RepresentativeGroupAccess{}).Where("user_id = ?", admin.Id).Count(&representativeGroups).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.InboundAccess{}).Where("user_id = ?", admin.Id).Count(&directInboundGrants).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.AccountGroup{}).Where("account_id IN ?", []int{accounts[0].Id, accounts[1].Id}).Count(&clientGroups).Error; err != nil {
+		t.Fatal(err)
+	}
+	if representativeGroups != 1 || directInboundGrants != 0 || clientGroups != 2 {
+		t.Fatalf("multi-client Group conversion incomplete: representativeGroups=%d directInbound=%d accountGroups=%d",
+			representativeGroups, directInboundGrants, clientGroups)
+	}
+}
+
+func TestConvertAdminToRepresentativeRejectsExistingPrepaidRepresentativeOwnership(t *testing.T) {
+	svc := newAccountsDB(t)
+	db := database.GetDB()
+	var root model.User
+	if err := db.Where("is_panel_owner = ?", true).First(&root).Error; err != nil {
+		t.Fatal(err)
+	}
+	role := model.RepresentativeRole{Name: "conversion-prepaid-role", Permissions: `{}`, Limits: `{}`, Access: `{}`}
+	if err := db.Create(&role).Error; err != nil {
+		t.Fatal(err)
+	}
+	admin := model.User{Username: "convert-admin-prepaid", Password: "keep", Enable: true, GroupAccess: true, SessionVersion: 9}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	previousOwner := model.User{Username: "existing-prepaid-owner", Enable: true, IsReseller: true, RepresentativeRoleID: role.ID}
+	if err := db.Create(&previousOwner).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ResellerProfile{
+		UserId: previousOwner.Id, ConsumptionBased: true, CreatedBy: root.Id,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	in, _ := seedTwoInboundAccount(t, svc, "conversion-prepaid-client")
+	account, err := svc.GetAccountByEmail("conversion-prepaid-client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.Account{}).Where("id = ?", account.Id).
+		Updates(map[string]any{"owner_admin_id": admin.Id, "owner_confirmed": true, "total_gb": 5 * gb}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.Inbound{}).Where("id = ?", in.Id).Update("user_id", admin.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	group := model.ClientGroup{Name: "conversion-prepaid-group"}
+	if err := db.Create(&group).Error; err != nil {
+		t.Fatal(err)
+	}
+	var memberships []model.AccountInbound
+	if err := db.Where("account_id = ?", account.Id).Find(&memberships).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, membership := range memberships {
+		if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.GroupInbound{
+			GroupID: group.ID, InboundID: membership.InboundId,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: group.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.AdminGroupAccess{UserID: admin.Id, GroupID: group.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	quota := model.Quota{
+		OwnerUserID: admin.Id, Name: fmt.Sprintf("legacy-owner-%d", admin.Id),
+		GroupID: group.ID, MaxClients: 1, State: model.QuotaStateActive, CreatedBy: root.Id,
+	}
+	if err := db.Create(&quota).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.QuotaAllocation{
+		QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email,
+		GroupID: group.ID, AssignedBytes: 5 * gb, State: model.QuotaAllocationActive,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	var traffic xray.ClientTraffic
+	if err := db.Where("email = ?", account.Email).First(&traffic).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ResellerClient{
+		Email: account.Email, UserId: previousOwner.Id, InboundId: in.Id, AllTimeBase: traffic.AllTime,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := (&AccountService{}).ConvertAdminToRepresentative(&root, admin.Id, role.ID); err == nil {
+		t.Fatal("conversion stole a client with an existing prepaid representative ownership record")
+	}
+	var after model.User
+	if err := db.First(&after, admin.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after.IsReseller || after.RepresentativeRoleID != 0 || after.SessionVersion != admin.SessionVersion {
+		t.Fatalf("rejected conversion changed administrator identity/role: %+v", after)
+	}
+	var adminProfiles, ownerRows int64
+	if err := db.Model(&model.ResellerProfile{}).Where("user_id = ?", admin.Id).Count(&adminProfiles).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.ResellerClient{}).Where("email = ? AND user_id = ?", account.Email, previousOwner.Id).Count(&ownerRows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if adminProfiles != 0 || ownerRows != 1 {
+		t.Fatalf("prepaid ownership rollback failed: newAdminProfiles=%d priorOwnerRows=%d", adminProfiles, ownerRows)
+	}
+}
