@@ -308,3 +308,43 @@ func TestConvertAdminToRepresentativeRequiresPanelOwner(t *testing.T) {
 		t.Fatalf("failed conversion partially changed the administrator: %+v", unchanged)
 	}
 }
+
+
+func TestConvertAdminToRepresentativeRejectsMissingLegacyQuotaWithoutPartialChanges(t *testing.T) {
+	newAccountsDB(t)
+	db := database.GetDB()
+	var owner model.User
+	if err := db.Where("is_panel_owner = ?", true).First(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	role := model.RepresentativeRole{
+		Name: "conversion-missing-quota-role", Permissions: `{}`, Limits: `{}`,
+		Features: `{}`, Access: `{"allowed_group_ids":[]}`,
+	}
+	if err := db.Create(&role).Error; err != nil {
+		t.Fatal(err)
+	}
+	admin := model.User{Username: "conversion-missing-quota-admin", Enable: true}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	account := model.Account{Email: "conversion-missing-quota-client", OwnerAdminID: admin.Id, OwnerConfirmed: true, Enable: true}
+	if err := db.Create(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	err := (&AccountService{}).ConvertAdminToRepresentative(&owner, admin.Id, role.ID)
+	if err == nil {
+		t.Fatal("conversion accepted confirmed client ownership without the required legacy owner quota")
+	}
+	var unchanged model.User
+	if err := db.First(&unchanged, admin.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if unchanged.IsReseller || unchanged.RepresentativeRoleID != 0 || unchanged.SessionVersion != 0 {
+		t.Fatalf("failed conversion partially changed administrator: %+v", unchanged)
+	}
+	var profiles int64
+	if err := db.Model(&model.ResellerProfile{}).Where("user_id = ?", admin.Id).Count(&profiles).Error; err != nil || profiles != 0 {
+		t.Fatalf("failed conversion left a reseller profile: count=%d err=%v", profiles, err)
+	}
+}
