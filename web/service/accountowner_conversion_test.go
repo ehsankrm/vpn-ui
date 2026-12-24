@@ -353,3 +353,99 @@ func TestConvertAdminToRepresentativeRollsBackPartialClientOwnershipOnLateFailur
 		t.Fatalf("admin Group grant was lost after rollback: %d", adminGrants)
 	}
 }
+
+
+func TestConvertAdminToRepresentativeRejectsGroupOutsideRepresentativeRoleScope(t *testing.T) {
+	svc := newAccountsDB(t)
+	db := database.GetDB()
+	var root model.User
+	if err := db.Where("is_panel_owner = ?", true).First(&root).Error; err != nil {
+		t.Fatal(err)
+	}
+	role := model.RepresentativeRole{
+		Name: "conversion-restricted-role", Permissions: `{}`, Limits: `{}`,
+		Access: `{"allowed_group_ids":[]}`,
+	}
+	if err := db.Create(&role).Error; err != nil {
+		t.Fatal(err)
+	}
+	admin := model.User{
+		Username: "conversion-restricted-admin", Enable: true,
+		GroupAccess: true, SessionVersion: 5,
+	}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	in, _ := seedTwoInboundAccount(t, svc, "conversion-restricted-client")
+	account, err := svc.GetAccountByEmail("conversion-restricted-client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.Account{}).Where("id = ?", account.Id).
+		Updates(map[string]any{"owner_admin_id": admin.Id, "owner_confirmed": true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.Inbound{}).Where("id = ?", in.Id).Update("user_id", admin.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	group := model.ClientGroup{Name: "conversion-restricted-group"}
+	if err := db.Create(&group).Error; err != nil {
+		t.Fatal(err)
+	}
+	var memberships []model.AccountInbound
+	if err := db.Where("account_id = ?", account.Id).Find(&memberships).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, membership := range memberships {
+		if err := db.Create(&model.GroupInbound{GroupID: group.ID, InboundID: membership.InboundId}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Create(&model.AdminGroupAccess{UserID: admin.Id, GroupID: group.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: group.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	quota := model.Quota{
+		OwnerUserID: admin.Id, Name: fmt.Sprintf("legacy-owner-%d", admin.Id),
+		GroupID: group.ID, State: model.QuotaStateActive, CreatedBy: root.Id,
+	}
+	if err := db.Create(&quota).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.QuotaAllocation{
+		QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email,
+		GroupID: group.ID, AssignedBytes: 10 * gb, State: model.QuotaAllocationActive,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := (&AccountService{}).ConvertAdminToRepresentative(&root, admin.Id, role.ID); err == nil {
+		t.Fatal("conversion granted a Group excluded by the representative role")
+	}
+	var unchanged model.User
+	if err := db.First(&unchanged, admin.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if unchanged.IsReseller || unchanged.RepresentativeRoleID != 0 || unchanged.SessionVersion != admin.SessionVersion {
+		t.Fatalf("rejected conversion changed administrator role/session: %+v", unchanged)
+	}
+	var profiles, owners, representativeGrants, adminGrants int64
+	if err := db.Model(&model.ResellerProfile{}).Where("user_id = ?", admin.Id).Count(&profiles).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.ResellerClient{}).Where("user_id = ?", admin.Id).Count(&owners).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.RepresentativeGroupAccess{}).Where("user_id = ?", admin.Id).Count(&representativeGrants).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.AdminGroupAccess{}).Where("user_id = ? AND group_id = ?", admin.Id, group.ID).Count(&adminGrants).Error; err != nil {
+		t.Fatal(err)
+	}
+	if profiles != 0 || owners != 0 || representativeGrants != 0 || adminGrants != 1 {
+		t.Fatalf("role-scope rejection was not atomic: profiles=%d owners=%d representativeGrants=%d adminGrants=%d",
+			profiles, owners, representativeGrants, adminGrants)
+	}
+}
