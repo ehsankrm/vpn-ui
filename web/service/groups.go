@@ -102,6 +102,14 @@ func (s *GroupService) migrateV1() error {
 		}
 		for _, m := range memberships {
 			if gid := byInbound[m.InboundId]; gid > 0 {
+				var existing model.AccountGroup
+				err := tx.Where("account_id = ? AND group_id = ?", m.AccountId, gid).First(&existing).Error
+				if err == nil {
+					continue
+				}
+				if !errors.Is(err, gorm.ErrRecordNotFound) {
+					return err
+				}
 				if err := tx.Create(&model.AccountGroup{AccountID: m.AccountId, GroupID: gid}).Error; err != nil {
 					return err
 				}
