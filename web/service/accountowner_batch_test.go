@@ -229,3 +229,82 @@ func TestTransferOwnershipBatchUsesGroupAccessWithoutInboundGrants(t *testing.T)
 		t.Fatalf("historical usage was not reconciled to old owner: %+v %v", oldProfile, err)
 	}
 }
+
+
+func TestConvertAdminToRepresentativePreservesIdentityAndInvalidatesSessions(t *testing.T) {
+	newAccountsDB(t)
+	db := database.GetDB()
+	var owner model.User
+	if err := db.Where("is_panel_owner = ?", true).First(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	role := model.RepresentativeRole{
+		Name: "conversion-role", Permissions: `{}`, Limits: `{}`,
+		Features: `{}`, Access: `{"allowed_group_ids":[]}`,
+	}
+	if err := db.Create(&role).Error; err != nil {
+		t.Fatal(err)
+	}
+	admin := model.User{
+		Username: "convert-admin-stable", Password: "unchanged-hash",
+		Nickname: "Stable identity", Enable: true, SessionVersion: 7,
+		Permissions: model.PermAccessInbounds,
+	}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	beforeID, beforeName, beforePassword := admin.Id, admin.Username, admin.Password
+	if err := (&AccountService{}).ConvertAdminToRepresentative(&owner, admin.Id, role.ID); err != nil {
+		t.Fatal(err)
+	}
+	var converted model.User
+	if err := db.First(&converted, beforeID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if converted.Id != beforeID || converted.Username != beforeName || converted.Password != beforePassword {
+		t.Fatalf("conversion changed stable identity: before=(%d,%q) after=(%d,%q)", beforeID, beforeName, converted.Id, converted.Username)
+	}
+	if !converted.IsReseller || converted.IsSuperAdmin || converted.RepresentativeRoleID != role.ID || !converted.GroupAccess {
+		t.Fatalf("converted role flags are incorrect: %+v", converted)
+	}
+	if converted.SessionVersion != 8 {
+		t.Fatalf("expected session version 8 after invalidation, got %d", converted.SessionVersion)
+	}
+	var profile model.ResellerProfile
+	if err := db.Where("user_id = ?", beforeID).First(&profile).Error; err != nil {
+		t.Fatalf("representative profile missing: %v", err)
+	}
+	if !profile.ConsumptionBased {
+		t.Fatalf("representative profile must use consumption-based accounting: %+v", profile)
+	}
+}
+
+func TestConvertAdminToRepresentativeRequiresPanelOwner(t *testing.T) {
+	newAccountsDB(t)
+	db := database.GetDB()
+	role := model.RepresentativeRole{
+		Name: "conversion-auth-role", Permissions: `{}`, Limits: `{}`,
+		Features: `{}`, Access: `{"allowed_group_ids":[]}`,
+	}
+	if err := db.Create(&role).Error; err != nil {
+		t.Fatal(err)
+	}
+	actor := model.User{Username: "conversion-not-owner", Enable: true, IsSuperAdmin: true}
+	if err := db.Create(&actor).Error; err != nil {
+		t.Fatal(err)
+	}
+	admin := model.User{Username: "conversion-target", Enable: true, Permissions: model.PermAccessInbounds}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := (&AccountService{}).ConvertAdminToRepresentative(&actor, admin.Id, role.ID); err == nil {
+		t.Fatal("non-panel-owner was allowed to convert an administrator")
+	}
+	var unchanged model.User
+	if err := db.First(&unchanged, admin.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if unchanged.IsReseller || unchanged.RepresentativeRoleID != 0 || unchanged.SessionVersion != 0 {
+		t.Fatalf("failed conversion partially changed the administrator: %+v", unchanged)
+	}
+}
