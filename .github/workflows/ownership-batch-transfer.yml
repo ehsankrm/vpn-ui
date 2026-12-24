@@ -8,6 +8,8 @@ on:
       - "web/service/accountowner_conversion_test.go"
       - "web/controller/clients.go"
       - "web/controller/admin_account_ownership_batch_test.go"
+      - "web/controller/admin_account_conversion_test.go"
+      - "web/controller/admin.go"
       - ".github/workflows/ownership-batch-transfer.yml"
   workflow_dispatch:
 
@@ -20,6 +22,7 @@ concurrency:
 
 jobs:
   service-batch-transfer:
+    if: github.event_name != 'pull_request' || github.event.action != 'synchronize'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -34,7 +37,6 @@ jobs:
         run: go test ./web/service -run '^TestConvertAdminToRepresentative' -count=1 -timeout 5m
 
   controller-batch-transfer:
-    if: github.event_name != 'pull_request' || github.event.action != 'synchronize'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -46,7 +48,22 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Verify multi-client ownership API
-        run: go test ./web/controller -run '^TestSuperAdminBatchOwnershipEndpoint' -count=1 -timeout 5m
+        run: go test ./web/controller -run '^(TestPanelOwnerAdminConversionEndpointPreservesAdminIdentity|TestNonPanelOwnerCannotConvertAdministrator)
+
+  ownership-static-analysis:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Vet ownership packages
+        run: go vet ./web/service ./web/controller
+ -count=1 -timeout 5m
 
   ownership-static-analysis:
     if: github.event_name != 'pull_request' || github.event.action != 'synchronize'
