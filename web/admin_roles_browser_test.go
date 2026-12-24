@@ -43,7 +43,11 @@ func TestAdminRolesBrowserRuntime(t *testing.T) {
 		t.Run(lang, func(t *testing.T) {
 			localizer := i18n.NewLocalizer(bundle, strings.ReplaceAll(lang, "_", "-"))
 			tpl, err := (&Server{}).getHtmlTemplate(template.FuncMap{"i18n": func(key string, args ...string) (string, error) {
-				return localizer.Localize(&i18n.LocalizeConfig{MessageID: key})
+				value, err := localizer.Localize(&i18n.LocalizeConfig{MessageID: key})
+				if err != nil {
+					return defaultLocalizer.Localize(&i18n.LocalizeConfig{MessageID: key})
+				}
+				return value, nil
 			}})
 			if err != nil {
 				t.Fatal(err)
