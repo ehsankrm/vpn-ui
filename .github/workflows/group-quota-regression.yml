@@ -41,7 +41,7 @@ jobs:
       - name: Run Group membership and quota admission regression tests
         run: >-
           go test ./web/service
-          -run 'Test(GroupsMigration|GroupsDynamicUnion|GroupsMutation|GroupsFreshInstallation|GroupsRepresentative|MoveGroupMembers|GroupApply|RepresentativeCanAssign|GroupDefinitionAddingInbound|BulkMoveMembers|DirectInboundMembership|MultiQuotaGroupAssignment|RemovingLastQuotaScopedGroup)'
+          -run 'Test(GroupsMigration|GroupsDynamicUnion|GroupsMutation|GroupsFreshInstallation|GroupsRepresentative|MoveGroupMembers|GroupApply|RepresentativeCanAssign|GroupDefinitionAddingInbound|BulkMoveMembers|DirectInboundMembership|MultiQuotaGroupAssignment|OverlappingQuotaScope|RemovingLastQuotaScopedGroup)'
           -count=1 -timeout 12m
 
   quota-database-functional:
