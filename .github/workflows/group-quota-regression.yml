@@ -1,0 +1,76 @@
+name: Group quota regression
+on:
+  pull_request:
+    paths:
+      - "database/model/quota.go"
+      - "database/quota_enforcement.go"
+      - "web/service/groups.go"
+      - "web/service/groups_test.go"
+      - "web/service/accountproject.go"
+      - ".github/workflows/group-quota-regression.yml"
+  push:
+    branches:
+      - "fix/group-based-quota-scope-*"
+    paths:
+      - "database/model/quota.go"
+      - "database/quota_enforcement.go"
+      - "web/service/groups.go"
+      - "web/service/groups_test.go"
+      - "web/service/accountproject.go"
+      - ".github/workflows/group-quota-regression.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: group-quota-regression-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  group-membership-functional:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run Group membership and quota admission regression tests
+        run: >-
+          go test ./web/service
+          -run 'Test(GroupsMigration|GroupsDynamicUnion|GroupsMutation|GroupsFreshInstallation|GroupsRepresentative|MoveGroupMembers|GroupApply|RepresentativeCanAssign|GroupDefinitionAddingInbound|BulkMoveMembers|DirectInboundMembership|MultiQuotaGroupAssignment|RemovingLastQuotaScopedGroup)'
+          -count=1 -timeout 12m
+
+  quota-database-functional:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run quota database regression tests
+        run: go test ./database -run 'Test(Quota|FindOwnerQuota)' -count=1 -timeout 12m
+
+  group-membership-race:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run Group membership and quota race regression tests
+        run: >-
+          go test -race ./web/service
+          -run 'Test(MoveGroupMembers|GroupApply|RepresentativeCanAssign|GroupDefinitionAddingInbound|BulkMoveMembers|DirectInboundMembership|MultiQuotaGroupAssignment|RemovingLastQuotaScopedGroup)'
+          -count=1 -timeout 18m
