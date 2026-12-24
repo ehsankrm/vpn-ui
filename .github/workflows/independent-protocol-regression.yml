@@ -1,0 +1,61 @@
+name: Independent protocol regression
+on:
+  push:
+    branches:
+      - "fix/group-based-quota-scope-*"
+    paths:
+      - ".github/workflows/independent-protocol-regression.yml"
+      - "web/service/ipsec_softether_ikev2_test.go"
+      - "web/service/ikev2*.go"
+      - "web/service/softether*.go"
+      - "web/service/l2tp*.go"
+      - "web/service/sstp*.go"
+      - "web/service/openconnect*.go"
+      - "web/service/mtproto*.go"
+      - "web/service/awg*.go"
+      - "web/service/*awg*_test.go"
+      - "go.mod"
+      - "go.sum"
+  pull_request:
+    paths:
+      - "web/service/ipsec_softether_ikev2_test.go"
+      - "web/service/ikev2*.go"
+      - "web/service/softether*.go"
+      - "web/service/l2tp*.go"
+      - "web/service/sstp*.go"
+      - "web/service/openconnect*.go"
+      - "web/service/mtproto*.go"
+      - "web/service/awg*.go"
+      - "web/service/*awg*_test.go"
+      - ".github/workflows/independent-protocol-regression.yml"
+permissions:
+  contents: read
+jobs:
+  ikev2-ipsec-softether-l2tp-sstp-openconnect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run independent IKEv2, IPsec, SoftEther, L2TP, SSTP and OpenConnect tests
+        run: go test ./web/service -run 'Test(Ikev2|Ike|Ipsec|IPsec|SoftEther|L2TP|L2tp|SSTP|Sstp|Openconnect|OpenConnect)' -count=1 -timeout 15m
+  awg-mtproto:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run independent AmneziaWG and MTProto tests
+        run: go test ./web/service -run 'Test(Awg|AWG|Mtproto|MTProto)' -count=1 -timeout 15m
