@@ -15,7 +15,7 @@ import (
 
 func TestGroupsClientSelectionIsAuthoritativeAndNewInboundsStayUnusable(t *testing.T) {
 	env := newBulkMembershipEnv(t)
-	a := seedMembershipInbound(t, env.admin.Id, model.VLESS, 44101, `{"email":"existing","id":"11111111-1111-4111-8111-111111111111","enable":true}`)
+	a := seedLegacyMembershipInbound(t, env.admin.Id, model.VLESS, 44101, `{"email":"existing","id":"11111111-1111-4111-8111-111111111111","enable":true}`)
 	syncMembershipAccounts(t)
 	if err := database.GetDB().Create(&model.Setting{Key: "accountsMigratedAt", Value: "verified"}).Error; err != nil {
 		t.Fatal(err)
@@ -24,7 +24,7 @@ func TestGroupsClientSelectionIsAuthoritativeAndNewInboundsStayUnusable(t *testi
 	if err := gs.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	b := seedMembershipInbound(t, env.admin.Id, model.Trojan, 44102, "")
+	b := seedLegacyMembershipInbound(t, env.admin.Id, model.Trojan, 44102, "")
 	groups, err := gs.List(env.admin, false)
 	if err != nil || len(groups) != 1 {
 		t.Fatal(groups, err)
@@ -58,7 +58,7 @@ func TestGroupsClientSelectionIsAuthoritativeAndNewInboundsStayUnusable(t *testi
 }
 func TestGroupsManagementAndAccountIsolation(t *testing.T) {
 	env := newBulkMembershipEnv(t)
-	a := seedMembershipInbound(t, env.admin.Id, model.VLESS, 44201, `{"email":"private-account","id":"11111111-1111-4111-8111-111111111111","enable":true}`)
+	a := seedLegacyMembershipInbound(t, env.admin.Id, model.VLESS, 44201, `{"email":"private-account","id":"11111111-1111-4111-8111-111111111111","enable":true}`)
 	syncMembershipAccounts(t)
 	gs := &service.GroupService{}
 	group, _, err := gs.Save(env.admin, 0, "Private", []int{a.Id})
@@ -69,7 +69,7 @@ func TestGroupsManagementAndAccountIsolation(t *testing.T) {
 	if err := database.GetDB().Create(&delegate).Error; err != nil {
 		t.Fatal(err)
 	}
-	b := seedMembershipInbound(t, delegate.Id, model.Trojan, 44202, `{"email":"unrelated-customer","password":"unrelated-password","enable":true}`)
+	b := seedLegacyMembershipInbound(t, delegate.Id, model.Trojan, 44202, `{"email":"unrelated-customer","password":"unrelated-password","enable":true}`)
 	if err := accountService.SyncInboundAccounts(database.GetDB(), b.Id); err != nil {
 		t.Fatal(err)
 	}
