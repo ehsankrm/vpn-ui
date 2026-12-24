@@ -596,7 +596,8 @@ func (s *GroupService) Save(user *model.User, id int, name string, inboundIDs []
 			if err != nil { return err }
 			afterInboundIDs, err := accountInboundIDsTx(tx, aid)
 			if err != nil { return err }
-			if err := refundRemovedInboundQuotaMembershipsTx(tx, &account, removedInboundIDs(beforeInboundIDs, afterInboundIDs), "group_definition_membership_removed"); err != nil { return err }
+			// Editing a Group's Inbound set does not remove the account's Group
+			// assignment, so it must not refund Group quota allocations.
 			quotaTouched, err := enforceAccountInboundQuotaCoverageTx(tx, &account, afterInboundIDs)
 			if err != nil {
 				return err
