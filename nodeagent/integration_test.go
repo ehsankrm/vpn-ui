@@ -159,8 +159,22 @@ func TestNodeRealDataPlane(t *testing.T) {
 		if t.Failed() {
 			raw, _ := os.ReadFile(agentLog.Name())
 			t.Log(string(raw))
-			configRaw, _ := os.ReadFile(filepath.Join(folder, "bin", "config.json"))
-			t.Log("synthetic worker config:", string(configRaw))
+			configPath := filepath.Join(folder, "bin", "config.json")
+			configRaw, configErr := os.ReadFile(configPath)
+			t.Logf("synthetic worker config path=%s read_error=%v content=%s", configPath, configErr, string(configRaw))
+			binPath := filepath.Join(folder, "bin", corebundle.XrayBinaryName())
+			if info, statErr := os.Stat(binPath); statErr != nil {
+				t.Logf("node Xray binary missing: %s: %v", binPath, statErr)
+			} else {
+				t.Logf("node Xray binary present: %s mode=%s size=%d", binPath, info.Mode(), info.Size())
+			}
+			var nodeState model.RemoteNode
+			if stateErr := db.First(&nodeState, node.ID).Error; stateErr != nil {
+				t.Logf("central node state unavailable: %v", stateErr)
+			} else {
+				t.Logf("central node state: core_generation=%d requested_cores=%s core_report=%s last_error=%s last_seen=%d online=%s",
+					nodeState.CoreGeneration, nodeState.RequestedCores, nodeState.CoreReport, nodeState.LastError, nodeState.LastSeen, nodeState.Online)
+			}
 		}
 	}()
 	waitNode(t, 15*time.Second, "first outbound sync", func() bool { var n model.RemoteNode; db.First(&n, node.ID); return n.LastSeen > 0 })
