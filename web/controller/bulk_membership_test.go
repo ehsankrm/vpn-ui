@@ -122,6 +122,21 @@ func seedMembershipInbound(t *testing.T, userId int, protocol model.Protocol, po
 	return inbound
 }
 
+// seedLegacyMembershipInbound creates an unmapped inbound for tests that exercise
+// first-run Group migration or create the Group definition explicitly.
+func seedLegacyMembershipInbound(t *testing.T, userId int, protocol model.Protocol, port int, clients string) *model.Inbound {
+	t.Helper()
+	inbound := &model.Inbound{
+		UserId: userId, Tag: string(protocol) + "-" + strconv.Itoa(port), Port: port,
+		Protocol: protocol, Enable: true,
+		Settings: `{"clients":[` + clients + `]}`,
+	}
+	if err := database.GetDB().Create(inbound).Error; err != nil {
+		t.Fatalf("create legacy inbound: %v", err)
+	}
+	return inbound
+}
+
 // syncMembershipAccounts builds the accounts layer from what the seeded inbounds
 // already hold, which is exactly what the panel does after any write that changes
 // an inbound's client list. Preferred over MigrationAccounts here because that one
