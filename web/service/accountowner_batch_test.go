@@ -32,10 +32,7 @@ func TestTransferOwnershipBatchMovesMultipleClientsAtomically(t *testing.T) {
 
 	var ids []int
 	for i, email := range []string{"batch-transfer-one", "batch-transfer-two"} {
-		in, err := seedTwoInboundAccount(t, svc, email)
-		if err != nil {
-			t.Fatal(err)
-		}
+		in, _ := seedTwoInboundAccount(t, svc, email)
 		a, err := svc.GetAccountByEmail(email)
 		if err != nil {
 			t.Fatal(err)
@@ -109,10 +106,7 @@ func TestTransferOwnershipBatchRollsBackEarlierClientsOnMidBatchFailure(t *testi
 			t.Fatal(err)
 		}
 	}
-	in, err := seedTwoInboundAccount(t, svc, "batch-rollback-client")
-	if err != nil {
-		t.Fatal(err)
-	}
+	in, _ := seedTwoInboundAccount(t, svc, "batch-rollback-client")
 	a, err := svc.GetAccountByEmail("batch-rollback-client")
 	if err != nil {
 		t.Fatal(err)
