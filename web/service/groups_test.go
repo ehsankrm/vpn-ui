@@ -792,3 +792,46 @@ func TestRemovingLastQuotaScopedGroupRefundsAndReaddingReactivatesSameAllocation
 		t.Fatalf("reactivated source slices are inconsistent: sources=%+v allocation=%+v", sources, after[0])
 	}
 }
+
+
+// Overlapping scopes must charge the oldest-created eligible quota only,
+// even when a newer row has a lower database insertion position.
+func TestOverlappingQuotaScopeUsesOldestCreatedQuotaWithoutDoubleAllocation(t *testing.T) {
+	gs, root, account, groupA, _, grant := setupQuotaScopedGroupApply(t, false)
+	db := database.GetDB()
+
+	olderQuota := model.Quota{
+		OwnerUserID: root.Id, Name: "older-overlap", GroupID: groupA,
+		State: model.QuotaStateActive, MaxClients: 10,
+		CreatedAt: 0, UpdatedAt: 0,
+	}
+	if err := db.Create(&olderQuota).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.QuotaGroupScope{
+		QuotaID: olderQuota.Id, GroupID: groupA, CreatedAt: 0,
+	}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.QuotaCreditLot{
+		LotKey: "older-overlap-lot", QuotaID: olderQuota.Id,
+		OwnerUserID: root.Id, GrantedByUserID: root.Id,
+		GrantedBytes: grant, AvailableBytes: grant,
+		State: model.QuotaLotAvailable, CreatedAt: 0,
+	}).Error; err != nil { t.Fatal(err) }
+
+	if _, err := gs.Apply(root, account.Email, 0, []int{groupA}); err != nil {
+		t.Fatalf("assignment covered by overlapping quotas failed: %v", err)
+	}
+
+	var allocations []model.QuotaAllocation
+	if err := db.Where("account_id = ?", account.Id).Find(&allocations).Error; err != nil { t.Fatal(err) }
+	if len(allocations) != 1 || allocations[0].QuotaID != olderQuota.Id || allocations[0].GroupID != groupA {
+		t.Fatalf("expected exactly one allocation from oldest-created quota %d, got %+v", olderQuota.Id, allocations)
+	}
+	var olderLot, newerLot model.QuotaCreditLot
+	if err := db.Where("lot_key = ?", "older-overlap-lot").First(&olderLot).Error; err != nil { t.Fatal(err) }
+	if err := db.Where("lot_key = ?", "multi-group-lot").First(&newerLot).Error; err != nil { t.Fatal(err) }
+	if olderLot.AvailableBytes != grant-account.TotalGB {
+		t.Fatalf("oldest quota was not charged exactly once: available=%d want=%d", olderLot.AvailableBytes, grant-account.TotalGB)
+	}
+	if newerLot.AvailableBytes != grant {
+		t.Fatalf("newer overlapping quota was incorrectly charged: available=%d want=%d", newerLot.AvailableBytes, grant)
+	}
+}
