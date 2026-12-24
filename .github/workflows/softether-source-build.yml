@@ -5,10 +5,12 @@ on:
     branches:
       - release/v1.1.4-final
       - fix/panel-quota-enforcement-and-renewal
+      - fix/softether-source-build-5.2.5192
     paths:
       - web/service/softether.go
       - web/service/softether_source_build_test.go
       - web/service/softether_runtime_test.go
+      - test_unit/softether_openvpn_smoke.sh
       - .github/workflows/softether-source-build.yml
   workflow_dispatch:
 
@@ -32,23 +34,20 @@ jobs:
             expected_machine: "AArch64"
     steps:
       - name: Checkout application for real-runtime adoption test
-        if: matrix.arch == 'amd64'
         uses: actions/checkout@v4
         with:
           token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
           submodules: recursive
       - name: Setup Go for real-runtime adoption test
-        if: matrix.arch == 'amd64'
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - name: Apply pinned Xray security dependency patch
-        if: matrix.arch == 'amd64'
         run: bash build/core/apply-security.sh
       - name: Install official SoftEther build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake gcc g++ make pkg-config libncurses-dev libssl-dev libsodium-dev libreadline-dev zlib1g-dev
+          sudo apt-get install -y cmake gcc g++ make pkg-config libncurses-dev libssl-dev libsodium-dev libreadline-dev zlib1g-dev openvpn unzip iputils-ping isc-dhcp-client
       - name: Download and verify official SoftEther source release
         run: |
           curl --fail --location --retry 3 --retry-all-errors \
@@ -67,37 +66,48 @@ jobs:
           test -s build/hamcore.se2
           readelf -h build/vpnserver | grep -F "${{ matrix.expected_machine }}"
           readelf -h build/vpncmd | grep -F "${{ matrix.expected_machine }}"
-      - name: Start real SoftEther server for adoption test
-        if: matrix.arch == 'amd64'
+      - name: Stage the same runtime files used by the panel installer
         run: |
-          cd "$RUNNER_TEMP/softether/build"
-          sudo ./vpnserver start
+          VPNUI_SOFTETHER_BUILD_DIR="$RUNNER_TEMP/softether/build" \
+          VPNUI_SOFTETHER_INSTALL_DIR="$RUNNER_TEMP/softether/installed" \
+            go test ./web/service -run TestStageSoftEtherBuildArtifactsForRealRuntime -count=1
+      - name: Verify staged runtime library resolution
+        run: |
+          LD_LIBRARY_PATH="$RUNNER_TEMP/softether/installed/lib" ldd "$RUNNER_TEMP/softether/installed/vpnserver" | tee "$RUNNER_TEMP/softether/installed/ldd.txt"
+          if grep -F 'not found' "$RUNNER_TEMP/softether/installed/ldd.txt"; then exit 1; fi
+      - name: Start staged SoftEther server for adoption test
+        run: |
+          cd "$RUNNER_TEMP/softether/installed"
+          sudo env LD_LIBRARY_PATH="$RUNNER_TEMP/softether/installed/lib" ./vpnserver start
           for attempt in $(seq 1 30); do
-            if ./vpncmd localhost /SERVER /CMD ServerInfoGet >/dev/null 2>&1; then
+            if env LD_LIBRARY_PATH="$RUNNER_TEMP/softether/installed/lib" ./vpncmd localhost /SERVER /CMD ServerInfoGet >/dev/null 2>&1; then
               exit 0
             fi
             sleep 1
           done
-          ./vpncmd localhost /SERVER /CMD ServerInfoGet
+          env LD_LIBRARY_PATH="$RUNNER_TEMP/softether/installed/lib" ./vpncmd localhost /SERVER /CMD ServerInfoGet
           exit 1
       - name: Verify legacy resource adoption against real SoftEther runtime
-        if: matrix.arch == 'amd64'
         run: |
-          cat > "$RUNNER_TEMP/softether/vpncmd-wrapper" <<'EOF'
+          cat > "$RUNNER_TEMP/softether/installed/vpncmd-wrapper" <<'EOF'
           #!/usr/bin/env bash
-          cd "$RUNNER_TEMP/softether/build"
-          exec "$RUNNER_TEMP/softether/build/vpncmd" "$@"
+          cd "$RUNNER_TEMP/softether/installed"
+          export LD_LIBRARY_PATH="$RUNNER_TEMP/softether/installed/lib"
+          exec "$RUNNER_TEMP/softether/installed/vpncmd" "$@"
           EOF
-          chmod +x "$RUNNER_TEMP/softether/vpncmd-wrapper"
+          chmod +x "$RUNNER_TEMP/softether/installed/vpncmd-wrapper"
           sudo modprobe tun || true
           sudo mkdir -p /var/log/vpn-ui
           sudo chown -R "$(id -u):$(id -g)" /var/log/vpn-ui
-          VPNUI_SOFTETHER_REAL_VPNCMD="$RUNNER_TEMP/softether/vpncmd-wrapper" \
+          VPNUI_SOFTETHER_REAL_VPNCMD="$RUNNER_TEMP/softether/installed/vpncmd-wrapper" \
             go test ./web/service -run TestAdoptSoftEtherInboundResourcesAgainstRealServer -count=1 -timeout 10m
-      - name: Stop real SoftEther server
-        if: always() && matrix.arch == 'amd64'
+      - name: Verify a real OpenVPN client connection through SoftEther
         run: |
-          if [ -x "$RUNNER_TEMP/softether/build/vpnserver" ]; then
-            cd "$RUNNER_TEMP/softether/build"
-            sudo ./vpnserver stop || true
+          VPNUI_SOFTETHER_VPNCMD="$RUNNER_TEMP/softether/installed/vpncmd-wrapper" bash test_unit/softether_openvpn_smoke.sh
+      - name: Stop real SoftEther server
+        if: always()
+        run: |
+          if [ -x "$RUNNER_TEMP/softether/installed/vpnserver" ]; then
+            cd "$RUNNER_TEMP/softether/installed"
+            sudo env LD_LIBRARY_PATH="$RUNNER_TEMP/softether/installed/lib" ./vpnserver stop || true
           fi

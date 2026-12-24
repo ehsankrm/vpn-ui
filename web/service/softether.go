@@ -444,6 +444,7 @@ func (s *SoftEtherService) RestartServices() error {
 	if !softetherInstalled() {
 		return fmt.Errorf("softether vpnserver is not installed")
 	}
+	ensureSoftEtherLibraryPath()
 	inbounds, err := s.GetSoftEtherInbounds()
 	if err != nil {
 		return err
@@ -1414,14 +1415,35 @@ func copySoftEtherArtifact(src, dst string, mode os.FileMode) error {
 
 // installSoftEtherBuildArtifacts stages every required file before replacing
 // the active binaries. If any rename fails, it restores the previous set.
+func ensureSoftEtherLibraryPath() {
+	libDir := filepath.Join(softetherInstallDir, "lib")
+	info, err := os.Stat(libDir)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	current := filepath.SplitList(os.Getenv("LD_LIBRARY_PATH"))
+	for _, entry := range current {
+		if filepath.Clean(entry) == filepath.Clean(libDir) {
+			return
+		}
+	}
+	paths := append([]string{libDir}, current...)
+	_ = os.Setenv("LD_LIBRARY_PATH", strings.Join(paths, string(os.PathListSeparator)))
+}
+
+// installSoftEtherBuildArtifacts stages binaries and their private shared
+// libraries as one rollback-capable file set.
 func installSoftEtherBuildArtifacts(buildDir, destDir string) error {
 	artifacts := []struct {
-		name string
-		mode os.FileMode
+		name     string
+		relative string
+		mode     os.FileMode
 	}{
-		{name: "vpnserver", mode: 0o755},
-		{name: "vpncmd", mode: 0o755},
-		{name: "hamcore.se2", mode: 0o644},
+		{name: "vpnserver", relative: "vpnserver", mode: 0o755},
+		{name: "vpncmd", relative: "vpncmd", mode: 0o755},
+		{name: "hamcore.se2", relative: "hamcore.se2", mode: 0o644},
+		{name: "libcedar.so", relative: "lib/libcedar.so", mode: 0o755},
+		{name: "libmayaqua.so", relative: "lib/libmayaqua.so", mode: 0o755},
 	}
 	for _, item := range artifacts {
 		info, err := os.Stat(filepath.Join(buildDir, item.name))
@@ -1446,7 +1468,11 @@ func installSoftEtherBuildArtifacts(buildDir, destDir string) error {
 	}
 	defer os.RemoveAll(backupDir)
 	for _, item := range artifacts {
-		if err := copySoftEtherArtifact(filepath.Join(buildDir, item.name), filepath.Join(stageDir, item.name), item.mode); err != nil {
+		stagePath := filepath.Join(stageDir, item.relative)
+		if err := os.MkdirAll(filepath.Dir(stagePath), 0o755); err != nil {
+			return err
+		}
+		if err := copySoftEtherArtifact(filepath.Join(buildDir, item.name), stagePath, item.mode); err != nil {
 			return fmt.Errorf("stage SoftEther %s: %w", item.name, err)
 		}
 	}
@@ -1454,38 +1480,48 @@ func installSoftEtherBuildArtifacts(buildDir, destDir string) error {
 	backedUp := make([]string, 0, len(artifacts))
 	installed := make([]string, 0, len(artifacts))
 	rollback := func() {
-		for _, name := range installed {
-			_ = os.Remove(filepath.Join(destDir, name))
+		for _, relative := range installed {
+			_ = os.Remove(filepath.Join(destDir, relative))
 		}
-		for _, name := range backedUp {
-			_ = os.Rename(filepath.Join(backupDir, name), filepath.Join(destDir, name))
+		for _, relative := range backedUp {
+			target := filepath.Join(destDir, relative)
+			_ = os.MkdirAll(filepath.Dir(target), 0o755)
+			_ = os.Rename(filepath.Join(backupDir, relative), target)
 		}
 	}
 	for _, item := range artifacts {
-		target := filepath.Join(destDir, item.name)
+		target := filepath.Join(destDir, item.relative)
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			rollback()
+			return err
+		}
 		if _, err := os.Lstat(target); err == nil {
-			if err := os.Rename(target, filepath.Join(backupDir, item.name)); err != nil {
+			backupPath := filepath.Join(backupDir, item.relative)
+			if err := os.MkdirAll(filepath.Dir(backupPath), 0o755); err != nil {
 				rollback()
-				return fmt.Errorf("backup existing SoftEther %s: %w", item.name, err)
+				return err
 			}
-			backedUp = append(backedUp, item.name)
+			if err := os.Rename(target, backupPath); err != nil {
+				rollback()
+				return fmt.Errorf("backup existing SoftEther %s: %w", item.relative, err)
+			}
+			backedUp = append(backedUp, item.relative)
 		} else if !os.IsNotExist(err) {
 			rollback()
 			return err
 		}
 	}
 	for _, item := range artifacts {
-		if err := os.Rename(filepath.Join(stageDir, item.name), filepath.Join(destDir, item.name)); err != nil {
+		target := filepath.Join(destDir, item.relative)
+		if err := os.Rename(filepath.Join(stageDir, item.relative), target); err != nil {
 			rollback()
-			return fmt.Errorf("activate SoftEther %s: %w", item.name, err)
+			return fmt.Errorf("activate SoftEther %s: %w", item.relative, err)
 		}
-		installed = append(installed, item.name)
+		installed = append(installed, item.relative)
 	}
+	ensureSoftEtherLibraryPath()
 	return nil
 }
-
-// extractSoftEtherTarball builds the official, checksum-pinned source release
-// for the host architecture and atomically stages vpnserver, vpncmd and hamcore.
 func extractSoftEtherTarball(tarPath, destDir string) error {
 	if err := ensureSoftEtherBuildDependencies(); err != nil {
 		return err
@@ -1560,6 +1596,7 @@ Wants=network-online.target
 
 [Service]
 Type=forking
+Environment=LD_LIBRARY_PATH=%s
 ExecStart=%s start
 ExecStop=%s stop
 Restart=on-failure
@@ -1567,7 +1604,7 @@ RestartSec=5
 
 [Install]
 WantedBy=multi-user.target
-`, bin, bin)
+`, filepath.Join(softetherInstallDir, "lib"), bin, bin)
 	if err := os.WriteFile(softetherSystemdUnitPath, []byte(unit), 0o644); err != nil {
 		return err
 	}
@@ -1587,6 +1624,7 @@ func UninstallSoftEther(emit func(ProvisionStep), purgeUsers bool) error {
 	if emit == nil {
 		emit = func(ProvisionStep) {}
 	}
+	ensureSoftEtherLibraryPath()
 	_ = (&SoftEtherService{}).StopServices()
 	if commandExists("systemctl") {
 		_ = exec.Command("systemctl", "disable", softetherSystemdUnit).Run()
@@ -1598,6 +1636,11 @@ func UninstallSoftEther(emit func(ProvisionStep), purgeUsers bool) error {
 		for _, binName := range []string{"vpnserver", "vpncmd", "hamcore.se2"} {
 			_ = os.Remove(filepath.Join(softetherInstallDir, binName))
 		}
+		libDir := filepath.Join(softetherInstallDir, "lib")
+		for _, libName := range []string{"libcedar.so", "libmayaqua.so"} {
+			_ = os.Remove(filepath.Join(libDir, libName))
+		}
+		_ = os.Remove(libDir)
 		emit(ProvisionStep{Name: "softether uninstall", OK: true, Msg: "binaries removed; user configs preserved"})
 	} else {
 		_ = os.RemoveAll(softetherInstallDir)
