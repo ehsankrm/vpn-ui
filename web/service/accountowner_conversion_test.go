@@ -883,6 +883,7 @@ func TestConvertAdminToRepresentativeRejectsClientMissingAllocationForOneGroup(t
 }
 
 
+
 // A successful multi-Group conversion must preserve one active allocation
 // per client Group and grant only those Group scopes to the new representative.
 func TestConvertAdminToRepresentativePreservesAllocationsForEveryClientGroup(t *testing.T) {
@@ -962,30 +963,20 @@ func TestConvertAdminToRepresentativePreservesAllocationsForEveryClientGroup(t *
 		t.Fatalf("converted account role/session state mismatch: %+v", converted)
 	}
 	var ownerRows, representativeGroups, directInboundGrants, clientGroups, activeAllocations int64
-	for _, check := range []struct {
-		model any
-		query string
-		dest  *int64
-	}{
-		{&model.ResellerClient{}, "user_id = ? AND email = ?", &ownerRows},
-		{&model.RepresentativeGroupAccess{}, "user_id = ?", &representativeGroups},
-		{&model.InboundAccess{}, "user_id = ?", &directInboundGrants},
-		{&model.AccountGroup{}, "account_id = ?", &clientGroups},
-		{&model.QuotaAllocation{}, "account_id = ? AND state <> ?", &activeAllocations},
-	} {
-		var err error
-		if check.model == (*model.QuotaAllocation)(nil) {
-			err = db.Model(check.model).Where(check.query, account.Id, model.QuotaAllocationReleased).Count(check.dest).Error
-		} else if check.model == (*model.ResellerClient)(nil) {
-			err = db.Model(check.model).Where(check.query, admin.Id, account.Email).Count(check.dest).Error
-		} else if check.model == (*model.AccountGroup)(nil) {
-			err = db.Model(check.model).Where(check.query, account.Id).Count(check.dest).Error
-		} else {
-			err = db.Model(check.model).Where(check.query, admin.Id).Count(check.dest).Error
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
+	if err := db.Model(&model.ResellerClient{}).Where("user_id = ? AND email = ?", admin.Id, account.Email).Count(&ownerRows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.RepresentativeGroupAccess{}).Where("user_id = ?", admin.Id).Count(&representativeGroups).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.InboundAccess{}).Where("user_id = ?", admin.Id).Count(&directInboundGrants).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.AccountGroup{}).Where("account_id = ?", account.Id).Count(&clientGroups).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.QuotaAllocation{}).Where("account_id = ? AND state <> ?", account.Id, model.QuotaAllocationReleased).Count(&activeAllocations).Error; err != nil {
+		t.Fatal(err)
 	}
 	if ownerRows != 1 || representativeGroups != 2 || directInboundGrants != 0 || clientGroups != 2 || activeAllocations != 2 {
 		t.Fatalf("multi-Group conversion mismatch: ownerRows=%d representativeGroups=%d directInboundGrants=%d clientGroups=%d activeAllocations=%d",
