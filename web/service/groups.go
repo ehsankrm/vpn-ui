@@ -434,6 +434,90 @@ func enforceAccountGroupQuotaCoverageTx(tx *gorm.DB, account *model.Account, gro
 	return (&AccountService{}).ProjectAccount(tx, account.Id)
 }
 
+// Compatibility helpers for older account write paths. Once Group migration is
+// active, AccountInbound is only a serving projection: quota/refund decisions
+// must use AccountGroup and must never treat an Inbound ID as a Group ID.
+func accountInboundIDsTx(tx *gorm.DB, accountID int) ([]int, error) {
+	var ids []int
+	if tx == nil || accountID <= 0 {
+		return ids, nil
+	}
+	err := tx.Model(&model.AccountInbound{}).Where("account_id = ?", accountID).
+		Order("inbound_id ASC").Pluck("inbound_id", &ids).Error
+	return ids, err
+}
+
+func removedInboundIDs(before, after []int) []int {
+	remaining := make(map[int]bool, len(after))
+	for _, id := range after { remaining[id] = true }
+	removed := make([]int, 0)
+	for _, id := range before {
+		if !remaining[id] { removed = append(removed, id) }
+	}
+	sort.Ints(removed)
+	return uniqueGroupIDs(removed)
+}
+
+func refundRemovedInboundQuotaMembershipsTx(tx *gorm.DB, account *model.Account, removed []int, reason string) error {
+	if tx == nil || account == nil || account.Id <= 0 || len(removed) == 0 {
+		return nil
+	}
+	if GroupsMigrated(tx) {
+		// Inbound projection changes do not remove a Client's Group assignment.
+		// GroupService owns all Group membership refunds.
+		return nil
+	}
+	// Pre-migration compatibility only. This branch is never used once the
+	// authoritative Group membership schema is active.
+	for _, inboundID := range uniqueGroupIDs(removed) {
+		operationKey := fmt.Sprintf("legacy-membership-remove:%d:%d:%d", account.Id, inboundID, time.Now().UnixNano())
+		if _, err := database.RefundQuotaClientByEmailTx(tx, inboundID, account.Email, reason, operationKey); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func enforceAccountInboundQuotaCoverageTx(tx *gorm.DB, account *model.Account, inboundIDs []int) ([]int, error) {
+	if tx == nil || account == nil || len(inboundIDs) == 0 {
+		return nil, nil
+	}
+	if GroupsMigrated(tx) {
+		groupIDs, err := accountGroupIDsTx(tx, account.Id)
+		if err != nil { return nil, err }
+		return enforceAccountGroupQuotaCoverageTx(tx, account, groupIDs)
+	}
+
+	// Legacy pre-Group schema compatibility only.
+	ownerID, err := database.QuotaOwnerUserIDTx(tx, account)
+	if err != nil { return nil, err }
+	if ownerID <= 0 { return nil, nil }
+	var quotaCount int64
+	if err := tx.Model(&model.Quota{}).Where("owner_user_id = ?", ownerID).Count(&quotaCount).Error; err != nil { return nil, err }
+	if quotaCount == 0 { return nil, nil }
+	inboundIDs = uniqueGroupIDs(inboundIDs)
+	sort.Ints(inboundIDs)
+	client := model.Client{
+		Email: account.Email, TotalGB: account.TotalGB, ExpiryTime: account.ExpiryTime,
+		RenewalDuration: account.RenewalDuration, Enable: account.Enable,
+		LimitIP: account.LimitIP, SpeedLimitDown: account.SpeedLimitDown,
+		SpeedLimitUp: account.SpeedLimitUp, FairUse: account.FairUse,
+		UserLimitOverride: account.UserLimitOverride, WgConfigCount: account.WgConfigCount,
+		AwgConfigCount: account.AwgConfigCount, GreConfigCount: account.GreConfigCount,
+	}
+	for _, inboundID := range inboundIDs {
+		quota, err := database.FindOwnerQuotaForInboundTx(tx, ownerID, inboundID)
+		if err != nil { return nil, err }
+		if quota == nil { return nil, fmt.Errorf("inbound %d is not covered by an active legacy quota for owner %d", inboundID, ownerID) }
+		if err := database.EnforceQuotaClientCreateTx(tx, ownerID, inboundID, []model.Client{client}, ""); err != nil { return nil, err }
+		var refreshed model.Account
+		if err := tx.First(&refreshed, account.Id).Error; err != nil { return nil, err }
+		account.SpeedLimitDown, account.SpeedLimitUp = refreshed.SpeedLimitDown, refreshed.SpeedLimitUp
+		client.SpeedLimitDown, client.SpeedLimitUp = refreshed.SpeedLimitDown, refreshed.SpeedLimitUp
+	}
+	return (&AccountService{}).ProjectAccount(tx, account.Id)
+}
+
 func (s *GroupService) Save(user *model.User, id int, name string, inboundIDs []int, disabled ...bool) (*GroupView, []int, error) {
 	defer database.LockQuotaMutation()()
 	action := model.PermCreateGroup
