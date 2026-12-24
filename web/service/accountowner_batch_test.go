@@ -33,8 +33,14 @@ func TestTransferOwnershipBatchMovesMultipleClientsAtomically(t *testing.T) {
 	var ids []int
 	for i, email := range []string{"batch-transfer-one", "batch-transfer-two"} {
 		in, _ := seedTwoInboundAccount(t, svc, email)
-		if err := db.Model(&model.Inbound{}).Where("id = ?", in.Id).Update("tag", "batch-"+email).Error; err != nil {
+		var seededInbounds []model.Inbound
+		if err := db.Find(&seededInbounds).Error; err != nil {
 			t.Fatal(err)
+		}
+		for _, seededInbound := range seededInbounds {
+			if err := db.Model(&model.Inbound{}).Where("id = ?", seededInbound.Id).Update("tag", "batch-"+email+"-"+seededInbound.Tag).Error; err != nil {
+				t.Fatal(err)
+			}
 		}
 		a, err := svc.GetAccountByEmail(email)
 		if err != nil {
