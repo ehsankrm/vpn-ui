@@ -39,11 +39,924 @@ jobs:
             echo "conversion_race=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          before="${{ github.event.before }}"
-          after="${{ github.event.after }}"
-          files="$(git diff --name-only "$before" "$after" 2>/dev/null || git show --pretty="" --name-only "$after")"
+          base_ref="fix/panel-quota-enforcement-and-renewal"
+          git fetch origin "$base_ref"
+          base="$(git merge-base "origin/$base_ref" HEAD)"
+          files="$(git diff --name-only "$base" HEAD)"
           printf '%s\n' "$files"
-          if grep -qx ".github/workflows/ownership-batch-transfer.yml" <<<"$files" || grep -qx "web/service/accountowner_conversion_test.go" <<<"$files" || grep -qx "web/service/accountowner.go" <<<"$files"; then
+          if grep -Eq '^(\.github/workflows/ownership-batch-transfer\.yml|web/service/accountowner(_conversion_test|_batch_test)?\.go)
+            echo "conversion_race=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "conversion_race=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^web/service/accountowner\.go$' <<<"$files"; then
+            echo "service_code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "service_code=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^web/service/accountowner\.go
+            echo "service=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "service=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -qx 'web/service/accountowner_batch_test.go' <<<"$files"; then
+            echo "prepaid_batch=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prepaid_batch=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(web/controller/clients\.go|web/controller/admin\.go)$' <<<"$files"; then
+            echo "controller_code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "controller_code=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(web/controller/clients\.go|web/controller/admin_account_ownership_batch_test\.go|web/controller/admin_account_conversion_test\.go|web/controller/admin\.go)$' <<<"$files"; then
+            echo "controller=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "controller=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(web/html/admins\.html|web/admin_roles_browser_test\.go|test_unit/admin_roles_browser_test\.cjs|web/translation/translate\.[A-Za-z_]+\.toml)$' <<<"$files"; then
+            echo "browser=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "browser=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  service-batch-transfer:
+    needs: changes
+    if: needs.changes.outputs.service == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify new multi-client and pre-paid ownership safeguards
+        run: go test ./web/service -run '^(TestTransferOwnershipBatch|TestConvertAdminToRepresentative)' -count=1 -timeout 10m
+
+
+  legacy-prepaid-balance-transfer:
+    needs: changes
+    if: needs.changes.outputs.prepaid_batch == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify prepaid transfer rejection preserves both balances and owner
+        run: go test ./web/service -run '^TestTransferOwnershipBatchRejectsLegacyPrepaidProfileWithoutChangingBalanceOrOwner$' -count=1 -timeout 5m
+
+  controller-batch-transfer:
+    needs: changes
+    if: needs.changes.outputs.controller == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify panel-owner conversion endpoint and denial
+        run: go test ./web/controller -run '^(TestPanelOwnerAdminConversionEndpointPreservesAdminIdentity|TestNonPanelOwnerCannotConvertAdministrator)$' -count=1 -timeout 5m
+
+  ownership-static-analysis:
+    needs: changes
+    if: needs.changes.outputs.service_code == 'true' || needs.changes.outputs.controller_code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Vet ownership packages
+        run: go vet ./web/service ./web/controller
+
+
+  ownership-service-race:
+    needs: changes
+    if: needs.changes.outputs.conversion_race == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Race detector for multi-client ownership conversion and rollback
+        run: go test -race ./web/service -run '^(TestTransferOwnershipBatch|TestConvertAdminToRepresentative)' -count=1 -timeout 15m
+
+  ownership-controller-race:
+    needs: changes
+    if: needs.changes.outputs.conversion_race == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Race detector for owner-only conversion endpoint and access denial
+        run: go test -race ./web/controller -run '^(TestPanelOwnerAdminConversionEndpointPreservesAdminIdentity|TestNonPanelOwnerCannotConvertAdministrator|TestSuperAdminBatchOwnershipEndpoint)' -count=1 -timeout 15m
+
+  admin-conversion-browser:
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.browser == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install Chromium browser test runtime
+        run: |
+          npm install --prefix /tmp/vpn-ui-browser-tests playwright@1.62.1 --no-audit --no-fund
+          /tmp/vpn-ui-browser-tests/node_modules/.bin/playwright install --with-deps chromium
+      - name: Verify admin-to-representative conversion in all panel locales
+        run: |
+          export NODE_PATH=/tmp/vpn-ui-browser-tests/node_modules
+          export NODE_UI_CHROME=$(node -e 'console.log(require("playwright").chromium.executablePath())')
+          RUN_NODE_UI_BROWSER=1 go test ./web -run '^TestAdminRolesBrowserRuntime$' -count=1 -timeout 20m
+ <<<"$files"; then
+            echo "conversion_race=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "conversion_race=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^web/service/accountowner\.go$' <<<"$files"; then
+            echo "service_code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "service_code=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(web/service/accountowner\.go|web/service/accountowner_conversion_test\.go|web/service/accountowner_batch_test\.go)
+            echo "service=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "service=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -qx 'web/service/accountowner_batch_test.go' <<<"$files"; then
+            echo "prepaid_batch=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prepaid_batch=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(web/controller/clients\.go|web/controller/admin\.go)$' <<<"$files"; then
+            echo "controller_code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "controller_code=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(web/controller/clients\.go|web/controller/admin_account_ownership_batch_test\.go|web/controller/admin_account_conversion_test\.go|web/controller/admin\.go)$' <<<"$files"; then
+            echo "controller=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "controller=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(web/html/admins\.html|web/admin_roles_browser_test\.go|test_unit/admin_roles_browser_test\.cjs|web/translation/translate\.[A-Za-z_]+\.toml)$' <<<"$files"; then
+            echo "browser=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "browser=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  service-batch-transfer:
+    needs: changes
+    if: needs.changes.outputs.service == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify new multi-client and pre-paid ownership safeguards
+        run: go test ./web/service -run '^(TestConvertAdminToRepresentativeConvertsMultipleClientsInOneTransaction|TestConvertAdminToRepresentativeRejectsExistingPrepaidRepresentativeOwnership)$' -count=1 -timeout 5m
+
+
+  legacy-prepaid-balance-transfer:
+    needs: changes
+    if: needs.changes.outputs.prepaid_batch == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify prepaid transfer rejection preserves both balances and owner
+        run: go test ./web/service -run '^TestTransferOwnershipBatchRejectsLegacyPrepaidProfileWithoutChangingBalanceOrOwner$' -count=1 -timeout 5m
+
+  controller-batch-transfer:
+    needs: changes
+    if: needs.changes.outputs.controller == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify panel-owner conversion endpoint and denial
+        run: go test ./web/controller -run '^(TestPanelOwnerAdminConversionEndpointPreservesAdminIdentity|TestNonPanelOwnerCannotConvertAdministrator)$' -count=1 -timeout 5m
+
+  ownership-static-analysis:
+    needs: changes
+    if: needs.changes.outputs.service_code == 'true' || needs.changes.outputs.controller_code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Vet ownership packages
+        run: go vet ./web/service ./web/controller
+
+
+  ownership-service-race:
+    needs: changes
+    if: needs.changes.outputs.conversion_race == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Race detector for multi-client ownership conversion and rollback
+        run: go test -race ./web/service -run '^TestConvertAdminToRepresentative' -count=1 -timeout 10m
+
+  ownership-controller-race:
+    needs: changes
+    if: needs.changes.outputs.conversion_race == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Race detector for owner-only conversion endpoint and access denial
+        run: go test -race ./web/controller -run '^(TestPanelOwnerAdminConversionEndpointPreservesAdminIdentity|TestNonPanelOwnerCannotConvertAdministrator)$' -count=1 -timeout 10m
+
+  admin-conversion-browser:
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.browser == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install Chromium browser test runtime
+        run: |
+          npm install --prefix /tmp/vpn-ui-browser-tests playwright@1.62.1 --no-audit --no-fund
+          /tmp/vpn-ui-browser-tests/node_modules/.bin/playwright install --with-deps chromium
+      - name: Verify admin-to-representative conversion in all panel locales
+        run: |
+          export NODE_PATH=/tmp/vpn-ui-browser-tests/node_modules
+          export NODE_UI_CHROME=$(node -e 'console.log(require("playwright").chromium.executablePath())')
+          RUN_NODE_UI_BROWSER=1 go test ./web -run '^TestAdminRolesBrowserRuntime$' -count=1 -timeout 20m
+ <<<"$files"; then
+            echo "service=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "service=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -qx 'web/service/accountowner_batch_test.go' <<<"$files"; then
+            echo "prepaid_batch=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prepaid_batch=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(web/controller/clients\.go|web/controller/admin\.go)$' <<<"$files"; then
+            echo "controller_code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "controller_code=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(web/controller/clients\.go|web/controller/admin_account_ownership_batch_test\.go|web/controller/admin_account_conversion_test\.go|web/controller/admin\.go)$' <<<"$files"; then
+            echo "controller=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "controller=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(web/html/admins\.html|web/admin_roles_browser_test\.go|test_unit/admin_roles_browser_test\.cjs|web/translation/translate\.[A-Za-z_]+\.toml)$' <<<"$files"; then
+            echo "browser=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "browser=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  service-batch-transfer:
+    needs: changes
+    if: needs.changes.outputs.service == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify new multi-client and pre-paid ownership safeguards
+        run: go test ./web/service -run '^(TestConvertAdminToRepresentativeConvertsMultipleClientsInOneTransaction|TestConvertAdminToRepresentativeRejectsExistingPrepaidRepresentativeOwnership)$' -count=1 -timeout 5m
+
+
+  legacy-prepaid-balance-transfer:
+    needs: changes
+    if: needs.changes.outputs.prepaid_batch == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify prepaid transfer rejection preserves both balances and owner
+        run: go test ./web/service -run '^TestTransferOwnershipBatchRejectsLegacyPrepaidProfileWithoutChangingBalanceOrOwner$' -count=1 -timeout 5m
+
+  controller-batch-transfer:
+    needs: changes
+    if: needs.changes.outputs.controller == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify panel-owner conversion endpoint and denial
+        run: go test ./web/controller -run '^(TestPanelOwnerAdminConversionEndpointPreservesAdminIdentity|TestNonPanelOwnerCannotConvertAdministrator)$' -count=1 -timeout 5m
+
+  ownership-static-analysis:
+    needs: changes
+    if: needs.changes.outputs.service_code == 'true' || needs.changes.outputs.controller_code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Vet ownership packages
+        run: go vet ./web/service ./web/controller
+
+
+  ownership-service-race:
+    needs: changes
+    if: needs.changes.outputs.conversion_race == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Race detector for multi-client ownership conversion and rollback
+        run: go test -race ./web/service -run '^TestConvertAdminToRepresentative' -count=1 -timeout 10m
+
+  ownership-controller-race:
+    needs: changes
+    if: needs.changes.outputs.conversion_race == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Race detector for owner-only conversion endpoint and access denial
+        run: go test -race ./web/controller -run '^(TestPanelOwnerAdminConversionEndpointPreservesAdminIdentity|TestNonPanelOwnerCannotConvertAdministrator)$' -count=1 -timeout 10m
+
+  admin-conversion-browser:
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.browser == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install Chromium browser test runtime
+        run: |
+          npm install --prefix /tmp/vpn-ui-browser-tests playwright@1.62.1 --no-audit --no-fund
+          /tmp/vpn-ui-browser-tests/node_modules/.bin/playwright install --with-deps chromium
+      - name: Verify admin-to-representative conversion in all panel locales
+        run: |
+          export NODE_PATH=/tmp/vpn-ui-browser-tests/node_modules
+          export NODE_UI_CHROME=$(node -e 'console.log(require("playwright").chromium.executablePath())')
+          RUN_NODE_UI_BROWSER=1 go test ./web -run '^TestAdminRolesBrowserRuntime$' -count=1 -timeout 20m
+ <<<"$files"; then
+            echo "conversion_race=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "conversion_race=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^web/service/accountowner\.go$' <<<"$files"; then
+            echo "service_code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "service_code=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(web/service/accountowner\.go|web/service/accountowner_conversion_test\.go)$' <<<"$files"; then
+            echo "service=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "service=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -qx 'web/service/accountowner_batch_test.go' <<<"$files"; then
+            echo "prepaid_batch=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prepaid_batch=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(web/controller/clients\.go|web/controller/admin\.go)$' <<<"$files"; then
+            echo "controller_code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "controller_code=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(web/controller/clients\.go|web/controller/admin_account_ownership_batch_test\.go|web/controller/admin_account_conversion_test\.go|web/controller/admin\.go)$' <<<"$files"; then
+            echo "controller=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "controller=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(web/html/admins\.html|web/admin_roles_browser_test\.go|test_unit/admin_roles_browser_test\.cjs|web/translation/translate\.[A-Za-z_]+\.toml)$' <<<"$files"; then
+            echo "browser=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "browser=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  service-batch-transfer:
+    needs: changes
+    if: needs.changes.outputs.service == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify new multi-client and pre-paid ownership safeguards
+        run: go test ./web/service -run '^(TestConvertAdminToRepresentativeConvertsMultipleClientsInOneTransaction|TestConvertAdminToRepresentativeRejectsExistingPrepaidRepresentativeOwnership)$' -count=1 -timeout 5m
+
+
+  legacy-prepaid-balance-transfer:
+    needs: changes
+    if: needs.changes.outputs.prepaid_batch == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify prepaid transfer rejection preserves both balances and owner
+        run: go test ./web/service -run '^TestTransferOwnershipBatchRejectsLegacyPrepaidProfileWithoutChangingBalanceOrOwner$' -count=1 -timeout 5m
+
+  controller-batch-transfer:
+    needs: changes
+    if: needs.changes.outputs.controller == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify panel-owner conversion endpoint and denial
+        run: go test ./web/controller -run '^(TestPanelOwnerAdminConversionEndpointPreservesAdminIdentity|TestNonPanelOwnerCannotConvertAdministrator)$' -count=1 -timeout 5m
+
+  ownership-static-analysis:
+    needs: changes
+    if: needs.changes.outputs.service_code == 'true' || needs.changes.outputs.controller_code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Vet ownership packages
+        run: go vet ./web/service ./web/controller
+
+
+  ownership-service-race:
+    needs: changes
+    if: needs.changes.outputs.conversion_race == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Race detector for multi-client ownership conversion and rollback
+        run: go test -race ./web/service -run '^TestConvertAdminToRepresentative' -count=1 -timeout 10m
+
+  ownership-controller-race:
+    needs: changes
+    if: needs.changes.outputs.conversion_race == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Race detector for owner-only conversion endpoint and access denial
+        run: go test -race ./web/controller -run '^(TestPanelOwnerAdminConversionEndpointPreservesAdminIdentity|TestNonPanelOwnerCannotConvertAdministrator)$' -count=1 -timeout 10m
+
+  admin-conversion-browser:
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.browser == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install Chromium browser test runtime
+        run: |
+          npm install --prefix /tmp/vpn-ui-browser-tests playwright@1.62.1 --no-audit --no-fund
+          /tmp/vpn-ui-browser-tests/node_modules/.bin/playwright install --with-deps chromium
+      - name: Verify admin-to-representative conversion in all panel locales
+        run: |
+          export NODE_PATH=/tmp/vpn-ui-browser-tests/node_modules
+          export NODE_UI_CHROME=$(node -e 'console.log(require("playwright").chromium.executablePath())')
+          RUN_NODE_UI_BROWSER=1 go test ./web -run '^TestAdminRolesBrowserRuntime$' -count=1 -timeout 20m
+ <<<"$files"; then
+            echo "service=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "service=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -qx 'web/service/accountowner_batch_test.go' <<<"$files"; then
+            echo "prepaid_batch=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prepaid_batch=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(web/controller/clients\.go|web/controller/admin\.go)$' <<<"$files"; then
+            echo "controller_code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "controller_code=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(web/controller/clients\.go|web/controller/admin_account_ownership_batch_test\.go|web/controller/admin_account_conversion_test\.go|web/controller/admin\.go)$' <<<"$files"; then
+            echo "controller=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "controller=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(web/html/admins\.html|web/admin_roles_browser_test\.go|test_unit/admin_roles_browser_test\.cjs|web/translation/translate\.[A-Za-z_]+\.toml)$' <<<"$files"; then
+            echo "browser=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "browser=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  service-batch-transfer:
+    needs: changes
+    if: needs.changes.outputs.service == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify new multi-client and pre-paid ownership safeguards
+        run: go test ./web/service -run '^(TestConvertAdminToRepresentativeConvertsMultipleClientsInOneTransaction|TestConvertAdminToRepresentativeRejectsExistingPrepaidRepresentativeOwnership)$' -count=1 -timeout 5m
+
+
+  legacy-prepaid-balance-transfer:
+    needs: changes
+    if: needs.changes.outputs.prepaid_batch == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify prepaid transfer rejection preserves both balances and owner
+        run: go test ./web/service -run '^TestTransferOwnershipBatchRejectsLegacyPrepaidProfileWithoutChangingBalanceOrOwner$' -count=1 -timeout 5m
+
+  controller-batch-transfer:
+    needs: changes
+    if: needs.changes.outputs.controller == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify panel-owner conversion endpoint and denial
+        run: go test ./web/controller -run '^(TestPanelOwnerAdminConversionEndpointPreservesAdminIdentity|TestNonPanelOwnerCannotConvertAdministrator)$' -count=1 -timeout 5m
+
+  ownership-static-analysis:
+    needs: changes
+    if: needs.changes.outputs.service_code == 'true' || needs.changes.outputs.controller_code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Vet ownership packages
+        run: go vet ./web/service ./web/controller
+
+
+  ownership-service-race:
+    needs: changes
+    if: needs.changes.outputs.conversion_race == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Race detector for multi-client ownership conversion and rollback
+        run: go test -race ./web/service -run '^TestConvertAdminToRepresentative' -count=1 -timeout 10m
+
+  ownership-controller-race:
+    needs: changes
+    if: needs.changes.outputs.conversion_race == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Race detector for owner-only conversion endpoint and access denial
+        run: go test -race ./web/controller -run '^(TestPanelOwnerAdminConversionEndpointPreservesAdminIdentity|TestNonPanelOwnerCannotConvertAdministrator)$' -count=1 -timeout 10m
+
+  admin-conversion-browser:
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.browser == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install Chromium browser test runtime
+        run: |
+          npm install --prefix /tmp/vpn-ui-browser-tests playwright@1.62.1 --no-audit --no-fund
+          /tmp/vpn-ui-browser-tests/node_modules/.bin/playwright install --with-deps chromium
+      - name: Verify admin-to-representative conversion in all panel locales
+        run: |
+          export NODE_PATH=/tmp/vpn-ui-browser-tests/node_modules
+          export NODE_UI_CHROME=$(node -e 'console.log(require("playwright").chromium.executablePath())')
+          RUN_NODE_UI_BROWSER=1 go test ./web -run '^TestAdminRolesBrowserRuntime$' -count=1 -timeout 20m
+ <<<"$files"; then
+            echo "service=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "service=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -qx 'web/service/accountowner_batch_test.go' <<<"$files"; then
+            echo "prepaid_batch=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prepaid_batch=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(web/controller/clients\.go|web/controller/admin\.go)$' <<<"$files"; then
+            echo "controller_code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "controller_code=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(web/controller/clients\.go|web/controller/admin_account_ownership_batch_test\.go|web/controller/admin_account_conversion_test\.go|web/controller/admin\.go)$' <<<"$files"; then
+            echo "controller=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "controller=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(web/html/admins\.html|web/admin_roles_browser_test\.go|test_unit/admin_roles_browser_test\.cjs|web/translation/translate\.[A-Za-z_]+\.toml)$' <<<"$files"; then
+            echo "browser=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "browser=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  service-batch-transfer:
+    needs: changes
+    if: needs.changes.outputs.service == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify new multi-client and pre-paid ownership safeguards
+        run: go test ./web/service -run '^(TestConvertAdminToRepresentativeConvertsMultipleClientsInOneTransaction|TestConvertAdminToRepresentativeRejectsExistingPrepaidRepresentativeOwnership)$' -count=1 -timeout 5m
+
+
+  legacy-prepaid-balance-transfer:
+    needs: changes
+    if: needs.changes.outputs.prepaid_batch == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify prepaid transfer rejection preserves both balances and owner
+        run: go test ./web/service -run '^TestTransferOwnershipBatchRejectsLegacyPrepaidProfileWithoutChangingBalanceOrOwner$' -count=1 -timeout 5m
+
+  controller-batch-transfer:
+    needs: changes
+    if: needs.changes.outputs.controller == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify panel-owner conversion endpoint and denial
+        run: go test ./web/controller -run '^(TestPanelOwnerAdminConversionEndpointPreservesAdminIdentity|TestNonPanelOwnerCannotConvertAdministrator)$' -count=1 -timeout 5m
+
+  ownership-static-analysis:
+    needs: changes
+    if: needs.changes.outputs.service_code == 'true' || needs.changes.outputs.controller_code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Vet ownership packages
+        run: go vet ./web/service ./web/controller
+
+
+  ownership-service-race:
+    needs: changes
+    if: needs.changes.outputs.conversion_race == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Race detector for multi-client ownership conversion and rollback
+        run: go test -race ./web/service -run '^TestConvertAdminToRepresentative' -count=1 -timeout 10m
+
+  ownership-controller-race:
+    needs: changes
+    if: needs.changes.outputs.conversion_race == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Race detector for owner-only conversion endpoint and access denial
+        run: go test -race ./web/controller -run '^(TestPanelOwnerAdminConversionEndpointPreservesAdminIdentity|TestNonPanelOwnerCannotConvertAdministrator)$' -count=1 -timeout 10m
+
+  admin-conversion-browser:
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.browser == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install Chromium browser test runtime
+        run: |
+          npm install --prefix /tmp/vpn-ui-browser-tests playwright@1.62.1 --no-audit --no-fund
+          /tmp/vpn-ui-browser-tests/node_modules/.bin/playwright install --with-deps chromium
+      - name: Verify admin-to-representative conversion in all panel locales
+        run: |
+          export NODE_PATH=/tmp/vpn-ui-browser-tests/node_modules
+          export NODE_UI_CHROME=$(node -e 'console.log(require("playwright").chromium.executablePath())')
+          RUN_NODE_UI_BROWSER=1 go test ./web -run '^TestAdminRolesBrowserRuntime$' -count=1 -timeout 20m
+ <<<"$files"; then
             echo "conversion_race=true" >> "$GITHUB_OUTPUT"
           else
             echo "conversion_race=false" >> "$GITHUB_OUTPUT"
