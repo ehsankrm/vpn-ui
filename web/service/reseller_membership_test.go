@@ -102,8 +102,22 @@ func newMembershipFixture(t *testing.T, profile model.ResellerProfile, charged i
 	if len(soldTotals) > 1 {
 		awayTotal = soldTotals[1]
 	}
+	if err := db.AutoMigrate(&model.ClientGroup{}, &model.GroupInbound{}); err != nil {
+		t.Fatalf("migrate Group membership tables: %v", err)
+	}
 	home := seedMembershipInbound(t, 43001, model.VMESS, soldAndHouse("sold-one", homeTotal))
 	away := seedMembershipInbound(t, 43002, model.VMESS, soldAndHouse("sold-one", awayTotal))
+	// Both Inbounds belong to one business Group. The account's two serving
+	// projections are therefore covered by one unambiguous Group scope.
+	group := model.ClientGroup{Name: "reseller-membership-group"}
+	if err := db.Create(&group).Error; err != nil {
+		t.Fatalf("create membership Group: %v", err)
+	}
+	for _, inbound := range []*model.Inbound{home, away} {
+		if err := db.Create(&model.GroupInbound{GroupID: group.ID, InboundID: inbound.Id}).Error; err != nil {
+			t.Fatalf("map inbound %d to membership Group: %v", inbound.Id, err)
+		}
+	}
 
 	// ONE traffic row for the account, naming the home inbound: that is the whole
 	// point of the accounts layer, and it is what every "which inbound is this on"
