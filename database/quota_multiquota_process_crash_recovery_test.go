@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 )
 
@@ -35,7 +37,7 @@ func (a *stageDHCrashAtAckAdapter) Acknowledge(context.Context, string) error {
 
 func stageDHMultiQuotaCrashFixture(t *testing.T, db *gorm.DB) (CollectorSourceDescriptor, CollectorSourceBatch, stageDHMultiQuotaCrashMapper) {
 	t.Helper()
-	now := time.Now().Unix()
+	now := int64(1700000000)
 	quotas := []model.Quota{
 		{OwnerUserID: 81, Name: "crash-silver", GroupID: 8, State: model.QuotaStateActive, CreatedAt: now},
 		{OwnerUserID: 81, Name: "crash-bronze", GroupID: 8, State: model.QuotaStateActive, CreatedAt: now + 1},
@@ -174,7 +176,7 @@ func TestMultiQuotaCollectorProcessCrashAfterCommitBeforeAck(t *testing.T) {
 	if err := reopened.Where("source_id = ? AND generation_key = ?", source.Id, desc.GenerationKey).First(&generation).Error; err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().Unix()
+	now := int64(1700000000)
 	event := model.CollectorJournal{SourceID: source.Id, GenerationID: generation.Id,
 		EventKey: "multi-quota-crash-event-1", StreamKey: desc.StreamKey, Sequence: 1,
 		ClientIdentity: "multi-quota-crash@example.test", GroupID: 8, Direction: "download",
