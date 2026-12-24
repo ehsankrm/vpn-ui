@@ -858,6 +858,20 @@ func RefundQuotaClientByEmailForGroupTx(tx *gorm.DB, groupID int, email, reason,
 	if err != nil || qt == nil {
 		return 0, err
 	}
+	// Legacy pre-Group schemas use AccountInbound as their authoritative
+	// membership table. Preserve the old "still assigned => do not refund"
+	// guard only when AccountGroup has not been installed.
+	if !tx.Migrator().HasTable(&model.AccountGroup{}) && tx.Migrator().HasTable(&model.AccountInbound{}) {
+		var legacyMembership int64
+		if err := tx.Model(&model.AccountInbound{}).
+			Where("account_id = ? AND inbound_id = ?", acc.Id, groupID).
+			Count(&legacyMembership).Error; err != nil {
+			return 0, err
+		}
+		if legacyMembership > 0 {
+			return 0, nil
+		}
+	}
 	if tx.Migrator().HasTable(&model.AccountGroup{}) {
 		var currentMembership int64
 		if err := tx.Model(&model.AccountGroup{}).
