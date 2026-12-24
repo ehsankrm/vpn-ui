@@ -12,6 +12,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 )
 
+// This combines Stage B's durable collector ACK boundary with split multi-quota ledger effects.
 type stageDHMultiQuotaCrashMapper struct {
 	effects []model.QuotaLedgerEntry
 }
