@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/mhsanaei/3x-ui/v2/database"
@@ -24,8 +25,23 @@ func seedInboundWithClients(t *testing.T, protocol model.Protocol, port int, cli
 		UserId: 1, Tag: string(protocol) + "-inbound", Port: port,
 		Protocol: protocol, Enable: true, Settings: string(settings),
 	}
-	if err := database.GetDB().Create(inbound).Error; err != nil {
+	db := database.GetDB()
+	if err := db.Create(inbound).Error; err != nil {
 		t.Fatalf("create inbound: %v", err)
+	}
+	// Every ordinary test inbound belongs to one real business Group. The account
+	// may still have no AccountGroup membership (the parked-account fixtures rely
+	// on that distinction), but quota paths must never infer a Group from an
+	// Inbound ID or silently accept an unmapped inbound.
+	if err := db.AutoMigrate(&model.ClientGroup{}, &model.GroupInbound{}); err != nil {
+		t.Fatalf("migrate Group membership tables: %v", err)
+	}
+	group := &model.ClientGroup{Name: fmt.Sprintf("test-inbound-%d", inbound.Id)}
+	if err := db.Create(group).Error; err != nil {
+		t.Fatalf("create Group for inbound %d: %v", inbound.Id, err)
+	}
+	if err := db.Create(&model.GroupInbound{GroupID: group.ID, InboundID: inbound.Id}).Error; err != nil {
+		t.Fatalf("map inbound %d to Group %d: %v", inbound.Id, group.ID, err)
 	}
 	return inbound
 }
