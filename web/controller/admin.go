@@ -2,6 +2,7 @@ package controller
 
 import (
 	"net/http"
+	"errors"
 	"strconv"
 
 	"github.com/mhsanaei/3x-ui/v2/database/model"
@@ -94,6 +95,7 @@ func (a *AdminController) initRouter(g *gin.RouterGroup) {
 	g.POST("/add", a.add)
 	g.POST("/update/:id", a.update)
 	g.POST("/del/:id", a.del)
+	g.POST("/convert/:id/representative", a.convertRepresentative)
 	g.POST("/reassign/:from/:to", a.reassign)
 }
 
@@ -208,6 +210,32 @@ func (a *AdminController) del(c *gin.Context) {
 		return
 	}
 	jsonMsg(c, I18nWeb(c, "pages.admins.del"), nil)
+}
+
+func (a *AdminController) convertRepresentative(c *gin.Context) {
+	actor := session.GetLoginUser(c)
+	if actor == nil || !actor.IsPanelOwner {
+		deny(c, http.StatusForbidden, "pages.admins.ownerOnly", landingPath(c))
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		jsonMsg(c, I18nWeb(c, "pages.admins.edit"), errors.New("invalid administrator id"))
+		return
+	}
+	var input struct {
+		RepresentativeRoleID int `json:"representativeRoleId" form:"representativeRoleId" binding:"required,gt=0"`
+	}
+	if err := c.ShouldBind(&input); err != nil {
+		jsonMsg(c, I18nWeb(c, "pages.admins.edit"), err)
+		return
+	}
+	if err := (&service.AccountService{}).ConvertAdminToRepresentative(actor, id, input.RepresentativeRoleID); err != nil {
+		jsonMsg(c, I18nWeb(c, "pages.admins.edit"), err)
+		return
+	}
+	(&service.XrayService{}).SetToNeedRestart()
+	jsonMsg(c, I18nWeb(c, "pages.admins.edit"), nil)
 }
 
 func (a *AdminController) reassign(c *gin.Context) {
