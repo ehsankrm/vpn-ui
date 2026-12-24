@@ -78,6 +78,10 @@
                           <a-icon type="swap"></a-icon>
                           <span>{{ i18n "pages.admins.reassign" }}</span>
                         </a-menu-item>
+                        <a-menu-item v-if="isPanelOwner && !admin.isSuperAdmin && !admin.isPanelOwner" @click="convertAdmin(admin)">
+                          <a-icon type="retweet"></a-icon>
+                          <span>Convert to representative</span>
+                        </a-menu-item>
                         <a-menu-item :disabled="admin.id === currentAdminId || admin.isPanelOwner" @click="delAdmin(admin)">
                           <span :style="{ color: admin.id === currentAdminId ? undefined : 'var(--error)' }">
                             <a-icon type="delete"></a-icon>
@@ -181,6 +185,7 @@
       spinning: false,
       admins: [],
       roles: [],
+      representativeRoles: [],
       isPanelOwner: {{ if .perms.panelOwner }}true{{ else }}false{{ end }},
       roleModal: {visible:false,loading:false,id:0,name:'',permissions:[]},
       roleColumns:[
@@ -250,6 +255,34 @@
       async loadRoles() {
         const msg=await HttpUtil.get('/panel/admins/roles');
         if (msg && msg.success) this.roles=msg.obj || [];
+      },
+      async loadRepresentativeRoles() {
+        const msg=await HttpUtil.get('/panel/resellers/roles');
+        if (msg && msg.success) this.representativeRoles=(msg.obj || []).filter(role => !role.isOwner);
+      },
+      convertAdmin(admin) {
+        if (!this.isPanelOwner || !admin || admin.isSuperAdmin || admin.isPanelOwner) return;
+        if (!this.representativeRoles.length) {
+          this.$message.error('Create a representative role before converting an administrator.');
+          return;
+        }
+        let roleId=this.representativeRoles[0].id;
+        this.$confirm({
+          title:'Convert administrator to representative?',
+          content:(h)=>h('div',[
+            h('p','This keeps the same user ID and username, moves all confirmed client ownership and Group access atomically, preserves quota and ledger records, and invalidates existing sessions. Ambiguous ownership or incomplete legacy quota coverage will block the conversion.'),
+            h('p','Administrator: '+admin.username),
+            h('a-select',{props:{defaultValue:roleId,style:'width:100%'},on:{change:value=>{roleId=value;}}},
+              this.representativeRoles.map(role=>h('a-select-option',{props:{value:role.id}},role.name)))
+          ]),
+          class:themeSwitcher.currentTheme,
+          okText:'Convert',
+          cancelText:'Cancel',
+          onOk:async()=>{
+            const msg=await HttpUtil.post('/panel/admins/convert/'+admin.id+'/representative',{representativeRoleId:roleId});
+            if(msg && msg.success) await Promise.all([this.loadAdmins(),this.loadRoles()]);
+          }
+        });
       },
       canEditRole(role) {return !role.ownerAssigned || this.isPanelOwner;},
       openRole(role) {this.roleModal={visible:true,loading:false,id:role ? role.id : 0,name:role ? role.name : '',permissions:role ? role.permissions.slice() : []};},
@@ -356,6 +389,7 @@
     async mounted() {
       await this.loadPermissions();
       await this.loadRoles();
+      if (this.isPanelOwner) await this.loadRepresentativeRoles();
       await this.loadGroups();
       await this.loadAdmins(true);
       await this.loadQuotaPolicies();
