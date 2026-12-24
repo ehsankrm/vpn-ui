@@ -101,7 +101,7 @@ jobs:
 
   admin-conversion-browser:
     needs: changes
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.browser == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
