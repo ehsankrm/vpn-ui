@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -36,7 +37,7 @@ const (
 	softetherConfigRoot      = "/etc/vpn-ui-softether"
 	softetherSystemdUnit     = "vpn-ui-softether.service"
 	softetherSystemdUnitPath = "/etc/systemd/system/" + softetherSystemdUnit
-	softetherAvailableVer    = "5.02.5187"
+	softetherAvailableVer    = "5.2.5192"
 )
 
 var softetherOpMu sync.Mutex
@@ -1265,31 +1266,15 @@ func installOrUpgradeSoftEtherBinary(emit func(ProvisionStep), mode, arch string
 		return nil
 	}
 
-	// Install build/runtime prerequisites if package manager is available.
-	if pm := detectPackageManager(); pm != nil && !softetherInstalled() {
-		for _, pkg := range []string{"libssl3", "zlib1g"} {
-			_, _ = pm.installPackage(pkg)
-		}
-	}
-
-	// If not yet installed (or update/reinstall requested) and online, try distro/official release tarball with SHA-256 verification.
+	// If not yet installed (or update/reinstall requested) and online, build only from the checksum-pinned official source release.
 	if !softetherInstalled() || mode == "update" || mode == "reinstall" {
-		if pm := detectPackageManager(); pm != nil && !softetherInstalled() {
-			if _, err := pm.installPackage("softether-vpnserver"); err == nil && softetherInstalled() {
-				emit(ProvisionStep{Name: "softether package", OK: true, Msg: "installed via " + pm.name})
-				if backupDir != "" {
-					_ = os.RemoveAll(backupDir)
-				}
-				return nil
-			}
-		}
 		stageDir, err := os.MkdirTemp("", "vpnui-softether-stage-*")
 		if err != nil {
 			return err
 		}
 		defer os.RemoveAll(stageDir)
 		tarURL := softetherDownloadURL(arch)
-		tarPath := filepath.Join(stageDir, "softether.tar.gz")
+		tarPath := filepath.Join(stageDir, "softether.tar.xz")
 		if err := downloadAndVerifySHA256(tarURL, tarPath, softetherPinnedSHA256(arch)); err != nil {
 			if backupDir != "" {
 				restoreSoftEtherBackup(backupDir)
@@ -1298,6 +1283,10 @@ func installOrUpgradeSoftEtherBinary(emit func(ProvisionStep), mode, arch string
 			emit(ProvisionStep{Name: "softether download", OK: false, Msg: sanitizeSecretLog(err.Error())})
 			return err
 		}
+		emit(ProvisionStep{
+			Name: "softether crypto build options", OK: true, Warn: true,
+			Msg: "optional post-quantum OQS provider is disabled because the pinned upstream 5.2.5192 OQS submodules do not compile together on common OpenSSL 3.0 systems; standard SoftEther TLS remains enabled",
+		})
 		if err := extractSoftEtherTarball(tarPath, softetherInstallDir); err != nil {
 			if backupDir != "" {
 				restoreSoftEtherBackup(backupDir)
@@ -1324,23 +1313,204 @@ func restoreSoftEtherBackup(backupDir string) {
 }
 
 func softetherDownloadURL(arch string) string {
-	switch arch {
-	case "arm64":
-		return "https://github.com/SoftEtherVPN/SoftEtherVPN/releases/download/v" + softetherAvailableVer + "/softether-vpnserver-v" + softetherAvailableVer + "-linux-arm64.tar.gz"
-	default:
-		return "https://github.com/SoftEtherVPN/SoftEtherVPN/releases/download/v" + softetherAvailableVer + "/softether-vpnserver-v" + softetherAvailableVer + "-linux-x64.tar.gz"
-	}
+	// SoftEther publishes Linux source archives, not Linux server binaries, in
+	// the official GitHub release. The archive is platform-independent; the
+	// installer builds native vpnserver/vpncmd binaries on the target host.
+	return "https://github.com/SoftEtherVPN/SoftEtherVPN/releases/download/" +
+		softetherAvailableVer + "/SoftEtherVPN-" + softetherAvailableVer + ".tar.xz"
 }
 
-// softetherPinnedChecksums holds verified SHA-256 checksums for official
-// SoftEther releases. Unpinned architectures/versions fail closed.
+// The SHA-256 is the digest published by GitHub for the official 5.2.5192
+// source-release asset. It is intentionally identical for amd64 and arm64.
 var softetherPinnedChecksums = map[string]string{
-	"amd64": "",
-	"arm64": "",
+	"amd64": "2f0c529afbc6d2327a5be43d7a0efdbdb913f90c8eaa05d813bec8f0191523a0",
+	"arm64": "2f0c529afbc6d2327a5be43d7a0efdbdb913f90c8eaa05d813bec8f0191523a0",
 }
 
 func softetherPinnedSHA256(arch string) string {
 	return strings.TrimSpace(softetherPinnedChecksums[arch])
+}
+
+func softEtherBuildPackages(manager string) []string {
+	switch manager {
+	case "apt":
+		return []string{"cmake", "gcc", "g++", "make", "pkg-config", "libncurses-dev", "libssl-dev", "libsodium-dev", "libreadline-dev", "zlib1g-dev"}
+	case "dnf", "yum":
+		return []string{"cmake", "gcc", "gcc-c++", "make", "pkgconf-pkg-config", "ncurses-devel", "openssl-devel", "libsodium-devel", "readline-devel", "zlib-devel"}
+	case "zypper":
+		return []string{"cmake", "gcc", "gcc-c++", "make", "pkg-config", "ncurses-devel", "libopenssl-devel", "libsodium-devel", "readline-devel", "zlib-devel"}
+	case "pacman":
+		return []string{"cmake", "gcc", "make", "pkgconf", "ncurses", "openssl", "libsodium", "readline", "zlib"}
+	case "apk":
+		return []string{"cmake", "build-base", "pkgconf", "ncurses-dev", "openssl-dev", "libsodium-dev", "readline-dev", "zlib-dev", "libiconv-dev"}
+	default:
+		return nil
+	}
+}
+
+func ensureSoftEtherBuildDependencies() error {
+	pm := detectPackageManager()
+	if pm != nil {
+		packages := softEtherBuildPackages(pm.name)
+		if len(packages) == 0 {
+			return fmt.Errorf("unsupported package manager %q for building SoftEther", pm.name)
+		}
+		for _, pkg := range packages {
+			if _, err := pm.installPackage(pkg); err != nil {
+				return fmt.Errorf("install SoftEther build dependency %s: %w", pkg, err)
+			}
+		}
+	}
+	for _, tool := range []string{"tar", "cmake", "gcc", "g++", "make", "pkg-config"} {
+		if !commandExists(tool) {
+			return fmt.Errorf("SoftEther source build requires %s; install the build dependencies for this distribution", tool)
+		}
+	}
+	return nil
+}
+
+func runSoftEtherBuildCommand(ctx context.Context, dir, name string, args ...string) error {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = dir
+	// The official 5.2.5192 source archive pins oqs-provider/liboqs revisions
+	// whose HQC API symbols do not match on OpenSSL 3.0 distributions. OQS is
+	// optional upstream; disable that bundled provider rather than ship a build
+	// that fails or silently mix incompatible submodule revisions.
+	cmd.Env = append(os.Environ(), "CMAKE_FLAGS=-DOQS_ENABLE=OFF")
+	if strings.EqualFold(osReleaseField("ID"), "alpine") {
+		cmd.Env = append(cmd.Env, "USE_MUSL=YES")
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%s %s failed: %w: %s", name, strings.Join(args, " "), err, lastNonEmptyLine(string(out)))
+	}
+	return nil
+}
+
+func copySoftEtherArtifact(src, dst string, mode os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(out, in)
+	syncErr := out.Sync()
+	closeErr := out.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	if syncErr != nil {
+		return syncErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Chmod(dst, mode)
+}
+
+// installSoftEtherBuildArtifacts stages every required file before replacing
+// the active binaries. If any rename fails, it restores the previous set.
+func installSoftEtherBuildArtifacts(buildDir, destDir string) error {
+	artifacts := []struct {
+		name string
+		mode os.FileMode
+	}{
+		{name: "vpnserver", mode: 0o755},
+		{name: "vpncmd", mode: 0o755},
+		{name: "hamcore.se2", mode: 0o644},
+	}
+	for _, item := range artifacts {
+		info, err := os.Stat(filepath.Join(buildDir, item.name))
+		if err != nil {
+			return fmt.Errorf("SoftEther build did not produce %s: %w", item.name, err)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("SoftEther build artifact %s is not a regular file", item.name)
+		}
+	}
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return err
+	}
+	stageDir, err := os.MkdirTemp(destDir, ".vpn-ui-softether-stage-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stageDir)
+	backupDir, err := os.MkdirTemp(destDir, ".vpn-ui-softether-backup-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(backupDir)
+	for _, item := range artifacts {
+		if err := copySoftEtherArtifact(filepath.Join(buildDir, item.name), filepath.Join(stageDir, item.name), item.mode); err != nil {
+			return fmt.Errorf("stage SoftEther %s: %w", item.name, err)
+		}
+	}
+
+	backedUp := make([]string, 0, len(artifacts))
+	installed := make([]string, 0, len(artifacts))
+	rollback := func() {
+		for _, name := range installed {
+			_ = os.Remove(filepath.Join(destDir, name))
+		}
+		for _, name := range backedUp {
+			_ = os.Rename(filepath.Join(backupDir, name), filepath.Join(destDir, name))
+		}
+	}
+	for _, item := range artifacts {
+		target := filepath.Join(destDir, item.name)
+		if _, err := os.Lstat(target); err == nil {
+			if err := os.Rename(target, filepath.Join(backupDir, item.name)); err != nil {
+				rollback()
+				return fmt.Errorf("backup existing SoftEther %s: %w", item.name, err)
+			}
+			backedUp = append(backedUp, item.name)
+		} else if !os.IsNotExist(err) {
+			rollback()
+			return err
+		}
+	}
+	for _, item := range artifacts {
+		if err := os.Rename(filepath.Join(stageDir, item.name), filepath.Join(destDir, item.name)); err != nil {
+			rollback()
+			return fmt.Errorf("activate SoftEther %s: %w", item.name, err)
+		}
+		installed = append(installed, item.name)
+	}
+	return nil
+}
+
+// extractSoftEtherTarball builds the official, checksum-pinned source release
+// for the host architecture and atomically stages vpnserver, vpncmd and hamcore.
+func extractSoftEtherTarball(tarPath, destDir string) error {
+	if err := ensureSoftEtherBuildDependencies(); err != nil {
+		return err
+	}
+	sourceDir, err := os.MkdirTemp("", "vpnui-softether-source-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(sourceDir)
+	out, err := exec.Command("tar", "-xJf", tarPath, "-C", sourceDir, "--strip-components=1").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("SoftEther source archive extraction failed: %w: %s", err, lastNonEmptyLine(string(out)))
+	}
+	if _, err := os.Stat(filepath.Join(sourceDir, "configure")); err != nil {
+		return fmt.Errorf("official SoftEther source archive is missing configure: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	if err := runSoftEtherBuildCommand(ctx, sourceDir, "./configure"); err != nil {
+		return err
+	}
+	if err := runSoftEtherBuildCommand(ctx, sourceDir, "make", "-C", "build", "-j2"); err != nil {
+		return err
+	}
+	return installSoftEtherBuildArtifacts(filepath.Join(sourceDir, "build"), destDir)
 }
 
 func downloadAndVerifySHA256(url, dest, expectedSHA256 string) error {
@@ -1373,14 +1543,7 @@ func downloadAndVerifySHA256(url, dest, expectedSHA256 string) error {
 	return nil
 }
 
-func extractSoftEtherTarball(tarPath, destDir string) error {
-	_ = os.MkdirAll(destDir, 0o755)
-	out, err := exec.Command("tar", "-xzf", tarPath, "-C", destDir, "--strip-components=1").CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("tar extract failed: %v: %s", err, strings.TrimSpace(string(out)))
-	}
-	return nil
-}
+
 
 func ensureSoftEtherSystemdUnit() error {
 	if !commandExists("systemctl") {
