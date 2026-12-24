@@ -5,6 +5,7 @@ on:
     paths:
       - "web/service/accountowner.go"
       - "web/service/accountowner_batch_test.go"
+      - "web/service/accountowner_conversion_test.go"
       - "web/controller/clients.go"
       - "web/controller/admin_account_ownership_batch_test.go"
       - ".github/workflows/ownership-batch-transfer.yml"
@@ -30,7 +31,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Verify Group-scoped multi-client transfer
-        run: go test ./web/service -run '^TestTransferOwnershipBatchUsesGroupAccessWithoutInboundGrants$' -count=1 -timeout 5m
+        run: go test ./web/service -run '^TestConvertAdminToRepresentative' -count=1 -timeout 5m
 
   controller-batch-transfer:
     if: github.event_name != 'pull_request' || github.event.action != 'synchronize'
