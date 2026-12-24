@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/database"
@@ -209,4 +210,267 @@ func (s *AccountService) transferOwnershipTx(tx *gorm.DB, actor *model.User, acc
 			return database.RepairLegacyOwnerEvents(tx, accountID, target.Id, target.Username)
 		}
 		return nil
+}
+
+
+// ConvertAdminToRepresentative converts an administrator in place. The user ID,
+// username, credentials and existing quota ownership remain stable; all client
+// ownership and Group grants are migrated atomically.
+func (s *AccountService) ConvertAdminToRepresentative(actor *model.User, adminID, roleID int) error {
+	if actor == nil || !actor.IsPanelOwner {
+		return errors.New("only the panel owner can convert an administrator")
+	}
+	if adminID <= 0 || roleID <= 0 || adminID == actor.Id {
+		return errors.New("invalid administrator or representative role")
+	}
+	return database.AccountAuditTransaction(database.GetDB(), func(tx *gorm.DB) error {
+		var admin model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&admin, adminID).Error; err != nil {
+			return err
+		}
+		if admin.IsPanelOwner || admin.IsSuperAdmin || admin.IsReseller || admin.RepresentativeRoleID != 0 {
+			return errors.New("selected user is not a convertible administrator")
+		}
+		var role model.RepresentativeRole
+		if err := tx.First(&role, roleID).Error; err != nil {
+			return err
+		}
+		if role.IsOwner {
+			return errors.New("the owner role cannot be assigned to a representative")
+		}
+		var profileCount int64
+		if err := tx.Model(&model.ResellerProfile{}).Where("user_id = ?", adminID).Count(&profileCount).Error; err != nil {
+			return err
+		}
+		if profileCount != 0 {
+			return errors.New("administrator already has a representative profile")
+		}
+
+		// Ownership must be explicitly confirmed. Inferred/legacy ownership is
+		// deliberately not silently converted into a representative sale.
+		var ambiguous int64
+		if err := tx.Model(&model.Account{}).
+			Where("owner_admin_id = ? AND owner_confirmed = ?", adminID, false).
+			Count(&ambiguous).Error; err != nil {
+			return err
+		}
+		if ambiguous > 0 {
+			return fmt.Errorf("%d client account(s) still have unconfirmed ownership", ambiguous)
+		}
+		var inferred int64
+		if err := tx.Model(&model.Account{}).
+			Where("inferred_owner_id = ? AND owner_confirmed = ?", adminID, false).
+			Count(&inferred).Error; err != nil {
+			return err
+		}
+		if inferred > 0 {
+			return fmt.Errorf("%d client account(s) have inferred-only ownership", inferred)
+		}
+
+		var accounts []model.Account
+		if err := tx.Where("owner_admin_id = ? AND owner_confirmed = ?", adminID, true).
+			Order("id ASC").Find(&accounts).Error; err != nil {
+			return err
+		}
+		accountIDs := make([]int, 0, len(accounts))
+		for _, account := range accounts {
+			accountIDs = append(accountIDs, account.Id)
+		}
+
+		// Stage G's one initial owner quota is the source of truth for the
+		// existing accounts. Refuse conversion if any current client is missing
+		// its migrated allocation; never mint a replacement balance here.
+		if len(accountIDs) > 0 {
+			var legacyQuota model.Quota
+			quotaName := fmt.Sprintf("legacy-owner-%d", adminID)
+			if err := tx.Where("owner_user_id = ? AND name = ? AND state = ?", adminID, quotaName, model.QuotaStateActive).
+				First(&legacyQuota).Error; err != nil {
+				return fmt.Errorf("initial legacy owner quota is not ready: %w", err)
+			}
+			var allocated int64
+			if err := tx.Model(&model.QuotaAllocation{}).
+				Where("quota_id = ? AND account_id IN ?", legacyQuota.Id, accountIDs).
+				Distinct("account_id").Count(&allocated).Error; err != nil {
+				return err
+			}
+			if allocated != int64(len(accountIDs)) {
+				return fmt.Errorf("legacy owner quota covers %d of %d client accounts", allocated, len(accountIDs))
+			}
+		}
+
+		// Convert the administrator's existing access into Group grants only.
+		// Every inbound must resolve to exactly one business Group.
+		groupSet := map[int]bool{}
+		if admin.GroupAccess {
+			var ids []int
+			if err := tx.Model(&model.AdminGroupAccess{}).Where("user_id = ?", adminID).Order("group_id").Pluck("group_id", &ids).Error; err != nil {
+				return err
+			}
+			for _, id := range ids {
+				groupSet[id] = true
+			}
+		} else {
+			var grants []model.InboundAccess
+			if err := tx.Where("user_id = ? AND pending_group = ?", adminID, false).Order("inbound_id").Find(&grants).Error; err != nil {
+				return err
+			}
+			for _, grant := range grants {
+				var mappings []model.GroupInbound
+				if err := tx.Where("inbound_id = ?", grant.InboundId).Find(&mappings).Error; err != nil {
+					return err
+				}
+				if len(mappings) != 1 {
+					return fmt.Errorf("inbound %d does not map to exactly one Group", grant.InboundId)
+				}
+				groupSet[mappings[0].GroupID] = true
+			}
+			var pending int64
+			if err := tx.Model(&model.InboundAccess{}).
+				Where("user_id = ? AND pending_group = ?", adminID, true).Count(&pending).Error; err != nil {
+				return err
+			}
+			if pending > 0 {
+				return errors.New("administrator has ungrouped pending inbound access")
+			}
+		}
+
+		accountGroups := make(map[int]map[int]bool, len(accounts))
+		for _, account := range accounts {
+			var memberships []model.AccountInbound
+			if err := tx.Where("account_id = ?", account.Id).Order("inbound_id").Find(&memberships).Error; err != nil {
+				return err
+			}
+			if len(memberships) == 0 {
+				return fmt.Errorf("client %s has no inbound membership", account.Email)
+			}
+			for _, membership := range memberships {
+				var mappings []model.GroupInbound
+				if err := tx.Where("inbound_id = ?", membership.InboundId).Find(&mappings).Error; err != nil {
+					return err
+				}
+				if len(mappings) != 1 {
+					return fmt.Errorf("client %s has an inbound without exactly one Group", account.Email)
+				}
+				gid := mappings[0].GroupID
+				if !groupSet[gid] {
+					return fmt.Errorf("administrator does not have Group access required by client %s", account.Email)
+				}
+				if accountGroups[account.Id] == nil {
+					accountGroups[account.Id] = map[int]bool{}
+				}
+				accountGroups[account.Id][gid] = true
+			}
+			// Preserve any explicit client Group assignment in addition to the
+			// Groups inferred from its active inbound memberships.
+			var existing []model.AccountGroup
+			if err := tx.Where("account_id = ?", account.Id).Find(&existing).Error; err != nil {
+				return err
+			}
+			for _, membership := range existing {
+				if !groupSet[membership.GroupID] {
+					return fmt.Errorf("administrator lacks access to client %s Group %d", account.Email, membership.GroupID)
+				}
+				accountGroups[account.Id][membership.GroupID] = true
+			}
+		}
+
+		groupIDs := make([]int, 0, len(groupSet))
+		for id := range groupSet {
+			if id <= 0 {
+				return errors.New("invalid Group grant")
+			}
+			groupIDs = append(groupIDs, id)
+		}
+		inboundIDs, err := groupInboundIDs(tx, groupIDs)
+		if err != nil {
+			return err
+		}
+		if len(groupIDs) > 0 {
+			var roleGroups []model.ClientGroup
+			if err := tx.Where("id IN ?", groupIDs).Find(&roleGroups).Error; err != nil {
+				return err
+			}
+			if len(roleGroups) != len(groupIDs) {
+				return errors.New("one or more assigned Groups no longer exist")
+			}
+			for _, group := range roleGroups {
+				if group.Disabled {
+					return fmt.Errorf("Group %d is disabled and cannot be assigned to a representative", group.ID)
+				}
+			}
+			if err := enforceRoleInboundAccess(&role, inboundIDs); err != nil {
+				return err
+			}
+		}
+
+		// Preserve all existing quota/lot/allocation/ledger rows by keeping the
+		// exact same User ID. Only the compatibility reseller profile and client
+		// ownership baselines are introduced.
+		if err := tx.Create(&model.ResellerProfile{
+			UserId:           adminID,
+			ConsumptionBased: true,
+			Unlimited:        false,
+			CreatedBy:        actor.Id,
+		}).Error; err != nil {
+			return err
+		}
+		for _, account := range accounts {
+			var traffic xray.ClientTraffic
+			if err := tx.Where("LOWER(TRIM(email)) = ?", accountKey(account.Email)).First(&traffic).Error; err != nil {
+				return fmt.Errorf("load current traffic for %s: %w", account.Email, err)
+			}
+			var membership model.AccountInbound
+			if err := tx.Where("account_id = ?", account.Id).Order("inbound_id ASC").First(&membership).Error; err != nil {
+				return err
+			}
+			var existingOwner int64
+			if err := tx.Model(&model.ResellerClient{}).
+				Where("LOWER(TRIM(email)) = ?", accountKey(account.Email)).Count(&existingOwner).Error; err != nil {
+				return err
+			}
+			if existingOwner > 0 {
+				return fmt.Errorf("client %s already has a reseller owner record", account.Email)
+			}
+			if err := tx.Create(&model.ResellerClient{
+				Email: account.Email, UserId: adminID, InboundId: membership.InboundId,
+				AllTimeBase: traffic.AllTime,
+			}).Error; err != nil {
+				return err
+			}
+			for gid := range accountGroups[account.Id] {
+				if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.AccountGroup{
+					AccountID: account.Id, GroupID: gid,
+				}).Error; err != nil {
+					return err
+				}
+			}
+		}
+		for _, gid := range groupIDs {
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.RepresentativeGroupAccess{
+				UserID: adminID, GroupID: gid,
+			}).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Where("user_id = ?", adminID).Delete(&model.AdminGroupAccess{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", adminID).Delete(&model.InboundAccess{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.User{}).Where("id = ?", adminID).Updates(map[string]any{
+			"is_reseller": true,
+			"is_super_admin": false,
+			"permissions": model.Permission(0),
+			"admin_role_id": 0,
+			"representative_role_id": roleID,
+			"group_access": true,
+			"representative_overrides": "",
+			"session_version": gorm.Expr("session_version + 1"),
+		}).Error; err != nil {
+			return err
+		}
+		_, err = reconcileRepresentatives(tx)
+		return err
+	}, database.AccountAudit{ActorID: actor.Id})
 }
