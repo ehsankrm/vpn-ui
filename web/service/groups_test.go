@@ -445,31 +445,22 @@ func setupQuotaScopedGroupApply(t *testing.T, scopeSecondGroup bool) (*GroupServ
 	a := seedInboundWithClients(t, model.VLESS, 43901, []map[string]any{{"email": "quota-multi", "id": "11111111-1111-4111-8111-111111111111", "enable": true, "totalGB": 12345, "expiryTime": 2000000000000}})
 	b := seedInboundWithClients(t, model.VMESS, 43902, []map[string]any{})
 	accounts.MigrationAccounts()
+	db := database.GetDB()
+	if err := db.AutoMigrate(&model.ClientGroup{}, &model.GroupInbound{}, &model.AccountGroup{}); err != nil {
+		t.Fatal(err)
+	}
+	// Deliberately offset Group IDs from Inbound IDs so tests catch accidental
+	// use of protocol identifiers as quota scope identifiers.
+	if err := db.Create(&model.ClientGroup{ID: 9000, Name: "quota-test-offset"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	gs := &GroupService{}
 	if err := gs.Migrate(); err != nil {
 		t.Fatal(err)
 	}
 	root := groupRoot(t)
 	account := noInboundAccount(t, accounts, "quota-multi")
-	if err := database.GetDB().Model(&model.Account{}).Where("id = ?", account.Id).Update("owner_admin_id", root.Id).Error; err != nil {
-		t.Fatal(err)
-	}
-	quota := model.Quota{OwnerUserID: root.Id, Name: "multi-group", GroupID: a.Id, State: model.QuotaStateActive, MaxClients: 10, CreatedAt: 1, UpdatedAt: 1}
-	if err := database.GetDB().Create(&quota).Error; err != nil {
-		t.Fatal(err)
-	}
-	scopedInboundIDs := []int{a.Id}
-	if scopeSecondGroup {
-		scopedInboundIDs = append(scopedInboundIDs, b.Id)
-	}
-	for _, inboundID := range scopedInboundIDs {
-		if err := database.GetDB().Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: inboundID, CreatedAt: 1}).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	const grant int64 = 50000
-	lot := model.QuotaCreditLot{LotKey: "multi-group-lot", QuotaID: quota.Id, OwnerUserID: root.Id, GrantedByUserID: root.Id, GrantedBytes: grant, AvailableBytes: grant, State: model.QuotaLotAvailable, CreatedAt: 1}
-	if err := database.GetDB().Create(&lot).Error; err != nil {
+	if err := db.Model(&model.Account{}).Where("id = ?", account.Id).Update("owner_admin_id", root.Id).Error; err != nil {
 		t.Fatal(err)
 	}
 	groups := mustGroups(t)
@@ -484,7 +475,29 @@ func setupQuotaScopedGroupApply(t *testing.T, scopeSecondGroup bool) (*GroupServ
 		t.Fatalf("no group found for inbound %d", inboundID)
 		return 0
 	}
-	return gs, root, account, groupFor(a.Id), groupFor(b.Id), grant
+	groupA, groupB := groupFor(a.Id), groupFor(b.Id)
+	if groupA == a.Id || groupB == b.Id {
+		t.Fatalf("test requires distinct Group and Inbound IDs: groups=%d,%d inbounds=%d,%d", groupA, groupB, a.Id, b.Id)
+	}
+	quota := model.Quota{OwnerUserID: root.Id, Name: "multi-group", GroupID: groupA, State: model.QuotaStateActive, MaxClients: 10, CreatedAt: 1, UpdatedAt: 1}
+	if err := db.Create(&quota).Error; err != nil {
+		t.Fatal(err)
+	}
+	scopedGroupIDs := []int{groupA}
+	if scopeSecondGroup {
+		scopedGroupIDs = append(scopedGroupIDs, groupB)
+	}
+	for _, groupID := range scopedGroupIDs {
+		if err := db.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: groupID, CreatedAt: 1}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	const grant int64 = 50000
+	lot := model.QuotaCreditLot{LotKey: "multi-group-lot", QuotaID: quota.Id, OwnerUserID: root.Id, GrantedByUserID: root.Id, GrantedBytes: grant, AvailableBytes: grant, State: model.QuotaLotAvailable, CreatedAt: 1}
+	if err := db.Create(&lot).Error; err != nil {
+		t.Fatal(err)
+	}
+	return gs, root, account, groupA, groupB, grant
 }
 
 func TestGroupApplySharesOneQuotaAllocationAcrossAllScopedGroups(t *testing.T) {
@@ -497,8 +510,8 @@ func TestGroupApplySharesOneQuotaAllocationAcrossAllScopedGroups(t *testing.T) {
 	if err := db.Find(&allocations).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(allocations) != 1 || allocations[0].AccountID != account.Id || allocations[0].AssignedBytes != account.TotalGB {
-		t.Fatal("multi-group client must have exactly one shared allocation", allocations)
+	if len(allocations) != 1 || allocations[0].AccountID != account.Id || allocations[0].AssignedBytes != account.TotalGB || allocations[0].GroupID != groupA {
+		t.Fatal("multi-group client must have exactly one Group-scoped allocation", allocations)
 	}
 	var memberships int64
 	if err := db.Model(&model.AccountInbound{}).Where("account_id = ?", account.Id).Count(&memberships).Error; err != nil || memberships != 2 {
@@ -541,11 +554,17 @@ func TestRepresentativeCanAssignClientAcrossMultipleQuotaScopedGroups(t *testing
 	a := seedInboundWithClients(t, model.VLESS, 43911, []map[string]any{{"email": "rep-multi", "id": "11111111-1111-4111-8111-111111111111", "enable": true, "totalGB": 12345, "expiryTime": 2000000000000}})
 	b := seedInboundWithClients(t, model.VMESS, 43912, []map[string]any{})
 	accounts.MigrationAccounts()
+	db := database.GetDB()
+	if err := db.AutoMigrate(&model.ClientGroup{}, &model.GroupInbound{}, &model.AccountGroup{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ClientGroup{ID: 9000, Name: "quota-test-offset"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	gs := &GroupService{}
 	if err := gs.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	db := database.GetDB()
 	var rep model.User
 	rep = model.User{Username: "multi-group-rep", Password: "test", Enable: true, IsReseller: true, GroupAccess: true}
 	if err := db.Create(&rep).Error; err != nil {
@@ -573,12 +592,12 @@ func TestRepresentativeCanAssignClientAcrossMultipleQuotaScopedGroups(t *testing
 			t.Fatal(err)
 		}
 	}
-	quota := model.Quota{OwnerUserID: rep.Id, Name: "rep-multi-group", GroupID: a.Id, State: model.QuotaStateActive, MaxClients: 10, CreatedAt: 1, UpdatedAt: 1}
+	quota := model.Quota{OwnerUserID: rep.Id, Name: "rep-multi-group", GroupID: groupA, State: model.QuotaStateActive, MaxClients: 10, CreatedAt: 1, UpdatedAt: 1}
 	if err := db.Create(&quota).Error; err != nil {
 		t.Fatal(err)
 	}
-	for _, inboundID := range []int{a.Id, b.Id} {
-		if err := db.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: inboundID, CreatedAt: 1}).Error; err != nil {
+	for _, groupID := range []int{groupA, groupB} {
+		if err := db.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: groupID, CreatedAt: 1}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
