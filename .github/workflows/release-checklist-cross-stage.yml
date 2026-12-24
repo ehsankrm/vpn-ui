@@ -48,7 +48,8 @@ jobs:
       - name: Verify failover and gateway with the built Xray binary
         run: VPNUI_TEST_FAILOVER_XRAY="$PWD/corebundle/core/amd64/xray" go test ./web/service -run '^Test(Failover|Gateway)RoutesWithPatchedXray$' -count=1 -timeout 120s
   node-access-billing:
-    name: D-E node access, billing and real data plane
+    if: github.event_name != 'pull_request' || github.event.action != 'synchronize'
+    name: D-E node access, billing and authorization
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -61,11 +62,25 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Verify node provisioning, billing and IPsec lifecycle with race detector
-        if: github.event_name != 'pull_request' || github.event.action != 'synchronize'
         run: go test -race ./nodeagent ./web/service -run 'TestNodeProvision|TestNodeTag|TestNodeDuplicateIncoming|TestNodeSnapshotHistory|TestNodeLegacyZero|TestNodeReportConflict|TestNodeSnapshotRefresh|TestNodeReportAvoids|TestNodeUnchanged|TestNodeBatch|TestNodeIPsec|TestIpsecIsShared|TestDerivedCores' -count=1 -timeout 15m
       - name: Verify administrator, representative and node authorization boundaries
-        if: github.event_name != 'pull_request' || github.event.action != 'synchronize'
         run: go test ./web/controller ./web/service ./web ./nodeagent -run 'TestCrossAdminIsolation|TestResellerIsolation|TestRepresentativeInbound|TestRepresentativeBoundaryPreservesAdministratorAccess|TestRepresentativeUpdate|TestRepresentativeClientRead|TestPasarGuardReadAllDoesNotWidenOwnWrite|TestPasarGuardMissingResetPermission|TestNodeAgentHTTPAuthenticationAndScope|TestNodeAdministrationRejectsRepresentative|TestNodeManagement|TestRepresentativeRoleWritesDeny|TestRepresentativeOverview|TestMigratedGlobalTwoFactorSecretIsNotServed' -count=1 -timeout 10m
+
+  node-real-data-plane:
+    name: D-E real dedicated-node data plane
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build the patched Xray bundle required by the node integration test
+        run: GEO_LEAN=0 bash build/core/build.sh amd64
       - name: Verify real dedicated-node data plane
         run: sudo env "PATH=$PATH" RUN_NODE_INTEGRATION=1 go test ./nodeagent -run '^TestNodeRealDataPlane$' -count=1 -timeout 420s
   offline-install-update-rollback:
