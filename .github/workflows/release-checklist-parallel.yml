@@ -1,0 +1,109 @@
+name: Release checklist parallel gates C-D-E
+
+on:
+  pull_request:
+    branches:
+      - release/v1.1.4-final
+    paths:
+      - "web/service/**"
+      - "cmd/stageg-migrate/**"
+      - ".github/workflows/release-checklist-parallel.yml"
+      - "go.mod"
+      - "go.sum"
+  push:
+    branches:
+      - test/release-gates-cde-parallel-20261224
+    paths:
+      - "web/service/**"
+      - "cmd/stageg-migrate/**"
+      - ".github/workflows/release-checklist-parallel.yml"
+      - "go.mod"
+      - "go.sum"
+
+permissions:
+  contents: read
+
+jobs:
+  migration-preservation-c:
+    name: "C - migration, rollback and preservation"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run migration preservation and rollback tests
+        run: >-
+          go test ./web/service
+          -run '^(TestImportForeignDBBringsDataAndPreservesPanelSettings|TestImportForeignDBRollsBackWhenSchemaMigrationFails|TestImportMigrationUsageDisabledAndIdempotent|TestMigrationAccountsIsAdditiveOnly|TestMigrationAccountsIsIdempotent|TestMigrationCleanupOrphansIsIdempotent)$'
+          -count=1 -timeout 8m
+      - name: Race check migration tests
+        run: >-
+          go test -race ./web/service
+          -run '^(TestImportForeignDBBringsDataAndPreservesPanelSettings|TestImportForeignDBRollsBackWhenSchemaMigrationFails|TestMigrationCleanupOrphansIsIdempotent)$'
+          -count=1 -timeout 10m
+
+  owner-transfer-d:
+    name: "D - account owner transfer and safeguards"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run owner transfer and attribution tests
+        run: >-
+          go test ./web/service
+          -run '^(TestAccountOwnershipTransferPreservesUsageCredentialsAndVisibility|TestAdminDeletionRequiresTransferringOwnedClients|TestLegacyUnattributedClientCanTransferToSecondSuperAdmin|TestUnattributedClientCanBeAssignedToOrdinaryAdmin)$'
+          -count=1 -timeout 8m
+      - name: Race check owner transfer tests
+        run: >-
+          go test -race ./web/service
+          -run '^(TestAccountOwnershipTransferPreservesUsageCredentialsAndVisibility|TestAdminDeletionRequiresTransferringOwnedClients)$'
+          -count=1 -timeout 10m
+
+  ikev2-ipsec-e:
+    name: "E - IKEv2 and IPsec configuration lifecycle"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run IKEv2 and IPsec configuration tests
+        run: >-
+          go test ./web/service
+          -run '^(TestIkev2Admissible|TestIkev2AdmissionSigTracksAccountState|TestIkev2DualNativeAndStrongSwanConfigAndProfiles|TestIpsecAndSoftEtherDokodemoAndRadiusNAS|TestCharonNeededAndSharedRadiusForIpsecAndIkev2|TestMobileConfigXMLValidityAndContainment|TestSharedCharonLifecycleAndAmbiguity|TestIpsecRejectsUnsafeConfigAndSoftEtherRejectsEmptySHA256|TestIpsecEapRequiresCertAndRestrictsPathAndEscapesPsk|TestIKEv2StageDFullLifecycleAndNoDoubleCounting|TestIKEv2StageDRealSwanctlTerminationAndFailClosed|TestIKEv2StageDCompensationAndPSKFailClosed|TestIKEv2StageDCrashRestartAndWorkerRetry)$'
+          -count=1 -timeout 10m
+      - name: Race check IKEv2 lifecycle tests
+        run: >-
+          go test -race ./web/service
+          -run '^(TestIkev2Admissible|TestIkev2AdmissionSigTracksAccountState|TestIKEv2StageDFullLifecycleAndNoDoubleCounting|TestIKEv2StageDCompensationAndPSKFailClosed)$'
+          -count=1 -timeout 12m
+
+  stage-g-cli-safety:
+    name: "C - Stage G CLI safety and preflight"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run Stage G CLI preflight and path safety tests
+        run: go test ./cmd/stageg-migrate -count=1 -timeout 5m
