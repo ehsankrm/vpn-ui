@@ -1,6 +1,11 @@
 package database
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+)
 
 // A source may redeliver an already committed batch after a later batch has
 // advanced the durable checkpoint. Retrying the older payload must verify the
