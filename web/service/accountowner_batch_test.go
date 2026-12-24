@@ -1,0 +1,151 @@
+package service
+
+import (
+	"testing"
+
+	"github.com/mhsanaei/3x-ui/v2/database"
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"github.com/mhsanaei/3x-ui/v2/xray"
+)
+
+func TestTransferOwnershipBatchMovesMultipleClientsAtomically(t *testing.T) {
+	svc := newAccountsDB(t)
+	db := database.GetDB()
+	var root model.User
+	if err := db.Where("is_panel_owner").First(&root).Error; err != nil {
+		t.Fatal(err)
+	}
+	role := model.RepresentativeRole{Name: "batch-owner", Permissions: `{}`, Limits: `{}`, Access: `{}`}
+	if err := db.Create(&role).Error; err != nil {
+		t.Fatal(err)
+	}
+	oldOwner := model.User{Username: "batch-old-owner", Enable: true, IsReseller: true, RepresentativeRoleID: role.ID}
+	newOwner := model.User{Username: "batch-new-owner", Enable: true, IsReseller: true, RepresentativeRoleID: role.ID}
+	for _, user := range []*model.User{&oldOwner, &newOwner} {
+		if err := db.Create(user).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.ResellerProfile{UserId: user.Id, ConsumptionBased: true, Unlimited: true}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var ids []int
+	for i, email := range []string{"batch-transfer-one", "batch-transfer-two"} {
+		in, err := seedTwoInboundAccount(t, svc, email)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := svc.GetAccountByEmail(email)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var traffic xray.ClientTraffic
+		if err := db.Where("email = ?", email).First(&traffic).Error; err != nil {
+			t.Fatal(err)
+		}
+		traffic.AllTime = int64(i+3) * gb
+		if err := db.Save(&traffic).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.ResellerClient{Email: email, UserId: oldOwner.Id, InboundId: in.Id, AllTimeBase: gb}).Error; err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, a.Id)
+	}
+
+	if err := svc.TransferOwnershipBatch(&root, ids, newOwner.Id); err != nil {
+		t.Fatal(err)
+	}
+	var moved int64
+	if err := db.Model(&model.ResellerClient{}).Where("user_id = ? AND email IN ?", newOwner.Id, []string{"batch-transfer-one", "batch-transfer-two"}).Count(&moved).Error; err != nil {
+		t.Fatal(err)
+	}
+	if moved != 2 {
+		t.Fatalf("moved %d of 2 clients", moved)
+	}
+	var retained int64
+	if err := db.Model(&model.ResellerClient{}).Where("user_id = ? AND email IN ?", oldOwner.Id, []string{"batch-transfer-one", "batch-transfer-two"}).Count(&retained).Error; err != nil || retained != 0 {
+		t.Fatalf("old owner retained %d clients: %v", retained, err)
+	}
+	for _, email := range []string{"batch-transfer-one", "batch-transfer-two"} {
+		a, err := svc.GetAccountByEmail(email)
+		if err != nil || a == nil || !a.OwnerConfirmed {
+			t.Fatalf("account ownership not confirmed for %s: %+v %v", email, a, err)
+		}
+		var access int64
+		if err := db.Model(&model.InboundAccess{}).Where("user_id = ? AND inbound_id IN (SELECT inbound_id FROM account_inbounds WHERE account_id = ?)", newOwner.Id, a.Id).Count(&access).Error; err != nil || access == 0 {
+			t.Fatalf("target lacks membership access for %s: %d %v", email, access, err)
+		}
+	}
+	oldProfile, err := (&ResellerService{}).ProfileFor(oldOwner.Id)
+	if err != nil || oldProfile.SpentBytes != 5*gb {
+		t.Fatalf("old owner consumption was not reconciled: %+v %v", oldProfile, err)
+	}
+	newProfile, err := (&ResellerService{}).ProfileFor(newOwner.Id)
+	if err != nil || newProfile.SpentBytes != 0 {
+		t.Fatalf("historical usage charged to new owner: %+v %v", newProfile, err)
+	}
+}
+
+func TestTransferOwnershipBatchRollsBackEarlierClientsOnMidBatchFailure(t *testing.T) {
+	svc := newAccountsDB(t)
+	db := database.GetDB()
+	var root model.User
+	if err := db.Where("is_panel_owner").First(&root).Error; err != nil {
+		t.Fatal(err)
+	}
+	role := model.RepresentativeRole{Name: "batch-rollback", Permissions: `{}`, Limits: `{}`, Access: `{}`}
+	if err := db.Create(&role).Error; err != nil {
+		t.Fatal(err)
+	}
+	oldOwner := model.User{Username: "rollback-old-owner", Enable: true, IsReseller: true, RepresentativeRoleID: role.ID}
+	newOwner := model.User{Username: "rollback-new-owner", Enable: true, IsReseller: true, RepresentativeRoleID: role.ID}
+	for _, user := range []*model.User{&oldOwner, &newOwner} {
+		if err := db.Create(user).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.ResellerProfile{UserId: user.Id, ConsumptionBased: true, Unlimited: true}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	in, err := seedTwoInboundAccount(t, svc, "batch-rollback-client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := svc.GetAccountByEmail("batch-rollback-client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ResellerClient{Email: a.Email, UserId: oldOwner.Id, InboundId: in.Id, AllTimeBase: 0}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.TransferOwnershipBatch(&root, []int{a.Id, 99999999}, newOwner.Id); err == nil {
+		t.Fatal("batch with missing second client unexpectedly succeeded")
+	}
+	var owner model.ResellerClient
+	if err := db.Where("email = ?", a.Email).First(&owner).Error; err != nil || owner.UserId != oldOwner.Id {
+		t.Fatalf("first transfer was not rolled back: %+v %v", owner, err)
+	}
+	reloaded, err := svc.GetAccountByEmail(a.Email)
+	if err != nil || reloaded.OwnerAdminID == newOwner.Id {
+		t.Fatalf("account owner changed despite rollback: %+v %v", reloaded, err)
+	}
+	var grants int64
+	if err := db.Model(&model.InboundAccess{}).Where("user_id = ? AND inbound_id = ?", newOwner.Id, in.Id).Count(&grants).Error; err != nil || grants != 0 {
+		t.Fatalf("target access grant survived rollback: %d %v", grants, err)
+	}
+}
+
+func TestTransferOwnershipBatchRejectsDuplicateAndInvalidIDs(t *testing.T) {
+	svc := newAccountsDB(t)
+	var root model.User
+	if err := database.GetDB().Where("is_panel_owner").First(&root).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, ids := range [][]int{{1, 1}, {0}, nil} {
+		if err := svc.TransferOwnershipBatch(&root, ids, root.Id); err == nil {
+			t.Fatalf("accepted invalid batch ids: %v", ids)
+		}
+	}
+}
