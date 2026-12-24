@@ -20,14 +20,44 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: ownership-batch-transfer-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      service: ${{ steps.filter.outputs.service }}
+      controller: ${{ steps.filter.outputs.controller }}
+      browser: ${{ steps.filter.outputs.browser }}
+    steps:
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            service:
+              - 'web/service/accountowner.go'
+              - 'web/service/accountowner_batch_test.go'
+              - 'web/service/accountowner_conversion_test.go'
+            controller:
+              - 'web/controller/clients.go'
+              - 'web/controller/admin_account_ownership_batch_test.go'
+              - 'web/controller/admin_account_conversion_test.go'
+              - 'web/controller/admin.go'
+            browser:
+              - 'web/html/admins.html'
+              - 'web/admin_roles_browser_test.go'
+              - 'test_unit/admin_roles_browser_test.cjs'
+              - 'web/translation/translate.en_US.toml'
+              - 'web/translation/translate.fa_IR.toml'
+
   service-batch-transfer:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.action != 'synchronize')
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.service == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -38,11 +68,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Verify admin conversion service
+      - name: Verify admin conversion service, quota preservation and role scope
         run: go test ./web/service -run '^TestConvertAdminToRepresentative' -count=1 -timeout 5m
 
   controller-batch-transfer:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.action != 'synchronize')
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.controller == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -57,7 +88,8 @@ jobs:
         run: go test ./web/controller -run '^(TestPanelOwnerAdminConversionEndpointPreservesAdminIdentity|TestNonPanelOwnerCannotConvertAdministrator)$' -count=1 -timeout 5m
 
   ownership-static-analysis:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.action != 'synchronize')
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.service == 'true' || needs.changes.outputs.controller == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -72,7 +104,8 @@ jobs:
         run: go vet ./web/service ./web/controller
 
   admin-conversion-browser:
-    if: github.event_name == 'pull_request' && github.event.action == 'synchronize'
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.browser == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -93,18 +126,3 @@ jobs:
           export NODE_PATH=/tmp/vpn-ui-browser-tests/node_modules
           export NODE_UI_CHROME=$(node -e 'console.log(require("playwright").chromium.executablePath())')
           RUN_NODE_UI_BROWSER=1 go test ./web -run '^TestAdminRolesBrowserRuntime$' -count=1 -timeout 20m
-
-  representative-role-scope:
-    if: github.event_name == 'pull_request' && github.event.action == 'synchronize'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
-          submodules: recursive
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Verify conversion rejects Groups outside the selected role
-        run: go test ./web/service -run '^TestConvertAdminToRepresentativeRejectsGroupOutsideRepresentativeRoleScope$' -count=1 -timeout 5m
