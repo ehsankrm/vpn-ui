@@ -217,3 +217,138 @@ func TestConvertAdminToRepresentativeRejectsUnconfirmedOwnershipAtomically(t *te
 		t.Fatalf("failed conversion left partial rows: profiles=%d owners=%d", profiles, owners)
 	}
 }
+
+
+func TestConvertAdminToRepresentativeRollsBackPartialClientOwnershipOnLateFailure(t *testing.T) {
+	svc := newAccountsDB(t)
+	db := database.GetDB()
+	var root model.User
+	if err := db.Where("is_panel_owner = ?", true).First(&root).Error; err != nil {
+		t.Fatal(err)
+	}
+	role := model.RepresentativeRole{Name: "conversion-rollback-role", Permissions: `{}`, Limits: `{}`, Access: `{}`}
+	if err := db.Create(&role).Error; err != nil {
+		t.Fatal(err)
+	}
+	admin := model.User{Username: "convert-admin-rollback", Password: "keep", Enable: true, GroupAccess: true, SessionVersion: 11}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	group := model.ClientGroup{Name: "conversion-rollback-group"}
+	if err := db.Create(&group).Error; err != nil {
+		t.Fatal(err)
+	}
+	var accountIDs []int
+	var inboundIDs []int
+	for _, email := range []string{"conversion-rollback-first", "conversion-rollback-second"} {
+		in, _ := seedTwoInboundAccount(t, svc, email)
+		var seededInbounds []model.Inbound
+		if err := db.Find(&seededInbounds).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, seededInbound := range seededInbounds {
+			if err := db.Model(&model.Inbound{}).Where("id = ?", seededInbound.Id).
+				Update("tag", "conversion-"+email+"-"+seededInbound.Tag).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		account, err := svc.GetAccountByEmail(email)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Model(&model.Account{}).Where("id = ?", account.Id).
+			Updates(map[string]any{"owner_admin_id": admin.Id, "owner_confirmed": true, "total_gb": 4 * gb}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Model(&model.Inbound{}).Where("id = ?", in.Id).Update("user_id", admin.Id).Error; err != nil {
+			t.Fatal(err)
+		}
+		var memberships []model.AccountInbound
+		if err := db.Where("account_id = ?", account.Id).Find(&memberships).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, membership := range memberships {
+			if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.GroupInbound{
+				GroupID: group.ID, InboundID: membership.InboundId,
+			}).Error; err != nil {
+				t.Fatal(err)
+			}
+			inboundIDs = append(inboundIDs, membership.InboundId)
+		}
+		if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: group.ID}).Error; err != nil {
+			t.Fatal(err)
+		}
+		accountIDs = append(accountIDs, account.Id)
+	}
+	if err := db.Create(&model.AdminGroupAccess{UserID: admin.Id, GroupID: group.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	quota := model.Quota{
+		OwnerUserID: admin.Id, Name: fmt.Sprintf("legacy-owner-%d", admin.Id),
+		GroupID: group.ID, MaxClients: 2, State: model.QuotaStateActive,
+		CreatedBy: root.Id,
+	}
+	if err := db.Create(&quota).Error; err != nil {
+		t.Fatal(err)
+	}
+	lot := model.QuotaCreditLot{
+		LotKey: fmt.Sprintf("conversion-rollback-lot-%d", admin.Id), QuotaID: quota.Id,
+		OwnerUserID: admin.Id, GrantedByUserID: root.Id,
+		GrantedBytes: 8 * gb, AvailableBytes: 8 * gb, State: model.QuotaLotAvailable,
+	}
+	if err := db.Create(&lot).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i, accountID := range accountIDs {
+		var account model.Account
+		if err := db.First(&account, accountID).Error; err != nil {
+			t.Fatal(err)
+		}
+		allocation := model.QuotaAllocation{
+			QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email,
+			GroupID: group.ID, AssignedBytes: 4 * gb, State: model.QuotaAllocationActive,
+		}
+		if err := db.Create(&allocation).Error; err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 {
+			if err := db.Where("LOWER(TRIM(email)) = ?", accountKey(account.Email)).
+				Delete(&xray.ClientTraffic{}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	_ = inboundIDs
+
+	if err := (&AccountService{}).ConvertAdminToRepresentative(&root, admin.Id, role.ID); err == nil {
+		t.Fatal("conversion unexpectedly succeeded without the second client's traffic snapshot")
+	}
+	var after model.User
+	if err := db.First(&after, admin.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after.IsReseller || after.RepresentativeRoleID != 0 || after.SessionVersion != admin.SessionVersion {
+		t.Fatalf("failed conversion changed the administrator role/session: %+v", after)
+	}
+	var profiles, owners, representativeGrants int64
+	if err := db.Model(&model.ResellerProfile{}).Where("user_id = ?", admin.Id).Count(&profiles).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.ResellerClient{}).Where("user_id = ?", admin.Id).Count(&owners).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.RepresentativeGroupAccess{}).Where("user_id = ?", admin.Id).Count(&representativeGrants).Error; err != nil {
+		t.Fatal(err)
+	}
+	if profiles != 0 || owners != 0 || representativeGrants != 0 {
+		t.Fatalf("late failure left partial conversion rows: profiles=%d owners=%d representativeGroups=%d",
+			profiles, owners, representativeGrants)
+	}
+	var adminGrants int64
+	if err := db.Model(&model.AdminGroupAccess{}).Where("user_id = ? AND group_id = ?", admin.Id, group.ID).Count(&adminGrants).Error; err != nil {
+		t.Fatal(err)
+	}
+	if adminGrants != 1 {
+		t.Fatalf("admin Group grant was lost after rollback: %d", adminGrants)
+	}
+}
