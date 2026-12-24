@@ -12,8 +12,8 @@ import (
 
 func TestGroupsImportedNamesAndRepresentativeGrantsUpgradeV1WithoutChangingCustomers(t *testing.T) {
 	accounts := newAccountsDB(t)
-	a := seedInboundWithClients(t, model.VLESS, 44701, []map[string]any{{"email": "only-a", "id": "11111111-1111-4111-8111-111111111111", "enable": true}})
-	b := seedInboundWithClients(t, model.Trojan, 44702, []map[string]any{{"email": "only-b", "password": "unchanged", "enable": true}})
+	a := seedLegacyInboundWithClients(t, model.VLESS, 44701, []map[string]any{{"email": "only-a", "id": "11111111-1111-4111-8111-111111111111", "enable": true}})
+	b := seedLegacyInboundWithClients(t, model.Trojan, 44702, []map[string]any{{"email": "only-b", "password": "unchanged", "enable": true}})
 	accounts.MigrationAccounts()
 	db := database.GetDB()
 	root := groupRoot(t)
@@ -182,8 +182,8 @@ func TestGroupsImportedNamesAndRepresentativeGrantsUpgradeV1WithoutChangingCusto
 
 func TestGroupsRepresentativeGrantValidationAndDynamicAccess(t *testing.T) {
 	accounts := newAccountsDB(t)
-	a := seedInboundWithClients(t, model.VLESS, 44801, []map[string]any{})
-	b := seedInboundWithClients(t, model.Trojan, 44802, []map[string]any{})
+	a := seedLegacyInboundWithClients(t, model.VLESS, 44801, []map[string]any{})
+	b := seedLegacyInboundWithClients(t, model.Trojan, 44802, []map[string]any{})
 	accounts.MigrationAccounts()
 	gs := &GroupService{}
 	if err := gs.Migrate(); err != nil {
@@ -257,7 +257,7 @@ func TestGroupsRepresentativeGrantValidationAndDynamicAccess(t *testing.T) {
 
 func TestGroupsUpgradeAddsEnabledDefaultToOldGroupRows(t *testing.T) {
 	accounts := newAccountsDB(t)
-	a := seedInboundWithClients(t, model.VLESS, 44901, []map[string]any{})
+	a := seedLegacyInboundWithClients(t, model.VLESS, 44901, []map[string]any{})
 	accounts.MigrationAccounts()
 	gs := &GroupService{}
 	if err := gs.Migrate(); err != nil {
