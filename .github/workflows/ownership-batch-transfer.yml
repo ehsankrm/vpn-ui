@@ -1,63 +1,59 @@
 name: Ownership Batch Transfer
 on:
-  pull_request:
-    branches: [release/v1.1.4-final, fix/panel-quota-enforcement-and-renewal]
-    paths:
-      - "web/service/accountowner.go"
-      - "web/service/accountowner_batch_test.go"
-      - "web/service/accountowner_conversion_test.go"
-      - "web/controller/clients.go"
-      - "web/controller/admin_account_ownership_batch_test.go"
-      - "web/controller/admin_account_conversion_test.go"
-      - "web/controller/admin.go"
-      - "web/html/admins.html"
-      - "web/admin_roles_browser_test.go"
-      - "test_unit/admin_roles_browser_test.cjs"
-      - "web/translation/translate.en_US.toml"
-      - "web/translation/translate.fa_IR.toml"
-      - ".github/workflows/ownership-batch-transfer.yml"
+  push:
+    branches: [feat/admin-reseller-batch-ownership-transfer-20261224]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pull-requests: read
 
 concurrency:
-  group: ownership-batch-transfer-${{ github.event.pull_request.number || github.ref }}
+  group: ownership-batch-transfer-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   changes:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     outputs:
       service: ${{ steps.filter.outputs.service }}
       controller: ${{ steps.filter.outputs.controller }}
       browser: ${{ steps.filter.outputs.browser }}
     steps:
-      - uses: dorny/paths-filter@v3
-        id: filter
+      - uses: actions/checkout@v4
         with:
-          filters: |
-            service:
-              - 'web/service/accountowner.go'
-              - 'web/service/accountowner_batch_test.go'
-              - 'web/service/accountowner_conversion_test.go'
-            controller:
-              - 'web/controller/clients.go'
-              - 'web/controller/admin_account_ownership_batch_test.go'
-              - 'web/controller/admin_account_conversion_test.go'
-              - 'web/controller/admin.go'
-            browser:
-              - 'web/html/admins.html'
-              - 'web/admin_roles_browser_test.go'
-              - 'test_unit/admin_roles_browser_test.cjs'
-              - 'web/translation/translate.en_US.toml'
-              - 'web/translation/translate.fa_IR.toml'
+          fetch-depth: 0
+      - id: filter
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "service=true" >> "$GITHUB_OUTPUT"
+            echo "controller=true" >> "$GITHUB_OUTPUT"
+            echo "browser=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          before="${{ github.event.before }}"
+          after="${{ github.event.after }}"
+          files="$(git diff --name-only "$before" "$after" 2>/dev/null || git show --pretty="" --name-only "$after")"
+          printf '%s\n' "$files"
+          if grep -Eq '^(web/service/accountowner\.go|web/service/accountowner_batch_test\.go|web/service/accountowner_conversion_test\.go)$' <<<"$files"; then
+            echo "service=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "service=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(web/controller/clients\.go|web/controller/admin_account_ownership_batch_test\.go|web/controller/admin_account_conversion_test\.go|web/controller/admin\.go)$' <<<"$files"; then
+            echo "controller=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "controller=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -Eq '^(web/html/admins\.html|web/admin_roles_browser_test\.go|test_unit/admin_roles_browser_test\.cjs|web/translation/translate\.(en_US|fa_IR)\.toml)$' <<<"$files"; then
+            echo "browser=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "browser=false" >> "$GITHUB_OUTPUT"
+          fi
 
   service-batch-transfer:
     needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.service == 'true'
+    if: needs.changes.outputs.service == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -73,7 +69,7 @@ jobs:
 
   controller-batch-transfer:
     needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.controller == 'true'
+    if: needs.changes.outputs.controller == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -89,7 +85,7 @@ jobs:
 
   ownership-static-analysis:
     needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.service == 'true' || needs.changes.outputs.controller == 'true'
+    if: needs.changes.outputs.service == 'true' || needs.changes.outputs.controller == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -105,7 +101,7 @@ jobs:
 
   admin-conversion-browser:
     needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.browser == 'true'
+    if: needs.changes.outputs.browser == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
