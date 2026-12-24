@@ -63,7 +63,61 @@ jobs:
       - name: Verify administrator, representative and node authorization boundaries
         run: go test ./web/controller ./web/service ./web ./nodeagent -run 'TestCrossAdminIsolation|TestResellerIsolation|TestRepresentativeInbound|TestRepresentativeBoundaryPreservesAdministratorAccess|TestRepresentativeUpdate|TestRepresentativeClientRead|TestPasarGuardReadAllDoesNotWidenOwnWrite|TestPasarGuardMissingResetPermission|TestNodeAgentHTTPAuthenticationAndScope|TestNodeAdministrationRejectsRepresentative|TestNodeManagement|TestRepresentativeRoleWritesDeny|TestRepresentativeOverview|TestMigratedGlobalTwoFactorSecretIsNotServed' -count=1 -timeout 10m
       - name: Verify real dedicated-node data plane
-        run: RUN_NODE_INTEGRATION=1 go test ./nodeagent -run '^TestNodeRealDataPlane$' -count=1 -timeout 420s
+        run: sudo env RUN_NODE_INTEGRATION=1 go test ./nodeagent -run '^TestNodeRealDataPlane
+  offline-install-update-rollback:
+    name: C-E offline install, update and rollback
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build panel binary for offline installation
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=1 go build -tags netgo,osusergo -trimpath -ldflags='-s -w -linkmode external -extldflags "-static"' -o dist/vpn-ui-amd64 .
+          test "$(dist/vpn-ui-amd64 -v)" = "1.1.4"
+      - name: Verify fresh offline install, in-place update and failure rollback
+        run: |
+          sudo unshare --net bash install-offline.sh --lang en "$PWD/dist/vpn-ui-amd64" > /tmp/offline-install.log 2>&1
+          sudo systemctl is-active --quiet vpn-ui
+          USER_BEFORE=$(sudo env VPNUI_OFFLINE=1 /opt/vpn-ui/vpn-ui-amd64 info --get username)
+          PORT_BEFORE=$(sudo env VPNUI_OFFLINE=1 /opt/vpn-ui/vpn-ui-amd64 info --get port)
+          WEB_PATH=$(sudo env VPNUI_OFFLINE=1 /opt/vpn-ui/vpn-ui-amd64 info --get webBasePath)
+          for attempt in $(seq 1 30); do
+            if curl -fsS "http://127.0.0.1:$PORT_BEFORE$WEB_PATH" -o /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS "http://127.0.0.1:$PORT_BEFORE$WEB_PATH" -o /dev/null
+          sudo unshare --net bash install-offline.sh --lang en "$PWD/dist/vpn-ui-amd64" > /tmp/offline-update.log 2>&1
+          test "$USER_BEFORE" = "$(sudo env VPNUI_OFFLINE=1 /opt/vpn-ui/vpn-ui-amd64 info --get username)"
+          test "$PORT_BEFORE" = "$(sudo env VPNUI_OFFLINE=1 /opt/vpn-ui/vpn-ui-amd64 info --get port)"
+          sudo systemctl is-active --quiet vpn-ui
+          mkdir -p /tmp/offline-rollback-test
+          printf '#!/usr/bin/env bash\nif [[ ${1:-} == -v ]]; then echo 1.1.4; exit 0; fi\nexit 19\n' > /tmp/offline-rollback-test/vpn-ui-amd64
+          chmod +x /tmp/offline-rollback-test/vpn-ui-amd64
+          BINARY_BEFORE=$(sudo sha256sum /opt/vpn-ui/vpn-ui-amd64 | cut -d ' ' -f 1)
+          if sudo unshare --net bash install-offline.sh --lang en /tmp/offline-rollback-test/vpn-ui-amd64 > /tmp/offline-rollback.log 2>&1; then
+            echo "Fault injection unexpectedly succeeded"; exit 1
+          fi
+          test "$BINARY_BEFORE" = "$(sudo sha256sum /opt/vpn-ui/vpn-ui-amd64 | cut -d ' ' -f 1)"
+          test "$USER_BEFORE" = "$(sudo env VPNUI_OFFLINE=1 /opt/vpn-ui/vpn-ui-amd64 info --get username)"
+          test "$PORT_BEFORE" = "$(sudo env VPNUI_OFFLINE=1 /opt/vpn-ui/vpn-ui-amd64 info --get port)"
+          sudo systemctl is-active --quiet vpn-ui
+          sudo systemctl stop vpn-ui
+      - name: Diagnose offline installer failures
+        if: failure()
+        run: |
+          for logfile in /tmp/offline-install.log /tmp/offline-update.log /tmp/offline-rollback.log; do
+            if test -f "$logfile"; then sudo tail -50 "$logfile"; fi
+          done
+          sudo journalctl -u vpn-ui -n 60 --no-pager || true
+ -count=1 -timeout 420s
   offline-install-update-rollback:
     name: C-E offline install, update and rollback
     runs-on: ubuntu-24.04
