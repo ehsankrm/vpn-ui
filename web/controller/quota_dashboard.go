@@ -110,9 +110,27 @@ func saveQuotaDashboardPreference(c *gin.Context) {
 	var target model.User
 	if err := db.Select("id","is_super_admin").First(&target,targetID).Error; err != nil { jsonObj(c,nil,err); return }
 	if target.IsSuperAdmin { jsonObj(c,nil,errors.New("main admin dashboard visibility is immutable")); return }
-	var pref model.QuotaDashboardPreference
-	if err := c.ShouldBind(&pref); err != nil { jsonObj(c,nil,err); return }
-	pref.UserID = targetID
+	// HttpUtil.post serializes ordinary objects as application/x-www-form-urlencoded,
+	// while API clients may send JSON. Bind both formats explicitly: the model's
+	// JSON tags alone are not used by Gin's form binder.
+	var input struct {
+		Summary        bool `json:"summary" form:"summary"`
+		Consumption    bool `json:"consumption" form:"consumption"`
+		ClientCapacity bool `json:"clientCapacity" form:"clientCapacity"`
+		LimitsSpeed    bool `json:"limitsSpeed" form:"limitsSpeed"`
+		History        bool `json:"history" form:"history"`
+		AutoRenew      bool `json:"autoRenew" form:"autoRenew"`
+	}
+	if err := c.ShouldBind(&input); err != nil { jsonObj(c,nil,err); return }
+	pref := model.QuotaDashboardPreference{
+		UserID: targetID,
+		Summary: input.Summary,
+		Consumption: input.Consumption,
+		ClientCapacity: input.ClientCapacity,
+		LimitsSpeed: input.LimitsSpeed,
+		History: input.History,
+		AutoRenew: input.AutoRenew,
+	}
 	// GORM applies a field's "default:true" tag when Create sees a zero-value bool.
 	// A first-time save that disables sections would therefore silently persist them
 	// as enabled. Use a map-based upsert so explicit false values reach SQLite.

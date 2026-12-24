@@ -280,6 +280,13 @@ func TestQuotaDashboardVisibilityPreferencesEnforcedAtAPI(t *testing.T) {
 		setupQuotaDashboardRouter(actor).ServeHTTP(w,req)
 		return w
 	}
+	requestForm:=func(actor *model.User,method,path,body string)*httptest.ResponseRecorder {
+		w:=httptest.NewRecorder()
+		req:=httptest.NewRequest(method,path,strings.NewReader(body))
+		req.Header.Set("Content-Type","application/x-www-form-urlencoded")
+		setupQuotaDashboardRouter(actor).ServeHTTP(w,req)
+		return w
+	}
 	// Existing accounts without a preference retain the complete dashboard.
 	defaults:=request(rep,http.MethodGet,"/panel/api/quota/dashboard","")
 	var initial struct { Obj database.QuotaDashboardResponse `json:"obj"` }
@@ -314,6 +321,23 @@ func TestQuotaDashboardVisibilityPreferencesEnforcedAtAPI(t *testing.T) {
 	if err:=json.Unmarshal(readBack.Body.Bytes(),&readBackEnvelope);err!=nil || !readBackEnvelope.Success ||
 		readBackEnvelope.Obj.Summary || readBackEnvelope.Obj.ClientCapacity || readBackEnvelope.Obj.History {
 		t.Fatalf("saved preferences did not round-trip: status=%d body=%s err=%v",readBack.Code,readBack.Body.String(),err)
+	}
+	// The browser uses HttpUtil.post, which sends URL-encoded form data rather
+	// than JSON. Verify explicit false values survive that real request format.
+	formSaved:=requestForm(owner,http.MethodPost,fmt.Sprintf("/panel/api/quota/dashboard/preferences/%d",rep.Id),
+		"summary=false&consumption=true&clientCapacity=false&limitsSpeed=true&history=false&autoRenew=true")
+	var formEnvelope struct { Success bool `json:"success"`; Obj model.QuotaDashboardPreference `json:"obj"` }
+	if err:=json.Unmarshal(formSaved.Body.Bytes(),&formEnvelope);err!=nil || !formEnvelope.Success ||
+		formEnvelope.Obj.Summary || !formEnvelope.Obj.Consumption || formEnvelope.Obj.ClientCapacity ||
+		!formEnvelope.Obj.LimitsSpeed || formEnvelope.Obj.History || !formEnvelope.Obj.AutoRenew {
+		t.Fatalf("URL-encoded preference save failed: status=%d body=%s err=%v",formSaved.Code,formSaved.Body.String(),err)
+	}
+	formReadBack:=request(rep,http.MethodGet,fmt.Sprintf("/panel/api/quota/dashboard/preferences/%d",rep.Id),"")
+	var formReadBackEnvelope struct { Success bool `json:"success"`; Obj model.QuotaDashboardPreference `json:"obj"` }
+	if err:=json.Unmarshal(formReadBack.Body.Bytes(),&formReadBackEnvelope);err!=nil || !formReadBackEnvelope.Success ||
+		formReadBackEnvelope.Obj.Summary || !formReadBackEnvelope.Obj.Consumption || formReadBackEnvelope.Obj.ClientCapacity ||
+		!formReadBackEnvelope.Obj.LimitsSpeed || formReadBackEnvelope.Obj.History || !formReadBackEnvelope.Obj.AutoRenew {
+		t.Fatalf("URL-encoded preferences did not round-trip: status=%d body=%s err=%v",formReadBack.Code,formReadBack.Body.String(),err)
 	}
 	filtered:=request(rep,http.MethodGet,"/panel/api/quota/dashboard?history=true","")
 	var got struct { Obj database.QuotaDashboardResponse `json:"obj"` }
