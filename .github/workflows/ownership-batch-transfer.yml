@@ -18,6 +18,7 @@ jobs:
       service: ${{ steps.filter.outputs.service }}
       controller: ${{ steps.filter.outputs.controller }}
       browser: ${{ steps.filter.outputs.browser }}
+      prepaid: ${{ steps.filter.outputs.prepaid }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,15 +30,21 @@ jobs:
             echo "service=true" >> "$GITHUB_OUTPUT"
             echo "controller=true" >> "$GITHUB_OUTPUT"
             echo "browser=true" >> "$GITHUB_OUTPUT"
+            echo "prepaid=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           before="${{ github.event.before }}"
           after="${{ github.event.after }}"
           files="$(git diff --name-only "$before" "$after" 2>/dev/null || git show --pretty="" --name-only "$after")"
           printf '%s\n' "$files"
-          if grep -Eq '^(web/service/accountowner\.go|web/service/accountowner_batch_test\.go|web/service/accountowner_conversion_test\.go)$' <<<"$files"; then
+          if grep -qx 'web/service/accountowner_batch_test.go' <<<"$files" && git diff "$before" "$after" -- web/service/accountowner_batch_test.go | grep -q '^+func TestTransferOwnershipBatchRejectsLegacyPrepaidProfileWithoutChangingBalanceOrOwner'; then
+            echo "prepaid=true" >> "$GITHUB_OUTPUT"
+            echo "service=false" >> "$GITHUB_OUTPUT"
+          elif grep -Eq '^(web/service/accountowner\.go|web/service/accountowner_batch_test\.go|web/service/accountowner_conversion_test\.go)$' <<<"$files"; then
+            echo "prepaid=false" >> "$GITHUB_OUTPUT"
             echo "service=true" >> "$GITHUB_OUTPUT"
           else
+            echo "prepaid=false" >> "$GITHUB_OUTPUT"
             echo "service=false" >> "$GITHUB_OUTPUT"
           fi
           if grep -Eq '^(web/controller/clients\.go|web/controller/admin_account_ownership_batch_test\.go|web/controller/admin_account_conversion_test\.go|web/controller/admin\.go)$' <<<"$files"; then
@@ -66,6 +73,23 @@ jobs:
           cache: true
       - name: Verify admin conversion service, quota preservation and role scope
         run: go test ./web/service -run '^TestConvertAdminToRepresentative' -count=1 -timeout 5m
+
+
+  legacy-prepaid-transfer:
+    needs: changes
+    if: needs.changes.outputs.prepaid == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GH_PRIVATE_DEPS_TOKEN }}
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify legacy prepaid transfer is rejected without balance or owner changes
+        run: go test ./web/service -run '^TestTransferOwnershipBatchRejectsLegacyPrepaidProfileWithoutChangingBalanceOrOwner$' -count=1 -timeout 5m
 
   controller-batch-transfer:
     needs: changes
