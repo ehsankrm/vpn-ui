@@ -739,9 +739,9 @@ func TestMultiQuotaGroupAssignmentKeepsStrictestSpeedCap(t *testing.T) {
 	if inboundA <= 0 || inboundB <= 0 { t.Fatal("missing inbound ids for test groups") }
 	if err := db.Model(&model.Quota{}).Where("owner_user_id = ? AND name = ?", root.Id, "multi-group").
 		Update("speed_limit_down_bytes_per_second", 1024).Error; err != nil { t.Fatal(err) }
-		secondQuota := model.Quota{OwnerUserID: root.Id, Name: "second-group", GroupID: inboundB, State: model.QuotaStateActive, MaxClients: 10, SpeedLimitDownBytesPerSecond: 2048, CreatedAt: 2, UpdatedAt: 2}
+		secondQuota := model.Quota{OwnerUserID: root.Id, Name: "second-group", GroupID: groupB, State: model.QuotaStateActive, MaxClients: 10, SpeedLimitDownBytesPerSecond: 2048, CreatedAt: 2, UpdatedAt: 2}
 	if err := db.Create(&secondQuota).Error; err != nil { t.Fatal(err) }
-	if err := db.Create(&model.QuotaGroupScope{QuotaID: secondQuota.Id, GroupID: inboundB, CreatedAt: 2}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: secondQuota.Id, GroupID: groupB, CreatedAt: 2}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.QuotaCreditLot{LotKey: "second-group-lot", QuotaID: secondQuota.Id, OwnerUserID: root.Id, GrantedByUserID: root.Id, GrantedBytes: 50000, AvailableBytes: 50000, State: model.QuotaLotAvailable, CreatedAt: 2}).Error; err != nil { t.Fatal(err) }
 
 	if _, err := gs.Apply(root, account.Email, 0, []int{groupA, groupB}); err != nil { t.Fatal(err) }
