@@ -45,7 +45,7 @@ jobs:
           else
             echo "controller=false" >> "$GITHUB_OUTPUT"
           fi
-          if grep -Eq '^(web/html/admins\.html|web/admin_roles_browser_test\.go|test_unit/admin_roles_browser_test\.cjs|web/translation/translate\.(en_US|fa_IR)\.toml)$' <<<"$files"; then
+          if grep -Eq '^(web/html/admins\.html|web/admin_roles_browser_test\.go|test_unit/admin_roles_browser_test\.cjs|web/translation/translate\.[A-Za-z_]+\.toml)$' <<<"$files"; then
             echo "browser=true" >> "$GITHUB_OUTPUT"
           else
             echo "browser=false" >> "$GITHUB_OUTPUT"
