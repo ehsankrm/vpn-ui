@@ -152,3 +152,80 @@ func TestTransferOwnershipBatchRejectsDuplicateAndInvalidIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestTransferOwnershipBatchUsesGroupAccessWithoutInboundGrants(t *testing.T) {
+	svc := newAccountsDB(t)
+	db := database.GetDB()
+	var root model.User
+	if err := db.Where("is_panel_owner").First(&root).Error; err != nil {
+		t.Fatal(err)
+	}
+	role := model.RepresentativeRole{Name: "group-batch-owner", Permissions: `{}`, Limits: `{}`, Access: `{}`}
+	if err := db.Create(&role).Error; err != nil {
+		t.Fatal(err)
+	}
+	oldOwner := model.User{Username: "group-batch-old", Enable: true, IsReseller: true, RepresentativeRoleID: role.ID}
+	newOwner := model.User{Username: "group-batch-new", Enable: true, IsReseller: true, RepresentativeRoleID: role.ID, GroupAccess: true}
+	for _, user := range []*model.User{&oldOwner, &newOwner} {
+		if err := db.Create(user).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.ResellerProfile{UserId: user.Id, ConsumptionBased: true, Unlimited: true}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	in, _ := seedTwoInboundAccount(t, svc, "group-batch-client")
+	a, err := svc.GetAccountByEmail("group-batch-client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := model.ClientGroup{Name: "batch-transfer-group"}
+	if err := db.Create(&group).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.AccountGroup{AccountID: a.Id, GroupID: group.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	var memberships []model.AccountInbound
+	if err := db.Where("account_id = ?", a.Id).Find(&memberships).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(memberships) == 0 {
+		t.Fatal("seeded account has no inbound memberships")
+	}
+	for _, membership := range memberships {
+		if err := db.Create(&model.GroupInbound{GroupID: group.ID, InboundID: membership.InboundId}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var traffic xray.ClientTraffic
+	if err := db.Where("email = ?", a.Email).First(&traffic).Error; err != nil {
+		t.Fatal(err)
+	}
+	traffic.AllTime = 3 * gb
+	if err := db.Save(&traffic).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ResellerClient{Email: a.Email, UserId: oldOwner.Id, InboundId: in.Id, AllTimeBase: gb}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.TransferOwnershipBatch(&root, []int{a.Id}, newOwner.Id); err != nil {
+		t.Fatal(err)
+	}
+	var groupGrants int64
+	if err := db.Model(&model.RepresentativeGroupAccess{}).Where("user_id = ? AND group_id = ?", newOwner.Id, group.ID).Count(&groupGrants).Error; err != nil || groupGrants != 1 {
+		t.Fatalf("representative Group grant missing: %d %v", groupGrants, err)
+	}
+	var inboundGrants int64
+	if err := db.Model(&model.InboundAccess{}).Where("user_id = ?", newOwner.Id).Count(&inboundGrants).Error; err != nil || inboundGrants != 0 {
+		t.Fatalf("Group-scoped transfer also created direct Inbound grants: %d %v", inboundGrants, err)
+	}
+	var retainedGroupMembership int64
+	if err := db.Model(&model.AccountGroup{}).Where("account_id = ? AND group_id = ?", a.Id, group.ID).Count(&retainedGroupMembership).Error; err != nil || retainedGroupMembership != 1 {
+		t.Fatalf("client Group membership was not preserved: %d %v", retainedGroupMembership, err)
+	}
+	oldProfile, err := (&ResellerService{}).ProfileFor(oldOwner.Id)
+	if err != nil || oldProfile.SpentBytes != 2*gb {
+		t.Fatalf("historical usage was not reconciled to old owner: %+v %v", oldProfile, err)
+	}
+}
