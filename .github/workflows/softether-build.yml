@@ -1,0 +1,61 @@
+name: SoftEther 5.2.5192 real source build
+
+on:
+  pull_request:
+    paths:
+      - "web/service/softether.go"
+      - "web/service/softether_installer_test.go"
+      - ".github/workflows/softether-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-softether:
+    name: Build SoftEther 5.2.5192 (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - name: Install BUILD_UNIX.md prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake gcc g++ make pkgconf \
+            libncurses5-dev libssl-dev libsodium-dev libreadline-dev zlib1g-dev \
+            xz-utils curl file
+
+      - name: Download and verify official SoftEtherVPN-5.2.5192.tar.xz
+        run: |
+          set -euo pipefail
+          URL="https://github.com/SoftEtherVPN/SoftEtherVPN/releases/download/5.2.5192/SoftEtherVPN-5.2.5192.tar.xz"
+          EXPECTED="2f0c529afbc6d2327a5be43d7a0efdbdb913f90c8eaa05d813bec8f0191523a0"
+          curl -fSL --retry 3 -o SoftEtherVPN-5.2.5192.tar.xz "$URL"
+          echo "${EXPECTED}  SoftEtherVPN-5.2.5192.tar.xz" | sha256sum -c -
+          mkdir -p src
+          tar -xJf SoftEtherVPN-5.2.5192.tar.xz -C src --strip-components=1
+
+      - name: Configure and build vpnserver, vpncmd, and hamcore-archive-build
+        run: |
+          set -euo pipefail
+          cmake -S src -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target vpnserver vpncmd hamcore-archive-build -j"$(nproc)"
+
+      - name: Verify CMake output artifacts in BUILD_DIRECTORY
+        run: |
+          set -euo pipefail
+          for f in build/vpnserver build/vpncmd build/hamcore.se2; do
+            test -f "$f" && test ! -L "$f" && test -s "$f"
+          done
+          ls -lh build/vpnserver build/vpncmd build/hamcore.se2
+          file build/vpnserver build/vpncmd build/hamcore.se2
+          sha256sum build/vpnserver build/vpncmd build/hamcore.se2
+          ./build/vpncmd /HELP | head -n 20 || true

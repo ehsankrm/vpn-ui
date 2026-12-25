@@ -1,6 +1,8 @@
 package service
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -802,60 +804,424 @@ func downloadAndVerifySHA256(url, dest, expectedSHA256 string) error {
 	return nil
 }
 
-func tarArchiveFlags(tarPath string) (listFlag, extractFlag string, err error) {
+func tarArchiveIsXZ(tarPath string) (bool, error) {
 	lower := strings.ToLower(tarPath)
 	switch {
 	case strings.HasSuffix(lower, ".tar.xz") || strings.HasSuffix(lower, ".txz"):
-		return "-tJf", "-xJf", nil
+		return true, nil
 	case strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz"):
-		return "-tzf", "-xzf", nil
+		return false, nil
 	default:
-		return "", "", fmt.Errorf("unsupported softether archive format: %s", filepath.Base(tarPath))
+		return false, fmt.Errorf("unsupported softether archive format: %s", filepath.Base(tarPath))
 	}
 }
 
-func validateTarEntries(entries []string) error {
-	for _, raw := range entries {
-		entry := strings.TrimSpace(raw)
-		if entry == "" {
+func stripFirstTarComponent(name string) (string, bool) {
+	cleaned := strings.TrimPrefix(strings.ReplaceAll(name, `\`, "/"), "./")
+	cleaned = strings.TrimPrefix(cleaned, "/")
+	if cleaned == "" || cleaned == "." {
+		return "", false
+	}
+	parts := strings.SplitN(cleaned, "/", 2)
+	if len(parts) < 2 || parts[1] == "" {
+		return "", false
+	}
+	return parts[1], true
+}
+
+func isSafeRelativePath(p string) bool {
+	if p == "" {
+		return false
+	}
+	norm := strings.ReplaceAll(p, `\`, "/")
+	if strings.HasPrefix(norm, "/") {
+		return false
+	}
+	clean := filepath.Clean(filepath.FromSlash(norm))
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return !strings.Contains(norm, "../") && norm != ".."
+}
+
+func validateTarHeaderSafety(hdr *tar.Header, rel string, knownSymlinks map[string]struct{}) error {
+	rawName := strings.TrimSpace(hdr.Name)
+	if rawName == "" {
+		return fmt.Errorf("unsafe archive entry: empty name")
+	}
+	if strings.HasPrefix(rawName, "/") || strings.HasPrefix(rawName, `\`) {
+		return fmt.Errorf("unsafe archive entry (absolute path): %s", rawName)
+	}
+	cleanRaw := filepath.Clean(filepath.FromSlash(strings.ReplaceAll(rawName, `\`, "/")))
+	if cleanRaw == ".." || strings.HasPrefix(cleanRaw, ".."+string(filepath.Separator)) || strings.Contains(rawName, "../") {
+		return fmt.Errorf("unsafe archive entry (path traversal): %s", rawName)
+	}
+	if rel != "" {
+		for sym := range knownSymlinks {
+			if rel == sym || strings.HasPrefix(rel, sym+"/") {
+				return fmt.Errorf("unsafe archive entry (traverses symlink %s): %s", sym, rawName)
+			}
+		}
+	}
+	switch hdr.Typeflag {
+	case tar.TypeDir, tar.TypeReg, tar.TypeRegA, tar.TypeXHeader, tar.TypeXGlobalHeader, tar.TypeGNULongName, tar.TypeGNULongLink:
+		return nil
+	case tar.TypeSymlink, tar.TypeLink:
+		target := strings.TrimSpace(hdr.Linkname)
+		if target == "" {
+			return fmt.Errorf("unsafe archive link entry (empty target): %s", rawName)
+		}
+		normTarget := strings.ReplaceAll(target, `\`, "/")
+		if strings.HasPrefix(normTarget, "/") {
+			return fmt.Errorf("unsafe archive link entry (absolute target): %s -> %s", rawName, target)
+		}
+		if hdr.Typeflag == tar.TypeLink {
+			strippedTarget, ok := stripFirstTarComponent(normTarget)
+			if !ok || !isSafeRelativePath(strippedTarget) {
+				return fmt.Errorf("unsafe archive hardlink target: %s -> %s", rawName, target)
+			}
+			return nil
+		}
+		// Symlink target resolved relative to the entry's parent directory must stay inside archive root.
+		base := ""
+		if rel != "" {
+			base = filepath.ToSlash(filepath.Dir(rel))
+			if base == "." {
+				base = ""
+			}
+		}
+		resolved := filepath.Clean(filepath.FromSlash(strings.TrimPrefix(base+"/"+normTarget, "/")))
+		if resolved == ".." || strings.HasPrefix(resolved, ".."+string(filepath.Separator)) || strings.Contains(normTarget, "../") {
+			return fmt.Errorf("unsafe archive symlink target (escapes staging): %s -> %s", rawName, target)
+		}
+		if rel != "" {
+			knownSymlinks[rel] = struct{}{}
+		}
+		return nil
+	default:
+		return fmt.Errorf("unsafe archive entry (unsupported type %d): %s", hdr.Typeflag, rawName)
+	}
+}
+
+func extractTarReaderSafely(tr *tar.Reader, destDir string) error {
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return err
+	}
+	absDest, err := filepath.Abs(destDir)
+	if err != nil {
+		return err
+	}
+	knownSymlinks := make(map[string]struct{})
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("tar read failed: %w", err)
+		}
+		rel, hasRel := stripFirstTarComponent(hdr.Name)
+		if !hasRel {
+			// Validate root entry itself (e.g., reject absolute path or traversal even for top dir).
+			if err := validateTarHeaderSafety(hdr, "", knownSymlinks); err != nil {
+				return err
+			}
 			continue
 		}
-		if strings.HasPrefix(entry, "/") || strings.HasPrefix(entry, `\`) {
-			return fmt.Errorf("unsafe archive entry (absolute path): %s", entry)
+		relSlash := filepath.ToSlash(filepath.Clean(filepath.FromSlash(rel)))
+		if err := validateTarHeaderSafety(hdr, relSlash, knownSymlinks); err != nil {
+			return err
 		}
-		clean := filepath.Clean(entry)
-		if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || strings.Contains(entry, "../") {
-			return fmt.Errorf("unsafe archive entry (path traversal): %s", entry)
+		if hdr.Typeflag == tar.TypeXHeader || hdr.Typeflag == tar.TypeXGlobalHeader || hdr.Typeflag == tar.TypeGNULongName || hdr.Typeflag == tar.TypeGNULongLink {
+			continue
+		}
+		targetPath := filepath.Join(absDest, filepath.FromSlash(relSlash))
+		relCheck, err := filepath.Rel(absDest, targetPath)
+		if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("unsafe archive entry (escapes destDir): %s", hdr.Name)
+		}
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(targetPath, 0o755); err != nil {
+				return err
+			}
+		case tar.TypeReg, tar.TypeRegA:
+			if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
+				return err
+			}
+			mode := os.FileMode(hdr.Mode) & 0o777
+			if mode == 0 {
+				mode = 0o644
+			}
+			out, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+			if err != nil {
+				return err
+			}
+			if _, err := io.Copy(out, tr); err != nil {
+				_ = out.Close()
+				return err
+			}
+			if err := out.Close(); err != nil {
+				return err
+			}
+		case tar.TypeSymlink:
+			if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
+				return err
+			}
+			_ = os.Remove(targetPath)
+			if err := os.Symlink(hdr.Linkname, targetPath); err != nil {
+				return err
+			}
+		case tar.TypeLink:
+			strippedTarget, _ := stripFirstTarComponent(hdr.Linkname)
+			linkSrc := filepath.Join(absDest, filepath.FromSlash(filepath.Clean(filepath.FromSlash(strippedTarget))))
+			if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
+				return err
+			}
+			_ = os.Remove(targetPath)
+			if err := os.Link(linkSrc, targetPath); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
 func extractSoftEtherTarball(tarPath, destDir string) error {
-	listFlag, extractFlag, err := tarArchiveFlags(tarPath)
+	isXZ, err := tarArchiveIsXZ(tarPath)
 	if err != nil {
 		return err
 	}
-	listOut, err := exec.Command("tar", listFlag, tarPath).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("tar list failed: %v: %s", err, strings.TrimSpace(string(listOut)))
+	if isXZ {
+		if !commandExists("xz") {
+			return fmt.Errorf("xz utility is required to extract %s", filepath.Base(tarPath))
+		}
+		cmd := exec.Command("xz", "-dc", tarPath)
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			return err
+		}
+		if err := cmd.Start(); err != nil {
+			return fmt.Errorf("xz start failed: %w", err)
+		}
+		extractErr := extractTarReaderSafely(tar.NewReader(stdout), destDir)
+		waitErr := cmd.Wait()
+		if extractErr != nil {
+			return extractErr
+		}
+		if waitErr != nil {
+			return fmt.Errorf("xz decompress failed: %w", waitErr)
+		}
+		return nil
 	}
-	if err := validateTarEntries(strings.Split(string(listOut), "\n")); err != nil {
+	f, err := os.Open(tarPath)
+	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(destDir, 0o755); err != nil {
-		return err
-	}
-	out, err := exec.Command("tar", extractFlag, tarPath, "-C", destDir, "--strip-components=1", "--no-same-owner").CombinedOutput()
+	defer f.Close()
+	gzr, err := gzip.NewReader(f)
 	if err != nil {
-		return fmt.Errorf("tar extract failed: %v: %s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("gzip open failed: %w", err)
+	}
+	defer gzr.Close()
+	return extractTarReaderSafely(tar.NewReader(gzr), destDir)
+}
+
+type softetherArtifactSpec struct {
+	name string
+	src  string
+	mode os.FileMode
+}
+
+// softetherCMakeArtifactSpecs returns the verified SoftEther 5.2.5192 CMake output
+// locations. Upstream CMakeLists.txt sets BUILD_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR},
+// and vpnserver/vpncmd/hamcore-archive-build all write directly to ${BUILD_DIRECTORY}.
+func softetherCMakeArtifactSpecs(buildDir string) []softetherArtifactSpec {
+	return []softetherArtifactSpec{
+		{name: "vpnserver", src: filepath.Join(buildDir, "vpnserver"), mode: 0o755},
+		{name: "vpncmd", src: filepath.Join(buildDir, "vpncmd"), mode: 0o755},
+		{name: "hamcore.se2", src: filepath.Join(buildDir, "hamcore.se2"), mode: 0o644},
+	}
+}
+
+// checkSoftEtherBuildPrerequisites verifies tools and libraries documented in
+// upstream src/BUILD_UNIX.md for SoftEther 5.2.5192.
+func checkSoftEtherBuildPrerequisites(lookPath func(string) (string, error), checkPkg func(string) error) error {
+	var missing []string
+	if _, err := lookPath("cmake"); err != nil {
+		missing = append(missing, "cmake")
+	}
+	if _, err := lookPath("make"); err != nil {
+		missing = append(missing, "make")
+	}
+	if _, err := lookPath("gcc"); err != nil {
+		if _, err2 := lookPath("clang"); err2 != nil {
+			missing = append(missing, "C compiler (gcc or clang)")
+		}
+	}
+	if _, err := lookPath("g++"); err != nil {
+		if _, err2 := lookPath("clang++"); err2 != nil {
+			missing = append(missing, "C++ compiler (g++ or clang++)")
+		}
+	}
+	pkgBin := ""
+	if _, err := lookPath("pkg-config"); err == nil {
+		pkgBin = "pkg-config"
+	} else if _, err := lookPath("pkgconf"); err == nil {
+		pkgBin = "pkgconf"
+	} else {
+		missing = append(missing, "pkg-config/pkgconf")
+	}
+	if pkgBin != "" && checkPkg != nil {
+		for _, lib := range []string{"openssl", "libsodium", "zlib", "ncurses"} {
+			if err := checkPkg(lib); err != nil {
+				missing = append(missing, lib+" dev library")
+			}
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("SoftEther %s build prerequisites missing (fail-closed, existing install preserved): %s", softetherAvailableVer, strings.Join(missing, ", "))
 	}
 	return nil
 }
 
+func defaultCheckPkgConfig(lib string) error {
+	pkgBin := "pkg-config"
+	if _, err := exec.LookPath(pkgBin); err != nil {
+		pkgBin = "pkgconf"
+	}
+	return exec.Command(pkgBin, "--exists", lib).Run()
+}
+
+// installSoftEtherArtifactsTransactionally stages all artifacts, backs up any
+// existing files, and replaces them with full rollback on any failure (restoring
+// prior versions on upgrade, or removing newly placed files on fresh install).
+func installSoftEtherArtifactsTransactionally(installDir string, artifacts []softetherArtifactSpec, renameFn func(oldpath, newpath string) error) error {
+	if renameFn == nil {
+		renameFn = os.Rename
+	}
+	if err := os.MkdirAll(installDir, 0o755); err != nil {
+		return err
+	}
+	// Phase 1: Validate and stage every artifact before touching any active file.
+	stagedPaths := make([]string, len(artifacts))
+	cleanupStaged := func() {
+		for _, p := range stagedPaths {
+			if p != "" {
+				_ = os.Remove(p)
+			}
+		}
+	}
+	for i, a := range artifacts {
+		info, err := os.Lstat(a.src)
+		if err != nil {
+			cleanupStaged()
+			return fmt.Errorf("softether built artifact missing (%s): %w", a.name, err)
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			cleanupStaged()
+			return fmt.Errorf("softether built artifact invalid (%s): regular=%v size=%d", a.name, info.Mode().IsRegular(), info.Size())
+		}
+		data, err := os.ReadFile(a.src)
+		if err != nil {
+			cleanupStaged()
+			return fmt.Errorf("softether read artifact (%s): %w", a.name, err)
+		}
+		tmp, err := os.CreateTemp(installDir, "."+a.name+".stage-*")
+		if err != nil {
+			cleanupStaged()
+			return err
+		}
+		tmpName := tmp.Name()
+		stagedPaths[i] = tmpName
+		if _, err := tmp.Write(data); err != nil {
+			_ = tmp.Close()
+			cleanupStaged()
+			return err
+		}
+		if err := tmp.Close(); err != nil {
+			cleanupStaged()
+			return err
+		}
+		if err := os.Chmod(tmpName, a.mode); err != nil {
+			cleanupStaged()
+			return err
+		}
+	}
+
+	// Phase 2: Back up any pre-existing active files.
+	type backupRecord struct {
+		dst     string
+		bakPath string
+		existed bool
+	}
+	backups := make([]backupRecord, len(artifacts))
+	cleanupBackups := func() {
+		for _, b := range backups {
+			if b.bakPath != "" {
+				_ = os.Remove(b.bakPath)
+			}
+		}
+	}
+	for i, a := range artifacts {
+		dst := filepath.Join(installDir, a.name)
+		rec := backupRecord{dst: dst}
+		if info, err := os.Lstat(dst); err == nil && info.Mode().IsRegular() {
+			data, rErr := os.ReadFile(dst)
+			if rErr != nil {
+				cleanupBackups()
+				cleanupStaged()
+				return fmt.Errorf("softether backup existing (%s): %w", a.name, rErr)
+			}
+			bak, bErr := os.CreateTemp(installDir, "."+a.name+".bak-*")
+			if bErr != nil {
+				cleanupBackups()
+				cleanupStaged()
+				return bErr
+			}
+			bakPath := bak.Name()
+			if _, wErr := bak.Write(data); wErr != nil {
+				_ = bak.Close()
+				_ = os.Remove(bakPath)
+				cleanupBackups()
+				cleanupStaged()
+				return wErr
+			}
+			_ = bak.Close()
+			_ = os.Chmod(bakPath, info.Mode()&0o777)
+			rec.bakPath = bakPath
+			rec.existed = true
+		}
+		backups[i] = rec
+	}
+
+	// Phase 3: Commit renames with full rollback of all already-applied entries on failure.
+	applied := 0
+	for i, a := range artifacts {
+		dst := filepath.Join(installDir, a.name)
+		if err := renameFn(stagedPaths[i], dst); err != nil {
+			for j := applied - 1; j >= 0; j-- {
+				if backups[j].existed {
+					_ = os.Rename(backups[j].bakPath, backups[j].dst)
+					backups[j].bakPath = ""
+				} else {
+					_ = os.Remove(backups[j].dst)
+				}
+			}
+			cleanupBackups()
+			cleanupStaged()
+			return fmt.Errorf("softether transactional replace failed at %s (rolled back %d applied): %w", a.name, applied, err)
+		}
+		stagedPaths[i] = ""
+		applied++
+	}
+	cleanupBackups()
+	return nil
+}
+
 func buildAndStageSoftEtherFromSource(srcDir, installDir string, emit func(ProvisionStep)) error {
-	if !commandExists("cmake") || !commandExists("make") {
-		return fmt.Errorf("SoftEther %s is published as a source archive (.tar.xz); cmake and make are required to build vpnserver/vpncmd (fail-closed, existing install preserved)", softetherAvailableVer)
+	if err := checkSoftEtherBuildPrerequisites(exec.LookPath, defaultCheckPkgConfig); err != nil {
+		return err
 	}
 	buildDir := filepath.Join(srcDir, "build")
 	if err := os.MkdirAll(buildDir, 0o755); err != nil {
@@ -865,50 +1231,11 @@ func buildAndStageSoftEtherFromSource(srcDir, installDir string, emit func(Provi
 	if out, err := exec.Command("cmake", "-S", srcDir, "-B", buildDir, "-DCMAKE_BUILD_TYPE=Release").CombinedOutput(); err != nil {
 		return fmt.Errorf("softether cmake failed: %v: %s", err, sanitizeSecretLog(strings.TrimSpace(string(out))))
 	}
-	if out, err := exec.Command("cmake", "--build", buildDir, "--target", "vpnserver", "vpncmd", "-j").CombinedOutput(); err != nil {
+	emit(ProvisionStep{Name: "softether build", OK: true, Msg: "building vpnserver, vpncmd, and hamcore-archive-build"})
+	if out, err := exec.Command("cmake", "--build", buildDir, "--target", "vpnserver", "vpncmd", "hamcore-archive-build", "-j").CombinedOutput(); err != nil {
 		return fmt.Errorf("softether build failed: %v: %s", err, sanitizeSecretLog(strings.TrimSpace(string(out))))
 	}
-	if err := os.MkdirAll(installDir, 0o755); err != nil {
-		return err
-	}
-	for _, artifact := range []struct {
-		rel  string
-		name string
-		mode os.FileMode
-	}{
-		{filepath.Join("src", "vpnserver", "vpnserver"), "vpnserver", 0o755},
-		{filepath.Join("src", "vpncmd", "vpncmd"), "vpncmd", 0o755},
-		{filepath.Join("src", "vpnserver", "hamcore.se2"), "hamcore.se2", 0o644},
-	} {
-		srcPath := filepath.Join(buildDir, artifact.rel)
-		data, err := os.ReadFile(srcPath)
-		if err != nil {
-			return fmt.Errorf("softether built artifact missing (%s): %w", artifact.name, err)
-		}
-		tmp, err := os.CreateTemp(installDir, "."+artifact.name+".tmp-*")
-		if err != nil {
-			return err
-		}
-		tmpName := tmp.Name()
-		if _, err := tmp.Write(data); err != nil {
-			_ = tmp.Close()
-			_ = os.Remove(tmpName)
-			return err
-		}
-		if err := tmp.Close(); err != nil {
-			_ = os.Remove(tmpName)
-			return err
-		}
-		if err := os.Chmod(tmpName, artifact.mode); err != nil {
-			_ = os.Remove(tmpName)
-			return err
-		}
-		if err := os.Rename(tmpName, filepath.Join(installDir, artifact.name)); err != nil {
-			_ = os.Remove(tmpName)
-			return err
-		}
-	}
-	return nil
+	return installSoftEtherArtifactsTransactionally(installDir, softetherCMakeArtifactSpecs(buildDir), os.Rename)
 }
 
 func ensureSoftEtherSystemdUnit() error {
