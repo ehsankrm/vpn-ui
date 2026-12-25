@@ -1,0 +1,13 @@
+STAGEG_APPLIED: quotas=1 lots=1 allocs=40 skipped=2
+MIGRATED_QUOTA: id=1 owner_user_id=6 group_id=2 max_clients=40 state=active scopes=[2 4 20]
+BEFORE_C15: lot_id=1 state=available granted=1745904205824 available=0 reserved=0 consumed=1312311763863 | alloc_total=40 active=40 active_assigned=1745904205824 total_consumed=1312311763863 | ledger_count=42 ledger_sum=433592441961
+MIGRATED_ALLOC_OWNERSHIP: confirmed_owner_6=15 unconfirmed_owner_0=25
+C15A_REFUSED_OK: err="quota maxClients limit reached: allocated=40 requested=1 max=40"
+C15B_SELECTED_CONFIRMED_VICTIM: alloc_id=26 account_id=289 victim_group_id=4 assigned=10737418240 consumed=5263435422 refundable=5473982818
+C15B_REFUNDED_BYTES=5473982818
+AFTER_REFUND: lot_id=1 state=available granted=1745904205824 available=5473982818 reserved=0 consumed=1312311763863 | alloc_total=40 active=39 active_assigned=1735166787584 total_consumed=1312311763863 | ledger_count=44 ledger_sum=433592441961
+C15B_NEW_CLIENT_ALLOCATED_OK: new_account_id=359 group_id=2 assigned=1073741824
+AFTER_NEW_CLIENT_CREATE: lot_id=1 state=available granted=1745904205824 available=4400240994 reserved=0 consumed=1312311763863 | alloc_total=41 active=40 active_assigned=1736240529408 total_consumed=1312311763863 | ledger_count=46 ledger_sum=433592441961
+C15B_LINK_VERIFIED: alloc_id=41 quota_id=1 group_id=2 source_lot_id=1 source_assigned=1073741824 state=active
+C15C_CLEANUP_REFUNDED_BYTES=1073741824
+AFTER_CLEANUP_REFUND: lot_id=1 state=available granted=1745904205824 available=5473982818 reserved=0 consumed=1312311763863 | alloc_total=41 active=39 active_assigned=1735166787584 total_consumed=1312311763863 | ledger_count=48 ledger_sum=433592441961
