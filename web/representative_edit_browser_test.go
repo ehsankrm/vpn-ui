@@ -137,7 +137,16 @@ func TestRepresentativeEditBrowserRuntime(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 				defer cancel()
 				cmd := exec.CommandContext(ctx, "node", script)
-				cmd.Env = append(os.Environ(), "REPRESENTATIVE_EDIT_URL="+srv.URL+"/test/panel/resellers", "REPRESENTATIVE_EDIT_KIND="+kind)
+				expectedPageTitle, expectedModalTitle := "Resellers", "Edit Reseller"
+				if lang == "fa-IR" {
+					expectedPageTitle, expectedModalTitle = "نماینده‌ها", "ویرایش نماینده"
+				}
+				cmd.Env = append(os.Environ(),
+					"REPRESENTATIVE_EDIT_URL="+srv.URL+"/test/panel/resellers",
+					"REPRESENTATIVE_EDIT_KIND="+kind,
+					"REPRESENTATIVE_EDIT_EXPECTED_PAGE_TITLE="+expectedPageTitle,
+					"REPRESENTATIVE_EDIT_EXPECTED_MODAL_TITLE="+expectedModalTitle,
+				)
 				if out, err := cmd.CombinedOutput(); err != nil {
 					t.Fatalf("browser: %v\n%s", err, out)
 				} else {
