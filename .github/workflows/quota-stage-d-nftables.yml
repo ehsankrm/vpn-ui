@@ -54,6 +54,7 @@ on:
       - "database/quota_renewal_notice_test.go"
       - "database/radius_quota_usage_projection.go"
       - "database/quota_collector_test.go"
+      - "database/quota_multiquota_process_crash_recovery_test.go"
       - "database/nft_quota_binding.go"
       - "database/nft_quota_auth_session.go"
       - "database/nft_quota_generation*.go"
@@ -133,9 +134,9 @@ jobs:
       - name: Run web server shutdown and collector scheduler race tests
         run: go test -race ./web -run 'Test(ServerStop|ServerHTTPShutdown|NftQuotaCollectorCronJob)' -count=1 -timeout 10m
       - name: Test SQLite collector atomicity, crash recovery and idempotent replay
-        run: go test ./database -run 'Test(CommitQuotaBatch|TransferQuotaCredit|RenewQuotaCredit|QuotaRenewalNotice|CollectorEngine|QuotaSQLiteProductionPragmas|QuotaLedgerDatabaseGuards|NftQuotaBinding|NftQuotaSessionAlias|NftQuotaAuthSession|PrepareNftQuotaGeneration|NftQuotaGenerationKey|RadiusAllocation|RadiusAllocationFoldSample|RadiusRetirementSharedCounter|NoTrafficCheckpoint|RadiusQuotaAttribution|RadiusQuotaDebitCandidates|RadiusQuotaEventMapper|NftQuotaEventMapper|PlanRadiusQuotaUsageDebits|InspectRadiusQuotaDebitTarget)' -count=1 -timeout 15m
+        run: go test ./database -run 'Test(CommitQuotaBatch|TransferQuotaCredit|RenewQuotaCredit|QuotaRenewalNotice|CollectorEngine|MultiQuotaCollectorProcessCrashAfterCommitBeforeAck|QuotaSQLiteProductionPragmas|QuotaLedgerDatabaseGuards|NftQuotaBinding|NftQuotaSessionAlias|NftQuotaAuthSession|PrepareNftQuotaGeneration|NftQuotaGenerationKey|RadiusAllocation|RadiusAllocationFoldSample|RadiusRetirementSharedCounter|NoTrafficCheckpoint|RadiusQuotaAttribution|RadiusQuotaDebitCandidates|RadiusQuotaEventMapper|NftQuotaEventMapper|PlanRadiusQuotaUsageDebits|InspectRadiusQuotaDebitTarget)' -count=1 -timeout 15m
       - name: Run SQLite collector concurrency and crash recovery race tests
-        run: go test -race ./database -run 'Test(CommitQuotaBatchConcurrent|CommitQuotaBatchProcessCrashRecovery|CollectorEngine|NftQuotaBinding|NftQuotaSessionAlias|NftQuotaAuthSession|RadiusAllocation|RadiusAllocationFoldSample|InspectRadiusQuotaDebitTarget)' -count=1 -timeout 20m
+        run: go test -race ./database -run 'Test(CommitQuotaBatchConcurrent|CommitQuotaBatchProcessCrashRecovery|CollectorEngine|MultiQuotaCollectorProcessCrashAfterCommitBeforeAck|NftQuotaBinding|NftQuotaSessionAlias|NftQuotaAuthSession|RadiusAllocation|RadiusAllocationFoldSample|InspectRadiusQuotaDebitTarget)' -count=1 -timeout 20m
       - name: Run full Go test suite
         run: go test -p 2 ./... -count=1 -timeout 20m
 
