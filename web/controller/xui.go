@@ -76,6 +76,12 @@ func (a *XUIController) initRouter(g *gin.RouterGroup) {
 	// run their own resellers. The escalation that opens (assigning someone else's
 	// inbound to a reseller you then log in as) is closed in the service.
 	g.GET("/resellers", requirePerm(model.PermManageResellers), a.resellers)
+	g.GET("/wallet", requireWalletViewer(), func(c *gin.Context) {
+		actor := session.GetLoginUser(c)
+		html(c, "wallet.html", "pages.wallet.title", gin.H{
+			"is_panel_owner": isWalletSuperAdmin(actor),
+		})
+	})
 
 	a.settingController = NewSettingController(g)
 	a.xraySettingController = NewXraySettingController(g)

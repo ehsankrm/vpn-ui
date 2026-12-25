@@ -112,6 +112,13 @@ func initModels() error {
 		&model.RadiusRequestDedup{},
 		&model.QuotaAlertSetting{},
 		&model.QuotaNotification{},
+		// v1.1.6 Tiered Group Wallet Billing models (additive, backward compatible).
+		&model.GroupTier{},
+		&model.OwnerWallet{},
+		&model.WalletCreditBatch{},
+		&model.WalletLedger{},
+		&model.WalletTopupRequest{},
+		&model.WalletAccountHold{},
 	}
 	for _, model := range models {
 		if err := db.AutoMigrate(model); err != nil {
