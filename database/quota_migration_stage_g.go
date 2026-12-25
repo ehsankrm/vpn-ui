@@ -194,7 +194,8 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 
 		for _, u := range users {
 			if !u.IsReseller {
-				if err := migrateLegacyOwnerAccountsQuotaTx(tx, u, knownAccountOwnerSQL+" = ? AND "+resellerAccountOwnerSQL+" IS NULL", inboundToGroup, opts, now, out); err != nil {
+				// Never treat unconfirmed inferred_owner_id as authoritative ownership during Stage G.
+				if err := migrateLegacyOwnerAccountsQuotaTx(tx, u, recordedAdminOwnerSQL+" = ? AND "+resellerAccountOwnerSQL+" IS NULL", inboundToGroup, opts, now, out); err != nil {
 					return err
 				}
 				continue
@@ -769,6 +770,34 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 			}
 		}
 
+		// Explicitly report non-reseller accounts that lack authoritative ownership
+		// (including accounts with only unconfirmed inferred_owner_id).
+		if tx.Migrator().HasTable(&model.Account{}) {
+			type skippedAccountRow struct {
+				ID              int
+				InferredOwnerID int
+			}
+			var unowned []skippedAccountRow
+			if err := tx.Table("accounts AS a").
+				Select("a.id, a.inferred_owner_id").
+				Where(resellerAccountOwnerSQL + " IS NULL AND " + recordedAdminOwnerSQL + " IS NULL").
+				Order("a.id ASC").
+				Scan(&unowned).Error; err != nil {
+				return err
+			}
+			for _, row := range unowned {
+				reason := "missing explicit account ownership"
+				if row.InferredOwnerID > 0 {
+					reason = fmt.Sprintf("unconfirmed inferred_owner_id=%d is not authoritative", row.InferredOwnerID)
+				}
+				out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+					Entity: "account",
+					ID:     row.ID,
+					Reason: reason,
+				})
+			}
+		}
+
 		if !opts.DryRun {
 			resJSON, _ := json.Marshal(out)
 			return tx.Model(&model.QuotaOperation{}).
@@ -886,7 +915,13 @@ func migrateLegacyOwnerAccountsQuotaTx(
 
 	var grantedBytes, consumedBytes int64
 	usageByAccount := make(map[int]int64, len(accounts))
-	for key, account := range accountByEmail {
+	accountKeys := make([]string, 0, len(accountByEmail))
+	for key := range accountByEmail {
+		accountKeys = append(accountKeys, key)
+	}
+	sort.Strings(accountKeys)
+	for _, key := range accountKeys {
+		account := accountByEmail[key]
 		traffic, ok := trafficByEmail[key]
 		if !ok || account.TotalGB <= 0 || traffic.Total <= 0 || account.TotalGB != traffic.Total ||
 			traffic.Up < 0 || traffic.Down < 0 {

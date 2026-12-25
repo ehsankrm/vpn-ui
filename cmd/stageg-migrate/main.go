@@ -9,10 +9,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/mhsanaei/3x-ui/v2/database"
 	"gorm.io/driver/sqlite"
@@ -38,6 +40,7 @@ func run(args []string) error {
 	actorID := fs.Int("actor-user-id", 0, "existing operator user ID recorded in the operation")
 	planHash := fs.String("plan-sha256", "", "SHA-256 printed by dry-run; required for apply")
 	backupPath := fs.String("backup", "", "path to a non-empty verified backup; required for writes")
+	backupSHA256 := fs.String("backup-sha256", "", "optional expected hex SHA-256 checksum of --backup; verified when supplied")
 	confirmPath := fs.String("confirm-db-path", "", "must exactly repeat --db for writes")
 	confirmation := fs.String("confirm", "", "must equal "+writeConfirmation+" for writes")
 	if err := fs.Parse(args); err != nil {
@@ -68,9 +71,11 @@ func run(args []string) error {
 		if *confirmPath != absDB || *confirmation != writeConfirmation {
 			return errors.New("write refused: --confirm-db-path must exactly match --db and --confirm must be the documented confirmation phrase")
 		}
-		if err := validateBackup(*backupPath, absDB); err != nil {
+		verifiedBackupHash, err := validateBackup(*backupPath, absDB, *backupSHA256)
+		if err != nil {
 			return err
 		}
+		fmt.Fprintf(os.Stderr, "verified backup integrity_check=ok sha256=%s\n", verifiedBackupHash)
 	}
 	if *actorID <= 0 {
 		return errors.New("--actor-user-id must be a positive existing super administrator/panel owner ID")
@@ -196,32 +201,72 @@ func validateExistingDB(path string) (string, error) {
 	return abs, nil
 }
 
-func validateBackup(path, dbPath string) error {
+func validateBackup(path, dbPath, expectedSHA256 string) (string, error) {
 	if strings.TrimSpace(path) == "" || !filepath.IsAbs(path) {
-		return errors.New("write refused: --backup must be an explicit absolute path to a verified backup")
+		return "", errors.New("write refused: --backup must be an explicit absolute path to a verified backup")
 	}
 	backup, err := filepath.Abs(filepath.Clean(path))
 	if err != nil {
-		return err
+		return "", err
 	}
 	if backup == dbPath {
-		return errors.New("--backup must not be the database itself")
+		return "", errors.New("--backup must not be the database itself")
 	}
-	info, err := os.Lstat(backup)
+	// Open once with O_NOFOLLOW and verify metadata on the open file descriptor
+	// to eliminate TOCTOU swaps between stat, hashing, and SQLite integrity_check.
+	f, err := os.OpenFile(backup, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return fmt.Errorf("verified backup is not accessible: %w", err)
+		return "", fmt.Errorf("verified backup is not accessible: %w", err)
 	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() == 0 {
-		return errors.New("--backup must be a non-empty regular file and must not be a symlink")
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", fmt.Errorf("stat verified backup: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 {
+		return "", errors.New("--backup must be a non-empty regular file and must not be a symlink")
 	}
 	dbInfo, err := os.Stat(dbPath)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if os.SameFile(info, dbInfo) {
-		return errors.New("--backup must be a separate file, not a hard link to the database")
+		return "", errors.New("--backup must be a separate file, not a hard link to the database")
 	}
-	return nil
+
+	tmp, err := os.CreateTemp("", "stageg-backup-verify-*.db")
+	if err != nil {
+		return "", fmt.Errorf("create temp file for backup verification: %w", err)
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+
+	h := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(tmp, h), f); err != nil {
+		_ = tmp.Close()
+		return "", fmt.Errorf("read and hash verified backup: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return "", fmt.Errorf("close temp backup copy: %w", err)
+	}
+	sum := hex.EncodeToString(h.Sum(nil))
+	if want := strings.ToLower(strings.TrimSpace(expectedSHA256)); want != "" && sum != want {
+		return "", fmt.Errorf("--backup-sha256 mismatch: got %s, want %s", sum, want)
+	}
+
+	bdb, err := openDB(tmpPath, true)
+	if err != nil {
+		return "", fmt.Errorf("open verified backup copy read-only: %w", err)
+	}
+	defer closeDB(bdb)
+	var checks []string
+	if err := bdb.Raw("PRAGMA integrity_check").Scan(&checks).Error; err != nil {
+		return "", fmt.Errorf("backup integrity_check failed: %w", err)
+	}
+	if len(checks) != 1 || checks[0] != "ok" {
+		return "", fmt.Errorf("backup failed SQLite integrity_check: %v", checks)
+	}
+	return sum, nil
 }
 
 func openDB(path string, readOnly bool) (*gorm.DB, error) {

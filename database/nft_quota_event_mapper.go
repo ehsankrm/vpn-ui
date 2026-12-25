@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -16,6 +17,19 @@ import (
 type NftQuotaEventMapper struct {
 	DB  *gorm.DB
 	Now func() time.Time
+}
+
+// quotaGroupScopeTableExists checks whether quota_group_scopes exists without
+// swallowing database errors as "table absent" (unlike Migrator().HasTable()).
+func quotaGroupScopeTableExists(db *gorm.DB) (bool, error) {
+	if db.Dialector.Name() == "sqlite" {
+		var count int64
+		if err := db.Raw("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", "quota_group_scopes").Scan(&count).Error; err != nil {
+			return false, err
+		}
+		return count > 0, nil
+	}
+	return db.Migrator().HasTable(&model.QuotaGroupScope{}), nil
 }
 
 func (m *NftQuotaEventMapper) MapBatch(ctx context.Context, _ CollectorSourceDescriptor, source CollectorSourceBatch) (QuotaBatchCommit, error) {
@@ -43,29 +57,85 @@ func (m *NftQuotaEventMapper) MapBatch(ctx context.Context, _ CollectorSourceDes
 		if len(candidates) == 0 {
 			reason := "no_active_allocation"
 			var ownerID, accountID, quotaID, allocID int
+			ownerUnresolved := false
 			var acc model.Account
-			if err := m.DB.WithContext(ctx).Where("LOWER(TRIM(email)) = LOWER(TRIM(?))", journal.ClientIdentity).First(&acc).Error; err == nil {
+			accErr := m.DB.WithContext(ctx).Where("LOWER(TRIM(email)) = LOWER(TRIM(?))", journal.ClientIdentity).First(&acc).Error
+			if accErr != nil && !errors.Is(accErr, gorm.ErrRecordNotFound) {
+				return QuotaBatchCommit{}, fmt.Errorf("nft quota mapper: load account for event %q: %w", journal.EventKey, accErr)
+			}
+			if accErr == nil {
 				accountID = acc.Id
-				ownerID = acc.OwnerAdminID
-				var anyAlloc model.QuotaAllocation
-				if aerr := m.DB.WithContext(ctx).Where("account_id = ?", acc.Id).Order("id DESC").First(&anyAlloc).Error; aerr == nil {
-					quotaID = anyAlloc.QuotaID
-					allocID = anyAlloc.Id
-					if anyAlloc.State == QuotaAllocationPeriodSuspended {
-						reason = "period_suspended"
-					} else if anyAlloc.State == model.QuotaAllocationReleased {
-						reason = "allocation_released"
-					} else if anyAlloc.ExpiresAt != 0 && anyAlloc.ExpiresAt <= now.Unix() {
-						reason = "allocation_expired"
-					} else if anyAlloc.AssignedBytes-anyAlloc.ConsumedBytes-anyAlloc.ReservedBytes <= 0 {
-						reason = "allocation_exhausted"
+				var candidateAllocs []model.QuotaAllocation
+				if aerr := m.DB.WithContext(ctx).Where("account_id = ?", acc.Id).Order("id DESC").Find(&candidateAllocs).Error; aerr != nil {
+					return QuotaBatchCommit{}, fmt.Errorf("nft quota mapper: load allocations for event %q: %w", journal.EventKey, aerr)
+				}
+				if len(candidateAllocs) > 0 {
+					hasScopeTable, herr := quotaGroupScopeTableExists(m.DB.WithContext(ctx))
+					if herr != nil {
+						return QuotaBatchCommit{}, fmt.Errorf("nft quota mapper: check quota_group_scopes table for event %q: %w", journal.EventKey, herr)
+					}
+					for _, alloc := range candidateAllocs {
+						var qt model.Quota
+						if qerr := m.DB.WithContext(ctx).First(&qt, alloc.QuotaID).Error; qerr != nil {
+							if errors.Is(qerr, gorm.ErrRecordNotFound) {
+								continue
+							}
+							return QuotaBatchCommit{}, fmt.Errorf("nft quota mapper: load quota %d for event %q: %w", alloc.QuotaID, journal.EventKey, qerr)
+						}
+						groupAllowed := false
+						if hasScopeTable {
+							var scopeCount int64
+							if serr := m.DB.WithContext(ctx).Model(&model.QuotaGroupScope{}).Where("quota_id = ?", qt.Id).Count(&scopeCount).Error; serr != nil {
+								return QuotaBatchCommit{}, serr
+							}
+							if scopeCount > 0 {
+								var matchingScope int64
+								if merr := m.DB.WithContext(ctx).Model(&model.QuotaGroupScope{}).Where("quota_id = ? AND group_id = ?", qt.Id, journal.GroupID).Count(&matchingScope).Error; merr != nil {
+									return QuotaBatchCommit{}, merr
+								}
+								groupAllowed = matchingScope > 0
+							} else {
+								groupAllowed = (alloc.GroupID == journal.GroupID || alloc.GroupID == 0) && qt.GroupID == journal.GroupID
+							}
+						} else {
+							groupAllowed = (alloc.GroupID == journal.GroupID || alloc.GroupID == 0) && qt.GroupID == journal.GroupID
+						}
+						if !groupAllowed {
+							continue
+						}
+						quotaID = alloc.QuotaID
+						allocID = alloc.Id
+						if qt.OwnerUserID > 0 {
+							ownerID = qt.OwnerUserID
+						}
+						if alloc.State == QuotaAllocationPeriodSuspended {
+							reason = "period_suspended"
+						} else if alloc.State == model.QuotaAllocationReleased {
+							reason = "allocation_released"
+						} else if alloc.ExpiresAt != 0 && alloc.ExpiresAt <= now.Unix() {
+							reason = "allocation_expired"
+						} else if alloc.AssignedBytes-alloc.ConsumedBytes-alloc.ReservedBytes <= 0 {
+							reason = "allocation_exhausted"
+						}
+						break
+					}
+				} else {
+					resolvedOwner, rerr := QuotaOwnerUserIDTx(m.DB.WithContext(ctx), &acc)
+					if rerr != nil {
+						return QuotaBatchCommit{}, fmt.Errorf("nft quota mapper: resolve owner for event %q: %w", journal.EventKey, rerr)
+					}
+					if resolvedOwner > 0 {
+						ownerID = resolvedOwner
 					}
 				}
+			}
+			if ownerID <= 0 {
+				ownerUnresolved = true
 			}
 			metadata, merr := json.Marshal(map[string]any{
 				"source": "nftables", "eventKey": journal.EventKey, "groupId": journal.GroupID,
 				"clientIdentity": journal.ClientIdentity, "unmappedBytes": journal.Bytes,
-				"reason": reason, "needsReview": true,
+				"reason": reason, "needsReview": true, "ownerUnresolved": ownerUnresolved,
 			})
 			if merr != nil {
 				return QuotaBatchCommit{}, merr

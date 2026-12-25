@@ -422,6 +422,9 @@ func RefundQuotaClientAllocationTx(tx *gorm.DB, quotaID int, accountEmail string
 	if err := tx.First(&qt, quotaID).Error; err != nil {
 		return 0, err
 	}
+	if qt.OwnerUserID <= 0 {
+		return 0, fmt.Errorf("quota %d has invalid owner %d for refund of account %q", qt.Id, qt.OwnerUserID, accountEmail)
+	}
 	unused := alloc.AssignedBytes - alloc.ConsumedBytes - alloc.ReservedBytes
 	if unused < 0 {
 		unused = 0
@@ -642,7 +645,16 @@ func EnforceQuotaClientUpdateTx(tx *gorm.DB, inboundID int, oldClient, newClient
 		return err
 	}
 	if ownerID <= 0 {
-		return nil // legacy / super-admin unowned account
+		var activeAllocCount int64
+		if err := tx.Model(&model.QuotaAllocation{}).
+			Where("account_id = ? AND state = ?", acc.Id, model.QuotaAllocationActive).
+			Count(&activeAllocCount).Error; err != nil {
+			return err
+		}
+		if activeAllocCount > 0 {
+			return fmt.Errorf("ambiguous or unconfirmed quota owner for account %q with %d active allocation(s)", acc.Email, activeAllocCount)
+		}
+		return nil // legacy / super-admin unowned account without active quota allocation
 	}
 
 	qt, err := FindOwnerQuotaForInboundTx(tx, ownerID, inboundID)
@@ -865,6 +877,15 @@ func RefundQuotaClientByEmailForGroupTx(tx *gorm.DB, groupID int, email, reason,
 		return 0, err
 	}
 	if ownerID <= 0 {
+		var activeAllocCount int64
+		if err := tx.Model(&model.QuotaAllocation{}).
+			Where("account_id = ? AND state = ?", acc.Id, model.QuotaAllocationActive).
+			Count(&activeAllocCount).Error; err != nil {
+			return 0, err
+		}
+		if activeAllocCount > 0 {
+			return 0, fmt.Errorf("ambiguous or unconfirmed quota owner for account %q with %d active allocation(s)", acc.Email, activeAllocCount)
+		}
 		return 0, nil
 	}
 	qt, err := FindOwnerQuotaForGroupTx(tx, ownerID, groupID)

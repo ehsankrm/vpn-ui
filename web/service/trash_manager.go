@@ -138,6 +138,30 @@ func archiveAndRemoveManager(tx *gorm.DB, target model.User, keepClients bool) (
 			snapshot.Clients = append(snapshot.Clients, client)
 		}
 	}
+	// Record unconfirmed inferred ownership evidence atomically in the trash snapshot
+	// and never auto-confirm, transfer, or silently erase inferred_owner_id.
+	var inferredRows []struct {
+		ID              int
+		InferredOwnerID int
+		OwnerAdminID    int
+		OwnerConfirmed  bool
+	}
+	if err := tx.Table("accounts").
+		Select("id, inferred_owner_id, owner_admin_id, owner_confirmed").
+		Where("inferred_owner_id = ? AND NOT owner_confirmed", id).
+		Order("id ASC").
+		Scan(&inferredRows).Error; err != nil {
+		return nil, 0, err
+	}
+	for _, row := range inferredRows {
+		snapshot.UnconfirmedInferredAccounts = append(snapshot.UnconfirmedInferredAccounts, trashRow{
+			"account_id":        int64(row.ID),
+			"inferred_owner_id": int64(row.InferredOwnerID),
+			"owner_admin_id":    int64(row.OwnerAdminID),
+			"owner_confirmed":   row.OwnerConfirmed,
+			"ownership_status":  "unresolved",
+		})
+	}
 	if err := saveTrash(tx, ownerID, TrashManager, target.Username, snapshot); err != nil {
 		return nil, 0, err
 	}
@@ -151,13 +175,14 @@ func archiveAndRemoveManager(tx *gorm.DB, target model.User, keepClients bool) (
 			touched = append(touched, ids...)
 		}
 	}
-	if err := tx.Model(&model.Account{}).Where("owner_admin_id = ?", id).UpdateColumn("owner_admin_id", ownerID).Error; err != nil {
+	// Only transfer explicitly confirmed ownership; unconfirmed accounts must remain fail-closed.
+	if err := tx.Model(&model.Account{}).
+		Where("owner_admin_id = ? AND owner_confirmed = ?", id, true).
+		UpdateColumn("owner_admin_id", ownerID).Error; err != nil {
 		return nil, 0, err
 	}
-	if err := tx.Exec(`UPDATE accounts SET inferred_owner_id=0,owner_admin_id=?,owner_confirmed=1
-		WHERE inferred_owner_id=? AND NOT owner_confirmed AND owner_admin_id IN (0,?)`, ownerID, id, ownerID).Error; err != nil {
-		return nil, 0, err
-	}
+	// Preserve accounts.inferred_owner_id as unresolved historical evidence until
+	// explicit human confirmation; do not set owner_admin_id or owner_confirmed=1.
 	if err := tx.Model(&model.Inbound{}).Where("user_id = ?", id).UpdateColumn("user_id", ownerID).Error; err != nil {
 		return nil, 0, err
 	}
