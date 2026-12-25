@@ -103,7 +103,7 @@ func TestSoftEtherCheckBuildPrerequisites(t *testing.T) {
 	if err := checkSoftEtherBuildPrerequisites(allOK, pkgOK); err != nil {
 		t.Fatalf("expected all prerequisites OK, got %v", err)
 	}
-	for _, missingBin := range []string{"cmake", "make", "gcc", "g++", "pkg-config"} {
+	for _, missingBin := range []string{"cmake", "make", "xz", "gcc", "g++", "pkg-config"} {
 		look := func(bin string) (string, error) {
 			if bin == missingBin || (missingBin == "gcc" && bin == "clang") || (missingBin == "g++" && bin == "clang++") || (missingBin == "pkg-config" && bin == "pkgconf") {
 				return "", errors.New("not found")
@@ -114,7 +114,7 @@ func TestSoftEtherCheckBuildPrerequisites(t *testing.T) {
 			t.Fatalf("expected error when %s is missing", missingBin)
 		}
 	}
-	for _, missingLib := range []string{"openssl", "libsodium", "zlib", "ncurses"} {
+	for _, missingLib := range []string{"openssl", "libsodium", "zlib", "ncurses", "readline"} {
 		pkg := func(lib string) error {
 			if lib == missingLib {
 				return errors.New("missing")
@@ -432,5 +432,101 @@ func TestSoftEtherExtractTarXZ(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dest, "CMakeLists.txt")); err != nil {
 		t.Fatalf("expected extracted CMakeLists.txt: %v", err)
+	}
+}
+
+func TestSoftEtherSharedLibArtifactSpecsAndRuntimeEnv(t *testing.T) {
+	buildDir := t.TempDir()
+	libSub := filepath.Join(buildDir, "src", "Mayaqua")
+	if err := os.MkdirAll(libSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(libSub, "libmayaqua.so.1"), []byte("elf-mayaqua"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(buildDir, "libcedar.so"), []byte("elf-cedar"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Empty file & symlink MUST be skipped
+	if err := os.WriteFile(filepath.Join(buildDir, "libempty.so"), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(buildDir, "libcedar.so"), filepath.Join(buildDir, "libcedar.so.0")); err != nil {
+		t.Fatal(err)
+	}
+	specs, err := softetherSharedLibArtifactSpecs(buildDir)
+	if err != nil {
+		t.Fatalf("softetherSharedLibArtifactSpecs: %v", err)
+	}
+	if len(specs) != 2 || specs[0].name != filepath.Join("lib", "libcedar.so") || specs[1].name != filepath.Join("lib", "libmayaqua.so.1") {
+		t.Fatalf("unexpected shared lib specs: %+v", specs)
+	}
+
+	// softetherRuntimeEnv returns nil when lib/ does not exist
+	installDir := t.TempDir()
+	bin := filepath.Join(installDir, "vpnserver")
+	if env := softetherRuntimeEnv(bin); env != nil {
+		t.Fatalf("expected nil env when lib/ missing, got %v", env)
+	}
+	// Returns LD_LIBRARY_PATH pointing at lib/ when it exists
+	libDir := filepath.Join(installDir, "lib")
+	if err := os.MkdirAll(libDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := softetherRuntimeEnv(bin)
+	if env == nil {
+		t.Fatal("expected non-nil env when lib/ exists")
+	}
+	found := false
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "LD_LIBRARY_PATH="+libDir) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected LD_LIBRARY_PATH starting with %s in %v", libDir, env)
+	}
+}
+
+func TestSoftEtherTransactionalLibRollback(t *testing.T) {
+	installDir := t.TempDir()
+	buildDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(installDir, "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Pre-existing active files
+	if err := os.WriteFile(filepath.Join(installDir, "vpnserver"), []byte("old-vpnserver"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(installDir, "lib", "libmayaqua.so.1"), []byte("old-lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// New build artifacts
+	if err := os.WriteFile(filepath.Join(buildDir, "vpnserver"), []byte("new-vpnserver"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(buildDir, "libmayaqua.so.1"), []byte("new-lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	specs := []softetherArtifactSpec{
+		{name: "vpnserver", src: filepath.Join(buildDir, "vpnserver"), mode: 0o755},
+		{name: filepath.Join("lib", "libmayaqua.so.1"), src: filepath.Join(buildDir, "libmayaqua.so.1"), mode: 0o755},
+	}
+	// Fail on the second rename (lib/libmayaqua.so.1) and verify vpnserver rolls back!
+	calls := 0
+	failOnSecond := func(oldp, newp string) error {
+		calls++
+		if calls == 2 {
+			return os.ErrPermission
+		}
+		return os.Rename(oldp, newp)
+	}
+	if err := installSoftEtherArtifactsTransactionally(installDir, specs, failOnSecond); err == nil {
+		t.Fatal("expected transactional error on lib rename failure")
+	}
+	gotSrv, _ := os.ReadFile(filepath.Join(installDir, "vpnserver"))
+	gotLib, _ := os.ReadFile(filepath.Join(installDir, "lib", "libmayaqua.so.1"))
+	if string(gotSrv) != "old-vpnserver" || string(gotLib) != "old-lib" {
+		t.Fatalf("rollback failed: vpnserver=%q lib=%q", string(gotSrv), string(gotLib))
 	}
 }

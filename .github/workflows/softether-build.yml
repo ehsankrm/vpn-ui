@@ -66,22 +66,74 @@ jobs:
           cmake -S src -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --target vpnserver vpncmd hamcore-archive-build -j"$(nproc)"
 
-      - name: Verify CMake output artifacts and vpncmd CLI
+      - name: Stage artifacts and shared libs, verify ldd, vpncmd, and amd64 runtime
         run: |
           set -euo pipefail
+          STAGE_DIR="$(pwd)/staged"
+          rm -rf "$STAGE_DIR"
+          mkdir -p "$STAGE_DIR/lib"
           for f in build/vpnserver build/vpncmd build/hamcore.se2; do
             test -f "$f" && test ! -L "$f" && test -s "$f"
+            cp -a "$f" "$STAGE_DIR/"
           done
-          ls -lh build/vpnserver build/vpncmd build/hamcore.se2
-          file build/vpnserver build/vpncmd build/hamcore.se2
-          file build/vpnserver | grep -q "${{ matrix.elf_expect }}"
-          file build/vpncmd | grep -q "${{ matrix.elf_expect }}"
-          sha256sum build/vpnserver build/vpncmd build/hamcore.se2
+          mapfile -t SO_FILES < <(find build -type f \( -name '*.so' -o -name '*.so.*' \) | sort)
+          if [ "${#SO_FILES[@]}" -gt 0 ]; then
+            echo "Staging ${#SO_FILES[@]} shared libraries into staged/lib:"
+            for sf in "${SO_FILES[@]}"; do
+              echo "  $sf"
+              cp -a "$sf" "$STAGE_DIR/lib/"
+            done
+          else
+            echo "No built .so files found under build/ (static or system-linked build)"
+          fi
+
+          ls -lh "$STAGE_DIR" "$STAGE_DIR/lib"
+          file "$STAGE_DIR/vpnserver" "$STAGE_DIR/vpncmd" "$STAGE_DIR/hamcore.se2"
+          file "$STAGE_DIR/vpnserver" | grep -q "${{ matrix.elf_expect }}"
+          file "$STAGE_DIR/vpncmd" | grep -q "${{ matrix.elf_expect }}"
+          sha256sum "$STAGE_DIR/vpnserver" "$STAGE_DIR/vpncmd" "$STAGE_DIR/hamcore.se2"
+
+          # Verify dynamic linking from outside build/ using staged/lib in LD_LIBRARY_PATH
+          export LD_LIBRARY_PATH="$STAGE_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          echo "=== ldd staged/vpnserver ==="
+          ldd "$STAGE_DIR/vpnserver" | tee ldd_vpnserver.txt
+          echo "=== ldd staged/vpncmd ==="
+          ldd "$STAGE_DIR/vpncmd" | tee ldd_vpncmd.txt
+          if grep -qi "not found" ldd_vpnserver.txt ldd_vpncmd.txt; then
+            echo "ERROR: missing shared library detected by ldd"
+            exit 1
+          fi
+
+          # Run vpncmd /HELP from the staged directory
           set +e
-          ./build/vpncmd /HELP > vpncmd_help.txt 2>&1
+          "$STAGE_DIR/vpncmd" /HELP > vpncmd_help.txt 2>&1
           RC=$?
           set -e
           echo "vpncmd /HELP exit_code=$RC"
           head -n 25 vpncmd_help.txt
           grep -q "Version 5.02 Build 5192" vpncmd_help.txt
           test "$RC" -eq 0 || test "$RC" -eq 38
+
+          # On amd64, verify real vpnserver start + ServerInfoGet + stop from staged dir
+          if [ "${{ matrix.arch }}" = "amd64" ]; then
+            echo "=== amd64 real vpnserver smoke test ==="
+            (
+              cd "$STAGE_DIR"
+              trap './vpnserver stop || true' EXIT
+              ./vpnserver start
+              READY=0
+              for i in $(seq 1 20); do
+                if ./vpncmd localhost /SERVER /CMD ServerInfoGet > "$GITHUB_WORKSPACE/serverinfo.txt" 2>&1; then
+                  READY=1
+                  break
+                fi
+                sleep 1
+              done
+              cat "$GITHUB_WORKSPACE/serverinfo.txt"
+              test "$READY" -eq 1
+              grep -qi "SoftEther" "$GITHUB_WORKSPACE/serverinfo.txt"
+              ./vpnserver stop
+              trap - EXIT
+            )
+            echo "AMD64_VPNSERVER_SMOKE=OK"
+          fi
