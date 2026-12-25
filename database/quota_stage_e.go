@@ -300,14 +300,15 @@ func RecordCoreQuotaLedgerTx(tx *gorm.DB, sourceKey string, records []*xray.Clie
 				if groupIDs[0] <= 0 {
 					return fmt.Errorf("core quota attribution: inbound %d has invalid group mapping %d", rec.InboundId, groupIDs[0])
 				}
-				if tx.Migrator().HasTable(&model.ClientGroup{}) {
-					var exists int64
-					if err := tx.Model(&model.ClientGroup{}).Where("id = ?", groupIDs[0]).Count(&exists).Error; err != nil {
-						return err
-					}
-					if exists != 1 {
-						return fmt.Errorf("core quota attribution: inbound %d references missing client_group %d", rec.InboundId, groupIDs[0])
-					}
+				if !tx.Migrator().HasTable(&model.ClientGroup{}) {
+					return fmt.Errorf("core quota attribution: missing client_groups table")
+				}
+				var exists int64
+				if err := tx.Model(&model.ClientGroup{}).Where("id = ?", groupIDs[0]).Count(&exists).Error; err != nil {
+					return err
+				}
+				if exists != 1 {
+					return fmt.Errorf("core quota attribution: inbound %d references missing client_group %d", rec.InboundId, groupIDs[0])
 				}
 				groupID = groupIDs[0]
 			case 0:

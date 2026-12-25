@@ -339,6 +339,53 @@ func TestStageERecordCoreQuotaLedgerGroupInboundFailClosed(t *testing.T) {
 		}
 	})
 
+	t.Run("missing_client_groups_table_when_group_inbound_exists_fails_closed", func(t *testing.T) {
+		db := openStageEGroupMappingTestDB(t, true)
+		const (
+			ownerID          = 1
+			accountID        = 17
+			inboundID        = 48
+			canonicalGroupID = 9480
+			email            = "missing-client-groups-table@example.test"
+		)
+		if err := db.Create(&model.User{Id: ownerID, Username: "owner", IsSuperAdmin: true}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.Account{Id: accountID, Email: email, OwnerAdminID: ownerID}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.Inbound{Id: inboundID, UserId: ownerID, Tag: "in-48", Port: 20048, Protocol: model.VLESS, Enable: true}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.GroupInbound{GroupID: canonicalGroupID, InboundID: inboundID}).Error; err != nil {
+			t.Fatal(err)
+		}
+		alloc := seedStageEGroupQuotaFixture(t, db, ownerID, accountID, 509, canonicalGroupID, email, now)
+		if err := db.Migrator().DropTable(&model.ClientGroup{}); err != nil {
+			t.Fatal(err)
+		}
+
+		err := db.Transaction(func(tx *gorm.DB) error {
+			return RecordCoreQuotaLedgerTx(tx, "missing-client-groups-table", []*xray.ClientTraffic{{
+				Email: email, InboundId: inboundID, Up: 100, Down: 200, CheckpointSource: "xray",
+			}})
+		})
+		if err == nil || !strings.Contains(err.Error(), "missing client_groups table") {
+			t.Fatalf("expected fail-closed error when ClientGroup table is missing; got=%v", err)
+		}
+		var got model.QuotaAllocation
+		if err := db.First(&got, alloc.Id).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got.ConsumedBytes != 0 {
+			t.Fatalf("missing client_groups table must not debit any allocation; got=%d", got.ConsumedBytes)
+		}
+		var ledgerCount int64
+		if err := db.Model(&model.QuotaLedgerEntry{}).Count(&ledgerCount).Error; err != nil || ledgerCount != 0 {
+			t.Fatalf("missing client_groups table must not write ledger entries; count=%d err=%v", ledgerCount, err)
+		}
+	})
+
 	t.Run("old_schema_without_group_inbound_table_remains_distinct_from_missing_mapping", func(t *testing.T) {
 		db := openStageEGroupMappingTestDB(t, false)
 		const (
