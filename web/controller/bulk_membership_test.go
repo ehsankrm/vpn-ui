@@ -102,8 +102,37 @@ func seedMembershipInbound(t *testing.T, userId int, protocol model.Protocol, po
 		Protocol: protocol, Enable: true,
 		Settings: `{"clients":[` + clients + `]}`,
 	}
-	if err := database.GetDB().Create(inbound).Error; err != nil {
+	db := database.GetDB()
+	if err := db.Create(inbound).Error; err != nil {
 		t.Fatalf("create inbound: %v", err)
+	}
+	// The fixture creates a serving Inbound, so give it a real Group mapping.
+	// AccountGroup membership remains independent: parked/no-membership accounts
+	// are still represented by an empty AccountGroup set.
+	if err := db.AutoMigrate(&model.ClientGroup{}, &model.GroupInbound{}); err != nil {
+		t.Fatalf("migrate Group membership tables: %v", err)
+	}
+	group := &model.ClientGroup{Name: "test-inbound-" + strconv.Itoa(port)}
+	if err := db.Create(group).Error; err != nil {
+		t.Fatalf("create Group for inbound %d: %v", inbound.Id, err)
+	}
+	if err := db.Create(&model.GroupInbound{GroupID: group.ID, InboundID: inbound.Id}).Error; err != nil {
+		t.Fatalf("map inbound %d to Group %d: %v", inbound.Id, group.ID, err)
+	}
+	return inbound
+}
+
+// seedLegacyMembershipInbound creates an unmapped inbound for tests that exercise
+// first-run Group migration or create the Group definition explicitly.
+func seedLegacyMembershipInbound(t *testing.T, userId int, protocol model.Protocol, port int, clients string) *model.Inbound {
+	t.Helper()
+	inbound := &model.Inbound{
+		UserId: userId, Tag: string(protocol) + "-" + strconv.Itoa(port), Port: port,
+		Protocol: protocol, Enable: true,
+		Settings: `{"clients":[` + clients + `]}`,
+	}
+	if err := database.GetDB().Create(inbound).Error; err != nil {
+		t.Fatalf("create legacy inbound: %v", err)
 	}
 	return inbound
 }

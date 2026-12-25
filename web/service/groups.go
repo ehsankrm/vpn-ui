@@ -61,19 +61,37 @@ func (s *GroupService) migrateV1() error {
 		byInbound := map[int]int{}
 		byTag := map[string]int{}
 		for _, ib := range inbounds {
-			name := strings.TrimSpace(ib.Remark)
-			if name == "" {
-				name = ib.Tag
-			}
-			if name == "" {
-				name = "Inbound"
-			}
-			group := model.ClientGroup{Name: fmt.Sprintf("%s (#%d)", name, ib.Id)}
-			if err := tx.Create(&group).Error; err != nil {
+			// A partially prepared database or a test fixture may already carry the
+			// canonical mapping. Reuse exactly one existing Group instead of creating
+			// a second mapping that would make quota scope ambiguous. Multiple mappings
+			// are not repaired heuristically: they are unsafe and must fail closed.
+			var links []model.GroupInbound
+			if err := tx.Where("inbound_id = ?", ib.Id).Order("group_id").Find(&links).Error; err != nil {
 				return err
 			}
-			if err := tx.Create(&model.GroupInbound{GroupID: group.ID, InboundID: ib.Id}).Error; err != nil {
-				return err
+			if len(links) > 1 {
+				return fmt.Errorf("inbound %d already belongs to %d groups before migration", ib.Id, len(links))
+			}
+			var group model.ClientGroup
+			if len(links) == 1 {
+				if err := tx.First(&group, links[0].GroupID).Error; err != nil {
+					return fmt.Errorf("inbound %d has a dangling Group mapping: %w", ib.Id, err)
+				}
+			} else {
+				name := strings.TrimSpace(ib.Remark)
+				if name == "" {
+					name = ib.Tag
+				}
+				if name == "" {
+					name = "Inbound"
+				}
+				group = model.ClientGroup{Name: fmt.Sprintf("%s (#%d)", name, ib.Id)}
+				if err := tx.Create(&group).Error; err != nil {
+					return err
+				}
+				if err := tx.Create(&model.GroupInbound{GroupID: group.ID, InboundID: ib.Id}).Error; err != nil {
+					return err
+				}
 			}
 			byInbound[ib.Id] = group.ID
 			byTag[ib.Tag] = group.ID
@@ -84,6 +102,14 @@ func (s *GroupService) migrateV1() error {
 		}
 		for _, m := range memberships {
 			if gid := byInbound[m.InboundId]; gid > 0 {
+				var existing model.AccountGroup
+				err := tx.Where("account_id = ? AND group_id = ?", m.AccountId, gid).First(&existing).Error
+				if err == nil {
+					continue
+				}
+				if !errors.Is(err, gorm.ErrRecordNotFound) {
+					return err
+				}
 				if err := tx.Create(&model.AccountGroup{AccountID: m.AccountId, GroupID: gid}).Error; err != nil {
 					return err
 				}
@@ -341,6 +367,102 @@ func projectGroups(tx *gorm.DB, accountID int) ([]int, error) {
 // enforceNewGroupQuotaMembershipsTx makes group membership changes participate in
 // the quota ledger. One allocation is created per matching quota/account pair;
 // additional inbound memberships covered by the same quota reuse that allocation.
+func accountGroupIDsTx(tx *gorm.DB, accountID int) ([]int, error) {
+	var ids []int
+	if tx == nil || accountID <= 0 {
+		return ids, nil
+	}
+	err := tx.Model(&model.AccountGroup{}).Where("account_id = ?", accountID).
+		Order("group_id ASC").Pluck("group_id", &ids).Error
+	return ids, err
+}
+
+func removedGroupIDs(before, after []int) []int {
+	remaining := make(map[int]bool, len(after))
+	for _, id := range after {
+		remaining[id] = true
+	}
+	removed := make([]int, 0)
+	for _, id := range before {
+		if !remaining[id] {
+			removed = append(removed, id)
+		}
+	}
+	sort.Ints(removed)
+	return uniqueGroupIDs(removed)
+}
+
+func refundRemovedGroupQuotaMembershipsTx(tx *gorm.DB, account *model.Account, removed []int, reason string) error {
+	if tx == nil || account == nil || account.Id <= 0 || len(removed) == 0 {
+		return nil
+	}
+	for _, groupID := range uniqueGroupIDs(removed) {
+		operationKey := fmt.Sprintf("membership-remove:%d:%d:%d", account.Id, groupID, time.Now().UnixNano())
+		if _, err := database.RefundQuotaClientByEmailForGroupTx(tx, groupID, account.Email, reason, operationKey); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// enforceAccountGroupQuotaCoverageTx treats AccountGroup as the source of truth.
+// Inbound membership rows are derived serving projections and never determine quota scope.
+func enforceAccountGroupQuotaCoverageTx(tx *gorm.DB, account *model.Account, groupIDs []int) ([]int, error) {
+	if tx == nil || account == nil || len(groupIDs) == 0 {
+		return nil, nil
+	}
+	ownerID, err := database.QuotaOwnerUserIDTx(tx, account)
+	if err != nil {
+		return nil, err
+	}
+	// Never bill the actor merely because they can see an unowned legacy account.
+	if ownerID <= 0 {
+		return nil, nil
+	}
+	var quotaCount int64
+	if err := tx.Model(&model.Quota{}).Where("owner_user_id = ?", ownerID).Count(&quotaCount).Error; err != nil {
+		return nil, err
+	}
+	if quotaCount == 0 {
+		return nil, nil
+	}
+
+	groupIDs = uniqueGroupIDs(groupIDs)
+	sort.Ints(groupIDs)
+	client := model.Client{
+		Email: account.Email, TotalGB: account.TotalGB, ExpiryTime: account.ExpiryTime,
+		RenewalDuration: account.RenewalDuration, Enable: account.Enable,
+		LimitIP: account.LimitIP, SpeedLimitDown: account.SpeedLimitDown,
+		SpeedLimitUp: account.SpeedLimitUp, FairUse: account.FairUse,
+		UserLimitOverride: account.UserLimitOverride, WgConfigCount: account.WgConfigCount,
+		AwgConfigCount: account.AwgConfigCount, GreConfigCount: account.GreConfigCount,
+	}
+	for _, groupID := range groupIDs {
+		quota, err := database.FindOwnerQuotaForGroupTx(tx, ownerID, groupID)
+		if err != nil {
+			return nil, err
+		}
+		if quota == nil {
+			return nil, fmt.Errorf("group %d is not covered by an active quota for owner %d", groupID, ownerID)
+		}
+		if err := database.EnforceQuotaClientCreateForGroupTx(tx, ownerID, groupID, []model.Client{client}, ""); err != nil {
+			return nil, err
+		}
+		var refreshed model.Account
+		if err := tx.First(&refreshed, account.Id).Error; err != nil {
+			return nil, err
+		}
+		account.SpeedLimitDown = refreshed.SpeedLimitDown
+		account.SpeedLimitUp = refreshed.SpeedLimitUp
+		client.SpeedLimitDown = refreshed.SpeedLimitDown
+		client.SpeedLimitUp = refreshed.SpeedLimitUp
+	}
+	return (&AccountService{}).ProjectAccount(tx, account.Id)
+}
+
+// Compatibility helpers for older account write paths. Once Group migration is
+// active, AccountInbound is only a serving projection: quota/refund decisions
+// must use AccountGroup and must never treat an Inbound ID as a Group ID.
 func accountInboundIDsTx(tx *gorm.DB, accountID int) ([]int, error) {
 	var ids []int
 	if tx == nil || accountID <= 0 {
@@ -363,9 +485,18 @@ func removedInboundIDs(before, after []int) []int {
 }
 
 func refundRemovedInboundQuotaMembershipsTx(tx *gorm.DB, account *model.Account, removed []int, reason string) error {
-	if tx == nil || account == nil || account.Id <= 0 || len(removed) == 0 { return nil }
+	if tx == nil || account == nil || account.Id <= 0 || len(removed) == 0 {
+		return nil
+	}
+	if GroupsMigrated(tx) {
+		// Inbound projection changes do not remove a Client's Group assignment.
+		// GroupService owns all Group membership refunds.
+		return nil
+	}
+	// Pre-migration compatibility only. This branch is never used once the
+	// authoritative Group membership schema is active.
 	for _, inboundID := range uniqueGroupIDs(removed) {
-		operationKey := fmt.Sprintf("membership-remove:%d:%d:%d", account.Id, inboundID, time.Now().UnixNano())
+		operationKey := fmt.Sprintf("legacy-membership-remove:%d:%d:%d", account.Id, inboundID, time.Now().UnixNano())
 		if _, err := database.RefundQuotaClientByEmailTx(tx, inboundID, account.Email, reason, operationKey); err != nil {
 			return err
 		}
@@ -377,28 +508,19 @@ func enforceAccountInboundQuotaCoverageTx(tx *gorm.DB, account *model.Account, i
 	if tx == nil || account == nil || len(inboundIDs) == 0 {
 		return nil, nil
 	}
+	if GroupsMigrated(tx) {
+		groupIDs, err := accountGroupIDsTx(tx, account.Id)
+		if err != nil { return nil, err }
+		return enforceAccountGroupQuotaCoverageTx(tx, account, groupIDs)
+	}
 
+	// Legacy pre-Group schema compatibility only.
 	ownerID, err := database.QuotaOwnerUserIDTx(tx, account)
-	if err != nil {
-		return nil, err
-	}
-	// An account with no proven administrative or representative owner is a
-	// legacy/unowned account. Never bill the actor merely because they can see it.
-	if ownerID <= 0 {
-		return nil, nil
-	}
-
-	// No quota records means this owner is still on the legacy path. Once an
-	// owner has quota records, every inbound currently serving this account must
-	// be covered, including the anchor inbound used when a new account is created.
+	if err != nil { return nil, err }
+	if ownerID <= 0 { return nil, nil }
 	var quotaCount int64
-	if err := tx.Model(&model.Quota{}).Where("owner_user_id = ?", ownerID).Count(&quotaCount).Error; err != nil {
-		return nil, err
-	}
-	if quotaCount == 0 {
-		return nil, nil
-	}
-
+	if err := tx.Model(&model.Quota{}).Where("owner_user_id = ?", ownerID).Count(&quotaCount).Error; err != nil { return nil, err }
+	if quotaCount == 0 { return nil, nil }
 	inboundIDs = uniqueGroupIDs(inboundIDs)
 	sort.Ints(inboundIDs)
 	client := model.Client{
@@ -411,28 +533,14 @@ func enforceAccountInboundQuotaCoverageTx(tx *gorm.DB, account *model.Account, i
 	}
 	for _, inboundID := range inboundIDs {
 		quota, err := database.FindOwnerQuotaForInboundTx(tx, ownerID, inboundID)
-		if err != nil {
-			return nil, err
-		}
-		if quota == nil {
-			return nil, fmt.Errorf("inbound %d is not covered by an active quota for owner %d", inboundID, ownerID)
-		}
-		if err := database.EnforceQuotaClientCreateTx(tx, ownerID, inboundID, []model.Client{client}, ""); err != nil {
-			return nil, err
-		}
-		// Each quota can lower the account-level speed cap. Carry the updated
-		// value forward so a later, looser quota cannot overwrite a stricter cap.
+		if err != nil { return nil, err }
+		if quota == nil { return nil, fmt.Errorf("inbound %d is not covered by an active legacy quota for owner %d", inboundID, ownerID) }
+		if err := database.EnforceQuotaClientCreateTx(tx, ownerID, inboundID, []model.Client{client}, ""); err != nil { return nil, err }
 		var refreshed model.Account
-		if err := tx.First(&refreshed, account.Id).Error; err != nil {
-			return nil, err
-		}
-		account.SpeedLimitDown = refreshed.SpeedLimitDown
-		account.SpeedLimitUp = refreshed.SpeedLimitUp
-		client.SpeedLimitDown = refreshed.SpeedLimitDown
-		client.SpeedLimitUp = refreshed.SpeedLimitUp
+		if err := tx.First(&refreshed, account.Id).Error; err != nil { return nil, err }
+		account.SpeedLimitDown, account.SpeedLimitUp = refreshed.SpeedLimitDown, refreshed.SpeedLimitUp
+		client.SpeedLimitDown, client.SpeedLimitUp = refreshed.SpeedLimitDown, refreshed.SpeedLimitUp
 	}
-	// Quota enforcement may clamp account-level speed overrides. Re-project so
-	// every inbound receives the same authoritative account values before reload.
 	return (&AccountService{}).ProjectAccount(tx, account.Id)
 }
 
@@ -560,14 +668,13 @@ func (s *GroupService) Save(user *model.User, id int, name string, inboundIDs []
 				return err
 			}
 
-			beforeInboundIDs, err := accountInboundIDsTx(tx, aid)
-			if err != nil { return err }
 			changed, err := projectGroups(tx, aid)
 			if err != nil { return err }
-			afterInboundIDs, err := accountInboundIDsTx(tx, aid)
+			accountGroupIDs, err := accountGroupIDsTx(tx, aid)
 			if err != nil { return err }
-			if err := refundRemovedInboundQuotaMembershipsTx(tx, &account, removedInboundIDs(beforeInboundIDs, afterInboundIDs), "group_definition_membership_removed"); err != nil { return err }
-			quotaTouched, err := enforceAccountInboundQuotaCoverageTx(tx, &account, afterInboundIDs)
+			// Editing a Group's Inbound set does not remove the account's Group
+			// assignment, so the existing Group allocation remains authoritative.
+			quotaTouched, err := enforceAccountGroupQuotaCoverageTx(tx, &account, accountGroupIDs)
 			if err != nil {
 				return err
 			}
@@ -746,7 +853,7 @@ func (s *GroupService) Apply(user *model.User, email string, anchor int, groupID
 		if account == nil {
 			return errors.New("account not found")
 		}
-		beforeInboundIDs, err := accountInboundIDsTx(tx, account.Id)
+		beforeGroupIDs, err := accountGroupIDsTx(tx, account.Id)
 		if err != nil { return err }
 		var existing []model.AccountGroup
 		if err := tx.Where("account_id = ?", account.Id).Find(&existing).Error; err != nil {
@@ -782,10 +889,10 @@ func (s *GroupService) Apply(user *model.User, email string, anchor int, groupID
 		if err != nil {
 			return err
 		}
-		afterInboundIDs, err := accountInboundIDsTx(tx, account.Id)
+		afterGroupIDs, err := accountGroupIDsTx(tx, account.Id)
 		if err != nil { return err }
-		if err := refundRemovedInboundQuotaMembershipsTx(tx, account, removedInboundIDs(beforeInboundIDs, afterInboundIDs), "group_membership_removed"); err != nil { return err }
-		quotaTouched, err := enforceAccountInboundQuotaCoverageTx(tx, account, afterInboundIDs)
+		if err := refundRemovedGroupQuotaMembershipsTx(tx, account, removedGroupIDs(beforeGroupIDs, afterGroupIDs), "group_membership_removed"); err != nil { return err }
+		quotaTouched, err := enforceAccountGroupQuotaCoverageTx(tx, account, afterGroupIDs)
 		if err != nil {
 			return err
 		}
@@ -817,7 +924,7 @@ func (s *GroupService) MoveMembers(user *model.User, source, destination int) (i
 		for _, id := range members {
 			var account model.Account
 			if err := tx.First(&account, id).Error; err != nil { return err }
-			beforeInboundIDs, err := accountInboundIDsTx(tx, id)
+			beforeGroupIDs, err := accountGroupIDsTx(tx, id)
 			if err != nil { return err }
 			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
 				Create(&model.AccountGroup{AccountID: id, GroupID: destination}).Error; err != nil {
@@ -830,10 +937,10 @@ func (s *GroupService) MoveMembers(user *model.User, source, destination int) (i
 			if err != nil {
 				return err
 			}
-			afterInboundIDs, err := accountInboundIDsTx(tx, id)
+			afterGroupIDs, err := accountGroupIDsTx(tx, id)
 			if err != nil { return err }
-			if err := refundRemovedInboundQuotaMembershipsTx(tx, &account, removedInboundIDs(beforeInboundIDs, afterInboundIDs), "bulk_group_move"); err != nil { return err }
-			quotaTouched, err := enforceAccountInboundQuotaCoverageTx(tx, &account, afterInboundIDs)
+			if err := refundRemovedGroupQuotaMembershipsTx(tx, &account, removedGroupIDs(beforeGroupIDs, afterGroupIDs), "bulk_group_move"); err != nil { return err }
+			quotaTouched, err := enforceAccountGroupQuotaCoverageTx(tx, &account, afterGroupIDs)
 			if err != nil {
 				return err
 			}

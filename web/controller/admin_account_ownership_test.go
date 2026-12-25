@@ -46,7 +46,7 @@ func TestSuperAdminClientCreationAndTransferPreserveOwnershipAndUsage(t *testing
 	if err := db.Create(second).Error; err != nil {
 		t.Fatal(err)
 	}
-	inbound := seedMembershipInbound(t, env.admin.Id, model.VLESS, 49812, "")
+	inbound := seedLegacyMembershipInbound(t, env.admin.Id, model.VLESS, 49812, "")
 	group, _, err := (&service.GroupService{}).Save(env.admin, 0, "ownership-test", []int{inbound.Id})
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +125,7 @@ func TestSuperAdminBatchCreationRecordsEachOwner(t *testing.T) {
 	if err := db.Create(second).Error; err != nil {
 		t.Fatal(err)
 	}
-	inbound := seedMembershipInbound(t, env.admin.Id, model.VLESS, 49813, "")
+	inbound := seedLegacyMembershipInbound(t, env.admin.Id, model.VLESS, 49813, "")
 	group, _, err := (&service.GroupService{}).Save(env.admin, 0, "batch-ownership", []int{inbound.Id})
 	if err != nil {
 		t.Fatal(err)

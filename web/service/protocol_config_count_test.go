@@ -207,7 +207,7 @@ func TestProtocolConfigCountRejectsZeroNegativeAndAbove64(t *testing.T) {
 func TestUpdateInboundAndDelInboundEnforceAndRefundQuota(t *testing.T) {
 	newAccountsDB(t)
 	db := database.GetDB()
-	if err := db.AutoMigrate(&model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaCreditLot{}, &model.QuotaAllocation{}, &model.QuotaAllocationSource{}, &model.QuotaLedgerEntry{}); err != nil {
+	if err := db.AutoMigrate(&model.ClientGroup{}, &model.GroupInbound{}, &model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaCreditLot{}, &model.QuotaAllocation{}, &model.QuotaAllocationSource{}, &model.QuotaLedgerEntry{}); err != nil {
 		t.Fatal(err)
 	}
 	const oneGiB int64 = 1024 * 1024 * 1024
@@ -229,10 +229,15 @@ func TestUpdateInboundAndDelInboundEnforceAndRefundQuota(t *testing.T) {
 	if err := db.Create(&inb).Error; err != nil {
 		t.Fatal(err)
 	}
+	decoyGroup := model.ClientGroup{Name: "decoy-before-quota-inbound-group"}
+	if err := db.Create(&decoyGroup).Error; err != nil { t.Fatal(err) }
+	group := model.ClientGroup{Name: "quota-inbound-group"}
+	if err := db.Create(&group).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.GroupInbound{GroupID: group.ID, InboundID: inb.Id}).Error; err != nil { t.Fatal(err) }
 	qt := model.Quota{
 		OwnerUserID: owner.Id,
 		Name:        "Q-Inbound",
-		GroupID:     inb.Id,
+		GroupID:     group.ID,
 		MaxClients:  2,
 		State:       model.QuotaStateActive,
 	}
@@ -316,7 +321,7 @@ func TestUpdateInboundAndDelInboundEnforceAndRefundQuota(t *testing.T) {
 func TestDelInboundMultiQuotaPartialRefundAndConcurrentSafety(t *testing.T) {
 	newAccountsDB(t)
 	db := database.GetDB()
-	if err := db.AutoMigrate(&model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaCreditLot{}, &model.QuotaAllocation{}, &model.QuotaAllocationSource{}, &model.QuotaLedgerEntry{}); err != nil {
+	if err := db.AutoMigrate(&model.ClientGroup{}, &model.GroupInbound{}, &model.Quota{}, &model.QuotaGroupScope{}, &model.QuotaCreditLot{}, &model.QuotaAllocation{}, &model.QuotaAllocationSource{}, &model.QuotaLedgerEntry{}); err != nil {
 		t.Fatal(err)
 	}
 	const oneGiB int64 = 1024 * 1024 * 1024
@@ -342,8 +347,13 @@ func TestDelInboundMultiQuotaPartialRefundAndConcurrentSafety(t *testing.T) {
 	if err := db.Create(&inb).Error; err != nil {
 		t.Fatal(err)
 	}
-	qA := model.Quota{OwnerUserID: ownerA.Id, Name: "Q-A", GroupID: inb.Id, MaxClients: 5, State: model.QuotaStateActive}
-	qB := model.Quota{OwnerUserID: ownerB.Id, Name: "Q-B", GroupID: inb.Id, MaxClients: 5, State: model.QuotaStateActive}
+	decoyGroup := model.ClientGroup{Name: "decoy-before-multi-quota-inbound-group"}
+	if err := db.Create(&decoyGroup).Error; err != nil { t.Fatal(err) }
+	group := model.ClientGroup{Name: "multi-quota-inbound-group"}
+	if err := db.Create(&group).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.GroupInbound{GroupID: group.ID, InboundID: inb.Id}).Error; err != nil { t.Fatal(err) }
+	qA := model.Quota{OwnerUserID: ownerA.Id, Name: "Q-A", GroupID: group.ID, MaxClients: 5, State: model.QuotaStateActive}
+	qB := model.Quota{OwnerUserID: ownerB.Id, Name: "Q-B", GroupID: group.ID, MaxClients: 5, State: model.QuotaStateActive}
 	if err := db.Create(&qA).Error; err != nil {
 		t.Fatal(err)
 	}

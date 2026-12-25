@@ -33,8 +33,8 @@ func TestMigrationImportUsageRejectsReseller(t *testing.T) {
 
 func TestMigrationDestinationMultiInboundHTTP(t *testing.T) {
 	env := newBulkMembershipEnv(t)
-	vless := seedMembershipInbound(t, env.admin.Id, model.VLESS, 49001, "")
-	ss := seedMembershipInbound(t, env.admin.Id, model.Shadowsocks, 49002, "")
+	vless := seedLegacyMembershipInbound(t, env.admin.Id, model.VLESS, 49001, "")
+	ss := seedLegacyMembershipInbound(t, env.admin.Id, model.Shadowsocks, 49002, "")
 	if err := database.GetDB().Model(ss).Update("settings", `{"method":"chacha20-ietf-poly1305","clients":[]}`).Error; err != nil {
 		t.Fatal(err)
 	}

@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/mhsanaei/3x-ui/v2/database"
@@ -11,10 +12,10 @@ import (
 // The VPN protocols joined the subscription after their accounts already existed, so
 // their stored clients can carry no subId at all, and an account without one has no
 // subscription link: the sub endpoints cannot find it and the panel shows it nothing.
-// MigrationSubIds closes that gap on startup. What these cover is that it closes it
-// for exactly those accounts and touches nothing else.
+// MigrationSubIds fills that gap on startup. These tests cover that it closes it for
+// exactly those accounts and touches nothing else.
 
-func seedInboundWithClients(t *testing.T, protocol model.Protocol, port int, clients []map[string]any) *model.Inbound {
+func seedLegacyInboundWithClients(t *testing.T, protocol model.Protocol, port int, clients []map[string]any) *model.Inbound {
 	t.Helper()
 	settings, err := json.Marshal(map[string]any{"clients": clients})
 	if err != nil {
@@ -26,6 +27,32 @@ func seedInboundWithClients(t *testing.T, protocol model.Protocol, port int, cli
 	}
 	if err := database.GetDB().Create(inbound).Error; err != nil {
 		t.Fatalf("create inbound: %v", err)
+	}
+	// Deliberately do not create Group/GroupInbound rows here. This is a shared
+	// low-level inbound fixture used by migration tests as well as protocol tests.
+	// Group-aware tests must explicitly create their business Groups or call
+	// GroupService.Migrate; silently pre-grouping every inbound changes the
+	// migration's input state and masks missing/legacy Group mappings.
+	return inbound
+}
+
+// seedInboundWithClients creates a valid serving fixture: every inbound has exactly
+// one business Group. Tests that exercise legacy migration input must use
+// seedLegacyInboundWithClients explicitly so GroupService.Migrate sees an unmapped
+// inbound rather than a pre-provisioned one.
+func seedInboundWithClients(t *testing.T, protocol model.Protocol, port int, clients []map[string]any) *model.Inbound {
+	t.Helper()
+	inbound := seedLegacyInboundWithClients(t, protocol, port, clients)
+	db := database.GetDB()
+	if err := db.AutoMigrate(&model.ClientGroup{}, &model.GroupInbound{}); err != nil {
+		t.Fatalf("migrate Group membership tables: %v", err)
+	}
+	group := &model.ClientGroup{Name: fmt.Sprintf("test-inbound-%d", port)}
+	if err := db.Create(group).Error; err != nil {
+		t.Fatalf("create Group for inbound %d: %v", inbound.Id, err)
+	}
+	if err := db.Create(&model.GroupInbound{GroupID: group.ID, InboundID: inbound.Id}).Error; err != nil {
+		t.Fatalf("map inbound %d to Group %d: %v", inbound.Id, group.ID, err)
 	}
 	return inbound
 }
@@ -57,7 +84,7 @@ func subIdOf(t *testing.T, c map[string]any) string {
 // neither inherits the other's subscription page.
 func TestMigrationSubIdsFillsMissingPerClient(t *testing.T) {
 	svc := newInboundDB(t)
-	inbound := seedInboundWithClients(t, model.L2TP, 41101, []map[string]any{
+	inbound := seedLegacyInboundWithClients(t, model.L2TP, 41101, []map[string]any{
 		{"email": "first", "password": "p1", "enable": true},
 		{"email": "second", "password": "p2", "enable": true, "subId": ""},
 	})
@@ -86,7 +113,7 @@ func TestMigrationSubIdsFillsMissingPerClient(t *testing.T) {
 // so the backfill must never reassign it, and a second pass must be a no-op.
 func TestMigrationSubIdsKeepsExistingAndIsIdempotent(t *testing.T) {
 	svc := newInboundDB(t)
-	inbound := seedInboundWithClients(t, model.OPENVPN, 41102, []map[string]any{
+	inbound := seedLegacyInboundWithClients(t, model.OPENVPN, 41102, []map[string]any{
 		{"email": "kept", "subId": "shared-sub-id"},
 		{"email": "minted"},
 		// No email: no account identity, so there is nothing to report usage for.
@@ -117,7 +144,7 @@ func TestMigrationSubIdsKeepsExistingAndIsIdempotent(t *testing.T) {
 // this pass existed, so an empty one there means the admin cleared the field.
 func TestMigrationSubIdsSkipsXrayProtocols(t *testing.T) {
 	svc := newInboundDB(t)
-	inbound := seedInboundWithClients(t, model.VMESS, 41103, []map[string]any{
+	inbound := seedLegacyInboundWithClients(t, model.VMESS, 41103, []map[string]any{
 		{"email": "cleared-on-purpose", "subId": ""},
 	})
 

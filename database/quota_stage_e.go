@@ -283,6 +283,41 @@ func RecordCoreQuotaLedgerTx(tx *gorm.DB, sourceKey string, records []*xray.Clie
 			return err
 		}
 
+		// Core counters identify a technical Inbound. Quota ownership is group-scoped,
+		// so resolve the canonical GroupID from GroupInbound before matching
+		// allocations or quota scopes. When the GroupInbound table exists, an
+		// unmapped or multiply-mapped inbound MUST fail closed and never fall back
+		// to using InboundId as GroupID. Only an old pre-group schema lacking the
+		// GroupInbound table altogether keeps the legacy fallback.
+		groupID := rec.InboundId
+		if tx.Migrator().HasTable(&model.GroupInbound{}) {
+			var groupIDs []int
+			if err := tx.Model(&model.GroupInbound{}).Where("inbound_id = ?", rec.InboundId).Distinct().Pluck("group_id", &groupIDs).Error; err != nil {
+				return err
+			}
+			switch len(groupIDs) {
+			case 1:
+				if groupIDs[0] <= 0 {
+					return fmt.Errorf("core quota attribution: inbound %d has invalid group mapping %d", rec.InboundId, groupIDs[0])
+				}
+				if !tx.Migrator().HasTable(&model.ClientGroup{}) {
+					return fmt.Errorf("core quota attribution: missing client_groups table")
+				}
+				var exists int64
+				if err := tx.Model(&model.ClientGroup{}).Where("id = ?", groupIDs[0]).Count(&exists).Error; err != nil {
+					return err
+				}
+				if exists != 1 {
+					return fmt.Errorf("core quota attribution: inbound %d references missing client_group %d", rec.InboundId, groupIDs[0])
+				}
+				groupID = groupIDs[0]
+			case 0:
+				return fmt.Errorf("core quota attribution: inbound %d has no canonical group mapping", rec.InboundId)
+			default:
+				return fmt.Errorf("core quota attribution: inbound %d has %d group mappings", rec.InboundId, len(groupIDs))
+			}
+		}
+
 		var allocs []model.QuotaAllocation
 		if err := tx.Where("account_id = ? AND state = ? AND (expires_at = 0 OR expires_at > ?)", acc.Id, model.QuotaAllocationActive, now).
 			Order("priority ASC, id ASC").Find(&allocs).Error; err != nil {
@@ -356,15 +391,15 @@ func RecordCoreQuotaLedgerTx(tx *gorm.DB, sourceKey string, records []*xray.Clie
 				}
 				if scopeCount > 0 {
 					var matchingScope int64
-					if err := tx.Model(&model.QuotaGroupScope{}).Where("quota_id = ? AND group_id = ?", qt.Id, rec.InboundId).Count(&matchingScope).Error; err != nil {
+					if err := tx.Model(&model.QuotaGroupScope{}).Where("quota_id = ? AND group_id = ?", qt.Id, groupID).Count(&matchingScope).Error; err != nil {
 						return err
 					}
 					groupAllowed = matchingScope > 0
 				} else {
-					groupAllowed = (a.GroupID == rec.InboundId || a.GroupID == 0) && qt.GroupID == rec.InboundId
+					groupAllowed = (a.GroupID == groupID || a.GroupID == 0) && qt.GroupID == groupID
 				}
 			} else {
-				groupAllowed = (a.GroupID == rec.InboundId || a.GroupID == 0) && qt.GroupID == rec.InboundId
+				groupAllowed = (a.GroupID == groupID || a.GroupID == 0) && qt.GroupID == groupID
 			}
 			if groupAllowed {
 				matchedAllocs = append(matchedAllocs, a)

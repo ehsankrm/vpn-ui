@@ -11,8 +11,8 @@ import (
 func TestGroupsAdministratorUpgradePreservesScopeAndIndependentPermissions(t *testing.T) {
 	accounts := newAccountsDB(t)
 	db := database.GetDB()
-	a := seedInboundWithClients(t, model.VLESS, 45101, []map[string]any{{"email": "existing-group-account", "id": "11111111-1111-4111-8111-111111111111", "enable": true}})
-	b := seedInboundWithClients(t, model.Trojan, 45102, []map[string]any{})
+	a := seedLegacyInboundWithClients(t, model.VLESS, 45101, []map[string]any{{"email": "existing-group-account", "id": "11111111-1111-4111-8111-111111111111", "enable": true}})
+	b := seedLegacyInboundWithClients(t, model.Trojan, 45102, []map[string]any{})
 	accounts.MigrationAccounts()
 	gs := &GroupService{}
 	// Simulate the previous release, including a manually expanded group.
@@ -127,7 +127,7 @@ func TestGroupsAdministratorCreatePendingInboundAndExplicitRevocation(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	ib := seedInboundWithClients(t, model.VLESS, 45201, []map[string]any{})
+	ib := seedLegacyInboundWithClients(t, model.VLESS, 45201, []map[string]any{})
 	if err := db.Model(ib).Update("user_id", admin.Id).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestGroupsAdministratorCreatePendingInboundAndExplicitRevocation(t *testing
 
 func TestGroupsAdministratorGrantFailureRollsBackCredentialsAndPermissions(t *testing.T) {
 	accounts := newAccountsDB(t)
-	ib := seedInboundWithClients(t, model.VLESS, 45301, []map[string]any{})
+	ib := seedLegacyInboundWithClients(t, model.VLESS, 45301, []map[string]any{})
 	accounts.MigrationAccounts()
 	gs := &GroupService{}
 	if err := gs.Migrate(); err != nil {

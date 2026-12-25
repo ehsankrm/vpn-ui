@@ -105,9 +105,19 @@ func newIdorFixture(t *testing.T) *idorFixture {
 		UserId: reza.Id, Tag: "inbound-41002", Port: 41002, Protocol: model.VMESS, Enable: true,
 		Settings: `{"clients":[{"id":"reza-uuid","email":"reza-client","enable":true}]}`,
 	}
+	if err := db.AutoMigrate(&model.ClientGroup{}, &model.GroupInbound{}); err != nil {
+		t.Fatalf("migrate Group membership tables: %v", err)
+	}
 	for _, ib := range []*model.Inbound{aliInbound, rezaInbound} {
 		if err := db.Create(ib).Error; err != nil {
 			t.Fatalf("create inbound: %v", err)
+		}
+		group := &model.ClientGroup{Name: fmt.Sprintf("idor-inbound-%d", ib.Port)}
+		if err := db.Create(group).Error; err != nil {
+			t.Fatalf("create Group for inbound %d: %v", ib.Id, err)
+		}
+		if err := db.Create(&model.GroupInbound{GroupID: group.ID, InboundID: ib.Id}).Error; err != nil {
+			t.Fatalf("map inbound %d to Group %d: %v", ib.Id, group.ID, err)
 		}
 	}
 	// Access is ASSIGNED, so creating a row grants nothing. Give each admin exactly

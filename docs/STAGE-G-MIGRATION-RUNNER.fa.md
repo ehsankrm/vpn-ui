@@ -11,6 +11,9 @@ Runner دیتابیس را از تنظیمات پنل پیدا نمی‌کند،
 - تهیه و بررسی یک backup سازگار SQLite شامل آخرین وضعیت WAL.
 - ثبت مسیر مطلق دیتابیس و backup؛ نام مسیر دیتابیس باید شامل `staging` باشد؛ از symlink یا hard-link برای backup استفاده نکنید.
 - ابتدا DryRun و بررسی انسانی کامل گزارش، مخصوصاً `skipped`ها و تعداد quota/lot/allocationها.
+- جدول‌های `client_groups` و `group_inbounds` باید وجود داشته باشند؛ هر Inbound مورد استفاده باید دقیقاً به یک Group معتبر متصل باشد. نگاشت ناقص یا چندگانه باعث توقف/رد مهاجرت می‌شود.
+- Stage G شناسهٔ Group را از `group_inbounds` استخراج می‌کند؛ هرگز Inbound ID را به‌عنوان Group ID در quota یا allocation ذخیره نمی‌کند.
+- اثرانگشت DryRun علاوه بر داده‌های قدیمی، نگاشت‌های `client_groups` و `group_inbounds` و وضعیت فعلی جداول quota را نیز پوشش می‌دهد؛ هر تغییر بین DryRun و Apply، هش تأییدشده را نامعتبر می‌کند.
 - Apply فقط با همان Operation Key و Plan SHA-256 که از DryRun بررسی‌شده گرفته شده است.
 
 نمونه متغیرها (مسیرها را با مسیر واقعی staging جایگزین کنید):

@@ -24,7 +24,7 @@ func TestGroupsClientSelectionIsAuthoritativeAndNewInboundsStayUnusable(t *testi
 	if err := gs.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	b := seedMembershipInbound(t, env.admin.Id, model.Trojan, 44102, "")
+	b := seedLegacyMembershipInbound(t, env.admin.Id, model.Trojan, 44102, "")
 	groups, err := gs.List(env.admin, false)
 	if err != nil || len(groups) != 1 {
 		t.Fatal(groups, err)
@@ -69,7 +69,7 @@ func TestGroupsManagementAndAccountIsolation(t *testing.T) {
 	if err := database.GetDB().Create(&delegate).Error; err != nil {
 		t.Fatal(err)
 	}
-	b := seedMembershipInbound(t, delegate.Id, model.Trojan, 44202, `{"email":"unrelated-customer","password":"unrelated-password","enable":true}`)
+	b := seedLegacyMembershipInbound(t, delegate.Id, model.Trojan, 44202, `{"email":"unrelated-customer","password":"unrelated-password","enable":true}`)
 	if err := accountService.SyncInboundAccounts(database.GetDB(), b.Id); err != nil {
 		t.Fatal(err)
 	}

@@ -53,10 +53,17 @@ func seedCrashTestFixture(t *testing.T) (ownerID int, inboundID int, quotaID int
 	if err := db.Create(&inb).Error; err != nil {
 		t.Fatal(err)
 	}
+	group := model.ClientGroup{Name: "crash-group"}
+	if err := db.Create(&group).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.GroupInbound{GroupID: group.ID, InboundID: inb.Id}).Error; err != nil {
+		t.Fatal(err)
+	}
 	qt := model.Quota{
 		OwnerUserID: owner.Id,
 		Name:        "CrashQuota",
-		GroupID:     inb.Id,
+		GroupID:     group.ID,
 		MaxClients:  5,
 		State:       model.QuotaStateActive,
 	}

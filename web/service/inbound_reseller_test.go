@@ -468,6 +468,16 @@ func TestDelDepletedClientsUnscopedStillClearsEverything(t *testing.T) {
 	svc := newInboundDB(t)
 	db := database.GetDB()
 	inbound := seedPlainInbound(t, 41005, "admins-client", "resellers-client")
+	if err := db.AutoMigrate(&model.ClientGroup{}, &model.GroupInbound{}); err != nil {
+		t.Fatal(err)
+	}
+	group := model.ClientGroup{Name: "depleted-unscoped-group"}
+	if err := db.Create(&group).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.GroupInbound{GroupID: group.ID, InboundID: inbound.Id}).Error; err != nil {
+		t.Fatal(err)
+	}
 	deplete(t, inbound.Id)
 
 	if err := svc.DelDepletedClients(inbound.Id); err != nil {
