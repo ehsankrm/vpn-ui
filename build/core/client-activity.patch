@@ -1,5 +1,5 @@
 diff --git a/app/dispatcher/default.go b/app/dispatcher/default.go
-index a3766050..99a03da6 100644
+index a3766050..ac5c01ad 100644
 --- a/app/dispatcher/default.go
 +++ b/app/dispatcher/default.go
 @@ -17,6 +17,7 @@ import (
@@ -18,6 +18,99 @@ index a3766050..99a03da6 100644
  	return nil
  }
  
+@@ -147,24 +149,30 @@ func (d *DefaultDispatcher) getLink(ctx context.Context) (*buf.Link, *buf.Link)
+ 
+ 	if user != nil && len(user.Email) > 0 {
+ 		p := d.policy.ForLevel(user.Level)
++		var up, down stats.Counter
+ 		if p.Stats.UserUplink {
+ 			name := "user>>>" + user.Email + ">>>traffic>>>uplink"
+ 			if c, _ := d.stats.GetOrRegisterCounter(name); c != nil {
+-				inboundLink.Writer = &buf.SizeStatWriter{
+-					Counter: withMembershipTrafficCounter(d.stats, c, sessionInbound.Tag, user.Email, "uplink"),
+-					Writer:  inboundLink.Writer,
+-				}
++				up = withMembershipTrafficCounter(d.stats, c, sessionInbound.Tag, user.Email, "uplink")
+ 			}
+ 		}
+ 		if p.Stats.UserDownlink {
+ 			name := "user>>>" + user.Email + ">>>traffic>>>downlink"
+ 			if c, _ := d.stats.GetOrRegisterCounter(name); c != nil {
+-				outboundLink.Writer = &buf.SizeStatWriter{
+-					Counter: withMembershipTrafficCounter(d.stats, c, sessionInbound.Tag, user.Email, "downlink"),
+-					Writer:  outboundLink.Writer,
+-				}
++				down = withMembershipTrafficCounter(d.stats, c, sessionInbound.Tag, user.Email, "downlink")
+ 			}
+ 		}
++		if sessionInbound.Source.Address != nil && sessionInbound.Source.Address.Family().IsIP() {
++			connectionUp, connectionDown := clientactivity.ConnectionCounters(ctx, user.Email,
++				sessionInbound.Source.Address.String(), sessionInbound.Tag, sessionInbound.Name)
++			up, down = clientactivity.JoinCounter(up, connectionUp), clientactivity.JoinCounter(down, connectionDown)
++		}
++		if up != nil {
++			inboundLink.Writer = &buf.SizeStatWriter{Counter: up, Writer: inboundLink.Writer}
++		}
++		if down != nil {
++			outboundLink.Writer = &buf.SizeStatWriter{Counter: down, Writer: outboundLink.Writer}
++		}
+ 
+ 		if p.Stats.UserUplink || p.Stats.UserDownlink {
+ 			trackMembershipOnline(ctx, d.stats, sessionInbound.Tag, user.Email)
+@@ -214,6 +222,7 @@ func WrapLink(ctx context.Context, policyManager *policy.Instance, statsManager
+ 
+ 	if user != nil && len(user.Email) > 0 {
+ 		p := policyManager.ForLevel(user.Level)
++		var downCounter stats.Counter
+ 		if p.Stats.UserUplink {
+ 			name := "user>>>" + user.Email + ">>>traffic>>>uplink"
+ 			if c, _ := statsManager.GetOrRegisterCounter(name); c != nil {
+@@ -223,12 +232,18 @@ func WrapLink(ctx context.Context, policyManager *policy.Instance, statsManager
+ 		if p.Stats.UserDownlink {
+ 			name := "user>>>" + user.Email + ">>>traffic>>>downlink"
+ 			if c, _ := statsManager.GetOrRegisterCounter(name); c != nil {
+-				link.Writer = &buf.SizeStatWriter{
+-					Counter: withMembershipTrafficCounter(statsManager, c, sessionInbound.Tag, user.Email, "downlink"),
+-					Writer:  link.Writer,
+-				}
++				downCounter = withMembershipTrafficCounter(statsManager, c, sessionInbound.Tag, user.Email, "downlink")
+ 			}
+ 		}
++		if sessionInbound.Source.Address != nil && sessionInbound.Source.Address.Family().IsIP() {
++			connectionUp, connectionDown := clientactivity.ConnectionCounters(ctx, user.Email,
++				sessionInbound.Source.Address.String(), sessionInbound.Tag, sessionInbound.Name)
++			uplinkCounter = clientactivity.JoinCounter(uplinkCounter, connectionUp)
++			downCounter = clientactivity.JoinCounter(downCounter, connectionDown)
++		}
++		if downCounter != nil {
++			link.Writer = &buf.SizeStatWriter{Counter: downCounter, Writer: link.Writer}
++		}
+ 		if p.Stats.UserUplink || p.Stats.UserDownlink {
+ 			trackMembershipOnline(ctx, statsManager, sessionInbound.Tag, user.Email)
+ 		}
+@@ -550,5 +565,22 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *buf.Link,
+ 		log.Record(accessMessage)
+ 	}
+ 
++	if inbound := session.InboundFromContext(ctx); inbound != nil &&
++		inbound.Source.Address != nil && inbound.Source.Address.Family().IsIP() {
++		email := ""
++		if inbound.User != nil {
++			email = inbound.User.Email
++		}
++		domain := ""
++		if destination.Address.Family().IsDomain() {
++			domain = destination.Address.Domain()
++		}
++		newCtx, done := clientactivity.Start(ctx, email, inbound.Source.Address.String(), domain)
++		ctx = newCtx
++		if done != nil {
++			defer done()
++		}
++	}
++
+ 	handler.Dispatch(ctx, link)
+ }
 diff --git a/app/proxyman/inbound/worker.go b/app/proxyman/inbound/worker.go
 index eb9fc222..a7a294a1 100644
 --- a/app/proxyman/inbound/worker.go
