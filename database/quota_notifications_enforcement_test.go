@@ -161,7 +161,7 @@ func TestQuotaBackendEnforcementLimitsConcurrencyAndUnusedRefund(t *testing.T) {
 	ensureStageGTestInboundGroupMapping(t, db, 3, owner.Id)
 	// Quota with MaxClients=2, Free=10 GiB, SpeedDown=20 Mbps (2,500,000 B/s).
 	qt := model.Quota{
-		Id: 70, OwnerUserID: owner.Id, Name: "EnforcedQuota", GroupID: 3,
+		Id: 70, OwnerUserID: owner.Id, Name: "EnforcedQuota", GroupID: 1_000_003,
 		MaxClients: 2, SpeedLimitDownBytesPerSecond: 2500000, SpeedLimitUpBytesPerSecond: 1250000,
 		State: model.QuotaStateActive, CreatedAt: now,
 	}
@@ -201,7 +201,7 @@ func TestQuotaBackendEnforcementLimitsConcurrencyAndUnusedRefund(t *testing.T) {
 			err := db.Transaction(func(tx *gorm.DB) error {
 				highSpeed := 999999.0 // must be capped by quota SpeedLimit!
 				clients := []model.Client{{Email: email, TotalGB: 4 * oneGiB, SpeedLimitDown: &highSpeed}}
-				if err := EnforceQuotaClientCreateTx(tx, owner.Id, 3, clients, "op-"+email); err != nil {
+				if err := EnforceQuotaClientCreateTx(tx, owner.Id, 1_000_003, clients, "op-"+email); err != nil {
 					return err
 				}
 				// Verify speed cap was applied to client.
