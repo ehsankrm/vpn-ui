@@ -493,6 +493,41 @@ func TestStageGMigrationUsesAccountGroupInsteadOfUnmappedAccountInboundProjectio
 	}
 }
 
+func TestStageGMigrationFailsClosedWhenOwnedInboundHasNoGroupInboundMapping(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	const (
+		ownerID = 1
+		resellerID = 2
+		groupID = 9301
+		inboundID = 131
+		tenGiB = int64(10 * 1024 * 1024 * 1024)
+	)
+	for _, user := range []model.User{
+		{Id: ownerID, Username: "owner", IsSuperAdmin: true},
+		{Id: resellerID, Username: "unmapped-inbound-reseller", IsReseller: true},
+	} {
+		if err := db.Create(&user).Error; err != nil { t.Fatal(err) }
+	}
+	if err := db.Create(&model.ClientGroup{ID: groupID, Name: "valid-account-group"}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.Inbound{Id: inboundID, UserId: resellerID, Tag: "missing-group-link", Port: 2131, Protocol: model.VLESS, Enable: true}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.ResellerProfile{UserId: resellerID, CreatedBy: ownerID, AllowanceBytes: 2 * tenGiB, SpentBytes: tenGiB}).Error; err != nil { t.Fatal(err) }
+	account := model.Account{Id: 931, OwnerAdminID: resellerID, OwnerConfirmed: true, Email: "missing-group-link@example.test"}
+	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: groupID}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.ResellerClient{Email: account.Email, UserId: resellerID, InboundId: inboundID, ChargedBytes: tenGiB}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&xray.ClientTraffic{Email: account.Email, InboundId: inboundID, AllTime: 1}).Error; err != nil { t.Fatal(err) }
+
+	result, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "stage-g-missing-groupinbound", ActorUserID: ownerID})
+	if err != nil { t.Fatalf("missing GroupInbound should be reported as a fail-closed skip: %v", err) }
+	if result.MigratedQuotas != 0 || len(result.Skipped) != 1 || !strings.Contains(result.Skipped[0].Reason, "no canonical group mapping") {
+		t.Fatalf("expected no migration for an owned inbound without GroupInbound: %+v", result)
+	}
+	var count int64
+	if err := db.Model(&model.Quota{}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("unmapped owned inbound must not create quota: count=%d err=%v", count, err)
+	}
+}
+
 func TestStageGInboundGroupMapRejectsInboundAssignedToMultipleGroups(t *testing.T) {
 	db := openStagesEFGTestDB(t)
 	for _, link := range []model.GroupInbound{
