@@ -119,8 +119,8 @@ jobs:
             echo "=== amd64 real vpnserver smoke test ==="
             (
               cd "$STAGE_DIR"
-              trap './vpnserver stop || true' EXIT
-              ./vpnserver start
+              trap 'sudo env "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" ./vpnserver stop || true' EXIT
+              sudo env "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" ./vpnserver start
               READY=0
               for i in $(seq 1 20); do
                 if ./vpncmd localhost /SERVER /CMD ServerInfoGet > "$GITHUB_WORKSPACE/serverinfo.txt" 2>&1; then
@@ -132,7 +132,7 @@ jobs:
               cat "$GITHUB_WORKSPACE/serverinfo.txt"
               test "$READY" -eq 1
               grep -qi "SoftEther" "$GITHUB_WORKSPACE/serverinfo.txt"
-              ./vpnserver stop
+              sudo env "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" ./vpnserver stop
               trap - EXIT
             )
             echo "AMD64_VPNSERVER_SMOKE=OK"
