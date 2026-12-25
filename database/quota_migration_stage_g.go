@@ -349,49 +349,63 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 			// HOME/display inbound.
 			allocationGroupByEmail := make(map[string]int, len(activeEmails))
 			if len(activeEmails) > 0 {
-				if !tx.Migrator().HasTable(&model.AccountInbound{}) {
+				// AccountGroup is the authoritative client-to-group membership.
+				// AccountInbound is only a serving projection and must never define
+				// quota ownership or migration scope.
+				if !tx.Migrator().HasTable(&model.AccountGroup{}) || !tx.Migrator().HasTable(&model.ClientGroup{}) {
 					out.Skipped = append(out.Skipped, StageGMigrationSkipped{
 						Entity: "reseller_profile", ID: u.Id,
-						Reason: "missing account_inbounds table for active allocation group mapping",
+						Reason: "missing account_groups or client_groups table for active allocation group membership",
 					})
 					continue
 				}
 				type accountGroupRow struct {
-					Email     string
-					InboundID int
+					Email   string
+					GroupID int
 				}
 				var groupRows []accountGroupRow
-				if err := tx.Table("account_inbounds").
-					Select("LOWER(TRIM(accounts.email)) AS email, account_inbounds.inbound_id AS inbound_id").
-					Joins("JOIN accounts ON accounts.id = account_inbounds.account_id").
-					Where("LOWER(TRIM(accounts.email)) IN ? AND account_inbounds.inbound_id > 0 AND (account_inbounds.enable IS NULL OR account_inbounds.enable = ?) AND account_inbounds.quota_suspended = ?", activeEmails, true, false).
-					Order("LOWER(TRIM(accounts.email)), account_inbounds.inbound_id").
+				if err := tx.Table("account_groups").
+					Select("LOWER(TRIM(accounts.email)) AS email, account_groups.group_id AS group_id").
+					Joins("JOIN accounts ON accounts.id = account_groups.account_id").
+					Where("LOWER(TRIM(accounts.email)) IN ? AND account_groups.group_id > 0", activeEmails).
+					Order("LOWER(TRIM(accounts.email)), account_groups.group_id").
 					Scan(&groupRows).Error; err != nil {
 					return err
 				}
-				missingMembership := false
+				groupIDs := make([]int, 0, len(groupRows))
 				groupsByEmail := make(map[string]map[int]bool, len(activeEmails))
 				for _, row := range groupRows {
-					groupID, ok := inboundToGroup[row.InboundID]
-					if !ok {
-						out.Skipped = append(out.Skipped, StageGMigrationSkipped{
-							Entity: "reseller_profile", ID: u.Id,
-							Reason: fmt.Sprintf("active client inbound %d has no canonical group mapping", row.InboundID),
-						})
-						missingMembership = true
+					if row.GroupID <= 0 {
+						out.Skipped = append(out.Skipped, StageGMigrationSkipped{Entity: "reseller_profile", ID: u.Id, Reason: "active client has invalid canonical account group membership"})
+						groupIDs = nil
 						break
 					}
+					groupIDs = append(groupIDs, row.GroupID)
 					if groupsByEmail[row.Email] == nil {
 						groupsByEmail[row.Email] = make(map[int]bool)
 					}
-					groupsByEmail[row.Email][groupID] = true
+					groupsByEmail[row.Email][row.GroupID] = true
 				}
+				if groupIDs == nil {
+					continue
+				}
+				var existingGroups []int
+				if len(groupIDs) > 0 {
+					if err := tx.Model(&model.ClientGroup{}).Where("id IN ?", groupIDs).Distinct().Pluck("id", &existingGroups).Error; err != nil {
+						return err
+					}
+				}
+				if len(existingGroups) != len(uniquePositiveInts(groupIDs)) {
+					out.Skipped = append(out.Skipped, StageGMigrationSkipped{Entity: "reseller_profile", ID: u.Id, Reason: "account_groups references a missing canonical client_group"})
+					continue
+				}
+				missingMembership := false
 				for _, email := range activeEmails {
 					groups := groupsByEmail[email]
 					if len(groups) == 0 {
 						out.Skipped = append(out.Skipped, StageGMigrationSkipped{
 							Entity: "reseller_profile", ID: u.Id,
-							Reason: fmt.Sprintf("active reseller client %s has no explicit active inbound membership", email),
+							Reason: fmt.Sprintf("active reseller client %s has no explicit AccountGroup membership", email),
 						})
 						missingMembership = true
 						break
@@ -401,8 +415,7 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 							allocationGroupByEmail[email] = groupID
 						}
 					} else {
-						// Explicit quota scopes are authoritative in the collector; zero
-						// prevents the legacy single-group fallback from narrowing it.
+						// One shared allocation covers all explicitly assigned groups.
 						allocationGroupByEmail[email] = 0
 					}
 				}
@@ -521,7 +534,8 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				continue
 			}
 
-			// Collect provable inbound/group scopes from explicit AccountInbound membership and reseller-owned inbounds.
+			// Collect canonical Group scopes from AccountGroup membership and
+			// reseller-owned inbounds. AccountInbound is only a serving projection.
 			groupSet := make(map[int]bool)
 			var provableGroups []int
 			addGroup := func(gid int) {
@@ -543,27 +557,38 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				return true
 			}
 			missingGroupMapping := false
-			if len(rcEmails) > 0 && tx.Migrator().HasTable(&model.Account{}) && tx.Migrator().HasTable(&model.AccountInbound{}) {
-				// ClientTraffic.InboundId is only the legacy HOME/display inbound, not
-				// proof that the account is served by that group. Only explicit
-				// AccountInbound memberships may establish account-specific scope.
-				var aiInbounds []int
-				if err := tx.Table("account_inbounds").
-					Select("DISTINCT account_inbounds.inbound_id").
-					Joins("JOIN accounts ON accounts.id = account_inbounds.account_id").
-					Where("LOWER(TRIM(accounts.email)) IN ? AND account_inbounds.inbound_id > 0 AND (account_inbounds.enable IS NULL OR account_inbounds.enable = ?) AND account_inbounds.quota_suspended = ?", rcEmails, true, false).
-					Order("account_inbounds.inbound_id ASC").
-					Pluck("account_inbounds.inbound_id", &aiInbounds).Error; err != nil {
+			if len(rcEmails) > 0 {
+				if !tx.Migrator().HasTable(&model.AccountGroup{}) || !tx.Migrator().HasTable(&model.ClientGroup{}) {
+					out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+						Entity: "reseller_profile", ID: u.Id,
+						Reason: "missing authoritative account_groups or client_groups table",
+					})
+					continue
+				}
+				var accountGroupIDs []int
+				if err := tx.Table("account_groups").
+					Select("DISTINCT account_groups.group_id").
+					Joins("JOIN accounts ON accounts.id = account_groups.account_id").
+					Where("LOWER(TRIM(accounts.email)) IN ? AND account_groups.group_id > 0", rcEmails).
+					Order("account_groups.group_id ASC").
+					Pluck("account_groups.group_id", &accountGroupIDs).Error; err != nil {
 					return err
 				}
-				for _, inboundID := range aiInbounds {
-					if !addInboundGroup(inboundID) {
-						missingGroupMapping = true
-						break
+				if len(accountGroupIDs) > 0 {
+					var existingGroupIDs []int
+					if err := tx.Model(&model.ClientGroup{}).Where("id IN ?", accountGroupIDs).Distinct().Pluck("id", &existingGroupIDs).Error; err != nil {
+						return err
+					}
+					if len(existingGroupIDs) != len(accountGroupIDs) {
+						out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+							Entity: "reseller_profile", ID: u.Id,
+							Reason: "account_groups references a missing canonical client_group",
+						})
+						continue
 					}
 				}
-				if missingGroupMapping {
-					continue
+				for _, groupID := range accountGroupIDs {
+					addGroup(groupID)
 				}
 			}
 			if tx.Migrator().HasTable(&model.Inbound{}) {
@@ -764,6 +789,22 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 
 
 
+func uniquePositiveInts(values []int) []int {
+	seen := make(map[int]struct{}, len(values))
+	unique := make([]int, 0, len(values))
+	for _, value := range values {
+		if value <= 0 {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		unique = append(unique, value)
+	}
+	return unique
+}
+
 // migrateLegacyOwnerAccountsQuotaTx migrates an admin's owned finite client
 // quotas (or a consumption-based representative's finite client quotas) into
 // one non-expiring shared initial quota. Current Up+Down counters are the
@@ -792,11 +833,12 @@ func migrateLegacyOwnerAccountsQuotaTx(
 	if len(accounts) == 0 {
 		return nil
 	}
-	if !tx.Migrator().HasTable(&xray.ClientTraffic{}) || !tx.Migrator().HasTable(&model.AccountInbound{}) ||
-		!tx.Migrator().HasTable(&model.Inbound{}) || !tx.Migrator().HasTable(&model.QuotaGroupScope{}) {
+	if !tx.Migrator().HasTable(&xray.ClientTraffic{}) || !tx.Migrator().HasTable(&model.AccountGroup{}) ||
+		!tx.Migrator().HasTable(&model.ClientGroup{}) || !tx.Migrator().HasTable(&model.Inbound{}) ||
+		!tx.Migrator().HasTable(&model.QuotaGroupScope{}) {
 		out.Skipped = append(out.Skipped, StageGMigrationSkipped{
 			Entity: "owner_accounts", ID: owner.Id,
-			Reason: "missing account traffic or explicit inbound/group membership tables",
+			Reason: "missing account traffic or authoritative account/group membership tables",
 		})
 		return nil
 	}
@@ -878,33 +920,46 @@ func migrateLegacyOwnerAccountsQuotaTx(
 
 	type membershipRow struct {
 		AccountID int
-		InboundID int
+		GroupID   int
 	}
 	var memberships []membershipRow
-	if err := tx.Table("account_inbounds").
-		Select("account_id, inbound_id").
-		Joins("JOIN inbounds ON inbounds.id = account_inbounds.inbound_id").
-		Where("account_id IN ? AND account_inbounds.inbound_id > 0", accountIDs).
-		Order("account_id ASC, inbound_id ASC").
-		Scan(&memberships).Error; err != nil {
+	if err := tx.Model(&model.AccountGroup{}).
+		Select("account_id, group_id").
+		Where("account_id IN ? AND group_id > 0", accountIDs).
+		Order("account_id ASC, group_id ASC").
+		Find(&memberships).Error; err != nil {
 		return err
 	}
 	groupsByAccount := make(map[int]map[int]bool, len(accounts))
 	groupSet := make(map[int]bool)
+	membershipGroupIDs := make([]int, 0, len(memberships))
 	for _, membership := range memberships {
-		groupID, ok := inboundToGroup[membership.InboundID]
-		if !ok {
+		if membership.GroupID <= 0 {
 			out.Skipped = append(out.Skipped, StageGMigrationSkipped{
 				Entity: "owner_accounts", ID: owner.Id,
-				Reason: fmt.Sprintf("account inbound %d has no canonical group mapping", membership.InboundID),
+				Reason: "account_groups contains an invalid canonical group ID",
 			})
 			return nil
 		}
 		if groupsByAccount[membership.AccountID] == nil {
 			groupsByAccount[membership.AccountID] = make(map[int]bool)
 		}
-		groupsByAccount[membership.AccountID][groupID] = true
-		groupSet[groupID] = true
+		groupsByAccount[membership.AccountID][membership.GroupID] = true
+		groupSet[membership.GroupID] = true
+		membershipGroupIDs = append(membershipGroupIDs, membership.GroupID)
+	}
+	if len(membershipGroupIDs) > 0 {
+		var existingGroupIDs []int
+		if err := tx.Model(&model.ClientGroup{}).Where("id IN ?", membershipGroupIDs).Distinct().Pluck("id", &existingGroupIDs).Error; err != nil {
+			return err
+		}
+		if len(existingGroupIDs) != len(uniquePositiveInts(membershipGroupIDs)) {
+			out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+				Entity: "owner_accounts", ID: owner.Id,
+				Reason: "account_groups references a missing canonical client_group",
+			})
+			return nil
+		}
 	}
 	// The initial pool must also be usable on groups the owner is allowed to
 	// create clients on, not only groups where an old client happened to exist.

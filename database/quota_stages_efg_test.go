@@ -36,6 +36,7 @@ func openStagesEFGTestDB(t *testing.T) *gorm.DB {
 		&model.Account{},
 		&model.Inbound{},
 		&model.AccountInbound{},
+		&model.AccountGroup{},
 		&model.Setting{},
 		&model.ClientGroup{},
 		&model.GroupInbound{},
@@ -99,7 +100,9 @@ func ensureStageGTestInboundGroupMapping(t *testing.T, db *gorm.DB, inboundID, o
 		t.Fatalf("load test inbound %d group links: %v", inboundID, err)
 	}
 	if len(links) == 0 {
-		groupID := inboundID
+		// Keep fixture Group IDs distinct from Inbound IDs so tests cannot
+		// accidentally pass by conflating the two identifier domains.
+		groupID := 1_000_000 + inboundID
 		var group model.ClientGroup
 		if err := db.First(&group, groupID).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 			group = model.ClientGroup{ID: groupID, Name: fmt.Sprintf("stage-g-test-group-%d", groupID)}
@@ -129,12 +132,22 @@ func ensureStageGTestInboundGroupMapping(t *testing.T, db *gorm.DB, inboundID, o
 
 func ensureStageGTestGroupMappings(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	var inbounds []model.Inbound
-	if err := db.Find(&inbounds).Error; err != nil {
-		t.Fatal(err)
+	// Validate fixture mappings that were explicitly created by each test.
+	// Never synthesize GroupInbound rows here: doing so can hide a deliberately
+	// unmapped inbound and turn an invalid fixture into a passing migration.
+	if _, err := loadStageGInboundGroupMap(db); err != nil {
+		t.Fatalf("validate explicit Stage G test GroupInbound mappings: %v", err)
 	}
-	for _, inbound := range inbounds {
-		ensureStageGTestInboundGroupMapping(t, db, inbound.Id, inbound.UserId)
+}
+
+
+func createStageETestAccountGroupMembership(t *testing.T, db *gorm.DB, accountID, groupID int) {
+	t.Helper()
+	if accountID <= 0 || groupID <= 0 {
+		t.Fatalf("invalid Stage E AccountGroup fixture account=%d group=%d", accountID, groupID)
+	}
+	if err := db.Create(&model.AccountGroup{AccountID: accountID, GroupID: groupID}).Error; err != nil {
+		t.Fatalf("create explicit Stage E AccountGroup membership account=%d group=%d: %v", accountID, groupID, err)
 	}
 }
 
@@ -162,7 +175,7 @@ func ensureStageEInboundGroupMapping(t *testing.T, db *gorm.DB, inboundID int) {
 	} else if err != nil {
 		t.Fatalf("load Stage E inbound %d: %v", inboundID, err)
 	}
-	ensureStageGTestGroupMappings(t, db)
+	ensureStageGTestInboundGroupMapping(t, db, inboundID, owner.Id)
 }
 
 func migrateStageGForTest(t *testing.T, db *gorm.DB, opts StageGMigrationOptions) (*StageGMigrationResult, error) {
@@ -221,12 +234,13 @@ func TestStageECoreQuotaLedgerTxDebitsAndPreservesLegacy(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	qt := model.Quota{Id: 20, OwnerUserID: 1, Name: "Core Pool", GroupID: 5, State: model.QuotaStateActive, CreatedAt: now}
+	createStageETestAccountGroupMembership(t, db, accQuota.Id, 1_000_005)
+	qt := model.Quota{Id: 20, OwnerUserID: 1, Name: "Core Pool", GroupID: 1_000_005, State: model.QuotaStateActive, CreatedAt: now}
 	if err := db.Create(&qt).Error; err != nil {
 		t.Fatal(err)
 	}
 	alloc := model.QuotaAllocation{
-		Id: 30, QuotaID: qt.Id, AccountID: accQuota.Id, AccountEmail: accQuota.Email, GroupID: 5,
+		Id: 30, QuotaID: qt.Id, AccountID: accQuota.Id, AccountEmail: accQuota.Email, GroupID: 1_000_005,
 		AssignedBytes: 5000, State: model.QuotaAllocationActive, CreatedAt: now,
 	}
 	if err := db.Create(&alloc).Error; err != nil {
@@ -373,6 +387,7 @@ func TestStageGMigrationUsesCanonicalGroupIDsForMultiInboundGroup(t *testing.T) 
 	for _, inbound := range inbounds {
 		if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: inbound.Id}).Error; err != nil { t.Fatal(err) }
 	}
+	if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: groupID}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.ResellerClient{Email: account.Email, UserId: resellerID, InboundId: inbounds[0].Id, ChargedBytes: tenGiB}).Error; err != nil { t.Fatal(err) }
 	// InboundID here is only the legacy HOME/display inbound. It must not become
 	// the quota's business scope.
@@ -399,7 +414,7 @@ func TestStageGMigrationUsesCanonicalGroupIDsForMultiInboundGroup(t *testing.T) 
 	}
 }
 
-func TestStageGMigrationSkipsInboundWithoutCanonicalGroupMapping(t *testing.T) {
+func TestStageGMigrationUsesAccountGroupInsteadOfUnmappedAccountInboundProjection(t *testing.T) {
 	db := openStagesEFGTestDB(t)
 	const (
 		ownerID = 1
@@ -409,33 +424,79 @@ func TestStageGMigrationSkipsInboundWithoutCanonicalGroupMapping(t *testing.T) {
 	)
 	for _, user := range []model.User{
 		{Id: ownerID, Username: "owner", IsSuperAdmin: true},
-		{Id: resellerID, Username: "unmapped-group-reseller", IsReseller: true},
+		{Id: resellerID, Username: "account-group-authority-reseller", IsReseller: true},
 	} {
 		if err := db.Create(&user).Error; err != nil { t.Fatal(err) }
 	}
-	if err := db.Create(&model.ClientGroup{ID: groupID, Name: "partial-group"}).Error; err != nil { t.Fatal(err) }
 	for _, inbound := range []model.Inbound{
-		{Id: 111, UserId: resellerID, Tag: "mapped", Port: 2111, Protocol: model.VLESS, Enable: true},
-		{Id: 112, UserId: resellerID, Tag: "unmapped", Port: 2112, Protocol: model.VLESS, Enable: true},
+		{Id: 111, UserId: resellerID, Tag: "canonical-group-inbound", Port: 2111, Protocol: model.VLESS, Enable: true},
+		{Id: 112, UserId: ownerID, Tag: "other-group-serving-projection", Port: 2112, Protocol: model.VLESS, Enable: true},
 	} {
 		if err := db.Create(&inbound).Error; err != nil { t.Fatal(err) }
 	}
-	if err := db.Create(&model.GroupInbound{GroupID: groupID, InboundID: 111}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&[]model.ClientGroup{{ID: groupID, Name: "canonical-account-group"}, {ID: 9202, Name: "projection-only-group"}}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&[]model.GroupInbound{{GroupID: groupID, InboundID: 111}, {GroupID: 9202, InboundID: 112}}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.ResellerProfile{UserId: resellerID, CreatedBy: ownerID, AllowanceBytes: 2 * tenGiB, SpentBytes: tenGiB}).Error; err != nil { t.Fatal(err) }
-	account := model.Account{Id: 601, OwnerAdminID: resellerID, OwnerConfirmed: true, Email: "unmapped-group@example.test", Enable: true}
+	account := model.Account{Id: 601, OwnerAdminID: resellerID, OwnerConfirmed: true, Email: "account-group-authority@example.test", Enable: true}
 	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
-	if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: 111}).Error; err != nil { t.Fatal(err) }
-	if err := db.Create(&model.ResellerClient{Email: account.Email, UserId: resellerID, InboundId: 111, ChargedBytes: tenGiB}).Error; err != nil { t.Fatal(err) }
-	if err := db.Create(&xray.ClientTraffic{Email: account.Email, InboundId: 111, AllTime: 1}).Error; err != nil { t.Fatal(err) }
+	// The authoritative membership is the canonical Group. The second
+	// AccountInbound is intentionally a serving projection into another valid
+	// Group and must not change the authoritative AccountGroup quota scope.
+	if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: groupID}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&[]model.AccountInbound{
+		{AccountId: account.Id, InboundId: 111},
+		{AccountId: account.Id, InboundId: 112},
+	}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.ResellerClient{Email: account.Email, UserId: resellerID, InboundId: 112, ChargedBytes: tenGiB}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&xray.ClientTraffic{Email: account.Email, InboundId: 112, AllTime: 1}).Error; err != nil { t.Fatal(err) }
 
-	result, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "stage-g-unmapped-group", ActorUserID: ownerID})
-	if err != nil { t.Fatalf("unmapped group should be reported as a skip, not guessed: %v", err) }
+	result, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "stage-g-account-group-authority", ActorUserID: ownerID})
+	if err != nil || result.MigratedQuotas != 1 || result.MigratedAllocations != 1 || len(result.Skipped) != 0 {
+		t.Fatalf("AccountGroup must remain authoritative despite a different AccountInbound projection: result=%+v err=%v", result, err)
+	}
+	var allocation model.QuotaAllocation
+	if err := db.Where("quota_id = ? AND account_id = ?", result.CreatedQuotaIDs[0], account.Id).First(&allocation).Error; err != nil { t.Fatal(err) }
+	if allocation.GroupID != groupID {
+		t.Fatalf("allocation used serving Inbound ID instead of AccountGroup ID: got=%d want=%d", allocation.GroupID, groupID)
+	}
+	var count int64
+	if err := db.Model(&model.QuotaGroupScope{}).Where("quota_id = ? AND group_id = ?", result.CreatedQuotaIDs[0], groupID).Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("expected exactly one canonical quota group scope: count=%d err=%v", count, err)
+	}
+}
+
+func TestStageGMigrationFailsClosedWhenOwnedInboundHasNoGroupInboundMapping(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	const (
+		ownerID = 1
+		resellerID = 2
+		groupID = 9301
+		inboundID = 131
+		tenGiB = int64(10 * 1024 * 1024 * 1024)
+	)
+	for _, user := range []model.User{
+		{Id: ownerID, Username: "owner", IsSuperAdmin: true},
+		{Id: resellerID, Username: "unmapped-inbound-reseller", IsReseller: true},
+	} {
+		if err := db.Create(&user).Error; err != nil { t.Fatal(err) }
+	}
+	if err := db.Create(&model.ClientGroup{ID: groupID, Name: "valid-account-group"}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.Inbound{Id: inboundID, UserId: resellerID, Tag: "missing-group-link", Port: 2131, Protocol: model.VLESS, Enable: true}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.ResellerProfile{UserId: resellerID, CreatedBy: ownerID, AllowanceBytes: 2 * tenGiB, SpentBytes: tenGiB}).Error; err != nil { t.Fatal(err) }
+	account := model.Account{Id: 931, OwnerAdminID: resellerID, OwnerConfirmed: true, Email: "missing-group-link@example.test"}
+	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: groupID}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.ResellerClient{Email: account.Email, UserId: resellerID, InboundId: inboundID, ChargedBytes: tenGiB}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&xray.ClientTraffic{Email: account.Email, InboundId: inboundID, AllTime: 1}).Error; err != nil { t.Fatal(err) }
+
+	result, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "stage-g-missing-groupinbound", ActorUserID: ownerID})
+	if err != nil { t.Fatalf("missing GroupInbound should be reported as a fail-closed skip: %v", err) }
 	if result.MigratedQuotas != 0 || len(result.Skipped) != 1 || !strings.Contains(result.Skipped[0].Reason, "no canonical group mapping") {
-		t.Fatalf("expected a fail-closed skip for unmapped owned inbound: %+v", result)
+		t.Fatalf("expected no migration for an owned inbound without GroupInbound: %+v", result)
 	}
 	var count int64
 	if err := db.Model(&model.Quota{}).Count(&count).Error; err != nil || count != 0 {
-		t.Fatalf("unmapped inbound must not create quota: count=%d err=%v", count, err)
+		t.Fatalf("unmapped owned inbound must not create quota: count=%d err=%v", count, err)
 	}
 }
 
@@ -486,6 +547,7 @@ func TestStageGMigrationIdempotentSkipsAmbiguousAndRollback(t *testing.T) {
 	if err := db.Create(&model.Inbound{Id: 1, UserId: 2, Tag: "reseller-group", Port: 20001, Protocol: model.VLESS, Enable: true}).Error; err != nil {
 		t.Fatal(err)
 	}
+	ensureStageGTestInboundGroupMapping(t, db, 1, 2)
 	if err := db.Create(&xray.ClientTraffic{Email: acc.Email, InboundId: 1, AllTime: twoGiB, Enable: true}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -600,12 +662,13 @@ func TestStageEMtprotoPeekAndTxAtomicRollbackAndNoDoubleCount(t *testing.T) {
 	if err := db.Create(&acc).Error; err != nil {
 		t.Fatal(err)
 	}
-	qt := model.Quota{Id: 201, OwnerUserID: 1, Name: "MTProto Pool", GroupID: 15, State: model.QuotaStateActive, CreatedAt: now}
+	createStageETestAccountGroupMembership(t, db, acc.Id, 1_000_015)
+	qt := model.Quota{Id: 201, OwnerUserID: 1, Name: "MTProto Pool", GroupID: 1_000_015, State: model.QuotaStateActive, CreatedAt: now}
 	if err := db.Create(&qt).Error; err != nil {
 		t.Fatal(err)
 	}
 	alloc := model.QuotaAllocation{
-		Id: 301, QuotaID: qt.Id, AccountID: acc.Id, AccountEmail: acc.Email, GroupID: 15,
+		Id: 301, QuotaID: qt.Id, AccountID: acc.Id, AccountEmail: acc.Email, GroupID: 1_000_015,
 		AssignedBytes: 10000, State: model.QuotaAllocationActive, CreatedAt: now,
 	}
 	if err := db.Create(&alloc).Error; err != nil {
@@ -734,6 +797,7 @@ func TestStageGMigrationHardenedEdgeCases(t *testing.T) {
 	if err := db.Create(&model.Inbound{Id: 99, UserId: 10, Tag: "in-99", Port: 20099, Protocol: model.VLESS, Enable: true}).Error; err != nil {
 		t.Fatal(err)
 	}
+	ensureStageGTestInboundGroupMapping(t, db, 99, 10)
 	if err := db.Create(&model.ResellerClient{UserId: 11, Email: "neg@example.test"}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -766,12 +830,13 @@ func TestStageEXrayPeekAndTxAtomicRollbackAndRestart(t *testing.T) {
 	if err := db.Create(&acc).Error; err != nil {
 		t.Fatal(err)
 	}
-	qt := model.Quota{Id: 202, OwnerUserID: 1, Name: "Xray Pool", GroupID: 8, State: model.QuotaStateActive, CreatedAt: now}
+	createStageETestAccountGroupMembership(t, db, acc.Id, 1_000_008)
+	qt := model.Quota{Id: 202, OwnerUserID: 1, Name: "Xray Pool", GroupID: 1_000_008, State: model.QuotaStateActive, CreatedAt: now}
 	if err := db.Create(&qt).Error; err != nil {
 		t.Fatal(err)
 	}
 	alloc := model.QuotaAllocation{
-		Id: 302, QuotaID: qt.Id, AccountID: acc.Id, AccountEmail: acc.Email, GroupID: 8,
+		Id: 302, QuotaID: qt.Id, AccountID: acc.Id, AccountEmail: acc.Email, GroupID: 1_000_008,
 		AssignedBytes: 20000, State: model.QuotaAllocationActive, CreatedAt: now,
 	}
 	if err := db.Create(&alloc).Error; err != nil {
@@ -876,6 +941,7 @@ func TestStageGBackupRestoreUpgradeAndLegacyPreservation(t *testing.T) {
 		&model.ClientGroup{},
 		&model.GroupInbound{},
 		&model.AccountInbound{},
+		&model.AccountGroup{},
 		&model.ResellerProfile{},
 		&model.ResellerClient{},
 		&model.Account{},
@@ -919,6 +985,7 @@ func TestStageGBackupRestoreUpgradeAndLegacyPreservation(t *testing.T) {
 	if err := db.Create(&model.GroupInbound{GroupID: 901, InboundID: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Create(&model.AccountGroup{AccountID: 1, GroupID: 901}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&xray.ClientTraffic{Email: "legacy-keep@example.test", InboundId: 1, Up: 6000, Down: 6000, Enable: true}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -997,12 +1064,14 @@ func TestStageGMigrationPreservesActiveClientChargedBytesAndHistory(t *testing.T
 	if err := db.Create(&model.Inbound{Id: 1, UserId: 2, Tag: "active-group", Port: 20001, Protocol: model.VLESS, Enable: true}).Error; err != nil {
 		t.Fatal(err)
 	}
+	ensureStageGTestInboundGroupMapping(t, db, 1, 2)
 	if err := db.Create(&model.Account{Id: 10, Email: "active@example.test", OwnerAdminID: 2}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&model.AccountInbound{AccountId: 10, InboundId: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Create(&model.AccountGroup{AccountID: 10, GroupID: 1_000_001}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.ResellerClient{
 		UserId: 2, Email: "active@example.test", ChargedBytes: 20 * giB,
 	}).Error; err != nil {
@@ -1178,7 +1247,7 @@ func TestRecordCoreQuotaLedgerNoOverdrawOnLastAllocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	qt := model.Quota{
-		Id: 301, OwnerUserID: owner.Id, Name: "OverQuota", GroupID: 150,
+		Id: 301, OwnerUserID: owner.Id, Name: "OverQuota", GroupID: 1_000_150,
 		State: model.QuotaStateActive, CreatedAt: now,
 	}
 	if err := db.Create(&qt).Error; err != nil {
@@ -1205,6 +1274,7 @@ func TestRecordCoreQuotaLedgerNoOverdrawOnLastAllocation(t *testing.T) {
 	if err := db.Create(&acc).Error; err != nil {
 		t.Fatal(err)
 	}
+	createStageETestAccountGroupMembership(t, db, acc.Id, 1_000_150)
 	alloc := model.QuotaAllocation{
 		QuotaID: qt.Id, AccountID: acc.Id, AccountEmail: acc.Email,
 		AssignedBytes: 1 * giB, ConsumedBytes: 0, State: model.QuotaAllocationActive, CreatedAt: now,
@@ -1405,7 +1475,8 @@ func TestStageECoreQuotaDebitsOldestQuotaBeforeAllocationPriority(t *testing.T) 
 	if err := db.Create(&account).Error; err != nil {
 		t.Fatal(err)
 	}
-	older := model.Quota{Id: 902, OwnerUserID: 1, Name: "older", GroupID: 45, State: model.QuotaStateActive, CreatedAt: 100}
+	createStageETestAccountGroupMembership(t, db, account.Id, 1_000_045)
+	older := model.Quota{Id: 902, OwnerUserID: 1, Name: "older", GroupID: 1_000_045, State: model.QuotaStateActive, CreatedAt: 100}
 	newer := model.Quota{Id: 903, OwnerUserID: 1, Name: "newer", GroupID: 45, State: model.QuotaStateActive, CreatedAt: 200}
 	for _, q := range []model.Quota{older, newer} {
 		if err := db.Create(&q).Error; err != nil {
@@ -1414,7 +1485,7 @@ func TestStageECoreQuotaDebitsOldestQuotaBeforeAllocationPriority(t *testing.T) 
 	}
 	oldAlloc := model.QuotaAllocation{
 		Id: 904, QuotaID: older.Id, AccountID: account.Id, AccountEmail: account.Email,
-		GroupID: 45, Priority: 999, AssignedBytes: 1000, State: model.QuotaAllocationActive,
+		GroupID: 1_000_045, Priority: 999, AssignedBytes: 1000, State: model.QuotaAllocationActive,
 	}
 	newAlloc := model.QuotaAllocation{
 		Id: 905, QuotaID: newer.Id, AccountID: account.Id, AccountEmail: account.Email,
@@ -1483,6 +1554,7 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
+	ensureStageGTestInboundGroupMapping(t, db, inboundID, resellerID)
 	// The legacy traffic row's InboundId is only the HOME/display inbound. It
 	// must not grant the reseller scope over this main-admin-owned inbound.
 	if err := db.Create(&model.Inbound{
@@ -1512,6 +1584,7 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Create(&model.AccountGroup{AccountID: accountID, GroupID: 1_000_007}).Error; err != nil { t.Fatal(err) }
 	disabledMembership := false
 	if err := db.Create(&model.AccountInbound{
 		AccountId: accountID, InboundId: 8, Enable: &disabledMembership,
@@ -1561,7 +1634,7 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 	if err := db.Where("quota_id = ?", result.CreatedQuotaIDs[0]).Order("group_id ASC").Find(&scopes).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(scopes) != 1 || scopes[0].GroupID != inboundID {
+	if len(scopes) != 1 || scopes[0].GroupID != 1_000_007 {
 		t.Fatalf("Stage G must use reseller-owned/explicit membership groups, never ClientTraffic HOME inbound %d; scopes=%+v", homeInboundID, scopes)
 	}
 
@@ -1578,7 +1651,7 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 	if err := db.First(&allocation, result.CreatedAllocIDs[0]).Error; err != nil {
 		t.Fatal(err)
 	}
-	if allocation.GroupID != inboundID || allocation.AssignedBytes != threeGiB || allocation.ReservedBytes != 0 ||
+	if allocation.GroupID != 1_000_007 || allocation.AssignedBytes != threeGiB || allocation.ReservedBytes != 0 ||
 		allocation.ConsumedBytes != oneGiB {
 		t.Fatalf("migrated active allocation must keep historical client remainder usable, not mark it as a pending reservation; got %+v", allocation)
 	}
@@ -1629,13 +1702,13 @@ func TestCoreQuotaExplicitGroupScopesAreAuthoritative(t *testing.T) {
 	}
 	ensureStageGTestInboundGroupMapping(t, db, 901, owner.Id)
 	ensureStageGTestInboundGroupMapping(t, db, 902, owner.Id)
-	quota := model.Quota{Id: 91, OwnerUserID: owner.Id, Name: "scoped", GroupID: 901, State: model.QuotaStateActive, CreatedAt: now}
+	quota := model.Quota{Id: 91, OwnerUserID: owner.Id, Name: "scoped", GroupID: 1_000_901, State: model.QuotaStateActive, CreatedAt: now}
 	if err := db.Create(&quota).Error; err != nil {
 		t.Fatal(err)
 	}
 	// The explicit scope contains ONLY group 902. The old GroupID=901 is
 	// retained for legacy compatibility but must not authorize group 901.
-	if err := db.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: 902}).Error; err != nil {
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: 1_000_902}).Error; err != nil {
 		t.Fatal(err)
 	}
 	lot := model.QuotaCreditLot{
@@ -1649,9 +1722,10 @@ func TestCoreQuotaExplicitGroupScopesAreAuthoritative(t *testing.T) {
 	if err := db.Create(&account).Error; err != nil {
 		t.Fatal(err)
 	}
+	createStageETestAccountGroupMembership(t, db, account.Id, 1_000_902)
 	allocation := model.QuotaAllocation{
 		QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email,
-		GroupID: 901, AssignedBytes: 1000, State: model.QuotaAllocationActive, CreatedAt: now,
+		GroupID: 1_000_901, AssignedBytes: 1000, State: model.QuotaAllocationActive, CreatedAt: now,
 	}
 	if err := db.Create(&allocation).Error; err != nil {
 		t.Fatal(err)
@@ -1754,9 +1828,9 @@ func TestCoreQuotaLegacyGroupFallbackMatchesRadiusAttribution(t *testing.T) {
 		quotaGroupID int
 	}
 	cases := []fixture{
-		{accountID: 93, quotaID: 930, allocationGroupID: 0, quotaGroupID: 903},   // legacy zero group remains valid
-		{accountID: 94, quotaID: 931, allocationGroupID: 904, quotaGroupID: 903}, // wrong allocation group rejected
-		{accountID: 95, quotaID: 932, allocationGroupID: 903, quotaGroupID: 904}, // wrong quota group rejected
+		{accountID: 93, quotaID: 930, allocationGroupID: 0, quotaGroupID: 1_000_903},   // legacy zero group remains valid
+		{accountID: 94, quotaID: 931, allocationGroupID: 1_000_904, quotaGroupID: 1_000_903}, // wrong allocation group rejected
+		{accountID: 95, quotaID: 932, allocationGroupID: 1_000_903, quotaGroupID: 1_000_904}, // wrong quota group rejected
 	}
 	var records []*xray.ClientTraffic
 	for i, tc := range cases {
@@ -1764,6 +1838,7 @@ func TestCoreQuotaLegacyGroupFallbackMatchesRadiusAttribution(t *testing.T) {
 		if err := db.Create(&account).Error; err != nil {
 			t.Fatal(err)
 		}
+		createStageETestAccountGroupMembership(t, db, account.Id, 1_000_903)
 		quota := model.Quota{Id: tc.quotaID, OwnerUserID: owner.Id, Name: fmt.Sprintf("legacy-%d", i), GroupID: tc.quotaGroupID, State: model.QuotaStateActive, CreatedAt: now + int64(i)}
 		if err := db.Create(&quota).Error; err != nil {
 			t.Fatal(err)
@@ -1908,11 +1983,13 @@ func TestStageGMigrationRejectsInt64OverflowInLegacyCounters(t *testing.T) {
 		if err := db.Create(&model.User{Id: 2, Username: "reseller", IsReseller: true}).Error; err != nil { t.Fatal(err) }
 		if err := db.Create(&model.ResellerProfile{UserId: 2, AllowanceBytes: maxInt64, CreatedBy: 1}).Error; err != nil { t.Fatal(err) }
 		if err := db.Create(&model.Inbound{Id: 1, UserId: 2, Tag: "overflow-group", Port: 20001, Protocol: model.VLESS, Enable: true}).Error; err != nil { t.Fatal(err) }
+		ensureStageGTestInboundGroupMapping(t, db, 1, 2)
 		emails := []string{"one@example.test", "two@example.test"}
 		for i, email := range emails {
 			accountID := 10 + i
 			if err := db.Create(&model.Account{Id: accountID, Email: email, OwnerAdminID: 2}).Error; err != nil { t.Fatal(err) }
 			if err := db.Create(&model.AccountInbound{AccountId: accountID, InboundId: 1}).Error; err != nil { t.Fatal(err) }
+			if err := db.Create(&model.AccountGroup{AccountID: accountID, GroupID: 1_000_001}).Error; err != nil { t.Fatal(err) }
 			if err := db.Create(&model.ResellerClient{UserId: 2, Email: email, ChargedBytes: 1}).Error; err != nil { t.Fatal(err) }
 		}
 		traffic := []xray.ClientTraffic{
@@ -1939,6 +2016,7 @@ func TestStageGMigrationRejectsInt64OverflowInLegacyCounters(t *testing.T) {
 		if err := db.Create(&model.User{Id: 2, Username: "reseller", IsReseller: true}).Error; err != nil { t.Fatal(err) }
 		if err := db.Create(&model.ResellerProfile{UserId: 2, AllowanceBytes: maxInt64, CreatedBy: 1}).Error; err != nil { t.Fatal(err) }
 		if err := db.Create(&model.Inbound{Id: 1, UserId: 2, Tag: "overflow-group", Port: 20001, Protocol: model.VLESS, Enable: true}).Error; err != nil { t.Fatal(err) }
+		ensureStageGTestInboundGroupMapping(t, db, 1, 2)
 		emails := []string{"one@example.test", "two@example.test"}
 		for _, email := range emails {
 			if err := db.Create(&model.Account{Email: email}).Error; err != nil { t.Fatal(err) }
@@ -1989,9 +2067,25 @@ func TestStageGMigrationSupportsOneClientAcrossMultipleGroups(t *testing.T) {
 	} {
 		if err := db.Create(&in).Error; err != nil { t.Fatal(err) }
 	}
+	for _, group := range []model.ClientGroup{
+		{ID: 7101, Name: "legacy-multi-group-a"},
+		{ID: 7201, Name: "legacy-multi-group-b"},
+	} {
+		if err := db.Create(&group).Error; err != nil { t.Fatal(err) }
+	}
+	for _, mapping := range []model.GroupInbound{
+		{GroupID: 7101, InboundID: 71},
+		{GroupID: 7201, InboundID: 72},
+	} {
+		if err := db.Create(&mapping).Error; err != nil { t.Fatal(err) }
+	}
 	for _, inboundID := range []int{71, 72} {
 		if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: inboundID}).Error; err != nil { t.Fatal(err) }
 	}
+	if err := db.Create(&[]model.AccountGroup{
+		{AccountID: account.Id, GroupID: 7101},
+		{AccountID: account.Id, GroupID: 7201},
+	}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.ResellerClient{
 		Email: account.Email, UserId: reseller.Id, InboundId: 71,
 		ChargedBytes: twoGiB, AllTimeBase: 0,
@@ -2015,7 +2109,7 @@ func TestStageGMigrationSupportsOneClientAcrossMultipleGroups(t *testing.T) {
 	}
 	var scopes []model.QuotaGroupScope
 	if err := db.Where("quota_id = ?", quota.Id).Order("group_id").Find(&scopes).Error; err != nil { t.Fatal(err) }
-	if len(scopes) != 2 || scopes[0].GroupID != 71 || scopes[1].GroupID != 72 {
+	if len(scopes) != 2 || scopes[0].GroupID != 7101 || scopes[1].GroupID != 7201 {
 		t.Fatalf("expected explicit scope for both groups, got %+v", scopes)
 	}
 
@@ -2061,6 +2155,7 @@ func TestStageGMigratedLegacyResellerBalanceCanFundNewClient(t *testing.T) {
 	if err := db.Create(&inbound).Error; err != nil {
 		t.Fatal(err)
 	}
+	ensureStageGTestInboundGroupMapping(t, db, inbound.Id, reseller.Id)
 
 	result, err := migrateStageGForTest(t, db, StageGMigrationOptions{
 		OperationKey: "mig-legacy-new-client", ActorUserID: owner.Id,
@@ -2123,6 +2218,47 @@ func TestStageGMigratedLegacyResellerBalanceCanFundNewClient(t *testing.T) {
 const eightGiB = int64(8) * 1024 * 1024 * 1024
 
 
+func TestStageGAdminMigrationUsesAccountGroupWithoutAccountInboundProjection(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	const (
+		rootID = 1
+		adminID = 2
+		groupID = 8801
+		inboundID = 81
+		tenGiB = int64(10 * 1024 * 1024 * 1024)
+	)
+	for _, user := range []model.User{
+		{Id: rootID, Username: "root", IsSuperAdmin: true, IsPanelOwner: true},
+		{Id: adminID, Username: "account-group-admin", Enable: true},
+	} {
+		if err := db.Create(&user).Error; err != nil { t.Fatal(err) }
+	}
+	if err := db.Create(&model.ClientGroup{ID: groupID, Name: "admin-canonical-group"}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.Inbound{Id: inboundID, UserId: adminID, Tag: "admin-canonical-inbound", Port: 2081, Protocol: model.VLESS, Enable: true}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.GroupInbound{GroupID: groupID, InboundID: inboundID}).Error; err != nil { t.Fatal(err) }
+	account := model.Account{Id: 881, Email: "admin-account-group@example.test", OwnerAdminID: adminID, OwnerConfirmed: true, TotalGB: tenGiB}
+	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
+	// Deliberately create no AccountInbound row: AccountGroup is sufficient
+	// and authoritative for the client's quota ownership scope.
+	if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: groupID}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&xray.ClientTraffic{Email: account.Email, InboundId: inboundID, Total: tenGiB, Up: 1, Down: 2, Enable: true}).Error; err != nil { t.Fatal(err) }
+
+	result, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "stage-g-admin-account-group-only", ActorUserID: rootID})
+	if err != nil || result.MigratedQuotas != 1 || result.MigratedAllocations != 1 || len(result.Skipped) != 0 {
+		t.Fatalf("admin migration must use AccountGroup without AccountInbound projection: result=%+v err=%v", result, err)
+	}
+	var quota model.Quota
+	if err := db.First(&quota, result.CreatedQuotaIDs[0]).Error; err != nil { t.Fatal(err) }
+	if quota.GroupID != groupID {
+		t.Fatalf("admin quota must store canonical Group ID: got=%d want=%d", quota.GroupID, groupID)
+	}
+	var allocation model.QuotaAllocation
+	if err := db.Where("quota_id = ? AND account_id = ?", quota.Id, account.Id).First(&allocation).Error; err != nil { t.Fatal(err) }
+	if allocation.GroupID != groupID {
+		t.Fatalf("admin allocation must use AccountGroup ID: got=%d want=%d", allocation.GroupID, groupID)
+	}
+}
+
 func TestStageGMigrationCreatesNonExpiringAdminInitialQuota(t *testing.T) {
 	db := openStagesEFGTestDB(t)
 	const oneGiB = int64(1024 * 1024 * 1024)
@@ -2144,6 +2280,9 @@ func TestStageGMigrationCreatesNonExpiringAdminInitialQuota(t *testing.T) {
 		if err := db.Create(&in).Error; err != nil { t.Fatal(err) }
 	}
 	if err := db.Create(&model.InboundAccess{UserId: admin.Id, InboundId: 83}).Error; err != nil { t.Fatal(err) }
+	for _, group := range []model.ClientGroup{{ID: 881, Name: "admin-group-a"}, {ID: 882, Name: "admin-group-b"}, {ID: 883, Name: "admin-authorized-extra-group"}} {
+		if err := db.Create(&group).Error; err != nil { t.Fatal(err) }
+	}
 	for _, mapping := range []model.GroupInbound{
 		{GroupID: 881, InboundID: 81},
 		{GroupID: 882, InboundID: 82},
@@ -2159,6 +2298,10 @@ func TestStageGMigrationCreatesNonExpiringAdminInitialQuota(t *testing.T) {
 	for _, inboundID := range []int{81, 82} {
 		if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: inboundID}).Error; err != nil { t.Fatal(err) }
 	}
+	if err := db.Create(&[]model.AccountGroup{
+		{AccountID: account.Id, GroupID: 881},
+		{AccountID: account.Id, GroupID: 882},
+	}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&xray.ClientTraffic{
 		Email: account.Email, InboundId: 81, Total: tenGiB, Up: oneGiB, Down: twoGiB, Enable: true,
 	}).Error; err != nil { t.Fatal(err) }
@@ -2213,9 +2356,11 @@ func TestStageGMigrationCreatesInitialQuotaForConsumptionBasedRepresentative(t *
 		UserId: rep.Id, ConsumptionBased: true, Unlimited: true, UsageBase: 5 * oneGiB, CreatedBy: root.Id,
 	}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.Inbound{Id: 91, UserId: rep.Id, Tag: "consumption-group", Port: 2091, Protocol: model.VLESS, Enable: true}).Error; err != nil { t.Fatal(err) }
+	ensureStageGTestInboundGroupMapping(t, db, 91, rep.Id)
 	account := model.Account{Id: 99, Email: "consumption-client@example.test", TotalGB: tenGiB}
 	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: 91}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: 1_000_091}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.ResellerClient{
 		Email: account.Email, UserId: rep.Id, InboundId: 91, AllTimeBase: 5 * oneGiB,
 	}).Error; err != nil { t.Fatal(err) }
@@ -2249,9 +2394,11 @@ func TestStageGMigrationUsesClientQuotaWhenPrepaidRepresentativeBalanceIsZero(t 
 	}
 	if err := db.Create(&model.ResellerProfile{UserId: rep.Id, CreatedBy: root.Id}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.Inbound{Id: 101, UserId: rep.Id, Tag: "zero-balance-group", Port: 2101, Protocol: model.VLESS, Enable: true}).Error; err != nil { t.Fatal(err) }
+	ensureStageGTestInboundGroupMapping(t, db, 101, rep.Id)
 	account := model.Account{Id: 109, Email: "zero-balance-client@example.test", TotalGB: tenGiB}
 	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: 101}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: 1_000_101}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.ResellerClient{Email: account.Email, UserId: rep.Id, InboundId: 101}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&xray.ClientTraffic{Email: account.Email, InboundId: 101, Total: tenGiB, Up: oneGiB, Enable: true}).Error; err != nil { t.Fatal(err) }
 

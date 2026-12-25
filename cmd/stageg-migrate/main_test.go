@@ -108,3 +108,53 @@ func TestRequireActorNeedsSuperAdminOrPanelOwner(t *testing.T) {
 		}
 	}
 }
+
+
+func TestStageGRunnerRequiresAndFingerprintsAccountGroupMembership(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqlDB.Close()
+
+	tables := []string{
+		"users", "reseller_profiles", "reseller_clients", "client_traffics",
+		"accounts", "account_inbounds", "account_groups", "inbounds",
+		"client_groups", "group_inbounds", "quota", "quota_group_scopes",
+		"quota_credit_lots", "quota_allocations", "quota_allocation_sources",
+		"quota_operations", "quota_ledger_entries",
+	}
+	for _, table := range tables {
+		if err := db.Exec("CREATE TABLE " + table + " (id INTEGER PRIMARY KEY, value TEXT)").Error; err != nil {
+			t.Fatalf("create %s: %v", table, err)
+		}
+	}
+	if err := requireStageGTables(db); err != nil {
+		t.Fatalf("runner must accept complete Stage G schema: %v", err)
+	}
+	before, err := sourceFingerprint(db)
+	if err != nil {
+		t.Fatalf("fingerprint complete Stage G schema: %v", err)
+	}
+	if err := db.Exec("INSERT INTO account_groups (id, value) VALUES (1, 'account=7,group=7001')").Error; err != nil {
+		t.Fatal(err)
+	}
+	after, err := sourceFingerprint(db)
+	if err != nil {
+		t.Fatalf("fingerprint after AccountGroup change: %v", err)
+	}
+	if before == after {
+		t.Fatal("AccountGroup membership changes must invalidate the reviewed DryRun fingerprint")
+	}
+
+	if err := db.Exec("DROP TABLE account_groups").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := requireStageGTables(db); err == nil {
+		t.Fatal("runner must refuse Stage G when authoritative account_groups is missing")
+	}
+}

@@ -267,7 +267,7 @@ func requireActor(db *gorm.DB, actorID int) error {
 func sourceFingerprint(db *gorm.DB) (string, error) {
 	tables := []string{
 		"users", "reseller_profiles", "reseller_clients", "client_traffics",
-		"accounts", "account_inbounds", "inbounds", "client_groups", "group_inbounds",
+		"accounts", "account_inbounds", "account_groups", "inbounds", "client_groups", "group_inbounds",
 		"quota", "quota_group_scopes", "quota_credit_lots", "quota_allocations",
 		"quota_allocation_sources", "quota_operations", "quota_ledger_entries",
 	}
@@ -331,7 +331,7 @@ func closeDB(db *gorm.DB) {
 
 func requireStageGTables(db *gorm.DB) error {
 	for _, table := range []string{
-		"users", "reseller_profiles", "reseller_clients", "client_traffics", "accounts", "account_inbounds", "inbounds",
+		"users", "reseller_profiles", "reseller_clients", "client_traffics", "accounts", "account_inbounds", "account_groups", "inbounds",
 		"client_groups", "group_inbounds", "quota", "quota_group_scopes", "quota_credit_lots", "quota_allocations", "quota_allocation_sources",
 		"quota_operations", "quota_ledger_entries",
 	} {
