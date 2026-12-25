@@ -457,7 +457,6 @@ func TestStageGMigrationUsesAccountGroupInsteadOfUnmappedAccountInboundProjectio
 	} {
 		if err := db.Create(&user).Error; err != nil { t.Fatal(err) }
 	}
-	if err := db.Create(&model.ClientGroup{ID: groupID, Name: "canonical-account-group"}).Error; err != nil { t.Fatal(err) }
 	for _, inbound := range []model.Inbound{
 		{Id: 111, UserId: resellerID, Tag: "canonical-group-inbound", Port: 2111, Protocol: model.VLESS, Enable: true},
 		{Id: 112, UserId: ownerID, Tag: "other-group-serving-projection", Port: 2112, Protocol: model.VLESS, Enable: true},
@@ -470,8 +469,8 @@ func TestStageGMigrationUsesAccountGroupInsteadOfUnmappedAccountInboundProjectio
 	account := model.Account{Id: 601, OwnerAdminID: resellerID, OwnerConfirmed: true, Email: "account-group-authority@example.test", Enable: true}
 	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
 	// The authoritative membership is the canonical Group. The second
-	// AccountInbound is intentionally an unmapped serving projection and must
-	// not change the migration's quota scope, even though it maps to another valid Group.
+	// AccountInbound is intentionally a serving projection into another valid
+	// Group and must not change the authoritative AccountGroup quota scope.
 	if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: groupID}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&[]model.AccountInbound{
 		{AccountId: account.Id, InboundId: 111},
@@ -482,7 +481,7 @@ func TestStageGMigrationUsesAccountGroupInsteadOfUnmappedAccountInboundProjectio
 
 	result, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "stage-g-account-group-authority", ActorUserID: ownerID})
 	if err != nil || result.MigratedQuotas != 1 || result.MigratedAllocations != 1 || len(result.Skipped) != 0 {
-		t.Fatalf("AccountGroup must remain authoritative despite an unmapped AccountInbound projection: result=%+v err=%v", result, err)
+		t.Fatalf("AccountGroup must remain authoritative despite a different AccountInbound projection: result=%+v err=%v", result, err)
 	}
 	var allocation model.QuotaAllocation
 	if err := db.Where("quota_id = ? AND account_id = ?", result.CreatedQuotaIDs[0], account.Id).First(&allocation).Error; err != nil { t.Fatal(err) }
