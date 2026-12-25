@@ -886,7 +886,13 @@ func migrateLegacyOwnerAccountsQuotaTx(
 
 	var grantedBytes, consumedBytes int64
 	usageByAccount := make(map[int]int64, len(accounts))
-	for key, account := range accountByEmail {
+	accountKeys := make([]string, 0, len(accountByEmail))
+	for key := range accountByEmail {
+		accountKeys = append(accountKeys, key)
+	}
+	sort.Strings(accountKeys)
+	for _, key := range accountKeys {
+		account := accountByEmail[key]
 		traffic, ok := trafficByEmail[key]
 		if !ok || account.TotalGB <= 0 || traffic.Total <= 0 || account.TotalGB != traffic.Total ||
 			traffic.Up < 0 || traffic.Down < 0 {
