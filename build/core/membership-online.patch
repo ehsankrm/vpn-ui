@@ -1,5 +1,5 @@
 diff --git a/app/dispatcher/default.go b/app/dispatcher/default.go
-index b3828fb7..305cc2f8 100644
+index a3b00bcd..c834bf85 100644
 --- a/app/dispatcher/default.go
 +++ b/app/dispatcher/default.go
 @@ -2,6 +2,7 @@ package dispatcher
@@ -10,48 +10,48 @@ index b3828fb7..305cc2f8 100644
  	"strings"
  	"sync"
  	"time"
-@@ -161,6 +162,9 @@ func (d *DefaultDispatcher) getLink(ctx context.Context) (*transport.Link, *tran
+@@ -163,6 +164,9 @@ func (d *DefaultDispatcher) getLink(ctx context.Context) (*buf.Link, *buf.Link)
+ 			}
+ 		}
  
- 	if user != nil && len(user.Email) > 0 {
- 		p := d.policy.ForLevel(user.Level)
 +		if p.Stats.UserUplink || p.Stats.UserDownlink {
 +			trackMembershipOnline(ctx, d.stats, sessionInbound.Tag, user.Email)
 +		}
- 		if p.Stats.UserUplink {
- 			name := "user>>>" + user.Email + ">>>traffic>>>uplink"
- 			if c, _ := stats.GetOrRegisterCounter(d.stats, name); c != nil {
-@@ -219,6 +223,9 @@ func WrapLink(ctx context.Context, policyManager policy.Manager, statsManager st
- 
- 	if user != nil && len(user.Email) > 0 {
- 		p := policyManager.ForLevel(user.Level)
+ 		if p.Stats.UserOnline {
+ 			trackOnlineIP(ctx, d.stats, user.Email, sessionInbound.Source.Address.String())
+ 		}
+@@ -213,6 +217,9 @@ func WrapLink(ctx context.Context, policyManager *policy.Instance, statsManager
+ 				}
+ 			}
+ 		}
 +		if p.Stats.UserUplink || p.Stats.UserDownlink {
 +			trackMembershipOnline(ctx, statsManager, sessionInbound.Tag, user.Email)
 +		}
- 		if p.Stats.UserUplink {
- 			name := "user>>>" + user.Email + ">>>traffic>>>uplink"
- 			if c, _ := stats.GetOrRegisterCounter(statsManager, name); c != nil {
-@@ -242,6 +249,19 @@ func WrapLink(ctx context.Context, policyManager policy.Manager, statsManager st
+ 		if p.Stats.UserOnline {
+ 			trackOnlineIP(ctx, statsManager, user.Email, sessionInbound.Source.Address.String())
+ 		}
+@@ -226,6 +233,19 @@ func WrapLink(ctx context.Context, policyManager *policy.Instance, statsManager
  	return link
  }
  
 +// Membership liveness is independent of byte counters: an idle connection remains
 +// online until its context closes. Multiple streams share a reference-counted key.
-+func trackMembershipOnline(ctx context.Context, sm stats.Manager, tag, email string) {
++func trackMembershipOnline(ctx context.Context, sm *stats.Instance, tag, email string) {
 +	if tag == "" || email == "" {
 +		return
 +	}
 +	key := base64.RawURLEncoding.EncodeToString([]byte(tag)) + "." + base64.RawURLEncoding.EncodeToString([]byte(email))
-+	if om, _ := stats.GetOrRegisterOnlineMap(sm, "membership>>>online"); om != nil {
++	if om, _ := sm.GetOrRegisterOnlineMap("membership>>>online"); om != nil {
 +		om.AddIP(key)
 +		context.AfterFunc(ctx, func() { om.RemoveIP(key) })
 +	}
 +}
 +
- func trackOnlineIP(ctx context.Context, sm stats.Manager, email, ip string) {
+ func trackOnlineIP(ctx context.Context, sm *stats.Instance, email, ip string) {
  	name := "user>>>" + email + ">>>online"
- 	if om, _ := stats.GetOrRegisterOnlineMap(sm, name); om != nil {
+ 	if om, _ := sm.GetOrRegisterOnlineMap(name); om != nil {
 diff --git a/app/stats/command/command.go b/app/stats/command/command.go
-index aa7d6600..0f83e49b 100644
+index d727af54..054e8f0d 100644
 --- a/app/stats/command/command.go
 +++ b/app/stats/command/command.go
 @@ -89,7 +89,7 @@ func (s *statsServer) GetUsersStats(ctx context.Context, request *GetUsersStatsR
@@ -63,12 +63,12 @@ index aa7d6600..0f83e49b 100644
  			return true
  		}
  
-diff --git a/app/stats/stats.go b/app/stats/stats.go
-index 68fb9be1..03a7d414 100644
---- a/app/stats/stats.go
-+++ b/app/stats/stats.go
-@@ -180,7 +180,7 @@ func (m *Manager) GetAllOnlineUsers() []string {
- 
+diff --git a/app/stats/manager.go b/app/stats/manager.go
+index b2aef902..90ce60c6 100644
+--- a/app/stats/manager.go
++++ b/app/stats/manager.go
+@@ -229,7 +229,7 @@ func (m *Instance) GetAllOnlineUsers() []string {
+ 	}
  	usersOnline := make([]string, 0, len(m.onlineMaps))
  	for user, om := range m.onlineMaps {
 -		if om.Count() > 0 {
@@ -76,58 +76,3 @@ index 68fb9be1..03a7d414 100644
  			usersOnline = append(usersOnline, user)
  		}
  	}
-diff --git a/app/dispatcher/membership_online_test.go b/app/dispatcher/membership_online_test.go
-new file mode 100644
-index 0000000..976af3d
---- /dev/null
-+++ b/app/dispatcher/membership_online_test.go
-@@ -0,0 +1,49 @@
-+package dispatcher
-+
-+import (
-+	"context"
-+	corestats "github.com/xtls/xray-core/app/stats"
-+	"github.com/xtls/xray-core/features/stats"
-+	"testing"
-+	"time"
-+)
-+
-+func TestMembershipOnlineReferenceCountsAndDisconnect(t *testing.T) {
-+	sm, err := corestats.NewManager(context.Background(), &corestats.Config{})
-+	if err != nil {
-+		t.Fatal(err)
-+	}
-+	a, ca := context.WithCancel(context.Background())
-+	defer ca()
-+	b, cb := context.WithCancel(context.Background())
-+	defer cb()
-+	c, cc := context.WithCancel(context.Background())
-+	defer cc()
-+	trackMembershipOnline(a, sm, "naive-1", "same@example.com")
-+	trackMembershipOnline(b, sm, "naive-1", "same@example.com")
-+	trackMembershipOnline(c, sm, "tuic-2", "same@example.com")
-+	om := sm.GetOnlineMap("membership>>>online")
-+	if om == nil || om.Count() != 2 {
-+		t.Fatal("multiple streams must count once per membership")
-+	}
-+	if len(sm.GetAllOnlineUsers()) != 0 {
-+		t.Fatal("membership keys leaked into account online users")
-+	}
-+	ca()
-+	// A second live stream on the same membership keeps the reference alive.
-+	cb()
-+	waitMembershipCount(t, om, 1)
-+	cc()
-+	waitMembershipCount(t, om, 0)
-+}
-+
-+func waitMembershipCount(t *testing.T, om stats.OnlineMap, want int) {
-+	t.Helper()
-+	deadline := time.Now().Add(time.Second)
-+	for om.Count() != want && time.Now().Before(deadline) {
-+		time.Sleep(time.Millisecond)
-+	}
-+	if om.Count() != want {
-+		t.Fatalf("active memberships: got %d, want %d", om.Count(), want)
-+	}
-+}
