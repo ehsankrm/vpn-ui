@@ -229,6 +229,8 @@ func TestUpdateInboundAndDelInboundEnforceAndRefundQuota(t *testing.T) {
 	if err := db.Create(&inb).Error; err != nil {
 		t.Fatal(err)
 	}
+	decoyGroup := model.ClientGroup{Name: "decoy-before-quota-inbound-group"}
+	if err := db.Create(&decoyGroup).Error; err != nil { t.Fatal(err) }
 	group := model.ClientGroup{Name: "quota-inbound-group"}
 	if err := db.Create(&group).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.GroupInbound{GroupID: group.ID, InboundID: inb.Id}).Error; err != nil { t.Fatal(err) }
@@ -271,7 +273,7 @@ func TestUpdateInboundAndDelInboundEnforceAndRefundQuota(t *testing.T) {
 	if err := db.Model(&model.Account{}).Where("LOWER(TRIM(email)) = ?", "c1@test").Update("owner_admin_id", owner.Id).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := database.EnforceQuotaClientCreateTx(db, owner.Id, group.ID, []model.Client{{Email: "c1@test", TotalGB: 3 * oneGiB}}, "init-c1"); err != nil {
+	if err := database.EnforceQuotaClientCreateTx(db, owner.Id, inb.Id, []model.Client{{Email: "c1@test", TotalGB: 3 * oneGiB}}, "init-c1"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -345,6 +347,8 @@ func TestDelInboundMultiQuotaPartialRefundAndConcurrentSafety(t *testing.T) {
 	if err := db.Create(&inb).Error; err != nil {
 		t.Fatal(err)
 	}
+	decoyGroup := model.ClientGroup{Name: "decoy-before-multi-quota-inbound-group"}
+	if err := db.Create(&decoyGroup).Error; err != nil { t.Fatal(err) }
 	group := model.ClientGroup{Name: "multi-quota-inbound-group"}
 	if err := db.Create(&group).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.GroupInbound{GroupID: group.ID, InboundID: inb.Id}).Error; err != nil { t.Fatal(err) }
@@ -379,10 +383,10 @@ func TestDelInboundMultiQuotaPartialRefundAndConcurrentSafety(t *testing.T) {
 	}
 	_ = db.Model(&model.Account{}).Where("LOWER(TRIM(email)) = ?", "qa@test").Update("owner_admin_id", ownerA.Id).Error
 	_ = db.Model(&model.Account{}).Where("LOWER(TRIM(email)) = ?", "qb@test").Update("owner_admin_id", ownerB.Id).Error
-	if err := database.EnforceQuotaClientCreateTx(db, ownerA.Id, group.ID, []model.Client{{Email: "qa@test", TotalGB: 5 * oneGiB}}, "mq-c-a"); err != nil {
+	if err := database.EnforceQuotaClientCreateTx(db, ownerA.Id, inb.Id, []model.Client{{Email: "qa@test", TotalGB: 5 * oneGiB}}, "mq-c-a"); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.EnforceQuotaClientCreateTx(db, ownerB.Id, group.ID, []model.Client{{Email: "qb@test", TotalGB: 4 * oneGiB}}, "mq-c-b"); err != nil {
+	if err := database.EnforceQuotaClientCreateTx(db, ownerB.Id, inb.Id, []model.Client{{Email: "qb@test", TotalGB: 4 * oneGiB}}, "mq-c-b"); err != nil {
 		t.Fatal(err)
 	}
 
