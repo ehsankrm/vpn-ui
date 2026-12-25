@@ -460,17 +460,18 @@ func TestStageGMigrationUsesAccountGroupInsteadOfUnmappedAccountInboundProjectio
 	if err := db.Create(&model.ClientGroup{ID: groupID, Name: "canonical-account-group"}).Error; err != nil { t.Fatal(err) }
 	for _, inbound := range []model.Inbound{
 		{Id: 111, UserId: resellerID, Tag: "canonical-group-inbound", Port: 2111, Protocol: model.VLESS, Enable: true},
-		{Id: 112, UserId: resellerID, Tag: "unmapped-serving-projection", Port: 2112, Protocol: model.VLESS, Enable: true},
+		{Id: 112, UserId: ownerID, Tag: "other-group-serving-projection", Port: 2112, Protocol: model.VLESS, Enable: true},
 	} {
 		if err := db.Create(&inbound).Error; err != nil { t.Fatal(err) }
 	}
-	if err := db.Create(&model.GroupInbound{GroupID: groupID, InboundID: 111}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&[]model.ClientGroup{{ID: groupID, Name: "canonical-account-group"}, {ID: 9202, Name: "projection-only-group"}}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&[]model.GroupInbound{{GroupID: groupID, InboundID: 111}, {GroupID: 9202, InboundID: 112}}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.ResellerProfile{UserId: resellerID, CreatedBy: ownerID, AllowanceBytes: 2 * tenGiB, SpentBytes: tenGiB}).Error; err != nil { t.Fatal(err) }
 	account := model.Account{Id: 601, OwnerAdminID: resellerID, OwnerConfirmed: true, Email: "account-group-authority@example.test", Enable: true}
 	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
 	// The authoritative membership is the canonical Group. The second
 	// AccountInbound is intentionally an unmapped serving projection and must
-	// not change the migration's quota scope.
+	// not change the migration's quota scope, even though it maps to another valid Group.
 	if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: groupID}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&[]model.AccountInbound{
 		{AccountId: account.Id, InboundId: 111},
