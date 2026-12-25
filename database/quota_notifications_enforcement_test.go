@@ -158,9 +158,10 @@ func TestQuotaBackendEnforcementLimitsConcurrencyAndUnusedRefund(t *testing.T) {
 	if err := db.Create(&owner).Error; err != nil {
 		t.Fatal(err)
 	}
+	ensureStageGTestInboundGroupMapping(t, db, 3, owner.Id)
 	// Quota with MaxClients=2, Free=10 GiB, SpeedDown=20 Mbps (2,500,000 B/s).
 	qt := model.Quota{
-		Id: 70, OwnerUserID: owner.Id, Name: "EnforcedQuota", GroupID: 3,
+		Id: 70, OwnerUserID: owner.Id, Name: "EnforcedQuota", GroupID: 1_000_003,
 		MaxClients: 2, SpeedLimitDownBytesPerSecond: 2500000, SpeedLimitUpBytesPerSecond: 1250000,
 		State: model.QuotaStateActive, CreatedAt: now,
 	}
@@ -186,6 +187,7 @@ func TestQuotaBackendEnforcementLimitsConcurrencyAndUnusedRefund(t *testing.T) {
 		if err := db.Create(&model.Account{Id: 100 + i, Email: em, OwnerAdminID: owner.Id}).Error; err != nil {
 			t.Fatal(err)
 		}
+		if err := db.Create(&model.AccountGroup{AccountID: 100 + i, GroupID: 1_000_003}).Error; err != nil { t.Fatal(err) }
 	}
 
 	var succeeded atomic.Int32
@@ -200,7 +202,7 @@ func TestQuotaBackendEnforcementLimitsConcurrencyAndUnusedRefund(t *testing.T) {
 			err := db.Transaction(func(tx *gorm.DB) error {
 				highSpeed := 999999.0 // must be capped by quota SpeedLimit!
 				clients := []model.Client{{Email: email, TotalGB: 4 * oneGiB, SpeedLimitDown: &highSpeed}}
-				if err := EnforceQuotaClientCreateTx(tx, owner.Id, 3, clients, "op-"+email); err != nil {
+				if err := EnforceQuotaClientCreateTx(tx, owner.Id, 1_000_003, clients, "op-"+email); err != nil {
 					return err
 				}
 				// Verify speed cap was applied to client.
@@ -227,6 +229,8 @@ func TestQuotaBackendEnforcementLimitsConcurrencyAndUnusedRefund(t *testing.T) {
 	if err := db.Where("quota_id = ? AND state = ?", qt.Id, "active").Order("id ASC").First(&allocC1).Error; err != nil {
 		t.Fatal(err)
 	}
+	ensureStageEInboundGroupMapping(t, db, 3)
+
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		return RecordCoreQuotaLedgerTx(tx, "consume-c1", []*xray.ClientTraffic{{
 			Email: allocC1.AccountEmail, InboundId: 3, Up: oneGiB / 2, Down: oneGiB / 2,
