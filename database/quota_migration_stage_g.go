@@ -534,7 +534,8 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				continue
 			}
 
-			// Collect provable inbound/group scopes from explicit AccountInbound membership and reseller-owned inbounds.
+			// Collect canonical Group scopes from AccountGroup membership and
+			// reseller-owned inbounds. AccountInbound is only a serving projection.
 			groupSet := make(map[int]bool)
 			var provableGroups []int
 			addGroup := func(gid int) {
@@ -556,27 +557,38 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 				return true
 			}
 			missingGroupMapping := false
-			if len(rcEmails) > 0 && tx.Migrator().HasTable(&model.Account{}) && tx.Migrator().HasTable(&model.AccountInbound{}) {
-				// ClientTraffic.InboundId is only the legacy HOME/display inbound, not
-				// proof that the account is served by that group. Only explicit
-				// AccountInbound memberships may establish account-specific scope.
-				var aiInbounds []int
-				if err := tx.Table("account_inbounds").
-					Select("DISTINCT account_inbounds.inbound_id").
-					Joins("JOIN accounts ON accounts.id = account_inbounds.account_id").
-					Where("LOWER(TRIM(accounts.email)) IN ? AND account_inbounds.inbound_id > 0 AND (account_inbounds.enable IS NULL OR account_inbounds.enable = ?) AND account_inbounds.quota_suspended = ?", rcEmails, true, false).
-					Order("account_inbounds.inbound_id ASC").
-					Pluck("account_inbounds.inbound_id", &aiInbounds).Error; err != nil {
+			if len(rcEmails) > 0 {
+				if !tx.Migrator().HasTable(&model.AccountGroup{}) || !tx.Migrator().HasTable(&model.ClientGroup{}) {
+					out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+						Entity: "reseller_profile", ID: u.Id,
+						Reason: "missing authoritative account_groups or client_groups table",
+					})
+					continue
+				}
+				var accountGroupIDs []int
+				if err := tx.Table("account_groups").
+					Select("DISTINCT account_groups.group_id").
+					Joins("JOIN accounts ON accounts.id = account_groups.account_id").
+					Where("LOWER(TRIM(accounts.email)) IN ? AND account_groups.group_id > 0", rcEmails).
+					Order("account_groups.group_id ASC").
+					Pluck("account_groups.group_id", &accountGroupIDs).Error; err != nil {
 					return err
 				}
-				for _, inboundID := range aiInbounds {
-					if !addInboundGroup(inboundID) {
-						missingGroupMapping = true
-						break
+				if len(accountGroupIDs) > 0 {
+					var existingGroupIDs []int
+					if err := tx.Model(&model.ClientGroup{}).Where("id IN ?", accountGroupIDs).Distinct().Pluck("id", &existingGroupIDs).Error; err != nil {
+						return err
+					}
+					if len(existingGroupIDs) != len(accountGroupIDs) {
+						out.Skipped = append(out.Skipped, StageGMigrationSkipped{
+							Entity: "reseller_profile", ID: u.Id,
+							Reason: "account_groups references a missing canonical client_group",
+						})
+						continue
 					}
 				}
-				if missingGroupMapping {
-					continue
+				for _, groupID := range accountGroupIDs {
+					addGroup(groupID)
 				}
 			}
 			if tx.Migrator().HasTable(&model.Inbound{}) {
