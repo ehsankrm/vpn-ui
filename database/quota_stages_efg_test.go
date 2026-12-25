@@ -36,6 +36,7 @@ func openStagesEFGTestDB(t *testing.T) *gorm.DB {
 		&model.Account{},
 		&model.Inbound{},
 		&model.AccountInbound{},
+		&model.AccountGroup{},
 		&model.Setting{},
 		&model.ClientGroup{},
 		&model.GroupInbound{},
@@ -99,7 +100,9 @@ func ensureStageGTestInboundGroupMapping(t *testing.T, db *gorm.DB, inboundID, o
 		t.Fatalf("load test inbound %d group links: %v", inboundID, err)
 	}
 	if len(links) == 0 {
-		groupID := inboundID
+		// Keep fixture Group IDs distinct from Inbound IDs so tests cannot
+		// accidentally pass by conflating the two identifier domains.
+		groupID := 1_000_000 + inboundID
 		var group model.ClientGroup
 		if err := db.First(&group, groupID).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 			group = model.ClientGroup{ID: groupID, Name: fmt.Sprintf("stage-g-test-group-%d", groupID)}
@@ -165,9 +168,49 @@ func ensureStageEInboundGroupMapping(t *testing.T, db *gorm.DB, inboundID int) {
 	ensureStageGTestGroupMappings(t, db)
 }
 
+func ensureStageGTestAccountGroupMemberships(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	if !db.Migrator().HasTable(&model.AccountGroup{}) {
+		if err := db.AutoMigrate(&model.AccountGroup{}); err != nil {
+			t.Fatalf("automigrate account_groups fixture: %v", err)
+		}
+	}
+	inboundToGroup, err := loadStageGInboundGroupMap(db)
+	if err != nil {
+		t.Fatalf("load canonical fixture inbound/group mappings: %v", err)
+	}
+	type accountInboundRow struct {
+		AccountID int
+		InboundID int
+	}
+	var rows []accountInboundRow
+	if err := db.Model(&model.AccountInbound{}).Select("account_id, inbound_id").Find(&rows).Error; err != nil {
+		t.Fatalf("load legacy serving rows for fixture conversion: %v", err)
+	}
+	for _, row := range rows {
+		groupID, ok := inboundToGroup[row.InboundID]
+		if !ok {
+			// Deliberately unmapped inbounds stay unmapped; never synthesize a group.
+			continue
+		}
+		var existing model.AccountGroup
+		err := db.Where("account_id = ? AND group_id = ?", row.AccountID, groupID).First(&existing).Error
+		if err == nil {
+			continue
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			t.Fatalf("check canonical account/group fixture membership: %v", err)
+		}
+		if err := db.Create(&model.AccountGroup{AccountID: row.AccountID, GroupID: groupID}).Error; err != nil {
+			t.Fatalf("create canonical account/group fixture membership: %v", err)
+		}
+	}
+}
+
 func migrateStageGForTest(t *testing.T, db *gorm.DB, opts StageGMigrationOptions) (*StageGMigrationResult, error) {
 	t.Helper()
 	ensureStageGTestGroupMappings(t, db)
+	ensureStageGTestAccountGroupMemberships(t, db)
 	return MigrateLegacyQuotasToStageG(db, opts)
 }
 
@@ -1989,9 +2032,25 @@ func TestStageGMigrationSupportsOneClientAcrossMultipleGroups(t *testing.T) {
 	} {
 		if err := db.Create(&in).Error; err != nil { t.Fatal(err) }
 	}
+	for _, group := range []model.ClientGroup{
+		{ID: 7101, Name: "legacy-multi-group-a"},
+		{ID: 7201, Name: "legacy-multi-group-b"},
+	} {
+		if err := db.Create(&group).Error; err != nil { t.Fatal(err) }
+	}
+	for _, mapping := range []model.GroupInbound{
+		{GroupID: 7101, InboundID: 71},
+		{GroupID: 7201, InboundID: 72},
+	} {
+		if err := db.Create(&mapping).Error; err != nil { t.Fatal(err) }
+	}
 	for _, inboundID := range []int{71, 72} {
 		if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: inboundID}).Error; err != nil { t.Fatal(err) }
 	}
+	if err := db.Create(&[]model.AccountGroup{
+		{AccountID: account.Id, GroupID: 7101},
+		{AccountID: account.Id, GroupID: 7201},
+	}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.ResellerClient{
 		Email: account.Email, UserId: reseller.Id, InboundId: 71,
 		ChargedBytes: twoGiB, AllTimeBase: 0,
@@ -2015,7 +2074,7 @@ func TestStageGMigrationSupportsOneClientAcrossMultipleGroups(t *testing.T) {
 	}
 	var scopes []model.QuotaGroupScope
 	if err := db.Where("quota_id = ?", quota.Id).Order("group_id").Find(&scopes).Error; err != nil { t.Fatal(err) }
-	if len(scopes) != 2 || scopes[0].GroupID != 71 || scopes[1].GroupID != 72 {
+	if len(scopes) != 2 || scopes[0].GroupID != 7101 || scopes[1].GroupID != 7201 {
 		t.Fatalf("expected explicit scope for both groups, got %+v", scopes)
 	}
 
