@@ -2194,6 +2194,47 @@ func TestStageGMigratedLegacyResellerBalanceCanFundNewClient(t *testing.T) {
 const eightGiB = int64(8) * 1024 * 1024 * 1024
 
 
+func TestStageGAdminMigrationUsesAccountGroupWithoutAccountInboundProjection(t *testing.T) {
+	db := openStagesEFGTestDB(t)
+	const (
+		rootID = 1
+		adminID = 2
+		groupID = 8801
+		inboundID = 81
+		tenGiB = int64(10 * 1024 * 1024 * 1024)
+	)
+	for _, user := range []model.User{
+		{Id: rootID, Username: "root", IsSuperAdmin: true, IsPanelOwner: true},
+		{Id: adminID, Username: "account-group-admin", Enable: true},
+	} {
+		if err := db.Create(&user).Error; err != nil { t.Fatal(err) }
+	}
+	if err := db.Create(&model.ClientGroup{ID: groupID, Name: "admin-canonical-group"}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.Inbound{Id: inboundID, UserId: adminID, Tag: "admin-canonical-inbound", Port: 2081, Protocol: model.VLESS, Enable: true}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.GroupInbound{GroupID: groupID, InboundID: inboundID}).Error; err != nil { t.Fatal(err) }
+	account := model.Account{Id: 881, Email: "admin-account-group@example.test", OwnerAdminID: adminID, OwnerConfirmed: true, TotalGB: tenGiB}
+	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
+	// Deliberately create no AccountInbound row: AccountGroup is sufficient
+	// and authoritative for the client's quota ownership scope.
+	if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: groupID}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&xray.ClientTraffic{Email: account.Email, InboundId: inboundID, Total: tenGiB, Up: 1, Down: 2, Enable: true}).Error; err != nil { t.Fatal(err) }
+
+	result, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "stage-g-admin-account-group-only", ActorUserID: rootID})
+	if err != nil || result.MigratedQuotas != 1 || result.MigratedAllocations != 1 || len(result.Skipped) != 0 {
+		t.Fatalf("admin migration must use AccountGroup without AccountInbound projection: result=%+v err=%v", result, err)
+	}
+	var quota model.Quota
+	if err := db.First(&quota, result.CreatedQuotaIDs[0]).Error; err != nil { t.Fatal(err) }
+	if quota.GroupID != groupID {
+		t.Fatalf("admin quota must store canonical Group ID: got=%d want=%d", quota.GroupID, groupID)
+	}
+	var allocation model.QuotaAllocation
+	if err := db.Where("quota_id = ? AND account_id = ?", quota.Id, account.Id).First(&allocation).Error; err != nil { t.Fatal(err) }
+	if allocation.GroupID != groupID {
+		t.Fatalf("admin allocation must use AccountGroup ID: got=%d want=%d", allocation.GroupID, groupID)
+	}
+}
+
 func TestStageGMigrationCreatesNonExpiringAdminInitialQuota(t *testing.T) {
 	db := openStagesEFGTestDB(t)
 	const oneGiB = int64(1024 * 1024 * 1024)
