@@ -34,7 +34,7 @@ const (
 	softetherConfigRoot      = "/etc/vpn-ui-softether"
 	softetherSystemdUnit     = "vpn-ui-softether.service"
 	softetherSystemdUnitPath = "/etc/systemd/system/" + softetherSystemdUnit
-	softetherAvailableVer    = "5.02.5187"
+	softetherAvailableVer    = "5.2.5192"
 )
 
 var softetherOpMu sync.Mutex
@@ -670,7 +670,8 @@ func installOrUpgradeSoftEtherBinary(emit func(ProvisionStep), mode, arch string
 		}
 		defer os.RemoveAll(stageDir)
 		tarURL := softetherDownloadURL(arch)
-		tarPath := filepath.Join(stageDir, "softether.tar.gz")
+		tarName := "SoftEtherVPN-" + softetherAvailableVer + ".tar.xz"
+		tarPath := filepath.Join(stageDir, tarName)
 		if err := downloadAndVerifySHA256(tarURL, tarPath, softetherPinnedSHA256(arch)); err != nil {
 			if backupDir != "" {
 				restoreSoftEtherBackup(backupDir)
@@ -679,12 +680,21 @@ func installOrUpgradeSoftEtherBinary(emit func(ProvisionStep), mode, arch string
 			emit(ProvisionStep{Name: "softether download", OK: false, Msg: sanitizeSecretLog(err.Error())})
 			return err
 		}
-		if err := extractSoftEtherTarball(tarPath, softetherInstallDir); err != nil {
+		extractDir := filepath.Join(stageDir, "src")
+		if err := extractSoftEtherTarball(tarPath, extractDir); err != nil {
 			if backupDir != "" {
 				restoreSoftEtherBackup(backupDir)
 				_ = os.RemoveAll(backupDir)
 			}
 			emit(ProvisionStep{Name: "softether extract", OK: false, Msg: sanitizeSecretLog(err.Error())})
+			return err
+		}
+		if err := buildAndStageSoftEtherFromSource(extractDir, softetherInstallDir, emit); err != nil {
+			if backupDir != "" {
+				restoreSoftEtherBackup(backupDir)
+				_ = os.RemoveAll(backupDir)
+			}
+			emit(ProvisionStep{Name: "softether build", OK: false, Msg: sanitizeSecretLog(err.Error())})
 			return err
 		}
 	}
@@ -705,29 +715,50 @@ func restoreSoftEtherBackup(backupDir string) {
 }
 
 func softetherDownloadURL(arch string) string {
-	switch arch {
-	case "arm64":
-		return "https://github.com/SoftEtherVPN/SoftEtherVPN/releases/download/v" + softetherAvailableVer + "/softether-vpnserver-v" + softetherAvailableVer + "-linux-arm64.tar.gz"
-	default:
-		return "https://github.com/SoftEtherVPN/SoftEtherVPN/releases/download/v" + softetherAvailableVer + "/softether-vpnserver-v" + softetherAvailableVer + "-linux-x64.tar.gz"
+	// Official SoftEtherVPN/SoftEtherVPN releases use a tag without "v" prefix
+	// and publish a single architecture-independent source archive (.tar.xz).
+	if arch != "amd64" && arch != "arm64" {
+		return ""
 	}
+	return "https://github.com/SoftEtherVPN/SoftEtherVPN/releases/download/" + softetherAvailableVer + "/SoftEtherVPN-" + softetherAvailableVer + ".tar.xz"
 }
 
 // softetherPinnedChecksums holds verified SHA-256 checksums for official
-// SoftEther releases. Unpinned architectures/versions fail closed.
+// SoftEther releases (verified from GitHub Releases API digest field).
+// Source archive SoftEtherVPN-5.2.5192.tar.xz is architecture-independent.
+// Unpinned architectures/versions fail closed.
 var softetherPinnedChecksums = map[string]string{
-	"amd64": "",
-	"arm64": "",
+	"amd64": "2f0c529afbc6d2327a5be43d7a0efdbdb913f90c8eaa05d813bec8f0191523a0",
+	"arm64": "2f0c529afbc6d2327a5be43d7a0efdbdb913f90c8eaa05d813bec8f0191523a0",
 }
 
 func softetherPinnedSHA256(arch string) string {
 	return strings.TrimSpace(softetherPinnedChecksums[arch])
 }
 
+func isValidSHA256Hex(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
 func downloadAndVerifySHA256(url, dest, expectedSHA256 string) error {
 	expected := strings.TrimSpace(expectedSHA256)
 	if expected == "" {
 		return fmt.Errorf("softether download requires a pinned SHA-256 checksum")
+	}
+	if !isValidSHA256Hex(expected) {
+		return fmt.Errorf("softether pinned SHA-256 checksum is invalid")
+	}
+	if strings.TrimSpace(url) == "" || strings.TrimSpace(dest) == "" {
+		return fmt.Errorf("softether download requires non-empty url and dest")
 	}
 	client := &http.Client{Timeout: 60 * time.Second}
 	resp, err := client.Get(url)
@@ -738,27 +769,144 @@ func downloadAndVerifySHA256(url, dest, expectedSHA256 string) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("HTTP %d fetching %s", resp.StatusCode, url)
 	}
-	f, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	tmp, err := os.CreateTemp(filepath.Dir(dest), ".softether-dl-*")
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	tmpPath := tmp.Name()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
 	h := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(f, h), resp.Body); err != nil {
+	if _, err := io.Copy(io.MultiWriter(tmp, h), resp.Body); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
 		return err
 	}
 	got := hex.EncodeToString(h.Sum(nil))
 	if !strings.EqualFold(got, expected) {
 		return fmt.Errorf("sha256 mismatch: got %s want %s", got, expected)
 	}
+	if err := os.Chmod(tmpPath, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, dest); err != nil {
+		return err
+	}
+	cleanupTmp = false
+	return nil
+}
+
+func tarArchiveFlags(tarPath string) (listFlag, extractFlag string, err error) {
+	lower := strings.ToLower(tarPath)
+	switch {
+	case strings.HasSuffix(lower, ".tar.xz") || strings.HasSuffix(lower, ".txz"):
+		return "-tJf", "-xJf", nil
+	case strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz"):
+		return "-tzf", "-xzf", nil
+	default:
+		return "", "", fmt.Errorf("unsupported softether archive format: %s", filepath.Base(tarPath))
+	}
+}
+
+func validateTarEntries(entries []string) error {
+	for _, raw := range entries {
+		entry := strings.TrimSpace(raw)
+		if entry == "" {
+			continue
+		}
+		if strings.HasPrefix(entry, "/") || strings.HasPrefix(entry, `\`) {
+			return fmt.Errorf("unsafe archive entry (absolute path): %s", entry)
+		}
+		clean := filepath.Clean(entry)
+		if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || strings.Contains(entry, "../") {
+			return fmt.Errorf("unsafe archive entry (path traversal): %s", entry)
+		}
+	}
 	return nil
 }
 
 func extractSoftEtherTarball(tarPath, destDir string) error {
-	_ = os.MkdirAll(destDir, 0o755)
-	out, err := exec.Command("tar", "-xzf", tarPath, "-C", destDir, "--strip-components=1").CombinedOutput()
+	listFlag, extractFlag, err := tarArchiveFlags(tarPath)
+	if err != nil {
+		return err
+	}
+	listOut, err := exec.Command("tar", listFlag, tarPath).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("tar list failed: %v: %s", err, strings.TrimSpace(string(listOut)))
+	}
+	if err := validateTarEntries(strings.Split(string(listOut), "\n")); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return err
+	}
+	out, err := exec.Command("tar", extractFlag, tarPath, "-C", destDir, "--strip-components=1", "--no-same-owner").CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("tar extract failed: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func buildAndStageSoftEtherFromSource(srcDir, installDir string, emit func(ProvisionStep)) error {
+	if !commandExists("cmake") || !commandExists("make") {
+		return fmt.Errorf("SoftEther %s is published as a source archive (.tar.xz); cmake and make are required to build vpnserver/vpncmd (fail-closed, existing install preserved)", softetherAvailableVer)
+	}
+	buildDir := filepath.Join(srcDir, "build")
+	if err := os.MkdirAll(buildDir, 0o755); err != nil {
+		return err
+	}
+	emit(ProvisionStep{Name: "softether build", OK: true, Msg: "configuring SoftEther " + softetherAvailableVer + " with cmake"})
+	if out, err := exec.Command("cmake", "-S", srcDir, "-B", buildDir, "-DCMAKE_BUILD_TYPE=Release").CombinedOutput(); err != nil {
+		return fmt.Errorf("softether cmake failed: %v: %s", err, sanitizeSecretLog(strings.TrimSpace(string(out))))
+	}
+	if out, err := exec.Command("cmake", "--build", buildDir, "--target", "vpnserver", "vpncmd", "-j").CombinedOutput(); err != nil {
+		return fmt.Errorf("softether build failed: %v: %s", err, sanitizeSecretLog(strings.TrimSpace(string(out))))
+	}
+	if err := os.MkdirAll(installDir, 0o755); err != nil {
+		return err
+	}
+	for _, artifact := range []struct {
+		rel  string
+		name string
+		mode os.FileMode
+	}{
+		{filepath.Join("src", "vpnserver", "vpnserver"), "vpnserver", 0o755},
+		{filepath.Join("src", "vpncmd", "vpncmd"), "vpncmd", 0o755},
+		{filepath.Join("src", "vpnserver", "hamcore.se2"), "hamcore.se2", 0o644},
+	} {
+		srcPath := filepath.Join(buildDir, artifact.rel)
+		data, err := os.ReadFile(srcPath)
+		if err != nil {
+			return fmt.Errorf("softether built artifact missing (%s): %w", artifact.name, err)
+		}
+		tmp, err := os.CreateTemp(installDir, "."+artifact.name+".tmp-*")
+		if err != nil {
+			return err
+		}
+		tmpName := tmp.Name()
+		if _, err := tmp.Write(data); err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+			return err
+		}
+		if err := tmp.Close(); err != nil {
+			_ = os.Remove(tmpName)
+			return err
+		}
+		if err := os.Chmod(tmpName, artifact.mode); err != nil {
+			_ = os.Remove(tmpName)
+			return err
+		}
+		if err := os.Rename(tmpName, filepath.Join(installDir, artifact.name)); err != nil {
+			_ = os.Remove(tmpName)
+			return err
+		}
 	}
 	return nil
 }
