@@ -51,24 +51,58 @@ func TestValidateExistingDBRejectsSymlink(t *testing.T) {
 	}
 }
 
-func TestValidateBackupRequiresSeparateNonEmptyFile(t *testing.T) {
+func TestValidateBackupRequiresSeparateValidSQLiteFileAndChecksum(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "staging")
-	if err := os.MkdirAll(dir, 0o700); err != nil { t.Fatal(err) }
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	dbPath := filepath.Join(dir, "staging.db")
 	backup := filepath.Join(dir, "backup.db")
+	corrupt := filepath.Join(dir, "corrupt.db")
 	if err := os.WriteFile(dbPath, []byte("db"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(backup, []byte("backup"), 0o600); err != nil {
+	if err := os.WriteFile(corrupt, []byte("not-a-valid-sqlite-database"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateBackup(backup, dbPath); err != nil {
-		t.Fatalf("valid backup rejected: %v", err)
+	bdb, err := gorm.Open(sqlite.Open(backup), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := validateBackup(dbPath, dbPath); err == nil {
+	if err := bdb.Exec("CREATE TABLE sample (id INTEGER PRIMARY KEY, name TEXT)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := bdb.Exec("INSERT INTO sample (name) VALUES ('ok')").Error; err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := bdb.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	gotHash, err := validateBackup(backup, dbPath, "")
+	if err != nil {
+		t.Fatalf("valid SQLite backup rejected: %v", err)
+	}
+	if len(gotHash) != 64 {
+		t.Fatalf("expected 64-char sha256 hex digest, got %q", gotHash)
+	}
+	if _, err := validateBackup(backup, dbPath, gotHash); err != nil {
+		t.Fatalf("matching sha256 rejected: %v", err)
+	}
+	if _, err := validateBackup(backup, dbPath, "0000"); err == nil {
+		t.Fatal("mismatched sha256 must be rejected")
+	}
+	if _, err := validateBackup(corrupt, dbPath, ""); err == nil {
+		t.Fatal("corrupt/non-SQLite backup must be rejected")
+	}
+	if _, err := validateBackup(dbPath, dbPath, ""); err == nil {
 		t.Fatal("database itself must not be accepted as backup")
 	}
-	if err := validateBackup("relative-backup.db", dbPath); err == nil {
+	if _, err := validateBackup("relative-backup.db", dbPath, ""); err == nil {
 		t.Fatal("relative backup path must be rejected")
 	}
 }
