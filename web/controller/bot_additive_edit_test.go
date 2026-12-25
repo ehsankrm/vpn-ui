@@ -18,8 +18,8 @@ import (
 // that remaining usage, identity and independent inbound switches survive.
 func TestBotAdditiveEditPreservesUsageAndMemberships(t *testing.T) {
 	env := newBulkMembershipEnv(t)
-	vless := seedMembershipInbound(t, env.admin.Id, model.VLESS, 49201, "")
-	ss := seedMembershipInbound(t, env.admin.Id, model.Shadowsocks, 49202, "")
+	vless := seedLegacyMembershipInbound(t, env.admin.Id, model.VLESS, 49201, "")
+	ss := seedLegacyMembershipInbound(t, env.admin.Id, model.Shadowsocks, 49202, "")
 	if err := database.GetDB().Model(ss).Update("settings", `{"method":"chacha20-ietf-poly1305","clients":[]}`).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestBotGuardedEditRejectsRepresentativeDurationMismatchWithoutCharge(t *tes
 
 func TestBotAdditiveEditReactivatesExpiredAccount(t *testing.T) {
 	env := newBulkMembershipEnv(t)
-	inbound := seedMembershipInbound(t, env.admin.Id, model.VLESS, 49203, "")
+	inbound := seedLegacyMembershipInbound(t, env.admin.Id, model.VLESS, 49203, "")
 	group, _, err := (&service.GroupService{}).Save(env.admin, 0, "expired-test", []int{inbound.Id})
 	if err != nil {
 		t.Fatal(err)
@@ -203,7 +203,7 @@ func TestBotAdditiveEditReactivatesExpiredAccount(t *testing.T) {
 
 func TestBotAdditiveEditPasswordContainingSlash(t *testing.T) {
 	env := newBulkMembershipEnv(t)
-	inbound := seedMembershipInbound(t, env.admin.Id, model.Trojan, 49204, "")
+	inbound := seedLegacyMembershipInbound(t, env.admin.Id, model.Trojan, 49204, "")
 	group, _, err := (&service.GroupService{}).Save(env.admin, 0, "slash-test", []int{inbound.Id})
 	if err != nil {
 		t.Fatal(err)
