@@ -140,6 +140,17 @@ func ensureStageGTestGroupMappings(t *testing.T, db *gorm.DB) {
 	}
 }
 
+
+func createStageETestAccountGroupMembership(t *testing.T, db *gorm.DB, accountID, groupID int) {
+	t.Helper()
+	if accountID <= 0 || groupID <= 0 {
+		t.Fatalf("invalid Stage E AccountGroup fixture account=%d group=%d", accountID, groupID)
+	}
+	if err := db.Create(&model.AccountGroup{AccountID: accountID, GroupID: groupID}).Error; err != nil {
+		t.Fatalf("create explicit Stage E AccountGroup membership account=%d group=%d: %v", accountID, groupID, err)
+	}
+}
+
 func ensureStageEInboundGroupMapping(t *testing.T, db *gorm.DB, inboundID int) {
 	t.Helper()
 	var owner model.User
@@ -223,6 +234,7 @@ func TestStageECoreQuotaLedgerTxDebitsAndPreservesLegacy(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	createStageETestAccountGroupMembership(t, db, accQuota.Id, 1_000_005)
 	qt := model.Quota{Id: 20, OwnerUserID: 1, Name: "Core Pool", GroupID: 1_000_005, State: model.QuotaStateActive, CreatedAt: now}
 	if err := db.Create(&qt).Error; err != nil {
 		t.Fatal(err)
@@ -650,6 +662,7 @@ func TestStageEMtprotoPeekAndTxAtomicRollbackAndNoDoubleCount(t *testing.T) {
 	if err := db.Create(&acc).Error; err != nil {
 		t.Fatal(err)
 	}
+	createStageETestAccountGroupMembership(t, db, acc.Id, 1_000_015)
 	qt := model.Quota{Id: 201, OwnerUserID: 1, Name: "MTProto Pool", GroupID: 1_000_015, State: model.QuotaStateActive, CreatedAt: now}
 	if err := db.Create(&qt).Error; err != nil {
 		t.Fatal(err)
@@ -817,6 +830,7 @@ func TestStageEXrayPeekAndTxAtomicRollbackAndRestart(t *testing.T) {
 	if err := db.Create(&acc).Error; err != nil {
 		t.Fatal(err)
 	}
+	createStageETestAccountGroupMembership(t, db, acc.Id, 1_000_008)
 	qt := model.Quota{Id: 202, OwnerUserID: 1, Name: "Xray Pool", GroupID: 1_000_008, State: model.QuotaStateActive, CreatedAt: now}
 	if err := db.Create(&qt).Error; err != nil {
 		t.Fatal(err)
@@ -1260,6 +1274,7 @@ func TestRecordCoreQuotaLedgerNoOverdrawOnLastAllocation(t *testing.T) {
 	if err := db.Create(&acc).Error; err != nil {
 		t.Fatal(err)
 	}
+	createStageETestAccountGroupMembership(t, db, acc.Id, 1_000_150)
 	alloc := model.QuotaAllocation{
 		QuotaID: qt.Id, AccountID: acc.Id, AccountEmail: acc.Email,
 		AssignedBytes: 1 * giB, ConsumedBytes: 0, State: model.QuotaAllocationActive, CreatedAt: now,
@@ -1460,6 +1475,7 @@ func TestStageECoreQuotaDebitsOldestQuotaBeforeAllocationPriority(t *testing.T) 
 	if err := db.Create(&account).Error; err != nil {
 		t.Fatal(err)
 	}
+	createStageETestAccountGroupMembership(t, db, account.Id, 1_000_045)
 	older := model.Quota{Id: 902, OwnerUserID: 1, Name: "older", GroupID: 1_000_045, State: model.QuotaStateActive, CreatedAt: 100}
 	newer := model.Quota{Id: 903, OwnerUserID: 1, Name: "newer", GroupID: 45, State: model.QuotaStateActive, CreatedAt: 200}
 	for _, q := range []model.Quota{older, newer} {
@@ -1706,6 +1722,7 @@ func TestCoreQuotaExplicitGroupScopesAreAuthoritative(t *testing.T) {
 	if err := db.Create(&account).Error; err != nil {
 		t.Fatal(err)
 	}
+	createStageETestAccountGroupMembership(t, db, account.Id, 1_000_902)
 	allocation := model.QuotaAllocation{
 		QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email,
 		GroupID: 1_000_901, AssignedBytes: 1000, State: model.QuotaAllocationActive, CreatedAt: now,
@@ -1821,6 +1838,7 @@ func TestCoreQuotaLegacyGroupFallbackMatchesRadiusAttribution(t *testing.T) {
 		if err := db.Create(&account).Error; err != nil {
 			t.Fatal(err)
 		}
+		createStageETestAccountGroupMembership(t, db, account.Id, 1_000_903)
 		quota := model.Quota{Id: tc.quotaID, OwnerUserID: owner.Id, Name: fmt.Sprintf("legacy-%d", i), GroupID: tc.quotaGroupID, State: model.QuotaStateActive, CreatedAt: now + int64(i)}
 		if err := db.Create(&quota).Error; err != nil {
 			t.Fatal(err)
