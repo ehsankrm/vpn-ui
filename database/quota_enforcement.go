@@ -46,6 +46,19 @@ func ResolveGroupIDForInboundTx(tx *gorm.DB, inboundID int) (int, error) {
 	if len(groupIDs) != 1 {
 		return 0, fmt.Errorf("inbound %d must belong to exactly one group; found %d", inboundID, len(groupIDs))
 	}
+	if groupIDs[0] <= 0 {
+		return 0, fmt.Errorf("inbound %d has invalid group mapping %d", inboundID, groupIDs[0])
+	}
+	if !tx.Migrator().HasTable(&model.ClientGroup{}) {
+		return 0, fmt.Errorf("resolve group for inbound %d: missing client_groups table", inboundID)
+	}
+	var exists int64
+	if err := tx.Model(&model.ClientGroup{}).Where("id = ?", groupIDs[0]).Count(&exists).Error; err != nil {
+		return 0, err
+	}
+	if exists != 1 {
+		return 0, fmt.Errorf("inbound %d references missing client_group %d", inboundID, groupIDs[0])
+	}
 	return groupIDs[0], nil
 }
 
