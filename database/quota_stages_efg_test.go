@@ -132,12 +132,11 @@ func ensureStageGTestInboundGroupMapping(t *testing.T, db *gorm.DB, inboundID, o
 
 func ensureStageGTestGroupMappings(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	var inbounds []model.Inbound
-	if err := db.Find(&inbounds).Error; err != nil {
-		t.Fatal(err)
-	}
-	for _, inbound := range inbounds {
-		ensureStageGTestInboundGroupMapping(t, db, inbound.Id, inbound.UserId)
+	// Validate fixture mappings that were explicitly created by each test.
+	// Never synthesize GroupInbound rows here: doing so can hide a deliberately
+	// unmapped inbound and turn an invalid fixture into a passing migration.
+	if _, err := loadStageGInboundGroupMap(db); err != nil {
+		t.Fatalf("validate explicit Stage G test GroupInbound mappings: %v", err)
 	}
 }
 
@@ -165,7 +164,7 @@ func ensureStageEInboundGroupMapping(t *testing.T, db *gorm.DB, inboundID int) {
 	} else if err != nil {
 		t.Fatalf("load Stage E inbound %d: %v", inboundID, err)
 	}
-	ensureStageGTestGroupMappings(t, db)
+	ensureStageGTestInboundGroupMapping(t, db, inboundID, owner.Id)
 }
 
 func ensureStageGTestAccountGroupMemberships(t *testing.T, db *gorm.DB) {
@@ -541,6 +540,7 @@ func TestStageGMigrationIdempotentSkipsAmbiguousAndRollback(t *testing.T) {
 	if err := db.Create(&model.Inbound{Id: 1, UserId: 2, Tag: "reseller-group", Port: 20001, Protocol: model.VLESS, Enable: true}).Error; err != nil {
 		t.Fatal(err)
 	}
+	ensureStageGTestInboundGroupMapping(t, db, 1, 2)
 	if err := db.Create(&xray.ClientTraffic{Email: acc.Email, InboundId: 1, AllTime: twoGiB, Enable: true}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -789,6 +789,7 @@ func TestStageGMigrationHardenedEdgeCases(t *testing.T) {
 	if err := db.Create(&model.Inbound{Id: 99, UserId: 10, Tag: "in-99", Port: 20099, Protocol: model.VLESS, Enable: true}).Error; err != nil {
 		t.Fatal(err)
 	}
+	ensureStageGTestInboundGroupMapping(t, db, 99, 10)
 	if err := db.Create(&model.ResellerClient{UserId: 11, Email: "neg@example.test"}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -1052,6 +1053,7 @@ func TestStageGMigrationPreservesActiveClientChargedBytesAndHistory(t *testing.T
 	if err := db.Create(&model.Inbound{Id: 1, UserId: 2, Tag: "active-group", Port: 20001, Protocol: model.VLESS, Enable: true}).Error; err != nil {
 		t.Fatal(err)
 	}
+	ensureStageGTestInboundGroupMapping(t, db, 1, 2)
 	if err := db.Create(&model.Account{Id: 10, Email: "active@example.test", OwnerAdminID: 2}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -1538,6 +1540,7 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
+	ensureStageGTestInboundGroupMapping(t, db, inboundID, resellerID)
 	// The legacy traffic row's InboundId is only the HOME/display inbound. It
 	// must not grant the reseller scope over this main-admin-owned inbound.
 	if err := db.Create(&model.Inbound{
@@ -1963,6 +1966,7 @@ func TestStageGMigrationRejectsInt64OverflowInLegacyCounters(t *testing.T) {
 		if err := db.Create(&model.User{Id: 2, Username: "reseller", IsReseller: true}).Error; err != nil { t.Fatal(err) }
 		if err := db.Create(&model.ResellerProfile{UserId: 2, AllowanceBytes: maxInt64, CreatedBy: 1}).Error; err != nil { t.Fatal(err) }
 		if err := db.Create(&model.Inbound{Id: 1, UserId: 2, Tag: "overflow-group", Port: 20001, Protocol: model.VLESS, Enable: true}).Error; err != nil { t.Fatal(err) }
+		ensureStageGTestInboundGroupMapping(t, db, 1, 2)
 		emails := []string{"one@example.test", "two@example.test"}
 		for i, email := range emails {
 			accountID := 10 + i
@@ -1994,6 +1998,7 @@ func TestStageGMigrationRejectsInt64OverflowInLegacyCounters(t *testing.T) {
 		if err := db.Create(&model.User{Id: 2, Username: "reseller", IsReseller: true}).Error; err != nil { t.Fatal(err) }
 		if err := db.Create(&model.ResellerProfile{UserId: 2, AllowanceBytes: maxInt64, CreatedBy: 1}).Error; err != nil { t.Fatal(err) }
 		if err := db.Create(&model.Inbound{Id: 1, UserId: 2, Tag: "overflow-group", Port: 20001, Protocol: model.VLESS, Enable: true}).Error; err != nil { t.Fatal(err) }
+		ensureStageGTestInboundGroupMapping(t, db, 1, 2)
 		emails := []string{"one@example.test", "two@example.test"}
 		for _, email := range emails {
 			if err := db.Create(&model.Account{Email: email}).Error; err != nil { t.Fatal(err) }
@@ -2132,6 +2137,7 @@ func TestStageGMigratedLegacyResellerBalanceCanFundNewClient(t *testing.T) {
 	if err := db.Create(&inbound).Error; err != nil {
 		t.Fatal(err)
 	}
+	ensureStageGTestInboundGroupMapping(t, db, inbound.Id, reseller.Id)
 
 	result, err := migrateStageGForTest(t, db, StageGMigrationOptions{
 		OperationKey: "mig-legacy-new-client", ActorUserID: owner.Id,
@@ -2325,6 +2331,7 @@ func TestStageGMigrationCreatesInitialQuotaForConsumptionBasedRepresentative(t *
 		UserId: rep.Id, ConsumptionBased: true, Unlimited: true, UsageBase: 5 * oneGiB, CreatedBy: root.Id,
 	}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.Inbound{Id: 91, UserId: rep.Id, Tag: "consumption-group", Port: 2091, Protocol: model.VLESS, Enable: true}).Error; err != nil { t.Fatal(err) }
+	ensureStageGTestInboundGroupMapping(t, db, 91, rep.Id)
 	account := model.Account{Id: 99, Email: "consumption-client@example.test", TotalGB: tenGiB}
 	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: 91}).Error; err != nil { t.Fatal(err) }
@@ -2361,6 +2368,7 @@ func TestStageGMigrationUsesClientQuotaWhenPrepaidRepresentativeBalanceIsZero(t 
 	}
 	if err := db.Create(&model.ResellerProfile{UserId: rep.Id, CreatedBy: root.Id}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.Inbound{Id: 101, UserId: rep.Id, Tag: "zero-balance-group", Port: 2101, Protocol: model.VLESS, Enable: true}).Error; err != nil { t.Fatal(err) }
+	ensureStageGTestInboundGroupMapping(t, db, 101, rep.Id)
 	account := model.Account{Id: 109, Email: "zero-balance-client@example.test", TotalGB: tenGiB}
 	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: 101}).Error; err != nil { t.Fatal(err) }
