@@ -1,0 +1,114 @@
+# D-14: Complete Sanitized 101-Row account_events Export (25 Ambiguous + account_id=124)
+
+SOURCE_ZIP_SIZE=474076
+SOURCE_ZIP_SHA256=862b85102e10ad540dd166bec48b448d0226461a703b3a8c8eeb6953dbcb3b8e
+SOURCE_PANEL_DB_SIZE=1249280
+SOURCE_PANEL_DB_SHA256=06555eeb67fbee61e608d848c814000f2f1f5f17c8482925e97e3e90efe02096
+SQLITE_VERSION=3.45.1
+SQL=SELECT account_id, kind, actor_id, at, audit_operation, changes, details FROM account_events WHERE account_id IN (74,75,76,78,79,80,81,82,83,87,119,136,154,158,195,196,201,207,226,229,247,257,272,273,274,124) ORDER BY account_id, at, id
+COUNTS: total=101 | created(actor=0)=26 | updated(actor=6)=72 | renewed(actor=6)=3
+OWNERSHIP_SCAN: zero hits for owner/admin/reseller/representative/user_id/actor/transfer/assign/parent/created_by/updated_by/buyer/seller/inferred/confirmed/lot/alloc/credit/refund/group/inbound
+SANITIZATION: comment values and emails redacted; cert/ never extracted; panel.db opened read-only in temp dir and deleted immediately.
+
+account_id | event_type | actor_id | timestamp | operation_id | changes | details
+74 | created | 0 | 1790011341106 | - | - | -
+74 | updated | 6 | 1796108632258 | 1571898b-f592-4b3b-8b29-6bb4d6638666 | expiry | {"quota":null,"expiry":{"before":1796556501227,"after":1796195031705},"renewalPeriod":{"before":2592000000,"after":86400000},"usageReset":false,"autoRenewEnabled":null,"comment":null}
+74 | updated | 6 | 1796210919925 | cbb34287-3c22-4e0f-bc75-a989fa998b96 | quota,expiry | {"quota":{"before":214748364800,"after":252329328640},"expiry":{"before":1796195031705,"after":1798802919467},"renewalPeriod":{"before":86400000,"after":2592000000},"usageReset":false,"autoRenewEnabled":null,"comment":null}
+74 | updated | 6 | 1796210953946 | 8790101b-441a-49a2-a916-c49f6da6ce14 | quota | {"quota":{"before":252329328640,"after":251255586816},"expiry":null,"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+74 | updated | 6 | 1797660999800 | 1d5ed99b-a4bd-4d5a-93d9-904729e4457b | trafficUsage | {"usageReset":true}
+74 | updated | 6 | 1797661120881 | df1c5702-5175-4a86-87b2-56cffc43d126 | quota,expiry | {"quota":{"before":251255586816,"after":53687091200},"expiry":{"before":1798802919467,"after":1800253120578},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+75 | created | 0 | 1790011341107 | - | - | -
+75 | updated | 6 | 1797660981803 | 615ce404-11d1-448d-ac1f-51b453362994 | expiry | {"quota":null,"expiry":{"before":1798174285690,"after":1800252981215},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+76 | created | 0 | 1790011341107 | - | - | -
+76 | updated | 6 | 1797003266859 | d5fee1f8-119e-4843-8641-dbb46f961473 | quota,expiry | {"quota":{"before":64424509440,"after":85899345920},"expiry":{"before":1797317547488,"after":1799595266426},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+78 | created | 0 | 1790011341107 | - | - | -
+78 | updated | 6 | 1796050592792 | 2d248217-4a84-4451-8fd1-ce2292494ec7 | expiry | {"quota":null,"expiry":{"before":1796239537447,"after":1798383392440},"renewalPeriod":{"before":2592000000,"after":2332800000},"usageReset":false,"autoRenewEnabled":null,"comment":null}
+78 | updated | 6 | 1796050618657 | 3e2d19f7-aacd-4ea3-8dd8-0e044c813cb7 | quota | {"quota":{"before":42949672960,"after":53687091200},"expiry":null,"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+78 | updated | 6 | 1797846315486 | 736d51ef-69ea-45d6-a312-83cb2fd7509e | quota,expiry | {"quota":{"before":53687091200,"after":64424509440},"expiry":{"before":1798383392440,"after":1800438314785},"renewalPeriod":{"before":2332800000,"after":2592000000},"usageReset":false,"autoRenewEnabled":null,"comment":null}
+79 | created | 0 | 1790011341107 | - | - | -
+79 | renewed | 6 | 1796625260545 | 3016d575-6ec7-4b83-aa53-af55eeaa538f | expiry | {"quota":null,"expiry":{"before":1797277021534,"after":1799217260543},"renewalPeriod":{"before":2592000000,"after":2592000000},"usageReset":true,"autoRenewEnabled":null,"comment":null}
+79 | updated | 6 | 1797521912029 | e71577fb-9bae-4088-9683-ad536cd598de | enable | -
+79 | updated | 6 | 1797526259542 | 2a726292-adaf-487a-a5c6-d0f9d12377cb | enable | -
+79 | updated | 6 | 1797691301241 | 30f224c3-39b4-4a52-8ad4-80271e164b35 | enable | -
+79 | updated | 6 | 1797694240183 | b1b099df-d708-4b6d-897e-e877823b7d73 | enable | -
+79 | updated | 6 | 1797837328861 | ccea69d8-4f83-47c5-9bdc-69855b15ae88 | limits | -
+79 | updated | 6 | 1798140185663 | 1e0e9b70-9145-4250-a3ae-0c3e5bdcfca6 | enable | -
+79 | updated | 6 | 1798142150586 | c9138263-dd01-44ce-9aac-ccbebf509313 | enable | -
+80 | created | 0 | 1790011341107 | - | - | -
+80 | updated | 6 | 1796815570077 | 81fa9223-6180-4e42-9564-27fd68e6069e | quota,expiry,enable | {"quota":{"before":52613349376,"after":53687091200},"expiry":{"before":1796632262932,"after":1799407569957},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+80 | updated | 6 | 1796815587730 | 1895efc2-420d-43cb-a1ca-4e068ac410bf | enable | -
+80 | updated | 6 | 1796815593688 | 49147cbc-651a-4bdb-a10e-7dbd64361d1e | quota | {"quota":{"before":53687091200,"after":57982058496},"expiry":null,"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+81 | created | 0 | 1790011341108 | - | - | -
+81 | renewed | 6 | 1796625281237 | 6f02c511-d4c5-4431-b535-fc59c2c175de | expiry | {"quota":null,"expiry":{"before":1797272904924,"after":1799217281235},"renewalPeriod":{"before":2592000000,"after":2592000000},"usageReset":true,"autoRenewEnabled":null,"comment":null}
+81 | updated | 6 | 1796625294532 | 1edf5e08-ae8e-4d13-aa17-394884710d50 | quota | {"quota":{"before":52613349376,"after":16106127360},"expiry":null,"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+81 | updated | 6 | 1797521931115 | f0ba5a82-521e-4c30-afe1-43a8e64e2b38 | enable | -
+81 | updated | 6 | 1797526246162 | 2c29e947-9db6-4115-9eae-843b6d5ea759 | enable | -
+81 | updated | 6 | 1797837343403 | 5de71262-f703-476a-bcbf-fd4f41d7f04f | limits | -
+82 | created | 0 | 1790011341108 | - | - | -
+82 | updated | 6 | 1796460372433 | eeba46a7-3d93-441f-8900-e9019f7c35b8 | quota,expiry | {"quota":{"before":179314884608,"after":200789721088},"expiry":{"before":1797771327601,"after":1799052371847},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+82 | updated | 6 | 1797613132036 | b746a68f-b6a9-4d36-a5fd-29ea9ff07d36 | trafficUsage | {"usageReset":true}
+82 | updated | 6 | 1797613153768 | d1270a3c-06cb-467f-8ed8-0520946edc87 | quota,expiry | {"quota":{"before":200789721088,"after":21474836480},"expiry":{"before":1799052371847,"after":1800205153346},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+83 | created | 0 | 1790011341108 | - | - | -
+83 | updated | 6 | 1796108132558 | 5a8451ef-9438-45cb-93c2-0d744ccecba6 | quota,expiry,enable | {"quota":{"before":53687091200,"after":85899345920},"expiry":{"before":1797842137028,"after":1798700131618},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+83 | updated | 6 | 1796108135885 | 16e35ef0-a55f-44f0-b6ea-0f946e450c7d | quota,expiry,enable | {"quota":{"before":85899345920,"after":53687091200},"expiry":{"before":1798700131618,"after":1797842137028},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+83 | updated | 6 | 1796108519064 | e7fa7c95-602d-4877-af8c-bf8f96540053 | quota,expiry | {"quota":{"before":53687091200,"after":85899345920},"expiry":{"before":1797842137028,"after":1798700518411},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+83 | updated | 6 | 1797662509508 | f3404f52-1fba-4ce1-8047-50be119527c9 | quota | {"quota":{"before":85899345920,"after":75161927680},"expiry":null,"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+87 | created | 0 | 1790011341109 | - | - | -
+87 | updated | 6 | 1796973121379 | b1f7fe22-73ea-4731-9217-1a7cb7a803e8 | quota,expiry | {"quota":{"before":42949672960,"after":53687091200},"expiry":{"before":1797678863774,"after":1799565118738},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+119 | created | 0 | 1790492450299 | - | - | -
+119 | updated | 6 | 1796759628623 | c240bd8d-4958-4523-8c68-70abb82c4150 | quota,expiry,enable | {"quota":{"before":32212254720,"after":53687091200},"expiry":{"before":1798137477366,"after":1799351627893},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+119 | updated | 6 | 1796759636679 | 4295d8cd-21d0-40ac-b654-f7a11dc8cbdc | enable | -
+119 | updated | 6 | 1797529893489 | db44011b-4062-40f5-a527-dd976ed047f3 | quota,expiry | {"quota":{"before":53687091200,"after":75161927680},"expiry":{"before":1799351627893,"after":1800121892694},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+119 | updated | 6 | 1797837381157 | d518998b-1994-4f48-a6d8-f3e00dbb220b | limits | -
+119 | updated | 6 | 1798140202612 | b1066ce8-02b2-4d6e-8912-aeb9b214e995 | enable | -
+119 | updated | 6 | 1798142179733 | 52c230a8-1269-4255-97c0-39994af2feaf | enable | -
+124 | created | 0 | 1790532712083 | - | - | -
+136 | created | 0 | 1791180925368 | - | - | -
+136 | updated | 6 | 1796046060637 | 76c962a7-4a59-4bee-a380-50bead52f0d7 | trafficUsage | {"usageReset":true}
+136 | updated | 6 | 1796046086056 | 1e7edbc5-8e28-4a2c-8593-b87b95c74a90 | quota,expiry | {"quota":{"before":97710505984,"after":53687091200},"expiry":{"before":1796382004963,"after":1798638085678},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+154 | created | 0 | 1791746182444 | - | - | -
+154 | updated | 6 | 1796546589149 | 639f96ed-2d9c-4638-8abd-20e7d789fd05 | quota,expiry | {"quota":{"before":42949672960,"after":57982058496},"expiry":{"before":1796574738025,"after":1799138584165},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+158 | created | 0 | 1791826112180 | - | - | -
+158 | updated | 6 | 1797318149201 | f365fda9-cb40-458f-bea1-c6a5b10ad3dc | quota,expiry,enable | {"quota":{"before":96636764160,"after":118111600640},"expiry":{"before":1798189077087,"after":1799910148632},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+158 | updated | 6 | 1797318441051 | 061a74b1-d9b9-43a3-8dc4-1a0d2b1db30d | enable | -
+195 | created | 0 | 1792686979467 | - | - | -
+195 | updated | 6 | 1795983373460 | 559090ec-0a3b-4342-9511-719db6568473 | quota,expiry | {"quota":{"before":78383153152,"after":89120571392},"expiry":{"before":1796222699001,"after":1798575372974},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+195 | updated | 6 | 1795983396230 | 7ada469d-044b-43fa-8c24-739d493eb01b | quota | {"quota":{"before":89120571392,"after":78383153152},"expiry":null,"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+196 | created | 0 | 1792742463416 | - | - | -
+196 | updated | 6 | 1796315631783 | ba500fe5-d618-41bb-a842-3cb0bd76a441 | quota,expiry | {"quota":{"before":21474836480,"after":42949672960},"expiry":{"before":1798269177443,"after":1798907631373},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+196 | updated | 6 | 1796897163824 | 105b58d1-44d4-407b-8b9b-061692b86ee7 | quota | {"quota":{"before":42949672960,"after":53687091200},"expiry":null,"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+196 | updated | 6 | 1797231871654 | 8c9356bf-c9f1-49d8-b26f-b112501550e1 | quota,expiry | {"quota":{"before":53687091200,"after":75161927680},"expiry":{"before":1798907631373,"after":1799823870755},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+196 | updated | 6 | 1797749435961 | b9e0951a-0a62-43fa-b4a3-9f73be739722 | quota,expiry,enable | {"quota":{"before":75161927680,"after":96636764160},"expiry":{"before":1799823870755,"after":1800341435310},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+196 | updated | 6 | 1797749441588 | ab220391-15d6-4a51-99d2-2ac3ba8364a9 | enable | -
+201 | created | 0 | 1792843740907 | - | - | -
+201 | updated | 6 | 1796147259654 | 5f519cdf-ac1d-4414-b286-327ab9a135aa | quota,expiry | {"quota":{"before":21474836480,"after":32212254720},"expiry":{"before":1795435740512,"after":1798739259214},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+207 | created | 0 | 1792943022040 | - | - | -
+207 | updated | 6 | 1796804900030 | e9476981-6f0b-4cbf-aa17-5369d461ec8d | quota,expiry,enable | {"quota":{"before":107374182400,"after":128849018880},"expiry":{"before":1798184288446,"after":1799396899566},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+207 | updated | 6 | 1796804901278 | 244580ae-1856-469a-bebf-c13606776dfd | enable | -
+207 | renewed | 6 | 1797609662735 | b43a353f-eef3-4620-ad34-7b60de605594 | expiry | {"quota":null,"expiry":{"before":1799396899566,"after":1800201662733},"renewalPeriod":{"before":2592000000,"after":2592000000},"usageReset":true,"autoRenewEnabled":null,"comment":null}
+207 | updated | 6 | 1797609681212 | c1d359c4-8619-40f3-b9dd-6080b3bbb4ac | quota | {"quota":{"before":128849018880,"after":21474836480},"expiry":null,"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+226 | created | 0 | 1793711616970 | - | - | -
+226 | updated | 6 | 1797241597320 | 531cc66a-44f2-40c4-b87d-3d349700825b | trafficUsage | {"usageReset":true}
+226 | updated | 6 | 1797241615858 | 9aa096e5-1d17-48e9-bc68-312b221b6663 | quota,expiry | {"quota":{"before":85899345920,"after":53687091200},"expiry":{"before":1797682414624,"after":1799833615617},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+229 | created | 0 | 1793802199081 | - | - | -
+229 | updated | 6 | 1796545147030 | 9b15139d-0d5d-4b47-80da-4c3e443051cf | expiry,enable | {"quota":null,"expiry":{"before":1796394198596,"after":1798273144361},"renewalPeriod":{"before":2592000000,"after":1728000000},"usageReset":false,"autoRenewEnabled":null,"comment":null}
+229 | updated | 6 | 1796545149209 | 4352240c-f8c4-4fc5-934c-1cc115672cce | enable | -
+229 | updated | 6 | 1798098763977 | 5b7fec84-d0c2-48d5-ba47-d0d145247a6e | expiry | {"quota":null,"expiry":{"before":1798273144361,"after":1799826765194},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+247 | created | 0 | 1794413583712 | - | - | -
+247 | updated | 6 | 1795973127934 | da1e8610-85e8-492c-a4a4-6b9bad75181d | quota,expiry | {"quota":{"before":21474836480,"after":42949672960},"expiry":{"before":1797005582768,"after":1798565127272},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+247 | updated | 6 | 1797520107817 | a62997fd-8319-4bf1-be5e-151833ddb65e | quota,expiry,enable | {"quota":{"before":42949672960,"after":96636764160},"expiry":{"before":1798565127272,"after":1800112106884},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+247 | updated | 6 | 1797520113091 | 29f2d77f-d47b-48e7-b75e-16eb9117c40e | enable | -
+257 | created | 0 | 1794655448363 | - | - | -
+257 | updated | 6 | 1795892313602 | 20ee557d-a182-4a94-9a2c-341313eeb1de | quota,expiry | {"quota":{"before":21474836480,"after":42949672960},"expiry":{"before":1797247447696,"after":1798484313194},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null}
+257 | updated | 6 | 1797338338618 | 59bd6653-ed61-4fd0-b5e9-011cdab6ffec | quota,expiry,enable | {"quota":{"before":42949672960,"after":64424509440},"expiry":{"before":1798484313194,"after":1799930337424},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+257 | updated | 6 | 1797338340365 | 0f45d3da-a511-477b-b600-64453a6bc193 | enable | -
+257 | updated | 6 | 1797420996247 | 9dce5278-7858-4345-914a-f06625ac3cd0 | enable | -
+257 | updated | 6 | 1797494021218 | 4323a215-8202-4bfd-98ae-e356d5092c23 | enable | -
+272 | created | 0 | 1795255171947 | - | - | -
+272 | updated | 6 | 1796109898667 | 05a54107-43b5-4efb-aff7-2a568380a2de | quota | {"quota":{"before":21474836480,"after":42949672960},"expiry":null,"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+272 | updated | 6 | 1796980443271 | 5737ebf0-be29-44f1-a546-6d87874487d5 | quota,expiry | {"quota":{"before":42949672960,"after":64424509440},"expiry":{"before":1797847171600,"after":1799572440229},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+273 | created | 0 | 1795285042840 | - | - | -
+273 | updated | 6 | 1797937199185 | e05f100d-6aaa-476e-9409-7438d9535a8d | expiry,enable | {"quota":null,"expiry":{"before":1797877042485,"after":1800529199043},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
+273 | updated | 6 | 1797937219502 | ae9fc21f-0f38-41db-aea5-b41b35b53ff2 | enable | -
+274 | created | 0 | 1795407806409 | - | - | -
+274 | updated | 6 | 1797937095433 | ae929dfb-4468-497d-b38f-0b0c09575b98 | quota,expiry | {"quota":{"before":21474836480,"after":37580963840},"expiry":{"before":1797999805495,"after":1800529095080},"renewalPeriod":null,"usageReset":false,"autoRenewEnabled":null,"comment":null}
