@@ -72,6 +72,9 @@ func main() {
 	if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: inbound.Id}).Error; err != nil {
 		fail(fmt.Errorf("create v1.1.3 account membership: %w", err))
 	}
+	if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: groupID}).Error; err != nil {
+		fail(fmt.Errorf("create v1.1.3 authoritative account group membership: %w", err))
+	}
 	const allowance = int64(20 << 30)
 	const charged = int64(10 << 30)
 	const consumed = int64(1 << 30)
