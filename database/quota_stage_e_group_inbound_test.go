@@ -250,6 +250,95 @@ func TestStageERecordCoreQuotaLedgerGroupInboundFailClosed(t *testing.T) {
 		}
 	})
 
+	t.Run("invalid_non_positive_group_id_fails_closed_with_no_debit", func(t *testing.T) {
+		db := openStageEGroupMappingTestDB(t, true)
+		const (
+			ownerID   = 1
+			accountID = 15
+			inboundID = 46
+			email     = "invalid-group-id@example.test"
+		)
+		if err := db.Create(&model.User{Id: ownerID, Username: "owner", IsSuperAdmin: true}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.Account{Id: accountID, Email: email, OwnerAdminID: ownerID}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.Inbound{Id: inboundID, UserId: ownerID, Tag: "in-46", Port: 20046, Protocol: model.VLESS, Enable: true}).Error; err != nil {
+			t.Fatal(err)
+		}
+		// Raw insert ensures group_id <= 0 is tested even if a future ORM hook guards it.
+		if err := db.Exec("INSERT INTO group_inbounds (group_id, inbound_id) VALUES (?, ?)", 0, inboundID).Error; err != nil {
+			t.Fatal(err)
+		}
+		decoyAlloc := seedStageEGroupQuotaFixture(t, db, ownerID, accountID, 507, inboundID, email, now)
+
+		err := db.Transaction(func(tx *gorm.DB) error {
+			return RecordCoreQuotaLedgerTx(tx, "non-positive-group-id", []*xray.ClientTraffic{{
+				Email: email, InboundId: inboundID, Up: 100, Down: 200, CheckpointSource: "xray",
+			}})
+		})
+		if err == nil || !strings.Contains(err.Error(), "invalid group mapping") {
+			t.Fatalf("expected fail-closed error for group_id <= 0; got=%v", err)
+		}
+		var got model.QuotaAllocation
+		if err := db.First(&got, decoyAlloc.Id).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got.ConsumedBytes != 0 {
+			t.Fatalf("invalid group_id mapping must not debit any allocation; got=%d", got.ConsumedBytes)
+		}
+		var ledgerCount int64
+		if err := db.Model(&model.QuotaLedgerEntry{}).Count(&ledgerCount).Error; err != nil || ledgerCount != 0 {
+			t.Fatalf("invalid group_id mapping must not write ledger entries; count=%d err=%v", ledgerCount, err)
+		}
+	})
+
+	t.Run("mapping_to_missing_client_group_fails_closed_with_no_debit", func(t *testing.T) {
+		db := openStageEGroupMappingTestDB(t, true)
+		const (
+			ownerID        = 1
+			accountID      = 16
+			inboundID      = 47
+			missingGroupID = 9999
+			email          = "dangling-group@example.test"
+		)
+		if err := db.Create(&model.User{Id: ownerID, Username: "owner", IsSuperAdmin: true}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.Account{Id: accountID, Email: email, OwnerAdminID: ownerID}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.Inbound{Id: inboundID, UserId: ownerID, Tag: "in-47", Port: 20047, Protocol: model.VLESS, Enable: true}).Error; err != nil {
+			t.Fatal(err)
+		}
+		// No ClientGroup FK exists in model.GroupInbound, so a dangling link can exist in SQLite.
+		if err := db.Create(&model.GroupInbound{GroupID: missingGroupID, InboundID: inboundID}).Error; err != nil {
+			t.Fatal(err)
+		}
+		danglingAlloc := seedStageEGroupQuotaFixture(t, db, ownerID, accountID, 508, missingGroupID, email, now)
+
+		err := db.Transaction(func(tx *gorm.DB) error {
+			return RecordCoreQuotaLedgerTx(tx, "missing-client-group", []*xray.ClientTraffic{{
+				Email: email, InboundId: inboundID, Up: 150, Down: 250, CheckpointSource: "xray",
+			}})
+		})
+		if err == nil || !strings.Contains(err.Error(), "missing client_group") {
+			t.Fatalf("expected fail-closed error for dangling GroupInbound->ClientGroup link; got=%v", err)
+		}
+		var got model.QuotaAllocation
+		if err := db.First(&got, danglingAlloc.Id).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got.ConsumedBytes != 0 {
+			t.Fatalf("dangling ClientGroup mapping must not debit any allocation; got=%d", got.ConsumedBytes)
+		}
+		var ledgerCount int64
+		if err := db.Model(&model.QuotaLedgerEntry{}).Count(&ledgerCount).Error; err != nil || ledgerCount != 0 {
+			t.Fatalf("dangling ClientGroup mapping must not write ledger entries; count=%d err=%v", ledgerCount, err)
+		}
+	})
+
 	t.Run("old_schema_without_group_inbound_table_remains_distinct_from_missing_mapping", func(t *testing.T) {
 		db := openStageEGroupMappingTestDB(t, false)
 		const (
