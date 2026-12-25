@@ -223,12 +223,12 @@ func TestStageECoreQuotaLedgerTxDebitsAndPreservesLegacy(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	qt := model.Quota{Id: 20, OwnerUserID: 1, Name: "Core Pool", GroupID: 5, State: model.QuotaStateActive, CreatedAt: now}
+	qt := model.Quota{Id: 20, OwnerUserID: 1, Name: "Core Pool", GroupID: 1_000_005, State: model.QuotaStateActive, CreatedAt: now}
 	if err := db.Create(&qt).Error; err != nil {
 		t.Fatal(err)
 	}
 	alloc := model.QuotaAllocation{
-		Id: 30, QuotaID: qt.Id, AccountID: accQuota.Id, AccountEmail: accQuota.Email, GroupID: 5,
+		Id: 30, QuotaID: qt.Id, AccountID: accQuota.Id, AccountEmail: accQuota.Email, GroupID: 1_000_005,
 		AssignedBytes: 5000, State: model.QuotaAllocationActive, CreatedAt: now,
 	}
 	if err := db.Create(&alloc).Error; err != nil {
@@ -650,12 +650,12 @@ func TestStageEMtprotoPeekAndTxAtomicRollbackAndNoDoubleCount(t *testing.T) {
 	if err := db.Create(&acc).Error; err != nil {
 		t.Fatal(err)
 	}
-	qt := model.Quota{Id: 201, OwnerUserID: 1, Name: "MTProto Pool", GroupID: 15, State: model.QuotaStateActive, CreatedAt: now}
+	qt := model.Quota{Id: 201, OwnerUserID: 1, Name: "MTProto Pool", GroupID: 1_000_015, State: model.QuotaStateActive, CreatedAt: now}
 	if err := db.Create(&qt).Error; err != nil {
 		t.Fatal(err)
 	}
 	alloc := model.QuotaAllocation{
-		Id: 301, QuotaID: qt.Id, AccountID: acc.Id, AccountEmail: acc.Email, GroupID: 15,
+		Id: 301, QuotaID: qt.Id, AccountID: acc.Id, AccountEmail: acc.Email, GroupID: 1_000_015,
 		AssignedBytes: 10000, State: model.QuotaAllocationActive, CreatedAt: now,
 	}
 	if err := db.Create(&alloc).Error; err != nil {
@@ -817,12 +817,12 @@ func TestStageEXrayPeekAndTxAtomicRollbackAndRestart(t *testing.T) {
 	if err := db.Create(&acc).Error; err != nil {
 		t.Fatal(err)
 	}
-	qt := model.Quota{Id: 202, OwnerUserID: 1, Name: "Xray Pool", GroupID: 8, State: model.QuotaStateActive, CreatedAt: now}
+	qt := model.Quota{Id: 202, OwnerUserID: 1, Name: "Xray Pool", GroupID: 1_000_008, State: model.QuotaStateActive, CreatedAt: now}
 	if err := db.Create(&qt).Error; err != nil {
 		t.Fatal(err)
 	}
 	alloc := model.QuotaAllocation{
-		Id: 302, QuotaID: qt.Id, AccountID: acc.Id, AccountEmail: acc.Email, GroupID: 8,
+		Id: 302, QuotaID: qt.Id, AccountID: acc.Id, AccountEmail: acc.Email, GroupID: 1_000_008,
 		AssignedBytes: 20000, State: model.QuotaAllocationActive, CreatedAt: now,
 	}
 	if err := db.Create(&alloc).Error; err != nil {
@@ -927,6 +927,7 @@ func TestStageGBackupRestoreUpgradeAndLegacyPreservation(t *testing.T) {
 		&model.ClientGroup{},
 		&model.GroupInbound{},
 		&model.AccountInbound{},
+		&model.AccountGroup{},
 		&model.ResellerProfile{},
 		&model.ResellerClient{},
 		&model.Account{},
@@ -970,6 +971,7 @@ func TestStageGBackupRestoreUpgradeAndLegacyPreservation(t *testing.T) {
 	if err := db.Create(&model.GroupInbound{GroupID: 901, InboundID: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Create(&model.AccountGroup{AccountID: 1, GroupID: 901}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&xray.ClientTraffic{Email: "legacy-keep@example.test", InboundId: 1, Up: 6000, Down: 6000, Enable: true}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -1231,7 +1233,7 @@ func TestRecordCoreQuotaLedgerNoOverdrawOnLastAllocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	qt := model.Quota{
-		Id: 301, OwnerUserID: owner.Id, Name: "OverQuota", GroupID: 150,
+		Id: 301, OwnerUserID: owner.Id, Name: "OverQuota", GroupID: 1_000_150,
 		State: model.QuotaStateActive, CreatedAt: now,
 	}
 	if err := db.Create(&qt).Error; err != nil {
@@ -1458,7 +1460,7 @@ func TestStageECoreQuotaDebitsOldestQuotaBeforeAllocationPriority(t *testing.T) 
 	if err := db.Create(&account).Error; err != nil {
 		t.Fatal(err)
 	}
-	older := model.Quota{Id: 902, OwnerUserID: 1, Name: "older", GroupID: 45, State: model.QuotaStateActive, CreatedAt: 100}
+	older := model.Quota{Id: 902, OwnerUserID: 1, Name: "older", GroupID: 1_000_045, State: model.QuotaStateActive, CreatedAt: 100}
 	newer := model.Quota{Id: 903, OwnerUserID: 1, Name: "newer", GroupID: 45, State: model.QuotaStateActive, CreatedAt: 200}
 	for _, q := range []model.Quota{older, newer} {
 		if err := db.Create(&q).Error; err != nil {
@@ -1467,7 +1469,7 @@ func TestStageECoreQuotaDebitsOldestQuotaBeforeAllocationPriority(t *testing.T) 
 	}
 	oldAlloc := model.QuotaAllocation{
 		Id: 904, QuotaID: older.Id, AccountID: account.Id, AccountEmail: account.Email,
-		GroupID: 45, Priority: 999, AssignedBytes: 1000, State: model.QuotaAllocationActive,
+		GroupID: 1_000_045, Priority: 999, AssignedBytes: 1000, State: model.QuotaAllocationActive,
 	}
 	newAlloc := model.QuotaAllocation{
 		Id: 905, QuotaID: newer.Id, AccountID: account.Id, AccountEmail: account.Email,
@@ -1616,7 +1618,7 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 	if err := db.Where("quota_id = ?", result.CreatedQuotaIDs[0]).Order("group_id ASC").Find(&scopes).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(scopes) != 1 || scopes[0].GroupID != inboundID {
+	if len(scopes) != 1 || scopes[0].GroupID != 1_000_007 {
 		t.Fatalf("Stage G must use reseller-owned/explicit membership groups, never ClientTraffic HOME inbound %d; scopes=%+v", homeInboundID, scopes)
 	}
 
@@ -1633,7 +1635,7 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 	if err := db.First(&allocation, result.CreatedAllocIDs[0]).Error; err != nil {
 		t.Fatal(err)
 	}
-	if allocation.GroupID != inboundID || allocation.AssignedBytes != threeGiB || allocation.ReservedBytes != 0 ||
+	if allocation.GroupID != 1_000_007 || allocation.AssignedBytes != threeGiB || allocation.ReservedBytes != 0 ||
 		allocation.ConsumedBytes != oneGiB {
 		t.Fatalf("migrated active allocation must keep historical client remainder usable, not mark it as a pending reservation; got %+v", allocation)
 	}
@@ -1684,13 +1686,13 @@ func TestCoreQuotaExplicitGroupScopesAreAuthoritative(t *testing.T) {
 	}
 	ensureStageGTestInboundGroupMapping(t, db, 901, owner.Id)
 	ensureStageGTestInboundGroupMapping(t, db, 902, owner.Id)
-	quota := model.Quota{Id: 91, OwnerUserID: owner.Id, Name: "scoped", GroupID: 901, State: model.QuotaStateActive, CreatedAt: now}
+	quota := model.Quota{Id: 91, OwnerUserID: owner.Id, Name: "scoped", GroupID: 1_000_901, State: model.QuotaStateActive, CreatedAt: now}
 	if err := db.Create(&quota).Error; err != nil {
 		t.Fatal(err)
 	}
 	// The explicit scope contains ONLY group 902. The old GroupID=901 is
 	// retained for legacy compatibility but must not authorize group 901.
-	if err := db.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: 902}).Error; err != nil {
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: 1_000_902}).Error; err != nil {
 		t.Fatal(err)
 	}
 	lot := model.QuotaCreditLot{
@@ -1706,7 +1708,7 @@ func TestCoreQuotaExplicitGroupScopesAreAuthoritative(t *testing.T) {
 	}
 	allocation := model.QuotaAllocation{
 		QuotaID: quota.Id, AccountID: account.Id, AccountEmail: account.Email,
-		GroupID: 901, AssignedBytes: 1000, State: model.QuotaAllocationActive, CreatedAt: now,
+		GroupID: 1_000_901, AssignedBytes: 1000, State: model.QuotaAllocationActive, CreatedAt: now,
 	}
 	if err := db.Create(&allocation).Error; err != nil {
 		t.Fatal(err)
@@ -1809,9 +1811,9 @@ func TestCoreQuotaLegacyGroupFallbackMatchesRadiusAttribution(t *testing.T) {
 		quotaGroupID int
 	}
 	cases := []fixture{
-		{accountID: 93, quotaID: 930, allocationGroupID: 0, quotaGroupID: 903},   // legacy zero group remains valid
-		{accountID: 94, quotaID: 931, allocationGroupID: 904, quotaGroupID: 903}, // wrong allocation group rejected
-		{accountID: 95, quotaID: 932, allocationGroupID: 903, quotaGroupID: 904}, // wrong quota group rejected
+		{accountID: 93, quotaID: 930, allocationGroupID: 0, quotaGroupID: 1_000_903},   // legacy zero group remains valid
+		{accountID: 94, quotaID: 931, allocationGroupID: 1_000_904, quotaGroupID: 1_000_903}, // wrong allocation group rejected
+		{accountID: 95, quotaID: 932, allocationGroupID: 1_000_903, quotaGroupID: 1_000_904}, // wrong quota group rejected
 	}
 	var records []*xray.ClientTraffic
 	for i, tc := range cases {
@@ -2260,6 +2262,9 @@ func TestStageGMigrationCreatesNonExpiringAdminInitialQuota(t *testing.T) {
 		if err := db.Create(&in).Error; err != nil { t.Fatal(err) }
 	}
 	if err := db.Create(&model.InboundAccess{UserId: admin.Id, InboundId: 83}).Error; err != nil { t.Fatal(err) }
+	for _, group := range []model.ClientGroup{{ID: 881, Name: "admin-group-a"}, {ID: 882, Name: "admin-group-b"}, {ID: 883, Name: "admin-authorized-extra-group"}} {
+		if err := db.Create(&group).Error; err != nil { t.Fatal(err) }
+	}
 	for _, mapping := range []model.GroupInbound{
 		{GroupID: 881, InboundID: 81},
 		{GroupID: 882, InboundID: 82},
