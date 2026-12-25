@@ -77,4 +77,11 @@ jobs:
           file build/vpnserver | grep -q "${{ matrix.elf_expect }}"
           file build/vpncmd | grep -q "${{ matrix.elf_expect }}"
           sha256sum build/vpnserver build/vpncmd build/hamcore.se2
-          ./build/vpncmd /HELP | head -n 25
+          set +e
+          ./build/vpncmd /HELP > vpncmd_help.txt 2>&1
+          RC=$?
+          set -e
+          echo "vpncmd /HELP exit_code=$RC"
+          head -n 25 vpncmd_help.txt
+          grep -q "Version 5.02 Build 5192" vpncmd_help.txt
+          test "$RC" -eq 0 || test "$RC" -eq 38
