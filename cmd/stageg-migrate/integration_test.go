@@ -95,6 +95,7 @@ func TestStageGRunnerDryRunApplyRollbackAgainstStagingSQLite(t *testing.T) {
 	if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: inbound.Id}).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: canonicalGroupID}).Error; err != nil { t.Fatal(err) }
 	const allowance = int64(20 << 30)
 	const charged = int64(10 << 30)
 	const consumed = int64(1 << 30)
