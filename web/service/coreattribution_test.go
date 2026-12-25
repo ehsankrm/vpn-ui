@@ -46,15 +46,25 @@ func seedAccountOn(t *testing.T, svc *AccountService, email string, inbounds ...
 		// uses a real canonical GroupInbound link without conflating the two domains.
 		groupID := 1_000_000 + in.Id
 		if db.Migrator().HasTable(&model.ClientGroup{}) && db.Migrator().HasTable(&model.GroupInbound{}) {
-			if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.ClientGroup{
-				ID: groupID, Name: fmt.Sprintf("core-attr-group-%d", groupID),
-			}).Error; err != nil {
-				t.Fatalf("create test client group %d: %v", groupID, err)
+			var existingGroupIDs []int
+			if err := db.Model(&model.GroupInbound{}).Where("inbound_id = ?", in.Id).Distinct("group_id").Pluck("group_id", &existingGroupIDs).Error; err != nil {
+				t.Fatalf("check existing group links for inbound %d: %v", in.Id, err)
 			}
-			if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.GroupInbound{
-				GroupID: groupID, InboundID: in.Id,
-			}).Error; err != nil {
-				t.Fatalf("create test group inbound link (%d->%d): %v", groupID, in.Id, err)
+			if len(existingGroupIDs) == 1 {
+				groupID = existingGroupIDs[0]
+			} else if len(existingGroupIDs) == 0 {
+				if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.ClientGroup{
+					ID: groupID, Name: fmt.Sprintf("core-attr-group-%d", groupID),
+				}).Error; err != nil {
+					t.Fatalf("create test client group %d: %v", groupID, err)
+				}
+				if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.GroupInbound{
+					GroupID: groupID, InboundID: in.Id,
+				}).Error; err != nil {
+					t.Fatalf("create test group inbound link (%d->%d): %v", groupID, in.Id, err)
+				}
+			} else {
+				t.Fatalf("inbound %d has %d group mappings: %v", in.Id, len(existingGroupIDs), existingGroupIDs)
 			}
 			if db.Migrator().HasTable(&model.AccountGroup{}) {
 				if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.AccountGroup{

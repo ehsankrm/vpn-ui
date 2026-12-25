@@ -1795,13 +1795,23 @@ func TestFindOwnerQuotaForInboundTxExplicitScopesOverrideLegacyGroupID(t *testin
 	if err := db.Create(&model.QuotaGroupScope{QuotaID: explicit.Id, GroupID: 9202}).Error; err != nil {
 		t.Fatal(err)
 	}
+	for _, g := range []model.ClientGroup{{ID: 9201, Name: "scope-g-9201"}, {ID: 9202, Name: "scope-g-9202"}} {
+		if err := db.Create(&g).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, gi := range []model.GroupInbound{{GroupID: 9201, InboundID: 201}, {GroupID: 9202, InboundID: 202}} {
+		if err := db.Create(&gi).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 
-	if got, err := FindOwnerQuotaForInboundTx(db, owner.Id, 9201); err != nil {
+	if got, err := FindOwnerQuotaForInboundTx(db, owner.Id, 201); err != nil {
 		t.Fatalf("lookup outside explicit scope: %v", err)
 	} else if got == nil || got.Id != legacy.Id {
 		t.Fatalf("expected legacy quota only for group 9201; got %+v", got)
 	}
-	if got, err := FindOwnerQuotaForInboundTx(db, owner.Id, 9202); err != nil {
+	if got, err := FindOwnerQuotaForInboundTx(db, owner.Id, 202); err != nil {
 		t.Fatalf("lookup inside explicit scope: %v", err)
 	} else if got == nil || got.Id != explicit.Id {
 		t.Fatalf("expected explicitly-scoped quota for group 9202; got %+v", got)
@@ -1894,7 +1904,7 @@ func TestRefundQuotaClientByEmailIgnoresLegacyGroupOutsideExplicitScope(t *testi
 	}
 	quota := model.Quota{
 		Id: 961, OwnerUserID: owner.Id, Name: "scoped-refund",
-		GroupID: 101, MaxClients: 1, State: model.QuotaStateActive, CreatedAt: now,
+		GroupID: 1_000_101, MaxClients: 1, State: model.QuotaStateActive, CreatedAt: now,
 	}
 	if err := db.Create(&quota).Error; err != nil {
 		t.Fatal(err)
@@ -1903,9 +1913,10 @@ func TestRefundQuotaClientByEmailIgnoresLegacyGroupOutsideExplicitScope(t *testi
 		if err := db.Create(&model.Inbound{Id: id, UserId: owner.Id, Tag: fmt.Sprintf("refund-in-%d", id), Port: 21000 + id, Protocol: model.VLESS, Enable: true}).Error; err != nil {
 			t.Fatal(err)
 		}
+		ensureStageGTestInboundGroupMapping(t, db, id, owner.Id)
 	}
-	// The legacy GroupID points at 101, but the explicit scope allows ONLY 102.
-	if err := db.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: 102}).Error; err != nil {
+	// The legacy GroupID points at group 1_000_101, but the explicit scope allows ONLY 1_000_102.
+	if err := db.Create(&model.QuotaGroupScope{QuotaID: quota.Id, GroupID: 1_000_102}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&model.QuotaCreditLot{
@@ -1919,7 +1930,7 @@ func TestRefundQuotaClientByEmailIgnoresLegacyGroupOutsideExplicitScope(t *testi
 		t.Fatal(err)
 	}
 	if err := db.Transaction(func(tx *gorm.DB) error {
-		if err := EnforceQuotaClientCreateTx(tx, owner.Id, 102, []model.Client{{Email: account.Email, TotalGB: 4 * giB, Enable: true}}, "refund-scope-create"); err != nil {
+		if err := EnforceQuotaClientCreateForGroupTx(tx, owner.Id, 1_000_102, []model.Client{{Email: account.Email, TotalGB: 4 * giB, Enable: true}}, "refund-scope-create"); err != nil {
 			return err
 		}
 		if err := tx.Create(&model.AccountInbound{AccountId: account.Id, InboundId: 102}).Error; err != nil {
@@ -2190,7 +2201,7 @@ func TestStageGMigratedLegacyResellerBalanceCanFundNewClient(t *testing.T) {
 	}
 	clients := []model.Client{{Email: account.Email, TotalGB: threeGiB}}
 	if err := db.Transaction(func(tx *gorm.DB) error {
-		return EnforceQuotaClientCreateTx(tx, reseller.Id, scopes[0].GroupID, clients, "legacy-new-client-create")
+		return EnforceQuotaClientCreateForGroupTx(tx, reseller.Id, scopes[0].GroupID, clients, "legacy-new-client-create")
 	}); err != nil {
 		t.Fatalf("remaining legacy credit should fund a new 3 GiB client: %v", err)
 	}
