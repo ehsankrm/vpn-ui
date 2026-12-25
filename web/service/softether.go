@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -303,14 +305,56 @@ func (s *SoftEtherService) RestartServices() error {
 		}
 	}
 	bin := softetherBin("vpnserver")
-	if err := procMgr.Start(softetherProcName, bin, []string{"execsvc"}, nil, filepath.Dir(bin)); err != nil {
+	if err := procMgr.Start(softetherProcName, bin, []string{"execsvc"}, softetherRuntimeEnv(bin), filepath.Dir(bin)); err != nil {
 		return err
 	}
 	return s.syncRuntimeHubs(inbounds)
 }
 
+func softetherLibDir(binPath string) string {
+	if strings.TrimSpace(binPath) == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(binPath), "lib")
+}
+
+// softetherRuntimeEnv appends LD_LIBRARY_PATH pointing at <dir>/lib only when
+// that directory exists, leaving system/package installs untouched.
+func softetherRuntimeEnv(binPath string) []string {
+	libDir := softetherLibDir(binPath)
+	if libDir == "" {
+		return nil
+	}
+	info, err := os.Stat(libDir)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	existing := strings.TrimSpace(os.Getenv("LD_LIBRARY_PATH"))
+	ldVal := libDir
+	if existing != "" {
+		ldVal = libDir + ":" + existing
+	}
+	env := os.Environ()
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "LD_LIBRARY_PATH=") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, "LD_LIBRARY_PATH="+ldVal)
+}
+
+func softetherCommand(bin string, args ...string) *exec.Cmd {
+	cmd := exec.Command(bin, args...)
+	if env := softetherRuntimeEnv(bin); env != nil {
+		cmd.Env = env
+	}
+	return cmd
+}
+
 func runVpncmdChecked(vpncmd string, allowAlreadyExists bool, args ...string) error {
-	out, err := exec.Command(vpncmd, args...).CombinedOutput()
+	out, err := softetherCommand(vpncmd, args...).CombinedOutput()
 	if err == nil {
 		return nil
 	}
@@ -459,7 +503,7 @@ func runVpncmdScript(vpncmd, hubArg, scriptBody string) error {
 		args = append(args, hubArg)
 	}
 	args = append(args, "/IN:"+path)
-	return exec.Command(vpncmd, args...).Run()
+	return softetherCommand(vpncmd, args...).Run()
 }
 
 func (s *SoftEtherService) StopServices() error {
@@ -481,7 +525,7 @@ func (s *SoftEtherService) KillClientIP(inbound *model.Inbound, ip string) error
 		return nil
 	}
 	hub := st.effectiveHub(inbound.Id)
-	out, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "SessionList").CombinedOutput()
+	out, err := softetherCommand(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "SessionList").CombinedOutput()
 	if err != nil {
 		return nil
 	}
@@ -494,7 +538,7 @@ func (s *SoftEtherService) KillClientIP(inbound *model.Inbound, ip string) error
 			}
 		}
 		if curSess != "" && strings.Contains(ln, ip) {
-			_ = exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "SessionDisconnect", curSess).Run()
+			_ = softetherCommand(vpncmd, "localhost", "/SERVER", "/HUB:"+hub, "/CMD", "SessionDisconnect", curSess).Run()
 			curSess = ""
 		}
 	}
@@ -518,7 +562,7 @@ func softetherIPActive(ip string) bool {
 		if err != nil {
 			continue
 		}
-		out, err := exec.Command(vpncmd, "localhost", "/SERVER", "/HUB:"+st.effectiveHub(ib.Id), "/CMD", "SessionList").CombinedOutput()
+		out, err := softetherCommand(vpncmd, "localhost", "/SERVER", "/HUB:"+st.effectiveHub(ib.Id), "/CMD", "SessionList").CombinedOutput()
 		if err == nil && strings.Contains(string(out), ip) {
 			return true
 		}
@@ -540,7 +584,7 @@ func SoftEtherHealthCheck() (bool, string) {
 		return false, "softether vpnserver process is stopped"
 	}
 	if vpncmd := softetherBin("vpncmd"); vpncmd != "" {
-		out, err := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "ServerInfoGet").CombinedOutput()
+		out, err := softetherCommand(vpncmd, "localhost", "/SERVER", "/CMD", "ServerInfoGet").CombinedOutput()
 		if err != nil {
 			return false, "vpncmd ServerInfoGet failed: " + sanitizeSecretLog(strings.TrimSpace(string(out)))
 		}
@@ -551,7 +595,7 @@ func SoftEtherHealthCheck() (bool, string) {
 					continue
 				}
 				if hubList == "" {
-					ho, herr := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "HubList").CombinedOutput()
+					ho, herr := softetherCommand(vpncmd, "localhost", "/SERVER", "/CMD", "HubList").CombinedOutput()
 					if herr != nil {
 						return false, "vpncmd HubList failed: " + sanitizeSecretLog(strings.TrimSpace(string(ho)))
 					}
@@ -567,7 +611,7 @@ func SoftEtherHealthCheck() (bool, string) {
 				}
 				if ib.Port > 0 {
 					if listenerList == "" {
-						lo, lerr := exec.Command(vpncmd, "localhost", "/SERVER", "/CMD", "ListenerList").CombinedOutput()
+						lo, lerr := softetherCommand(vpncmd, "localhost", "/SERVER", "/CMD", "ListenerList").CombinedOutput()
 						if lerr != nil {
 							return false, "vpncmd ListenerList failed: " + sanitizeSecretLog(strings.TrimSpace(string(lo)))
 						}
@@ -666,6 +710,14 @@ func installOrUpgradeSoftEtherBinary(emit func(ProvisionStep), mode, arch string
 				return nil
 			}
 		}
+		if err := ensureSoftEtherBuildPrerequisitesInstalled(emit); err != nil {
+			if backupDir != "" {
+				restoreSoftEtherBackup(backupDir)
+				_ = os.RemoveAll(backupDir)
+			}
+			emit(ProvisionStep{Name: "softether prerequisites", OK: false, Msg: sanitizeSecretLog(err.Error())})
+			return err
+		}
 		stageDir, err := os.MkdirTemp("", "vpnui-softether-stage-*")
 		if err != nil {
 			return err
@@ -762,7 +814,7 @@ func downloadAndVerifySHA256(url, dest, expectedSHA256 string) error {
 	if strings.TrimSpace(url) == "" || strings.TrimSpace(dest) == "" {
 		return fmt.Errorf("softether download requires non-empty url and dest")
 	}
-	client := &http.Client{Timeout: 60 * time.Second}
+	client := &http.Client{Timeout: 5 * time.Minute}
 	resp, err := client.Get(url)
 	if err != nil {
 		return err
@@ -1044,6 +1096,95 @@ func softetherCMakeArtifactSpecs(buildDir string) []softetherArtifactSpec {
 	}
 }
 
+// softetherSharedLibArtifactSpecs discovers regular built shared libraries
+// (*.so / *.so.*) under buildDir and stages them under lib/ so vpnserver and
+// vpncmd remain runnable outside the CMake build directory.
+func softetherSharedLibArtifactSpecs(buildDir string) ([]softetherArtifactSpec, error) {
+	seen := make(map[string]struct{})
+	var specs []softetherArtifactSpec
+	err := filepath.WalkDir(buildDir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			return nil
+		}
+		base := filepath.Base(path)
+		if !strings.HasSuffix(base, ".so") && !strings.Contains(base, ".so.") {
+			return nil
+		}
+		if _, dup := seen[base]; dup {
+			return nil
+		}
+		seen[base] = struct{}{}
+		specs = append(specs, softetherArtifactSpec{
+			name: filepath.Join("lib", base),
+			src:  path,
+			mode: 0o755,
+		})
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("softether scan built shared libs in %s: %w", buildDir, err)
+	}
+	sort.Slice(specs, func(i, j int) bool { return specs[i].name < specs[j].name })
+	return specs, nil
+}
+
+// ensureSoftEtherBuildPrerequisitesInstalled checks BUILD_UNIX.md prerequisites
+// and, on online systems with a package manager (e.g. raw Ubuntu/Debian), tries
+// to install them before failing closed.
+func ensureSoftEtherBuildPrerequisitesInstalled(emit func(ProvisionStep)) error {
+	if err := checkSoftEtherBuildPrerequisites(exec.LookPath, defaultCheckPkgConfig); err == nil {
+		return nil
+	}
+	pm := detectPackageManager()
+	if pm == nil {
+		return checkSoftEtherBuildPrerequisites(exec.LookPath, defaultCheckPkgConfig)
+	}
+	var pkgs []string
+	switch pm.name {
+	case "apt":
+		pkgs = []string{
+			"cmake", "make", "gcc", "g++", "pkgconf",
+			"libssl-dev", "libsodium-dev", "zlib1g-dev",
+			"libncurses5-dev", "libreadline-dev", "xz-utils",
+		}
+	default:
+		pkgs = []string{
+			"cmake", "make", "gcc", "gcc-c++", "pkgconf",
+			"openssl-devel", "libsodium-devel", "zlib-devel",
+			"ncurses-devel", "readline-devel", "xz",
+		}
+	}
+	if emit != nil {
+		emit(ProvisionStep{Name: "softether prerequisites", OK: true, Msg: "installing BUILD_UNIX.md prerequisites via " + pm.name})
+	}
+	var installErrs []string
+	for _, pkg := range pkgs {
+		if _, err := pm.installPackage(pkg); err != nil {
+			installErrs = append(installErrs, fmt.Sprintf("%s: %v", pkg, err))
+		}
+	}
+	if err := checkSoftEtherBuildPrerequisites(exec.LookPath, defaultCheckPkgConfig); err != nil {
+		if len(installErrs) > 0 {
+			return fmt.Errorf("%w; package install errors: %s", err, strings.Join(installErrs, "; "))
+		}
+		return err
+	}
+	return nil
+}
+
 // checkSoftEtherBuildPrerequisites verifies tools and libraries documented in
 // upstream src/BUILD_UNIX.md for SoftEther 5.2.5192.
 func checkSoftEtherBuildPrerequisites(lookPath func(string) (string, error), checkPkg func(string) error) error {
@@ -1053,6 +1194,9 @@ func checkSoftEtherBuildPrerequisites(lookPath func(string) (string, error), che
 	}
 	if _, err := lookPath("make"); err != nil {
 		missing = append(missing, "make")
+	}
+	if _, err := lookPath("xz"); err != nil {
+		missing = append(missing, "xz (xz-utils)")
 	}
 	if _, err := lookPath("gcc"); err != nil {
 		if _, err2 := lookPath("clang"); err2 != nil {
@@ -1073,7 +1217,7 @@ func checkSoftEtherBuildPrerequisites(lookPath func(string) (string, error), che
 		missing = append(missing, "pkg-config/pkgconf")
 	}
 	if pkgBin != "" && checkPkg != nil {
-		for _, lib := range []string{"openssl", "libsodium", "zlib", "ncurses"} {
+		for _, lib := range []string{"openssl", "libsodium", "zlib", "ncurses", "readline"} {
 			if err := checkPkg(lib); err != nil {
 				missing = append(missing, lib+" dev library")
 			}
@@ -1132,6 +1276,12 @@ func installSoftEtherArtifactsTransactionally(installDir string, artifacts []sof
 		}
 	}
 	for i, a := range artifacts {
+		dst := filepath.Join(installDir, a.name)
+		dstDir := filepath.Dir(dst)
+		if err := os.MkdirAll(dstDir, 0o755); err != nil {
+			cleanupStaged()
+			return fmt.Errorf("softether mkdir destination (%s): %w", dstDir, err)
+		}
 		info, err := os.Lstat(a.src)
 		if err != nil {
 			cleanupStaged()
@@ -1146,7 +1296,7 @@ func installSoftEtherArtifactsTransactionally(installDir string, artifacts []sof
 			cleanupStaged()
 			return fmt.Errorf("softether read artifact (%s): %w", a.name, err)
 		}
-		tmp, err := os.CreateTemp(installDir, "."+a.name+".stage-*")
+		tmp, err := os.CreateTemp(dstDir, "."+filepath.Base(a.name)+".stage-*")
 		if err != nil {
 			cleanupStaged()
 			return err
@@ -1197,7 +1347,7 @@ func installSoftEtherArtifactsTransactionally(installDir string, artifacts []sof
 				cleanupStaged()
 				return fmt.Errorf("softether backup existing (%s): %w", a.name, rErr)
 			}
-			bak, bErr := os.CreateTemp(installDir, "."+a.name+".bak-*")
+			bak, bErr := os.CreateTemp(filepath.Dir(dst), "."+filepath.Base(a.name)+".bak-*")
 			if bErr != nil {
 				cleanupBackups()
 				cleanupStaged()
@@ -1311,7 +1461,13 @@ func buildAndStageSoftEtherFromSource(srcDir, installDir string, emit func(Provi
 	if out, err := exec.Command("cmake", "--build", buildDir, "--target", "vpnserver", "vpncmd", "hamcore-archive-build", "-j").CombinedOutput(); err != nil {
 		return fmt.Errorf("softether build failed: %v: %s", err, sanitizeSecretLog(strings.TrimSpace(string(out))))
 	}
-	return installSoftEtherArtifactsTransactionally(installDir, softetherCMakeArtifactSpecs(buildDir), os.Rename)
+	artifacts := softetherCMakeArtifactSpecs(buildDir)
+	libSpecs, err := softetherSharedLibArtifactSpecs(buildDir)
+	if err != nil {
+		return err
+	}
+	artifacts = append(artifacts, libSpecs...)
+	return installSoftEtherArtifactsTransactionally(installDir, artifacts, os.Rename)
 }
 
 func ensureSoftEtherSystemdUnit() error {
@@ -1322,6 +1478,12 @@ func ensureSoftEtherSystemdUnit() error {
 	if bin == "" {
 		return fmt.Errorf("vpnserver binary missing")
 	}
+	envLine := ""
+	if libDir := softetherLibDir(bin); libDir != "" {
+		if info, err := os.Stat(libDir); err == nil && info.IsDir() {
+			envLine = fmt.Sprintf("Environment=LD_LIBRARY_PATH=%s\n", libDir)
+		}
+	}
 	unit := fmt.Sprintf(`[Unit]
 Description=VPN-UI SoftEther VPN Server
 After=network-online.target
@@ -1329,14 +1491,14 @@ Wants=network-online.target
 
 [Service]
 Type=forking
-ExecStart=%s start
+%sExecStart=%s start
 ExecStop=%s stop
 Restart=on-failure
 RestartSec=5
 
 [Install]
 WantedBy=multi-user.target
-`, bin, bin)
+`, envLine, bin, bin)
 	if err := os.WriteFile(softetherSystemdUnitPath, []byte(unit), 0o644); err != nil {
 		return err
 	}
@@ -1367,6 +1529,7 @@ func UninstallSoftEther(emit func(ProvisionStep), purgeUsers bool) error {
 		for _, binName := range []string{"vpnserver", "vpncmd", "hamcore.se2"} {
 			_ = os.Remove(filepath.Join(softetherInstallDir, binName))
 		}
+		_ = os.RemoveAll(filepath.Join(softetherInstallDir, "lib"))
 		emit(ProvisionStep{Name: "softether uninstall", OK: true, Msg: "binaries removed; user configs preserved"})
 	} else {
 		_ = os.RemoveAll(softetherInstallDir)

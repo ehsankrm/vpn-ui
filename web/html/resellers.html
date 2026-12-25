@@ -155,12 +155,12 @@
 
               <a-card hoverable :style="{ marginTop: '16px', marginBottom: '16px' }">
                 <template slot="title">
-                  <span>Financial Quota Dashboard (Ledger-Backed)</span>
+                  <span>{{ i18n "quotaDash.title" }}</span>
                 </template>
                 <template slot="extra">
                   <div :style="{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }">
                     {{if .perms.superAdmin}}
-                    <a-select v-model="quotaDash.ownerFilter" allow-clear placeholder="All Admins / Resellers" style="width: 200px" @change="loadQuotaDashboard()">
+                    <a-select v-model="quotaDash.ownerFilter" allow-clear placeholder='{{ i18n "quotaDash.allOwners" }}' style="width: 200px" @change="loadQuotaDashboard()">
                       <a-select-option v-for="o in quotaDash.owners" :key="o.ownerUserId" :value="o.ownerUserId">
                         [[ o.ownerUsername ]] ([[ o.quotaCount ]])
                       </a-select-option>
@@ -174,44 +174,44 @@
                   <div v-for="o in quotaDash.owners" :key="'owner-' + o.ownerUserId" :style="{ border: '1px solid var(--border, #e8e8e8)', borderRadius: '8px', padding: '12px' }">
                     <div :style="{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }">
                       <strong>[[ o.ownerUsername ]]</strong>
-                      <a-tag :color="o.allAccountingBalanced ? 'green' : 'red'">[[ o.allAccountingBalanced ? 'Balanced' : 'Invariant Delta' ]]</a-tag>
+                      <a-tag :color="o.allAccountingBalanced ? 'green' : 'red'">[[ o.allAccountingBalanced ? '{{ i18n "quotaDash.balanced" }}' : '{{ i18n "quotaDash.invariantDelta" }}' ]]</a-tag>
                     </div>
                     <div class="bo-muted" style="font-size: 12px;">
-                      Total: [[ fmtBytes(o.totalBalanceBytes) ]] | Free: [[ fmtBytes(o.unallocatedBalanceBytes) ]] | Client Rem: [[ fmtBytes(o.clientRealRemainingBytes) ]]
+                      {{ i18n "quotaDash.total" }}: [[ fmtBytes(o.totalBalanceBytes) ]] | {{ i18n "quotaDash.free" }}: [[ fmtBytes(o.unallocatedBalanceBytes) ]] | {{ i18n "quotaDash.clientRem" }}: [[ fmtBytes(o.clientRealRemainingBytes) ]]
                     </div>
                     <div class="bo-muted" style="font-size: 12px;">
-                      Consumed: [[ fmtBytes(o.consumedBytes) ]] | Refunded: [[ fmtBytes(o.refundedBytes) ]] | Reserved: [[ fmtBytes(o.reservedBytes) ]]
+                      {{ i18n "quotaDash.consumed" }}: [[ fmtBytes(o.consumedBytes) ]] | {{ i18n "quotaDash.refunded" }}: [[ fmtBytes(o.refundedBytes) ]] | {{ i18n "quotaDash.reserved" }}: [[ fmtBytes(o.reservedBytes) ]]
                     </div>
                   </div>
                 </div>
 
-                <a-empty v-if="!quotaDash.quotas.length" description="No Ledger Quotas Found"></a-empty>
+                <a-empty v-if="!quotaDash.quotas.length" description='{{ i18n "quotaDash.empty" }}'></a-empty>
                 <div v-else :style="{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '12px' }">
                   <div v-for="q in quotaDash.quotas" :key="'q-' + q.quotaId" :style="{ border: '1px solid var(--border, #e8e8e8)', borderRadius: '8px', padding: '14px' }">
                     <div :style="{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }">
                       <div>
                         <strong>[[ q.name ]]</strong> <span class="bo-muted">#[[ q.quotaId ]]</span>
-                        <div class="bo-muted" style="font-size: 12px;">Owner: [[ q.ownerUsername || ('User #' + q.ownerUserId) ]]</div>
+                        <div class="bo-muted" style="font-size: 12px;">{{ i18n "quotaDash.owner" }}: [[ q.ownerUsername || ('{{ i18n "quotaDash.user" }} #' + q.ownerUserId) ]]</div>
                       </div>
                       <div>
                         <a-tag :color="q.state === 'active' ? 'blue' : 'orange'">[[ q.state ]]</a-tag>
-                        <a-tag :color="q.accountingBalanced ? 'green' : 'red'">[[ q.accountingBalanced ? 'Balanced' : ('Delta ' + fmtBytes(q.invariantDeltaBytes)) ]]</a-tag>
+                        <a-tag :color="q.accountingBalanced ? 'green' : 'red'">[[ q.accountingBalanced ? '{{ i18n "quotaDash.balanced" }}' : ('{{ i18n "quotaDash.delta" }} ' + fmtBytes(q.invariantDeltaBytes)) ]]</a-tag>
                       </div>
                     </div>
                     <div style="font-size: 12px; line-height: 1.7;">
-                      <div>Initial Credit: <b>[[ fmtBytes(q.initialCreditBytes) ]]</b> | Assigned to Clients: <b>[[ fmtBytes(q.clientAssignedBytes) ]]</b></div>
-                      <div>Consumed: <b>[[ fmtBytes(q.consumedBytes) ]]</b> | Refunded: <b>[[ fmtBytes(q.refundedBytes) ]]</b> | Adjustments: <b>[[ fmtBytes(q.adjustmentBytes) ]]</b></div>
-                      <div>Total Balance: <b>[[ fmtBytes(q.totalBalanceBytes) ]]</b> | Unallocated (Free): <b>[[ fmtBytes(q.unallocatedBalanceBytes) ]]</b></div>
-                      <div>Client Real Remaining: <b>[[ fmtBytes(q.clientRealRemainingBytes) ]]</b> | Reserved: <b>[[ fmtBytes(q.reservedBytes) ]]</b></div>
-                      <div>Clients: <b>[[ q.clientCount ]] / [[ q.maxClients || '∞' ]]</b> | Capacity Left: <b>[[ q.maxClients > 0 ? q.remainingClientCapacity : '∞' ]]</b> | Groups: <b>[[ (q.allowedGroupIds || []).join(', ') || '-' ]]</b></div>
-                      <div>Limits (D/M/Y): [[ fmtBytes(q.dailyLimitBytes) ]] / [[ fmtBytes(q.monthlyLimitBytes) ]] / [[ fmtBytes(q.yearlyLimitBytes) ]]</div>
-                      <div>Speed (Up/Down): <b>[[ fmtMbps(q.speedLimitUpBytesPerSecond) ]]</b> / <b>[[ fmtMbps(q.speedLimitDownBytesPerSecond) ]]</b> <span class="bo-muted">([[ fmtBytes(q.speedLimitUpBytesPerSecond) ]]/s / [[ fmtBytes(q.speedLimitDownBytesPerSecond) ]]/s)</span></div>
-                      <div>Auto-Renew: <b>[[ q.autoRenewEnabled ? ('ON (' + q.autoRenewCount + '/' + (q.autoRenewLimit || '∞') + ')') : 'OFF' ]]</b></div>
-                      <div class="bo-muted">Start: [[ fmtUnix(q.startsAt) ]] | Expires: [[ fmtUnix(q.expiresAt) ]]</div>
+                      <div>{{ i18n "quotaDash.initialCredit" }}: <b>[[ fmtBytes(q.initialCreditBytes) ]]</b> | {{ i18n "quotaDash.assignedToClients" }}: <b>[[ fmtBytes(q.clientAssignedBytes) ]]</b></div>
+                      <div>{{ i18n "quotaDash.consumed" }}: <b>[[ fmtBytes(q.consumedBytes) ]]</b> | {{ i18n "quotaDash.refunded" }}: <b>[[ fmtBytes(q.refundedBytes) ]]</b> | {{ i18n "quotaDash.adjustments" }}: <b>[[ fmtBytes(q.adjustmentBytes) ]]</b></div>
+                      <div>{{ i18n "quotaDash.totalBalance" }}: <b>[[ fmtBytes(q.totalBalanceBytes) ]]</b> | {{ i18n "quotaDash.unallocatedFree" }}: <b>[[ fmtBytes(q.unallocatedBalanceBytes) ]]</b></div>
+                      <div>{{ i18n "quotaDash.clientRealRemaining" }}: <b>[[ fmtBytes(q.clientRealRemainingBytes) ]]</b> | {{ i18n "quotaDash.reserved" }}: <b>[[ fmtBytes(q.reservedBytes) ]]</b></div>
+                      <div>{{ i18n "quotaDash.clients" }}: <b>[[ q.clientCount ]] / [[ q.maxClients || '∞' ]]</b> | {{ i18n "quotaDash.capacityLeft" }}: <b>[[ q.maxClients > 0 ? q.remainingClientCapacity : '∞' ]]</b> | {{ i18n "quotaDash.groups" }}: <b>[[ (q.allowedGroupIds || []).join(', ') || '-' ]]</b></div>
+                      <div>{{ i18n "quotaDash.limitsDMY" }}: [[ fmtBytes(q.dailyLimitBytes) ]] / [[ fmtBytes(q.monthlyLimitBytes) ]] / [[ fmtBytes(q.yearlyLimitBytes) ]]</div>
+                      <div>{{ i18n "quotaDash.speedUpDown" }}: <b>[[ fmtMbps(q.speedLimitUpBytesPerSecond) ]]</b> / <b>[[ fmtMbps(q.speedLimitDownBytesPerSecond) ]]</b> <span class="bo-muted">([[ fmtBytes(q.speedLimitUpBytesPerSecond) ]]/s / [[ fmtBytes(q.speedLimitDownBytesPerSecond) ]]/s)</span></div>
+                      <div>{{ i18n "quotaDash.autoRenew" }}: <b>[[ q.autoRenewEnabled ? ('{{ i18n "quotaDash.on" }} (' + q.autoRenewCount + '/' + (q.autoRenewLimit || '∞') + ')') : '{{ i18n "quotaDash.off" }}' ]]</b></div>
+                      <div class="bo-muted">{{ i18n "quotaDash.start" }}: [[ fmtUnix(q.startsAt) ]] | {{ i18n "quotaDash.expires" }}: [[ fmtUnix(q.expiresAt) ]]</div>
                     </div>
                     <div :style="{ marginTop: '10px', display: 'flex', justifyContent: 'flex-end', gap: '8px' }">
-                      <a-button size="small" icon="eye" @click="openQuotaDetails(q)">Details</a-button>
-                      <a-button size="small" icon="unordered-list" @click="openQuotaLedger(q)">Ledger History ([[ q.history ? q.history.totalEntries : 0 ]])</a-button>
+                      <a-button size="small" icon="eye" @click="openQuotaDetails(q)">{{ i18n "quotaDash.details" }}</a-button>
+                      <a-button size="small" icon="unordered-list" @click="openQuotaLedger(q)">{{ i18n "quotaDash.ledgerHistory" }} ([[ q.history ? q.history.totalEntries : 0 ]])</a-button>
                     </div>
                   </div>
                 </div>
@@ -219,12 +219,12 @@
 
               <a-card hoverable :style="{ marginBottom: '16px' }">
                 <template slot="title">
-                  <span>Quota Telegram Alerts &amp; Thresholds</span>
+                  <span>{{ i18n "quotaDash.alertsTitle" }}</span>
                 </template>
                 <template slot="extra">
                   <div :style="{ display: 'flex', gap: '8px' }">
                     {{if .perms.superAdmin}}
-                    <a-button size="small" type="primary" icon="notification" :loading="quotaAlerts.evaluating" @click="evaluateAndSendQuotaAlerts()">Evaluate &amp; Send Alerts</a-button>
+                    <a-button size="small" type="primary" icon="notification" :loading="quotaAlerts.evaluating" @click="evaluateAndSendQuotaAlerts()">{{ i18n "quotaDash.evaluateAlerts" }}</a-button>
                     {{end}}
                     <a-button size="small" icon="reload" :loading="quotaAlerts.loading" @click="loadQuotaNotifications()"></a-button>
                   </div>
@@ -234,41 +234,41 @@
                 <div :style="{ border: '1px solid var(--border, #e8e8e8)', borderRadius: '8px', padding: '12px', marginBottom: '14px' }">
                   <div :style="{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center' }">
                     <div>
-                      <span class="bo-muted" style="font-size:12px;">Owner (0 = Global):</span>
+                      <span class="bo-muted" style="font-size:12px;">{{ i18n "quotaDash.ownerGlobalHint" }}:</span>
                       <a-input-number v-model.number="quotaAlertForm.ownerUserId" :min="0" style="width:90px"></a-input-number>
                     </div>
                     <div>
-                      <a-switch v-model="quotaAlertForm.volumeAlertEnabled" checked-children="Vol ON" un-checked-children="Vol OFF"></a-switch>
-                      <span class="bo-muted" style="font-size:12px; margin-left:6px;">Volume Threshold (GiB):</span>
+                      <a-switch v-model="quotaAlertForm.volumeAlertEnabled" checked-children='{{ i18n "quotaDash.volOn" }}' un-checked-children='{{ i18n "quotaDash.volOff" }}'></a-switch>
+                      <span class="bo-muted" style="font-size:12px; margin-left:6px;">{{ i18n "quotaDash.volumeThreshold" }}:</span>
                       <a-input-number v-model.number="quotaAlertForm.volumeThresholdGiB" :min="0" :step="1" style="width:90px"></a-input-number>
                     </div>
                     <div>
-                      <a-switch v-model="quotaAlertForm.expiryAlertEnabled" checked-children="Exp ON" un-checked-children="Exp OFF"></a-switch>
-                      <span class="bo-muted" style="font-size:12px; margin-left:6px;">Expiry Threshold (Hours):</span>
+                      <a-switch v-model="quotaAlertForm.expiryAlertEnabled" checked-children='{{ i18n "quotaDash.expOn" }}' un-checked-children='{{ i18n "quotaDash.expOff" }}'></a-switch>
+                      <span class="bo-muted" style="font-size:12px; margin-left:6px;">{{ i18n "quotaDash.expiryThreshold" }}:</span>
                       <a-input-number v-model.number="quotaAlertForm.expiryThresholdHours" :min="0" :step="1" style="width:90px"></a-input-number>
                     </div>
-                    <a-button size="small" type="primary" :loading="quotaAlertForm.saving" @click="saveQuotaAlertSettings()">Save Thresholds</a-button>
+                    <a-button size="small" type="primary" :loading="quotaAlertForm.saving" @click="saveQuotaAlertSettings()">{{ i18n "quotaDash.saveThresholds" }}</a-button>
                   </div>
                 </div>
                 {{end}}
 
-                <a-empty v-if="!quotaAlerts.rows.length" description="No Quota Notifications Queued"></a-empty>
+                <a-empty v-if="!quotaAlerts.rows.length" description='{{ i18n "quotaDash.noNotifications" }}'></a-empty>
                 <div v-else :style="{ display: 'flex', flexDirection: 'column', gap: '8px' }">
                   <div v-for="n in quotaAlerts.rows" :key="'notif-' + n.id" :style="{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border, #f0f0f0)', paddingBottom: '6px' }">
                     <div style="font-size:12px;">
                       <a-tag :color="n.state === 'sent' ? 'green' : (n.state === 'failed' ? 'red' : 'blue')">[[ n.state ]]</a-tag>
                       <strong>[[ n.title ]]</strong>
-                      <span class="bo-muted">([[ n.eventType ]] · Quota #[[ n.quotaId ]] · Owner #[[ n.ownerUserId ]])</span>
-                      <div class="bo-muted" v-if="n.lastError">Error: [[ n.lastError ]] (retries: [[ n.retryCount ]])</div>
+                      <span class="bo-muted">([[ n.eventType ]] · {{ i18n "quotaDash.quota" }} #[[ n.quotaId ]] · {{ i18n "quotaDash.owner" }} #[[ n.ownerUserId ]])</span>
+                      <div class="bo-muted" v-if="n.lastError">{{ i18n "quotaDash.error" }}: [[ n.lastError ]] ({{ i18n "quotaDash.retries" }}: [[ n.retryCount ]])</div>
                     </div>
-                    <a-button v-if="n.state === 'failed' || n.state === 'pending'" size="small" @click="retryQuotaNotification(n.id)">Retry</a-button>
+                    <a-button v-if="n.state === 'failed' || n.state === 'pending'" size="small" @click="retryQuotaNotification(n.id)">{{ i18n "quotaDash.retry" }}</a-button>
                   </div>
                 </div>
               </a-card>
 
               <a-modal
                 :visible="quotaDetails.visible"
-                :title="'Quota Details: ' + quotaDetails.quotaName"
+                :title="'{{ i18n "quotaDash.detailsTitle" }}: ' + quotaDetails.quotaName"
                 :footer="null"
                 width="820px"
                 :class="themeSwitcher.currentTheme"
