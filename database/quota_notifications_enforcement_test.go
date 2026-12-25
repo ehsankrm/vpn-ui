@@ -187,6 +187,7 @@ func TestQuotaBackendEnforcementLimitsConcurrencyAndUnusedRefund(t *testing.T) {
 		if err := db.Create(&model.Account{Id: 100 + i, Email: em, OwnerAdminID: owner.Id}).Error; err != nil {
 			t.Fatal(err)
 		}
+		if err := db.Create(&model.AccountGroup{AccountID: 100 + i, GroupID: 1_000_003}).Error; err != nil { t.Fatal(err) }
 	}
 
 	var succeeded atomic.Int32
