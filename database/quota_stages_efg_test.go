@@ -416,6 +416,7 @@ func TestStageGMigrationUsesCanonicalGroupIDsForMultiInboundGroup(t *testing.T) 
 	for _, inbound := range inbounds {
 		if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: inbound.Id}).Error; err != nil { t.Fatal(err) }
 	}
+	if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: groupID}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.ResellerClient{Email: account.Email, UserId: resellerID, InboundId: inbounds[0].Id, ChargedBytes: tenGiB}).Error; err != nil { t.Fatal(err) }
 	// InboundID here is only the legacy HOME/display inbound. It must not become
 	// the quota's business scope.
@@ -442,7 +443,7 @@ func TestStageGMigrationUsesCanonicalGroupIDsForMultiInboundGroup(t *testing.T) 
 	}
 }
 
-func TestStageGMigrationSkipsInboundWithoutCanonicalGroupMapping(t *testing.T) {
+func TestStageGMigrationUsesAccountGroupInsteadOfUnmappedAccountInboundProjection(t *testing.T) {
 	db := openStagesEFGTestDB(t)
 	const (
 		ownerID = 1
@@ -452,33 +453,44 @@ func TestStageGMigrationSkipsInboundWithoutCanonicalGroupMapping(t *testing.T) {
 	)
 	for _, user := range []model.User{
 		{Id: ownerID, Username: "owner", IsSuperAdmin: true},
-		{Id: resellerID, Username: "unmapped-group-reseller", IsReseller: true},
+		{Id: resellerID, Username: "account-group-authority-reseller", IsReseller: true},
 	} {
 		if err := db.Create(&user).Error; err != nil { t.Fatal(err) }
 	}
-	if err := db.Create(&model.ClientGroup{ID: groupID, Name: "partial-group"}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.ClientGroup{ID: groupID, Name: "canonical-account-group"}).Error; err != nil { t.Fatal(err) }
 	for _, inbound := range []model.Inbound{
-		{Id: 111, UserId: resellerID, Tag: "mapped", Port: 2111, Protocol: model.VLESS, Enable: true},
-		{Id: 112, UserId: resellerID, Tag: "unmapped", Port: 2112, Protocol: model.VLESS, Enable: true},
+		{Id: 111, UserId: resellerID, Tag: "canonical-group-inbound", Port: 2111, Protocol: model.VLESS, Enable: true},
+		{Id: 112, UserId: resellerID, Tag: "unmapped-serving-projection", Port: 2112, Protocol: model.VLESS, Enable: true},
 	} {
 		if err := db.Create(&inbound).Error; err != nil { t.Fatal(err) }
 	}
 	if err := db.Create(&model.GroupInbound{GroupID: groupID, InboundID: 111}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.ResellerProfile{UserId: resellerID, CreatedBy: ownerID, AllowanceBytes: 2 * tenGiB, SpentBytes: tenGiB}).Error; err != nil { t.Fatal(err) }
-	account := model.Account{Id: 601, OwnerAdminID: resellerID, OwnerConfirmed: true, Email: "unmapped-group@example.test", Enable: true}
+	account := model.Account{Id: 601, OwnerAdminID: resellerID, OwnerConfirmed: true, Email: "account-group-authority@example.test", Enable: true}
 	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
-	if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: 111}).Error; err != nil { t.Fatal(err) }
-	if err := db.Create(&model.ResellerClient{Email: account.Email, UserId: resellerID, InboundId: 111, ChargedBytes: tenGiB}).Error; err != nil { t.Fatal(err) }
-	if err := db.Create(&xray.ClientTraffic{Email: account.Email, InboundId: 111, AllTime: 1}).Error; err != nil { t.Fatal(err) }
+	// The authoritative membership is the canonical Group. The second
+	// AccountInbound is intentionally an unmapped serving projection and must
+	// not change the migration's quota scope.
+	if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: groupID}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&[]model.AccountInbound{
+		{AccountId: account.Id, InboundId: 111},
+		{AccountId: account.Id, InboundId: 112},
+	}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.ResellerClient{Email: account.Email, UserId: resellerID, InboundId: 112, ChargedBytes: tenGiB}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&xray.ClientTraffic{Email: account.Email, InboundId: 112, AllTime: 1}).Error; err != nil { t.Fatal(err) }
 
-	result, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "stage-g-unmapped-group", ActorUserID: ownerID})
-	if err != nil { t.Fatalf("unmapped group should be reported as a skip, not guessed: %v", err) }
-	if result.MigratedQuotas != 0 || len(result.Skipped) != 1 || !strings.Contains(result.Skipped[0].Reason, "no canonical group mapping") {
-		t.Fatalf("expected a fail-closed skip for unmapped owned inbound: %+v", result)
+	result, err := MigrateLegacyQuotasToStageG(db, StageGMigrationOptions{OperationKey: "stage-g-account-group-authority", ActorUserID: ownerID})
+	if err != nil || result.MigratedQuotas != 1 || result.MigratedAllocations != 1 || len(result.Skipped) != 0 {
+		t.Fatalf("AccountGroup must remain authoritative despite an unmapped AccountInbound projection: result=%+v err=%v", result, err)
+	}
+	var allocation model.QuotaAllocation
+	if err := db.Where("quota_id = ? AND account_id = ?", result.CreatedQuotaIDs[0], account.Id).First(&allocation).Error; err != nil { t.Fatal(err) }
+	if allocation.GroupID != groupID {
+		t.Fatalf("allocation used serving Inbound ID instead of AccountGroup ID: got=%d want=%d", allocation.GroupID, groupID)
 	}
 	var count int64
-	if err := db.Model(&model.Quota{}).Count(&count).Error; err != nil || count != 0 {
-		t.Fatalf("unmapped inbound must not create quota: count=%d err=%v", count, err)
+	if err := db.Model(&model.QuotaGroupScope{}).Where("quota_id = ? AND group_id = ?", result.CreatedQuotaIDs[0], groupID).Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("expected exactly one canonical quota group scope: count=%d err=%v", count, err)
 	}
 }
 
