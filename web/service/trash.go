@@ -64,8 +64,9 @@ type trashSnapshot struct {
 	ReadPositions          []trashRow
 	Clients                []trashClientSnapshot
 	OwnedInbounds          []trashReference
-	ManagedRepresentatives []int
-	HandedOverClients      []trashRow
+	ManagedRepresentatives      []int
+	HandedOverClients           []trashRow
+	UnconfirmedInferredAccounts []trashRow
 }
 
 func trashRows(tx *gorm.DB, table, where string, args ...any) ([]trashRow, error) {
