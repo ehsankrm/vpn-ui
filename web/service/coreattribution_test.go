@@ -1,11 +1,13 @@
 package service
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"github.com/mhsanaei/3x-ui/v2/xray"
+	"gorm.io/gorm/clause"
 )
 
 // Attributing the bytes Xray reports without an inbound on them.
@@ -33,12 +35,35 @@ func seedAccountOn(t *testing.T, svc *AccountService, email string, inbounds ...
 	account.VpnUsername = "login-" + email
 	account.Password = "pw-" + email
 	account.UUID = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
-	if err := database.GetDB().Save(account).Error; err != nil {
+	db := database.GetDB()
+	if err := db.Save(account).Error; err != nil {
 		t.Fatalf("save account: %v", err)
 	}
 	ids := make([]int, 0, len(inbounds))
 	for _, in := range inbounds {
 		ids = append(ids, in.Id)
+		// Keep fixture Group IDs distinct from Inbound IDs so core ledger attribution
+		// uses a real canonical GroupInbound link without conflating the two domains.
+		groupID := 1_000_000 + in.Id
+		if db.Migrator().HasTable(&model.ClientGroup{}) && db.Migrator().HasTable(&model.GroupInbound{}) {
+			if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.ClientGroup{
+				ID: groupID, Name: fmt.Sprintf("core-attr-group-%d", groupID),
+			}).Error; err != nil {
+				t.Fatalf("create test client group %d: %v", groupID, err)
+			}
+			if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.GroupInbound{
+				GroupID: groupID, InboundID: in.Id,
+			}).Error; err != nil {
+				t.Fatalf("create test group inbound link (%d->%d): %v", groupID, in.Id, err)
+			}
+			if db.Migrator().HasTable(&model.AccountGroup{}) {
+				if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.AccountGroup{
+					AccountID: account.Id, GroupID: groupID,
+				}).Error; err != nil {
+					t.Fatalf("create test account group membership (%d->%d): %v", account.Id, groupID, err)
+				}
+			}
+		}
 	}
 	if _, err := svc.ApplyMemberships(email, ids, nil, true); err != nil {
 		t.Fatalf("ApplyMemberships: %v", err)
