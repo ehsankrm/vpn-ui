@@ -167,49 +167,9 @@ func ensureStageEInboundGroupMapping(t *testing.T, db *gorm.DB, inboundID int) {
 	ensureStageGTestInboundGroupMapping(t, db, inboundID, owner.Id)
 }
 
-func ensureStageGTestAccountGroupMemberships(t *testing.T, db *gorm.DB) {
-	t.Helper()
-	if !db.Migrator().HasTable(&model.AccountGroup{}) {
-		if err := db.AutoMigrate(&model.AccountGroup{}); err != nil {
-			t.Fatalf("automigrate account_groups fixture: %v", err)
-		}
-	}
-	inboundToGroup, err := loadStageGInboundGroupMap(db)
-	if err != nil {
-		t.Fatalf("load canonical fixture inbound/group mappings: %v", err)
-	}
-	type accountInboundRow struct {
-		AccountID int
-		InboundID int
-	}
-	var rows []accountInboundRow
-	if err := db.Model(&model.AccountInbound{}).Select("account_id, inbound_id").Find(&rows).Error; err != nil {
-		t.Fatalf("load legacy serving rows for fixture conversion: %v", err)
-	}
-	for _, row := range rows {
-		groupID, ok := inboundToGroup[row.InboundID]
-		if !ok {
-			// Deliberately unmapped inbounds stay unmapped; never synthesize a group.
-			continue
-		}
-		var existing model.AccountGroup
-		err := db.Where("account_id = ? AND group_id = ?", row.AccountID, groupID).First(&existing).Error
-		if err == nil {
-			continue
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			t.Fatalf("check canonical account/group fixture membership: %v", err)
-		}
-		if err := db.Create(&model.AccountGroup{AccountID: row.AccountID, GroupID: groupID}).Error; err != nil {
-			t.Fatalf("create canonical account/group fixture membership: %v", err)
-		}
-	}
-}
-
 func migrateStageGForTest(t *testing.T, db *gorm.DB, opts StageGMigrationOptions) (*StageGMigrationResult, error) {
 	t.Helper()
 	ensureStageGTestGroupMappings(t, db)
-	ensureStageGTestAccountGroupMemberships(t, db)
 	return MigrateLegacyQuotasToStageG(db, opts)
 }
 
@@ -1095,6 +1055,7 @@ func TestStageGMigrationPreservesActiveClientChargedBytesAndHistory(t *testing.T
 	if err := db.Create(&model.AccountInbound{AccountId: 10, InboundId: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Create(&model.AccountGroup{AccountID: 10, GroupID: 1_000_001}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.ResellerClient{
 		UserId: 2, Email: "active@example.test", ChargedBytes: 20 * giB,
 	}).Error; err != nil {
@@ -1605,6 +1566,7 @@ func TestStageGMigrationPreservesActiveAllocationReservations(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Create(&model.AccountGroup{AccountID: accountID, GroupID: 1_000_007}).Error; err != nil { t.Fatal(err) }
 	disabledMembership := false
 	if err := db.Create(&model.AccountInbound{
 		AccountId: accountID, InboundId: 8, Enable: &disabledMembership,
@@ -2007,6 +1969,7 @@ func TestStageGMigrationRejectsInt64OverflowInLegacyCounters(t *testing.T) {
 			accountID := 10 + i
 			if err := db.Create(&model.Account{Id: accountID, Email: email, OwnerAdminID: 2}).Error; err != nil { t.Fatal(err) }
 			if err := db.Create(&model.AccountInbound{AccountId: accountID, InboundId: 1}).Error; err != nil { t.Fatal(err) }
+			if err := db.Create(&model.AccountGroup{AccountID: accountID, GroupID: 1_000_001}).Error; err != nil { t.Fatal(err) }
 			if err := db.Create(&model.ResellerClient{UserId: 2, Email: email, ChargedBytes: 1}).Error; err != nil { t.Fatal(err) }
 		}
 		traffic := []xray.ClientTraffic{
@@ -2312,6 +2275,10 @@ func TestStageGMigrationCreatesNonExpiringAdminInitialQuota(t *testing.T) {
 	for _, inboundID := range []int{81, 82} {
 		if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: inboundID}).Error; err != nil { t.Fatal(err) }
 	}
+	if err := db.Create(&[]model.AccountGroup{
+		{AccountID: account.Id, GroupID: 881},
+		{AccountID: account.Id, GroupID: 882},
+	}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&xray.ClientTraffic{
 		Email: account.Email, InboundId: 81, Total: tenGiB, Up: oneGiB, Down: twoGiB, Enable: true,
 	}).Error; err != nil { t.Fatal(err) }
@@ -2370,6 +2337,7 @@ func TestStageGMigrationCreatesInitialQuotaForConsumptionBasedRepresentative(t *
 	account := model.Account{Id: 99, Email: "consumption-client@example.test", TotalGB: tenGiB}
 	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: 91}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: 1_000_091}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.ResellerClient{
 		Email: account.Email, UserId: rep.Id, InboundId: 91, AllTimeBase: 5 * oneGiB,
 	}).Error; err != nil { t.Fatal(err) }
@@ -2407,6 +2375,7 @@ func TestStageGMigrationUsesClientQuotaWhenPrepaidRepresentativeBalanceIsZero(t 
 	account := model.Account{Id: 109, Email: "zero-balance-client@example.test", TotalGB: tenGiB}
 	if err := db.Create(&account).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.AccountInbound{AccountId: account.Id, InboundId: 101}).Error; err != nil { t.Fatal(err) }
+	if err := db.Create(&model.AccountGroup{AccountID: account.Id, GroupID: 1_000_101}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&model.ResellerClient{Email: account.Email, UserId: rep.Id, InboundId: 101}).Error; err != nil { t.Fatal(err) }
 	if err := db.Create(&xray.ClientTraffic{Email: account.Email, InboundId: 101, Total: tenGiB, Up: oneGiB, Enable: true}).Error; err != nil { t.Fatal(err) }
 
