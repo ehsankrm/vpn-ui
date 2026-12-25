@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/mhsanaei/3x-ui/v2/database"
 	"gorm.io/driver/sqlite"
@@ -211,11 +212,18 @@ func validateBackup(path, dbPath, expectedSHA256 string) (string, error) {
 	if backup == dbPath {
 		return "", errors.New("--backup must not be the database itself")
 	}
-	info, err := os.Lstat(backup)
+	// Open once with O_NOFOLLOW and verify metadata on the open file descriptor
+	// to eliminate TOCTOU swaps between stat, hashing, and SQLite integrity_check.
+	f, err := os.OpenFile(backup, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return "", fmt.Errorf("verified backup is not accessible: %w", err)
 	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() == 0 {
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", fmt.Errorf("stat verified backup: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 {
 		return "", errors.New("--backup must be a non-empty regular file and must not be a symlink")
 	}
 	dbInfo, err := os.Stat(dbPath)
@@ -225,16 +233,30 @@ func validateBackup(path, dbPath, expectedSHA256 string) (string, error) {
 	if os.SameFile(info, dbInfo) {
 		return "", errors.New("--backup must be a separate file, not a hard link to the database")
 	}
-	sum, err := fileSHA256(backup)
+
+	tmp, err := os.CreateTemp("", "stageg-backup-verify-*.db")
 	if err != nil {
-		return "", fmt.Errorf("hash verified backup: %w", err)
+		return "", fmt.Errorf("create temp file for backup verification: %w", err)
 	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+
+	h := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(tmp, h), f); err != nil {
+		_ = tmp.Close()
+		return "", fmt.Errorf("read and hash verified backup: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return "", fmt.Errorf("close temp backup copy: %w", err)
+	}
+	sum := hex.EncodeToString(h.Sum(nil))
 	if want := strings.ToLower(strings.TrimSpace(expectedSHA256)); want != "" && sum != want {
 		return "", fmt.Errorf("--backup-sha256 mismatch: got %s, want %s", sum, want)
 	}
-	bdb, err := openDB(backup, true)
+
+	bdb, err := openDB(tmpPath, true)
 	if err != nil {
-		return "", fmt.Errorf("open verified backup read-only: %w", err)
+		return "", fmt.Errorf("open verified backup copy read-only: %w", err)
 	}
 	defer closeDB(bdb)
 	var checks []string
@@ -245,19 +267,6 @@ func validateBackup(path, dbPath, expectedSHA256 string) (string, error) {
 		return "", fmt.Errorf("backup failed SQLite integrity_check: %v", checks)
 	}
 	return sum, nil
-}
-
-func fileSHA256(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func openDB(path string, readOnly bool) (*gorm.DB, error) {
