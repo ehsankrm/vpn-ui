@@ -20,8 +20,10 @@ jobs:
         include:
           - arch: amd64
             runner: ubuntu-24.04
+            elf_expect: "x86-64"
           - arch: arm64
             runner: ubuntu-24.04-arm
+            elf_expect: "ARM aarch64"
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -32,8 +34,11 @@ jobs:
             cmake gcc g++ make pkgconf \
             libncurses5-dev libssl-dev libsodium-dev libreadline-dev zlib1g-dev \
             xz-utils curl file
+          cmake --version | head -n 1
+          gcc --version | head -n 1
+          openssl version
 
-      - name: Download and verify official SoftEtherVPN-5.2.5192.tar.xz
+      - name: Download and verify official SoftEtherVPN-5.2.5192.tar.xz and compatible oqs-provider 0.10.0
         run: |
           set -euo pipefail
           URL="https://github.com/SoftEtherVPN/SoftEtherVPN/releases/download/5.2.5192/SoftEtherVPN-5.2.5192.tar.xz"
@@ -43,13 +48,25 @@ jobs:
           mkdir -p src
           tar -xJf SoftEtherVPN-5.2.5192.tar.xz -C src --strip-components=1
 
+          # SoftEtherVPN 5.2.5192 bundles liboqs 0.14.0 (94b421ebb8, 2025-07-10) with
+          # a mismatched newer oqs-provider (7b8df2611d, 2026-11-18). Replace with the
+          # pinned compatible oqs-provider 0.10.0 commit (f076e91faa, used by 5.2.5189)
+          # so Post-Quantum stays enabled on both amd64 and arm64.
+          OQS_COMMIT="f076e91faab88871ff1973db0287cc6e4b94c4b0"
+          OQS_SHA="dd9ef7c405960915b15e13b0513d66072470b5e9845daf3938b1fc6ebca38ac3"
+          curl -fSL --retry 3 -o oqs-provider.tar.gz "https://github.com/open-quantum-safe/oqs-provider/archive/${OQS_COMMIT}.tar.gz"
+          echo "${OQS_SHA}  oqs-provider.tar.gz" | sha256sum -c -
+          rm -rf src/src/Mayaqua/3rdparty/oqs-provider
+          mkdir -p src/src/Mayaqua/3rdparty/oqs-provider
+          tar -xzf oqs-provider.tar.gz -C src/src/Mayaqua/3rdparty/oqs-provider --strip-components=1
+
       - name: Configure and build vpnserver, vpncmd, and hamcore-archive-build
         run: |
           set -euo pipefail
           cmake -S src -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --target vpnserver vpncmd hamcore-archive-build -j"$(nproc)"
 
-      - name: Verify CMake output artifacts in BUILD_DIRECTORY
+      - name: Verify CMake output artifacts and vpncmd CLI
         run: |
           set -euo pipefail
           for f in build/vpnserver build/vpncmd build/hamcore.se2; do
@@ -57,5 +74,7 @@ jobs:
           done
           ls -lh build/vpnserver build/vpncmd build/hamcore.se2
           file build/vpnserver build/vpncmd build/hamcore.se2
+          file build/vpnserver | grep -q "${{ matrix.elf_expect }}"
+          file build/vpncmd | grep -q "${{ matrix.elf_expect }}"
           sha256sum build/vpnserver build/vpncmd build/hamcore.se2
-          ./build/vpncmd /HELP | head -n 20 || true
+          ./build/vpncmd /HELP | head -n 25

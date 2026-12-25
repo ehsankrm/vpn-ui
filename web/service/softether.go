@@ -1094,8 +1094,17 @@ func defaultCheckPkgConfig(lib string) error {
 }
 
 // installSoftEtherArtifactsTransactionally stages all artifacts, backs up any
-// existing files, and replaces them with full rollback on any failure (restoring
-// prior versions on upgrade, or removing newly placed files on fresh install).
+// existing regular files, and replaces them with rollback on failure.
+//
+// Security & durability invariants:
+//   - Fails closed if any destination path is a symlink, directory, or other
+//     non-regular file (never follows symlinks or overwrites unexpected types).
+//   - Stages and validates every new artifact before modifying any active file.
+//   - Aggregates and returns any rollback restore/remove failure (never silent).
+//
+// Limitation: multi-file os.Rename is NOT crash-atomic across sudden power loss
+// between individual renames (unlike a versioned-directory symlink swap, which
+// requires changing vpnserver's runtime path layout / systemd ExecStart).
 func installSoftEtherArtifactsTransactionally(installDir string, artifacts []softetherArtifactSpec, renameFn func(oldpath, newpath string) error) error {
 	if renameFn == nil {
 		renameFn = os.Rename
@@ -1103,7 +1112,17 @@ func installSoftEtherArtifactsTransactionally(installDir string, artifacts []sof
 	if err := os.MkdirAll(installDir, 0o755); err != nil {
 		return err
 	}
-	// Phase 1: Validate and stage every artifact before touching any active file.
+	// Phase 1: Validate destinations (fail-closed on symlink/dir/special file) and stage all artifacts.
+	for _, a := range artifacts {
+		dst := filepath.Join(installDir, a.name)
+		if info, err := os.Lstat(dst); err == nil {
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("softether destination path is not a regular file (%s): mode=%s (fail-closed)", dst, info.Mode().String())
+			}
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("softether stat destination (%s): %w", dst, err)
+		}
+	}
 	stagedPaths := make([]string, len(artifacts))
 	cleanupStaged := func() {
 		for _, p := range stagedPaths {
@@ -1149,7 +1168,7 @@ func installSoftEtherArtifactsTransactionally(installDir string, artifacts []sof
 		}
 	}
 
-	// Phase 2: Back up any pre-existing active files.
+	// Phase 2: Back up any pre-existing active regular files.
 	type backupRecord struct {
 		dst     string
 		bakPath string
@@ -1166,7 +1185,12 @@ func installSoftEtherArtifactsTransactionally(installDir string, artifacts []sof
 	for i, a := range artifacts {
 		dst := filepath.Join(installDir, a.name)
 		rec := backupRecord{dst: dst}
-		if info, err := os.Lstat(dst); err == nil && info.Mode().IsRegular() {
+		if info, err := os.Lstat(dst); err == nil {
+			if !info.Mode().IsRegular() {
+				cleanupBackups()
+				cleanupStaged()
+				return fmt.Errorf("softether destination changed to non-regular file (%s): mode=%s (fail-closed)", dst, info.Mode().String())
+			}
 			data, rErr := os.ReadFile(dst)
 			if rErr != nil {
 				cleanupBackups()
@@ -1191,25 +1215,38 @@ func installSoftEtherArtifactsTransactionally(installDir string, artifacts []sof
 			_ = os.Chmod(bakPath, info.Mode()&0o777)
 			rec.bakPath = bakPath
 			rec.existed = true
+		} else if !os.IsNotExist(err) {
+			cleanupBackups()
+			cleanupStaged()
+			return err
 		}
 		backups[i] = rec
 	}
 
-	// Phase 3: Commit renames with full rollback of all already-applied entries on failure.
+	// Phase 3: Commit renames with explicit rollback error propagation.
 	applied := 0
 	for i, a := range artifacts {
 		dst := filepath.Join(installDir, a.name)
 		if err := renameFn(stagedPaths[i], dst); err != nil {
+			var rollbackErrs []string
 			for j := applied - 1; j >= 0; j-- {
 				if backups[j].existed {
-					_ = os.Rename(backups[j].bakPath, backups[j].dst)
-					backups[j].bakPath = ""
+					if rbErr := renameFn(backups[j].bakPath, backups[j].dst); rbErr != nil {
+						rollbackErrs = append(rollbackErrs, fmt.Sprintf("restore %s failed: %v", backups[j].dst, rbErr))
+					} else {
+						backups[j].bakPath = ""
+					}
 				} else {
-					_ = os.Remove(backups[j].dst)
+					if rmErr := os.Remove(backups[j].dst); rmErr != nil && !os.IsNotExist(rmErr) {
+						rollbackErrs = append(rollbackErrs, fmt.Sprintf("remove %s failed: %v", backups[j].dst, rmErr))
+					}
 				}
 			}
 			cleanupBackups()
 			cleanupStaged()
+			if len(rollbackErrs) > 0 {
+				return fmt.Errorf("softether transactional replace failed at %s: %w; ROLLBACK ERRORS: %s", a.name, err, strings.Join(rollbackErrs, "; "))
+			}
 			return fmt.Errorf("softether transactional replace failed at %s (rolled back %d applied): %w", a.name, applied, err)
 		}
 		stagedPaths[i] = ""
@@ -1219,8 +1256,47 @@ func installSoftEtherArtifactsTransactionally(installDir string, artifacts []sof
 	return nil
 }
 
+const (
+	// SoftEtherVPN 5.2.5192 bundles liboqs 0.14.0 (94b421ebb8, 2025-07-10) together
+	// with a mismatched newer oqs-provider (7b8df2611d, 2026-11-18). Pinning
+	// oqs-provider 0.10.0 (f076e91faa, the exact commit used in SoftEther 5.2.5189)
+	// restores API compatibility while keeping Post-Quantum support enabled.
+	softetherOQSProviderCommit = "f076e91faab88871ff1973db0287cc6e4b94c4b0"
+	softetherOQSProviderURL    = "https://github.com/open-quantum-safe/oqs-provider/archive/" + softetherOQSProviderCommit + ".tar.gz"
+	softetherOQSProviderSHA256 = "dd9ef7c405960915b15e13b0513d66072470b5e9845daf3938b1fc6ebca38ac3"
+)
+
+func replaceMismatchedOQSProvider(srcDir string, emit func(ProvisionStep)) error {
+	oqsDir := filepath.Join(srcDir, "src", "Mayaqua", "3rdparty", "oqs-provider")
+	if _, err := os.Stat(oqsDir); err != nil {
+		return nil
+	}
+	tmpTar, err := os.CreateTemp(srcDir, "oqs-provider-*.tar.gz")
+	if err != nil {
+		return err
+	}
+	tarPath := tmpTar.Name()
+	_ = tmpTar.Close()
+	defer os.Remove(tarPath)
+	emit(ProvisionStep{Name: "softether oqs-provider", OK: true, Msg: "fetching pinned compatible oqs-provider " + softetherOQSProviderCommit[:10]})
+	if err := downloadAndVerifySHA256(softetherOQSProviderURL, tarPath, softetherOQSProviderSHA256); err != nil {
+		return fmt.Errorf("failed fetching compatible oqs-provider: %w", err)
+	}
+	stageOQS := filepath.Join(srcDir, ".oqs-provider-stage")
+	if err := extractSoftEtherTarball(tarPath, stageOQS); err != nil {
+		return fmt.Errorf("failed extracting compatible oqs-provider: %w", err)
+	}
+	if err := os.RemoveAll(oqsDir); err != nil {
+		return err
+	}
+	return os.Rename(stageOQS, oqsDir)
+}
+
 func buildAndStageSoftEtherFromSource(srcDir, installDir string, emit func(ProvisionStep)) error {
 	if err := checkSoftEtherBuildPrerequisites(exec.LookPath, defaultCheckPkgConfig); err != nil {
+		return err
+	}
+	if err := replaceMismatchedOQSProvider(srcDir, emit); err != nil {
 		return err
 	}
 	buildDir := filepath.Join(srcDir, "build")

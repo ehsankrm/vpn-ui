@@ -241,6 +241,61 @@ func TestSoftEtherTransactionalInstallRollback(t *testing.T) {
 			t.Fatalf("active hamcore.se2 was modified: %q", string(got))
 		}
 	})
+
+	t.Run("fails closed when destination is a symlink", func(t *testing.T) {
+		buildDir := t.TempDir()
+		installDir := t.TempDir()
+		outside := filepath.Join(t.TempDir(), "secret.txt")
+		if err := os.WriteFile(outside, []byte("untouched"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(installDir, "vpnserver")); err != nil {
+			t.Fatal(err)
+		}
+		if err := installSoftEtherArtifactsTransactionally(installDir, makeArtifacts(t, buildDir, "new"), os.Rename); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+			t.Fatalf("expected fail-closed error for symlink destination, got %v", err)
+		}
+		got, _ := os.ReadFile(outside)
+		if string(got) != "untouched" {
+			t.Fatalf("symlink target was modified: %q", string(got))
+		}
+	})
+
+	t.Run("fails closed when destination is a directory", func(t *testing.T) {
+		buildDir := t.TempDir()
+		installDir := t.TempDir()
+		if err := os.Mkdir(filepath.Join(installDir, "vpncmd"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := installSoftEtherArtifactsTransactionally(installDir, makeArtifacts(t, buildDir, "new"), os.Rename); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+			t.Fatalf("expected fail-closed error for directory destination, got %v", err)
+		}
+	})
+
+	t.Run("surfaces rollback restore errors instead of swallowing them", func(t *testing.T) {
+		buildDir := t.TempDir()
+		installDir := t.TempDir()
+		if err := installSoftEtherArtifactsTransactionally(installDir, makeArtifacts(t, buildDir, "v1"), os.Rename); err != nil {
+			t.Fatal(err)
+		}
+		newBuild := t.TempDir()
+		calls := 0
+		failReplaceAndRestore := func(oldp, newp string) error {
+			calls++
+			// 1st call replaces vpnserver (succeeds); 2nd fails vpncmd; 3rd is rollback restore of vpnserver (fails).
+			if calls == 2 {
+				return errors.New("simulated replace failure")
+			}
+			if calls == 3 {
+				return errors.New("simulated restore failure")
+			}
+			return os.Rename(oldp, newp)
+		}
+		err := installSoftEtherArtifactsTransactionally(installDir, makeArtifacts(t, newBuild, "v2"), failReplaceAndRestore)
+		if err == nil || !strings.Contains(err.Error(), "ROLLBACK ERRORS") || !strings.Contains(err.Error(), "simulated restore failure") {
+			t.Fatalf("expected explicit rollback error propagation, got %v", err)
+		}
+	})
 }
 
 func writeTarGzFixture(t *testing.T, entries []struct {
