@@ -328,6 +328,7 @@ jobs:
     needs: [release, core_checks, panel_checks, browser_checks]
     if: >-
       ${{ !cancelled() && inputs.publish &&
+          github.ref == 'refs/heads/release/v1.1.4-final' &&
           (inputs.verified_run != '' ||
             (needs.release.result == 'success' && needs.core_checks.result == 'success' &&
              needs.panel_checks.result == 'success' && needs.browser_checks.result == 'success')) }}
@@ -345,19 +346,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERIFIED_RUN: ${{ inputs.verified_run }}
         run: |
+          if [[ "${GITHUB_REF:-}" != "refs/heads/release/v1.1.4-final" ]]; then
+            echo "Refusing to publish from ref '${GITHUB_REF:-}'; only refs/heads/release/v1.1.4-final is allowed." >&2
+            exit 1
+          fi
           run_id="${VERIFIED_RUN:-$GITHUB_RUN_ID}"
           if [[ -n "$VERIFIED_RUN" ]]; then
             [[ "$run_id" =~ ^[0-9]+$ ]]
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" |
               jq -e --arg repo "$GITHUB_REPOSITORY" '
-                .path == ".github/workflows/release.yml" and .head_branch == "main" and
+                .path == ".github/workflows/release.yml" and .head_branch == "release/v1.1.4-final" and
                 .head_repository.full_name == $repo and .status == "completed" and .conclusion == "success"
               ' >/dev/null
           fi
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
@@ -429,7 +434,7 @@ jobs:
               tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_sha" --jq '.object.sha')"
             fi
             git merge-base --is-ancestor "$tag_sha" "$RELEASE_COMMIT" || {
-              echo "Existing tag $tag is not part of the selected main-branch history."
+              echo "Existing tag $tag is not part of the selected release/v1.1.4-final branch history."
               exit 1
             }
             if [[ -n "$VERIFIED_RUN" ]]; then
