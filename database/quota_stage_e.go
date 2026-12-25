@@ -285,7 +285,10 @@ func RecordCoreQuotaLedgerTx(tx *gorm.DB, sourceKey string, records []*xray.Clie
 
 		// Core counters identify a technical Inbound. Quota ownership is group-scoped,
 		// so resolve the canonical GroupID from GroupInbound before matching
-		// allocations or quota scopes.
+		// allocations or quota scopes. When the GroupInbound table exists, an
+		// unmapped or multiply-mapped inbound MUST fail closed and never fall back
+		// to using InboundId as GroupID. Only an old pre-group schema lacking the
+		// GroupInbound table altogether keeps the legacy fallback.
 		groupID := rec.InboundId
 		if tx.Migrator().HasTable(&model.GroupInbound{}) {
 			var groupIDs []int
@@ -294,9 +297,12 @@ func RecordCoreQuotaLedgerTx(tx *gorm.DB, sourceKey string, records []*xray.Clie
 			}
 			switch len(groupIDs) {
 			case 1:
+				if groupIDs[0] <= 0 {
+					return fmt.Errorf("core quota attribution: inbound %d has invalid group mapping %d", rec.InboundId, groupIDs[0])
+				}
 				groupID = groupIDs[0]
 			case 0:
-				// Leave groupID as-is only for unmapped pre-group fixtures.
+				return fmt.Errorf("core quota attribution: inbound %d has no canonical group mapping", rec.InboundId)
 			default:
 				return fmt.Errorf("core quota attribution: inbound %d has %d group mappings", rec.InboundId, len(groupIDs))
 			}
