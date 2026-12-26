@@ -123,7 +123,7 @@ func TestNodeRealDataPlane(t *testing.T) {
 			// The target is a loopback test server; stock routing deliberately blocks
 			// private destinations. Permit them only in this synthetic fixture.
 			snap.Template = strings.ReplaceAll(snap.Template, `"outboundTag": "blocked"`, `"outboundTag": "direct"`)
-			snap.Template = strings.ReplaceAll(snap.Template, `"domainStrategy": "AsIs"`, `"domainStrategy": "AsIs", "ipsBlocked": []`)
+			snap.Template = strings.ReplaceAll(snap.Template, `"domainStrategy": "AsIs"`, `"domainStrategy": "AsIs", "ipsBlocked": [], "finalRules": [{"action": "allow", "ip": ["127.0.0.1/32"]}]`)
 			json.NewEncoder(w).Encode(snap)
 			return
 		}
