@@ -2854,6 +2854,11 @@ save = "Save"
 delete = "Delete"
 
 [pages.subReseller]
+phChildUserId = "ID pengguna anak"
+phGroupIds = "ID grup (1,2)"
+phDownKbps = "Unduh kbps"
+phUpKbps = "Unggah kbps"
+phOwnerUserId = "ID pengguna pemilik"
 title = "Sub-Resellers"
 createSubReseller = "Create Sub-Reseller"
 transferCredit = "Transfer Credit"

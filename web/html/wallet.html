@@ -423,24 +423,24 @@
         <div class="wl-section-grid">
           <div>
             <h4>{{ i18n "pages.subReseller.createSubReseller" }}</h4>
-            <a-input-number v-model="subForm.childUserId" :min="1" placeholder="Child User ID" style="width:100%;margin-bottom:6px;"></a-input-number>
-            <a-input v-model="subForm.groupIdsText" placeholder="Group IDs (1,2)" style="margin-bottom:6px;"></a-input>
+            <a-input-number v-model="subForm.childUserId" :min="1" placeholder="{{ i18n "pages.subReseller.phChildUserId" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <a-input v-model="subForm.groupIdsText" placeholder="{{ i18n "pages.subReseller.phGroupIds" }}" style="margin-bottom:6px;"></a-input>
             <div style="display:flex;gap:6px;margin-bottom:6px;">
-              <a-input-number v-model="subForm.maxDownloadKbps" :min="0" placeholder="Down kbps" style="width:50%;"></a-input-number>
-              <a-input-number v-model="subForm.maxUploadKbps" :min="0" placeholder="Up kbps" style="width:50%;"></a-input-number>
+              <a-input-number v-model="subForm.maxDownloadKbps" :min="0" placeholder="{{ i18n "pages.subReseller.phDownKbps" }}" style="width:50%;"></a-input-number>
+              <a-input-number v-model="subForm.maxUploadKbps" :min="0" placeholder="{{ i18n "pages.subReseller.phUpKbps" }}" style="width:50%;"></a-input-number>
             </div>
             <a-button type="primary" block @click="createSubReseller">{{ i18n "pages.wallet.save" }}</a-button>
           </div>
           <div>
             <h4>{{ i18n "pages.subReseller.transferCredit" }}</h4>
-            <a-input-number v-model="transferForm.childId" :min="1" placeholder="Child User ID" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <a-input-number v-model="transferForm.childId" :min="1" placeholder="{{ i18n "pages.subReseller.phChildUserId" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
             <a-input-number v-model="transferForm.amount" :min="1" placeholder="{{ i18n "pages.wallet.amount" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
             <a-input-number v-model="transferForm.durationDays" :min="0" placeholder="{{ i18n "pages.wallet.durationDays" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
             <a-button type="primary" block @click="transferSubCredit">{{ i18n "pages.subReseller.transferCredit" }}</a-button>
           </div>
           <div v-if="isPanelOwner">
             <h4>{{ i18n "pages.subReseller.policyTitle" }}</h4>
-            <a-input-number v-model="policyForm.ownerId" :min="1" placeholder="Owner User ID" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <a-input-number v-model="policyForm.ownerId" :min="1" placeholder="{{ i18n "pages.subReseller.phOwnerUserId" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
             <div style="margin-bottom:6px;"><a-checkbox v-model="policyForm.canCreateResellers">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox></div>
             <div style="display:flex;gap:6px;margin-bottom:6px;">
               <a-input-number v-model="policyForm.maxSubResellers" :min="0" placeholder="{{ i18n "pages.subReseller.maxSubResellers" }}" style="width:50%;"></a-input-number>

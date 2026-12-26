@@ -2855,6 +2855,11 @@ save = "Save"
 delete = "Delete"
 
 [pages.subReseller]
+phChildUserId = "ID người dùng con"
+phGroupIds = "ID nhóm (1,2)"
+phDownKbps = "Tải xuống kbps"
+phUpKbps = "Tải lên kbps"
+phOwnerUserId = "ID người dùng chủ sở hữu"
 title = "Sub-Resellers"
 createSubReseller = "Create Sub-Reseller"
 transferCredit = "Transfer Credit"

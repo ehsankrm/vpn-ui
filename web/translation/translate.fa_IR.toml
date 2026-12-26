@@ -2867,6 +2867,11 @@ save = "ذخیره"
 delete = "حذف"
 
 [pages.subReseller]
+phChildUserId = "شناسه کاربر فرزند"
+phGroupIds = "شناسه گروه‌ها (1,2)"
+phDownKbps = "سرعت دانلود (kbps)"
+phUpKbps = "سرعت آپلود (kbps)"
+phOwnerUserId = "شناسه کاربر مالک"
 title = "زیرنماینده‌ها"
 createSubReseller = "ایجاد زیرنماینده"
 transferCredit = "انتقال اتمی اعتبار"

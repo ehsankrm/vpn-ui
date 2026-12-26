@@ -2854,6 +2854,11 @@ save = "Save"
 delete = "Delete"
 
 [pages.subReseller]
+phChildUserId = "子使用者 ID"
+phGroupIds = "群組 ID (1,2)"
+phDownKbps = "下行 kbps"
+phUpKbps = "上行 kbps"
+phOwnerUserId = "擁有者使用者 ID"
 title = "Sub-Resellers"
 createSubReseller = "Create Sub-Reseller"
 transferCredit = "Transfer Credit"

@@ -18,3 +18,13 @@
 ## Real Hardware / External Tests
 - Ubuntu 24.04 live server runtime test: `NOT RUN`
 - Android 12+ / iOS native IKEv2 device test: `NOT RUN`
+
+## Finalization (2026-12-26)
+- PR #73 merged into release/v1.1.6 (merge 9c20b24e). PR #72 intentionally NOT merged (its head is release/v1.1.6; base release/v1.1.4-final stays untouched).
+- PR #71 (Xray-core v26.12.22) retargeted to release/v1.1.6, release synced in (b5971b0); Panel regression 51921290910 + 51921317701 and Quota Stage D-H 51921320267 (incl. patched-xray-core-e2e): SUCCESS; merged as 449de35.
+- xl2tpd pinned to v1.3.21 (build/backend/build.sh).
+- Sub-reseller form placeholders localized (13 locales, parity tests pass).
+- SoftEther 5.2.5192: already latest, untouched.
+- telemt: submodule at 1e6549df; upstream telemt has 3.5.17, but vpn-ui-telemt fork is not writable (403) -> BLOCKED, not updated.
+- AmneziaWG: vendored awgsrc is a patched fork (PACKAGE_VERSION 1.0.0); upstream kernel module v3.1.20261113. Not updated (needs kernel-compat testing on Ubuntu 24.04) -> deferred.
+- NOT RUN: Ubuntu 24.04 server tests; Android/iOS device tests (IKEv2 RSA/PSK, SoftEther); real Chromium run of /panel/wallet.

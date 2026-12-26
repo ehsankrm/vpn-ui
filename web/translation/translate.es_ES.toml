@@ -2855,6 +2855,11 @@ save = "Save"
 delete = "Delete"
 
 [pages.subReseller]
+phChildUserId = "ID de usuario hijo"
+phGroupIds = "IDs de grupos (1,2)"
+phDownKbps = "Bajada kbps"
+phUpKbps = "Subida kbps"
+phOwnerUserId = "ID de usuario propietario"
 title = "Sub-Resellers"
 createSubReseller = "Create Sub-Reseller"
 transferCredit = "Transfer Credit"
