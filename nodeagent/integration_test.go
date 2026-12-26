@@ -160,7 +160,17 @@ func TestNodeRealDataPlane(t *testing.T) {
 				t.Logf("DIAG live xrayAPI.Init(62790) err=%v", err)
 			} else {
 				traffics, clients, err := probe.GetTraffic(false)
-				t.Logf("DIAG live xrayAPI.GetTraffic err=%v traffics=%+v clients=%+v", err, traffics, clients)
+				t.Logf("DIAG live xrayAPI.GetTraffic err=%v nTraffics=%d nClients=%d", err, len(traffics), len(clients))
+				for i, tr := range traffics {
+					if tr != nil {
+						t.Logf("DIAG live traffic[%d]=%+v", i, *tr)
+					}
+				}
+				for i, cl := range clients {
+					if cl != nil {
+						t.Logf("DIAG live client[%d]=%+v", i, *cl)
+					}
+				}
 				probe.Close()
 			}
 		}
@@ -178,10 +188,20 @@ func TestNodeRealDataPlane(t *testing.T) {
 				var wUp, wDown, wAll int64
 				_ = wdb.QueryRow("SELECT up,down,all_time FROM client_traffics WHERE email = ?", email).Scan(&wUp, &wDown, &wAll)
 				var iUp, iDown, iAll int64
-				_ = wdb.QueryRow("SELECT up,down,all_time FROM inbounds WHERE id = ?", in.Id).Scan(&iUp, &iDown, &iAll)
+				var iTag string
+				_ = wdb.QueryRow("SELECT tag,up,down,all_time FROM inbounds WHERE id = ?", in.Id).Scan(&iTag, &iUp, &iDown, &iAll)
 				var pending string
 				_ = wdb.QueryRow("SELECT value FROM settings WHERE key = 'nodePendingReport'").Scan(&pending)
-				t.Logf("DIAG worker client_traffic up=%d down=%d all=%d inbound up=%d down=%d all=%d pending=%s", wUp, wDown, wAll, iUp, iDown, iAll, pending)
+				t.Logf("DIAG worker client_traffic up=%d down=%d all=%d inbound tag=%q up=%d down=%d all=%d pending=%s", wUp, wDown, wAll, iTag, iUp, iDown, iAll, pending)
+				if rows, err := wdb.Query("SELECT stream_key,last_up,last_down FROM collector_checkpoints"); err == nil {
+					for rows.Next() {
+						var k string
+						var lu, ld int64
+						_ = rows.Scan(&k, &lu, &ld)
+						t.Logf("DIAG worker checkpoint key=%q up=%d down=%d", k, lu, ld)
+					}
+					_ = rows.Close()
+				}
 				_ = wdb.Close()
 			}
 			raw, _ := os.ReadFile(agentLog.Name())
