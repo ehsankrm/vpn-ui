@@ -67,10 +67,10 @@ index e2b63a16..02c2a10b 100644
  	case "leastping":
  		return &Balancer{
  			selectors:   br.OutboundSelector,
-diff --git a/a/app/router/router.go b/b/app/router/router.go
+diff --git a/app/router/router.go b/app/router/router.go
 index a7b9e56..ed0a787 100644
---- a/a/app/router/router.go
-+++ b/b/app/router/router.go
+--- a/app/router/router.go
++++ b/app/router/router.go
 @@ -23,10 +23,12 @@ type Router struct {
  	balancers      atomic.Pointer[map[string]*Balancer]
  	dns            dns.Client
@@ -166,10 +166,10 @@ index a7b9e56..ed0a787 100644
  	if rules := r.rules.Load(); rules != nil {
  		closeWebhooks(*rules)
  	}
-diff --git a/a/core/xray.go b/b/core/xray.go
+diff --git a/core/xray.go b/core/xray.go
 index 7645645..cdc8914 100644
---- a/a/core/xray.go
-+++ b/b/core/xray.go
+--- a/core/xray.go
++++ b/core/xray.go
 @@ -261,6 +261,7 @@ func initInstanceWithConfig(s *Instance, apps appConfig, config *Config) error {
  	s.Router = new(router.Router)
  	s.AddComponents(s.Router)
