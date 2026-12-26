@@ -185,7 +185,7 @@ func TestNodeRealDataPlane(t *testing.T) {
 		t.Fatal(err)
 	}
 	socksPort := availablePort(t)
-	clientConf := fmt.Sprintf(`{"log":{"loglevel":"warning"},"inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":"socks","settings":{"auth":"noauth","udp":true}}],"outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"127.0.0.1","port":%d,"users":[{"id":"%s","encryption":"none"}]}]},"streamSettings":{"network":"tcp","security":"none"}}]}`, socksPort, port, uuid)
+	clientConf := fmt.Sprintf(`{"log":{"loglevel":"warning"},"inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":"socks","settings":{"auth":"noauth","udp":true}}],"outbounds":[{"protocol":"vless","settings":{"address":"127.0.0.1","port":%d,"id":"%s","encryption":"none"},"streamSettings":{"network":"tcp","security":"none"}}]}`, socksPort, port, uuid)
 	clientPath := filepath.Join(folder, "client.json")
 	os.WriteFile(clientPath, []byte(clientConf), 0600)
 	client := exec.Command(clientBin, "run", "-c", clientPath)
