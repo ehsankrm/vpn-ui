@@ -78,11 +78,11 @@ patch_present() {   # <name> <needle> <file>
     fi
     echo "  $1 patch: present"
 }
-patch_present "[access.user_modes] (per-account modes)" "user_modes" src/config/types.rs
+patch_present "[access.user_modes] (per-account modes)" "user_modes" src/config/types/access.rs
 patch_present "upstreams.socks_user_from_account (per-client routing)" \
-    "socks_user_from_account" src/config/types.rs
+    "socks_user_from_account" src/config/types/network.rs
 patch_present "[general.modes] hot-reload (live mode toggles)" \
-    "cfg.general.modes = new.general.modes" src/config/hot_reload.rs
+    "cfg.general.modes = new.general.modes" src/config/hot_reload/fields.rs
 
 # --- build (fully static) ------------------------------------------------------
 # --locked pins the whole dep graph to the committed Cargo.lock, so this recipe is
