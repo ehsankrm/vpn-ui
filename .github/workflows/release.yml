@@ -69,9 +69,9 @@ jobs:
         run: |
           mkdir -p dist
           CGO_ENABLED=1 go build -tags netgo,osusergo -trimpath -ldflags='-s -w -linkmode external -extldflags "-static"' -o dist/vpn-ui-${{ matrix.arch }} .
-          test "$(dist/vpn-ui-${{ matrix.arch }} -v)" = "1.1.4"
+          test "$(dist/vpn-ui-${{ matrix.arch }} -v)" = "1.1.6"
           CGO_ENABLED=1 go build -tags netgo,osusergo -trimpath -ldflags='-s -w -linkmode external -extldflags "-static"' -o dist/vpn-ui-node-${{ matrix.arch }} ./cmd/vpn-ui-node
-          test "$(dist/vpn-ui-node-${{ matrix.arch }} -v)" = "1.1.4"
+          test "$(dist/vpn-ui-node-${{ matrix.arch }} -v)" = "1.1.6"
           file dist/vpn-ui-${{ matrix.arch }} dist/vpn-ui-node-${{ matrix.arch }}
           go test ./corebundle -run TestExtractXray -count=1
       - name: Package migration and checksums

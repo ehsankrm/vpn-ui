@@ -153,7 +153,17 @@ ls -lh /out/ocserv
 # while musl's resolver is self-contained, so looking up the remote gateway keeps
 # working on a host whose libc we know nothing about.
 cd /tmp
-wget -q "https://www.infradead.org/openconnect/download/openconnect-${OPENCONNECT_VER}.tar.gz"
+for attempt in 1 2 3 4 5; do
+    if wget -q -T 60 "https://www.infradead.org/openconnect/download/openconnect-${OPENCONNECT_VER}.tar.gz" -O "openconnect-${OPENCONNECT_VER}.tar.gz"; then
+        break
+    fi
+    if [ "$attempt" -eq 5 ]; then
+        echo "FATAL: failed to download openconnect-${OPENCONNECT_VER}.tar.gz after 5 attempts" >&2
+        exit 4
+    fi
+    echo "WARN: openconnect download attempt $attempt failed, retrying in 5s..." >&2
+    sleep 5
+done
 tar xf "openconnect-${OPENCONNECT_VER}.tar.gz"
 cd "openconnect-${OPENCONNECT_VER}"
 
