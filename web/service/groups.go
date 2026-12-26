@@ -433,8 +433,8 @@ func enforceAccountGroupQuotaCoverageTx(tx *gorm.DB, account *model.Account, gro
 	sortedForKey := uniqueGroupIDs(groupIDs)
 	sort.Ints(sortedForKey)
 	var holdGen int64
-	if tx.Migrator().HasTable(&model.WalletAccountHold{}) {
-		_ = tx.Model(&model.WalletAccountHold{}).Where("account_id = ? AND state = ?", account.Id, model.WalletHoldStateReleased).Count(&holdGen).Error
+	if tx.Migrator().HasTable(&model.WalletLedger{}) {
+		_ = tx.Model(&model.WalletLedger{}).Where("account_id = ? AND event_type = ?", account.Id, model.WalletLedgerHoldRelease).Count(&holdGen).Error
 	}
 	walletKey := fmt.Sprintf("wallet-group-assign:%d:g%d:%v:%d", account.Id, holdGen, sortedForKey, account.TotalGB)
 	if hold, err := database.HoldOrUpdateAccountGroupsTx(tx, account.Id, ownerID, sortedForKey, account.TotalGB, ownerID, walletKey, "account group wallet hold", time.Now().UTC()); err != nil {

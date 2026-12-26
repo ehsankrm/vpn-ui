@@ -231,6 +231,8 @@ func TestSubResellerFullBackupRestorePreservesAllTables(t *testing.T) {
 	_, _, _ = TopupWalletBatch(gdb, TopupWalletBatchInput{
 		OwnerUserID: 50, Amount: 100000, DurationDays: 30, Mode: "active", IdempotencyKey: "bk-topup", Now: now,
 	})
+	_ = gdb.Create(&model.WalletTopupRequest{OwnerUserID: 51, Amount: 50000, State: model.WalletTopupStatePending}).Error
+	_ = gdb.Create(&model.WalletAccountHold{AccountID: 5101, OwnerUserID: 51, HoldPricePerGiB: 20000, TierPricesJSON: "{}", AllocatedBytes: model.BytesPerGiB, HeldAmount: 20000, State: model.WalletHoldStateActive}).Error
 	_ = gdb.Create(&model.TrustedDevice{ID: "hash51", UserID: 51, Browser: "Pixel 9 Chrome", FirstSeen: now.Unix(), TrustedAt: now.Unix(), LastActive: now.Unix()}).Error
 	_ = gdb.Create(&model.PanelClientEvent{AccountID: 1, OwnerID: 51, Owner: "sub51", Email: "c@x", Kind: "created", At: now.Unix()}).Error
 	_ = gdb.Create(&model.PanelTrash{OwnerID: 50, Kind: model.TrashKindSubReseller, Name: "snap", DeletedAt: now.Unix(), Payload: "{}"}).Error
@@ -267,6 +269,8 @@ func TestSubResellerFullBackupRestorePreservesAllTables(t *testing.T) {
 		{"owner_wallets", &model.OwnerWallet{}, 2},
 		{"wallet_credit_batches", &model.WalletCreditBatch{}, 1},
 		{"wallet_ledgers", &model.WalletLedger{}, 1},
+		{"wallet_topup_requests", &model.WalletTopupRequest{}, 1},
+		{"wallet_account_holds", &model.WalletAccountHold{}, 1},
 		{"reseller_audit_events", &model.ResellerAuditEvent{}, 2},
 		{"panel_trash", &model.PanelTrash{}, 1},
 		{"panel_client_events", &model.PanelClientEvent{}, 1},
@@ -277,6 +281,10 @@ func TestSubResellerFullBackupRestorePreservesAllTables(t *testing.T) {
 		if err := restored.Model(ch.model).Count(&cnt).Error; err != nil || cnt < ch.want {
 			t.Fatalf("backup/restore check %s failed: got=%d want>=%d err=%v", ch.name, cnt, ch.want, err)
 		}
+	}
+	var restoredChild model.OwnerWallet
+	if err := restored.Where("owner_user_id = ?", 51).First(&restoredChild).Error; err != nil || restoredChild.ParentUserID != 50 {
+		t.Fatalf("restored tree parent_user_id mismatch: %+v err=%v", restoredChild, err)
 	}
 }
 
@@ -292,18 +300,25 @@ func TestWalletAssignRemoveReassignRegression(t *testing.T) {
 		OwnerUserID: 60, Amount: 500000, DurationDays: 30, Mode: "active", IdempotencyKey: "t-60", Now: now,
 	})
 
-	// 1. Assign
-	h1, err := HoldOrUpdateAccountGroupsTx(gdb, 6001, 60, []int{g1.ID}, 5*model.BytesPerGiB, 60, "assign-gen1", "assign", now)
-	if err != nil || h1 == nil || h1.HeldAmount != 100000 {
-		t.Fatalf("first assign failed: %v %+v", err, h1)
-	}
-	// 2. Remove
-	if _, err := ReleaseOrShrinkAccountGroupsTx(gdb, 6001, nil, 60, "remove-gen1", "remove", now.Add(time.Minute)); err != nil {
-		t.Fatalf("remove failed: %v", err)
-	}
-	// 3. Re-assign with fresh generation key MUST create a new active Hold (100,000)!
-	h2, err := HoldOrUpdateAccountGroupsTx(gdb, 6001, 60, []int{g1.ID}, 5*model.BytesPerGiB, 60, "assign-gen2", "reassign", now.Add(2*time.Minute))
-	if err != nil || h2 == nil || h2.HeldAmount != 100000 || h2.State != model.WalletHoldStateActive {
-		t.Fatalf("re-assign failed: %v %+v", err, h2)
+	// Run 3 full assign -> remove cycles using monotonic wallet_hold_release ledger count!
+	for cycle := 0; cycle < 3; cycle++ {
+		var holdGen int64
+		if err := gdb.Model(&model.WalletLedger{}).
+			Where("account_id = ? AND event_type = ?", 6001, model.WalletLedgerHoldRelease).
+			Count(&holdGen).Error; err != nil {
+			t.Fatalf("cycle %d count holdGen: %v", cycle, err)
+		}
+		if holdGen != int64(cycle) {
+			t.Fatalf("cycle %d expected holdGen=%d, got %d", cycle, cycle, holdGen)
+		}
+		key := "wallet-group-assign:6001:g" + string(rune('0'+holdGen))
+		h, err := HoldOrUpdateAccountGroupsTx(gdb, 6001, 60, []int{g1.ID}, 5*model.BytesPerGiB, 60, key, "assign", now.Add(time.Duration(cycle*2)*time.Minute))
+		if err != nil || h == nil || h.HeldAmount != 100000 || h.State != model.WalletHoldStateActive {
+			t.Fatalf("cycle %d assign failed: %v %+v", cycle, err, h)
+		}
+		relKey := "wallet-group-remove:6001:g" + string(rune('0'+holdGen))
+		if _, err := ReleaseOrShrinkAccountGroupsTx(gdb, 6001, nil, 60, relKey, "remove", now.Add(time.Duration(cycle*2+1)*time.Minute)); err != nil {
+			t.Fatalf("cycle %d remove failed: %v", cycle, err)
+		}
 	}
 }
