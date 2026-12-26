@@ -162,8 +162,20 @@ func tierBadgeForText(s string) string {
 }
 
 func redactSafePreview(s string) string {
+	s = strings.TrimSpace(s)
 	if s == "" {
 		return ""
+	}
+	if strings.Contains(s, "://") {
+		if idx := strings.IndexByte(s, '#'); idx >= 0 && idx+1 < len(s) {
+			if decoded, err := url.QueryUnescape(s[idx+1:]); err == nil && strings.TrimSpace(decoded) != "" {
+				s = strings.TrimSpace(decoded)
+			} else {
+				s = strings.TrimSpace(s[idx+1:])
+			}
+		} else {
+			return ""
+		}
 	}
 	if len(s) > 48 {
 		return s[:48] + "..."

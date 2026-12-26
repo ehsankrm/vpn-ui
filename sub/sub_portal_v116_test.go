@@ -90,6 +90,11 @@ func TestBuildSubPortalDataAndSelfService(t *testing.T) {
 	if len(portal.ProtocolCards) != 5 {
 		t.Fatalf("expected 5 separate protocol cards, got %d", len(portal.ProtocolCards))
 	}
+	for _, card := range portal.ProtocolCards {
+		if card.Preview != "" && (card.Preview == card.Link || len(card.Preview) >= 3 && (card.Preview[:3] == "vle" || card.Preview[:3] == "hys" || card.Preview[:3] == "tg:")) {
+			t.Fatalf("expected redacted remark preview, got raw URI: %q", card.Preview)
+		}
+	}
 
 	if err := RecordSubTgAlert("sub-v116-test", true); err != nil {
 		t.Fatal(err)
