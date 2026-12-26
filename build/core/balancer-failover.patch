@@ -43,10 +43,17 @@ index e2b63a16..02c2a10b 100644
  		(br.FallbackTag != "" && (strategy == "" || strategy == "random" || strategy == "roundrobin"))
  	if needsObserver && observer == nil {
  		return nil, errors.New("balancing strategy ", br.Strategy, " requires an observatory")
-@@ -135,6 +135,16 @@ func (br *BalancingRule) Build(ctx context.Context, ohm outbound.Manager, observ
+@@ -135,6 +135,23 @@ func (br *BalancingRule) Build(ctx context.Context, ohm outbound.Manager, observ
  		fallbackObserver = observer
  	}
  	switch strategy {
++	case "gateway":
++		strategy, err := newGatewayStrategy(br, ohm, nil)
++		if err != nil {
++			return nil, err
++		}
++		selectors := append(append([]string(nil), strategy.normal...), strategy.emergency...)
++		return &Balancer{selectors: selectors, strategy: strategy, fallbackTag: br.FallbackTag, ohm: ohm}, nil
 +	case "failover":
 +		if len(br.OutboundSelector) < 2 {
 +			return nil, errors.New("failover requires a primary and at least one backup")
@@ -60,6 +67,117 @@ index e2b63a16..02c2a10b 100644
  	case "leastping":
  		return &Balancer{
  			selectors:   br.OutboundSelector,
+diff --git a/a/app/router/router.go b/b/app/router/router.go
+index a7b9e56..ed0a787 100644
+--- a/a/app/router/router.go
++++ b/b/app/router/router.go
+@@ -23,10 +23,12 @@ type Router struct {
+ 	balancers      atomic.Pointer[map[string]*Balancer]
+ 	dns            dns.Client
+ 
+-	ctx      context.Context
+-	ohm      outbound.Manager
+-	observer observatory.Observatory
+-	mu       sync.Mutex
++	ctx        context.Context
++	ohm        outbound.Manager
++	observer   observatory.Observatory
++	dispatcher routing.Dispatcher
++	started    bool
++	mu         sync.Mutex
+ }
+ 
+ // Route is an implementation of routing.Route.
+@@ -58,6 +60,11 @@ func (r *Router) Init(ctx context.Context, config *Config, d dns.Client, ohm out
+ 	return r.ReloadRules(config, false)
+ }
+ 
++// SetDispatcher supplies the dispatcher used by gateway probe requests.
++func (r *Router) SetDispatcher(d routing.Dispatcher) {
++	r.dispatcher = d
++}
++
+ func (r *Router) PickRoute(ctx routing.Context) (routing.Route, error) {
+ 	if r.rules.Load() == nil {
+ 		return nil, common.ErrNoClue
+@@ -124,6 +131,9 @@ func (r *Router) ReloadRules(config *Config, shouldAppend bool) error {
+ 		if err != nil {
+ 			return err
+ 		}
++		if gateway, ok := balancer.strategy.(*gatewayStrategy); ok {
++			gateway.dispatcher = r.dispatcher
++		}
+ 		newBalancers[rule.Tag] = balancer
+ 	}
+ 
+@@ -161,8 +171,12 @@ func (r *Router) ReloadRules(config *Config, shouldAppend bool) error {
+ 	r.balancers.Store(&newBalancers)
+ 	r.rules.Store(&newRules)
+ 	if !shouldAppend {
++		closeGateways(oldBalancers)
+ 		closeWebhooks(oldRules)
+ 	}
++	if r.started {
++		r.startGateways()
++	}
+ 	return nil
+ }
+ 
+@@ -248,9 +262,31 @@ func (r *Router) Start() error {
+ 			return errors.New("failed to initialize routing script").Base(err)
+ 		}
+ 	}
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	r.started = true
++	r.startGateways()
+ 	return nil
+ }
+ 
++func (r *Router) startGateways() {
++	if balancers := r.balancers.Load(); balancers != nil {
++		for _, b := range *balancers {
++			if gateway, ok := b.strategy.(*gatewayStrategy); ok {
++				gateway.start(r.ctx)
++			}
++		}
++	}
++}
++
++func closeGateways(balancers map[string]*Balancer) {
++	for _, b := range balancers {
++		if gateway, ok := b.strategy.(*gatewayStrategy); ok {
++			gateway.close()
++		}
++	}
++}
++
+ // closeWebhooks closes all webhook notifiers in the given rule set.
+ func closeWebhooks(rules []*Rule) {
+ 	for _, rule := range rules {
+@@ -267,6 +303,10 @@ func (r *Router) Close() error {
+ 	}
+ 	r.mu.Lock()
+ 	defer r.mu.Unlock()
++	r.started = false
++	if balancers := r.balancers.Load(); balancers != nil {
++		closeGateways(*balancers)
++	}
+ 	if rules := r.rules.Load(); rules != nil {
+ 		closeWebhooks(*rules)
+ 	}
+diff --git a/a/core/xray.go b/b/core/xray.go
+index 7645645..cdc8914 100644
+--- a/a/core/xray.go
++++ b/b/core/xray.go
+@@ -261,6 +261,7 @@ func initInstanceWithConfig(s *Instance, apps appConfig, config *Config) error {
+ 	s.Router = new(router.Router)
+ 	s.AddComponents(s.Router)
+ 	if apps.router != nil {
++		s.Router.SetDispatcher(s.Dispatcher)
+ 		if err := s.Router.Init(ctx, apps.router, s.DNS, s.Outbound, s.Observatory); err != nil {
+ 			return err
+ 		}
 diff --git a/app/router/strategy_gateway.go b/app/router/strategy_gateway.go
 new file mode 100644
 index 00000000..c61f8175
