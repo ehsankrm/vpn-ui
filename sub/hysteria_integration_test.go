@@ -114,7 +114,7 @@ func TestHysteriaRealCoreTCPAndUDP(t *testing.T) {
 				stream["finalmask"] = map[string]any{"udp": []any{map[string]any{"type": "salamander", "settings": map[string]any{"password": "test-obfs"}}}}
 			}
 			const token = "test@auth:/?#%"
-			server := map[string]any{"log": map[string]any{"loglevel": "debug"}, "inbounds": []any{map[string]any{"listen": "127.0.0.1", "port": serverPort, "protocol": "hysteria", "settings": map[string]any{"version": 2, "clients": []any{map[string]any{"email": "test-user", "auth": token}}}, "streamSettings": stream}}, "outbounds": []any{map[string]any{"protocol": "freedom", "settings": map[string]any{"ipsBlocked": []string{}}}}}
+			server := map[string]any{"log": map[string]any{"loglevel": "debug"}, "inbounds": []any{map[string]any{"listen": "127.0.0.1", "port": serverPort, "protocol": "hysteria", "settings": map[string]any{"version": 2, "clients": []any{map[string]any{"email": "test-user", "auth": token}}}, "streamSettings": stream}}, "outbounds": []any{map[string]any{"protocol": "freedom", "settings": map[string]any{"ipsBlocked": []string{}, "finalRules": []any{map[string]any{"action": "allow", "ip": []string{"127.0.0.1/32"}}}}}}}
 			rawStream, _ := json.Marshal(stream)
 			in := &model.Inbound{Port: serverPort, Protocol: model.Hysteria, Settings: `{"version":2}`, StreamSettings: string(rawStream)}
 			s := &SubJsonService{SubService: &SubService{remarkModel: "-ieo"}}
