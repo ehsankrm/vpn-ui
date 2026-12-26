@@ -413,6 +413,63 @@
         </div>
         <a-table :data-source="ledgerRows" :columns="ledgerColumns" row-key="id" :scroll="{ x: 760 }" :pagination="{ pageSize: 15 }" size="small"></a-table>
       </div>
+
+      <!-- Sub-Reseller Management, Atomic Transfers, Trash/Restore & Audit -->
+      <div class="bo-tile wl-card" style="margin-top:16px;">
+        <div class="wl-header" style="margin-bottom:12px;">
+          <h2 style="margin:0;font-size:16px;font-weight:700;">{{ i18n "pages.subReseller.title" }}</h2>
+          <a-button size="small" icon="reload" @click="loadSubResellers"></a-button>
+        </div>
+        <div class="wl-section-grid">
+          <div>
+            <h4>{{ i18n "pages.subReseller.createSubReseller" }}</h4>
+            <a-input-number v-model="subForm.childUserId" :min="1" placeholder="Child User ID" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <a-input v-model="subForm.groupIdsText" placeholder="Group IDs (1,2)" style="margin-bottom:6px;"></a-input>
+            <div style="display:flex;gap:6px;margin-bottom:6px;">
+              <a-input-number v-model="subForm.maxDownloadKbps" :min="0" placeholder="Down kbps" style="width:50%;"></a-input-number>
+              <a-input-number v-model="subForm.maxUploadKbps" :min="0" placeholder="Up kbps" style="width:50%;"></a-input-number>
+            </div>
+            <a-button type="primary" block @click="createSubReseller">{{ i18n "pages.wallet.save" }}</a-button>
+          </div>
+          <div>
+            <h4>{{ i18n "pages.subReseller.transferCredit" }}</h4>
+            <a-input-number v-model="transferForm.childId" :min="1" placeholder="Child User ID" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <a-input-number v-model="transferForm.amount" :min="1" placeholder="{{ i18n "pages.wallet.amount" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <a-input-number v-model="transferForm.durationDays" :min="0" placeholder="{{ i18n "pages.wallet.durationDays" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <a-button type="primary" block @click="transferSubCredit">{{ i18n "pages.subReseller.transferCredit" }}</a-button>
+          </div>
+          <div v-if="isPanelOwner">
+            <h4>{{ i18n "pages.subReseller.policyTitle" }}</h4>
+            <a-input-number v-model="policyForm.ownerId" :min="1" placeholder="Owner User ID" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <div style="margin-bottom:6px;"><a-checkbox v-model="policyForm.canCreateResellers">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox></div>
+            <div style="display:flex;gap:6px;margin-bottom:6px;">
+              <a-input-number v-model="policyForm.maxSubResellers" :min="0" placeholder="{{ i18n "pages.subReseller.maxSubResellers" }}" style="width:50%;"></a-input-number>
+              <a-input-number v-model="policyForm.maxResellerDepth" :min="0" placeholder="{{ i18n "pages.subReseller.maxResellerDepth" }}" style="width:50%;"></a-input-number>
+            </div>
+            <a-button type="primary" block @click="saveResellerPolicy">{{ i18n "pages.wallet.save" }}</a-button>
+          </div>
+        </div>
+        <a-tabs default-active-key="tree">
+          <a-tab-pane key="tree" tab="{{ i18n "pages.subReseller.title" }}">
+            <a-table :data-source="subResellers" :columns="subColumns" row-key="ownerUserId" size="small" :pagination="{ pageSize: 10 }" :scroll="{ x: 640 }">
+              <template slot="subActions" slot-scope="text, record">
+                <a-checkbox v-model="trashRefundMap[record.ownerUserId]" style="margin-inline-end:6px;">{{ i18n "pages.subReseller.refundToParent" }}</a-checkbox>
+                <a-button size="small" type="danger" @click="trashSubReseller(record.ownerUserId)">{{ i18n "pages.subReseller.trash" }}</a-button>
+              </template>
+            </a-table>
+          </a-tab-pane>
+          <a-tab-pane key="trash" tab="{{ i18n "pages.subReseller.trash" }}">
+            <a-table :data-source="trashedSubResellers" :columns="trashColumns" row-key="id" size="small" :pagination="{ pageSize: 10 }" :scroll="{ x: 520 }">
+              <template slot="trashActions" slot-scope="text, record">
+                <a-button size="small" type="primary" @click="restoreSubReseller(record.id)">{{ i18n "pages.subReseller.restore" }}</a-button>
+              </template>
+            </a-table>
+          </a-tab-pane>
+          <a-tab-pane key="audit" tab="{{ i18n "pages.subReseller.auditLog" }}">
+            <a-table :data-source="subAuditRows" :columns="auditColumns" row-key="id" size="small" :pagination="{ pageSize: 10 }" :scroll="{ x: 640 }"></a-table>
+          </a-tab-pane>
+        </a-tabs>
+      </div>
     </a-layout-content>
   </a-layout>
 </a-layout>
@@ -451,7 +508,37 @@
       topupReq: { amount: 1000000, durationDays: 30, trackingCode: '', note: '' },
       pendingRequests: [],
       newTier: { name: '', badgeKey: 'gold', colorHex: '#d48806', pricePerGib: 20000, maxDownloadKbps: 0, maxUploadKbps: 0, maxClients: 0 },
-      adminTopup: { ownerUserId: 1, amount: 1000000, durationDays: 30, mode: 'active' }
+      adminTopup: { ownerUserId: 1, amount: 1000000, durationDays: 30, mode: 'active' },
+      subResellers: [],
+      trashedSubResellers: [],
+      subAuditRows: [],
+      trashRefundMap: {},
+      subForm: { childUserId: 2, groupIdsText: '', maxDownloadKbps: 0, maxUploadKbps: 0 },
+      transferForm: { childId: 2, amount: 100000, durationDays: 30 },
+      policyForm: { ownerId: 2, canCreateResellers: true, maxSubResellers: 5, maxResellerDepth: 2 },
+      subColumns: [
+        { title: 'User ID', dataIndex: 'ownerUserId', width: 90 },
+        { title: 'Parent', dataIndex: 'parentUserId', width: 90 },
+        { title: 'Depth', dataIndex: 'resellerDepth', width: 70 },
+        { title: 'Available', dataIndex: 'availableBalance', width: 120 },
+        { title: 'Held', dataIndex: 'heldBalance', width: 100 },
+        { title: 'Action', key: 'subActions', scopedSlots: { customRender: 'subActions' }, width: 220 }
+      ],
+      trashColumns: [
+        { title: 'ID', dataIndex: 'id', width: 70 },
+        { title: 'Name', dataIndex: 'name', width: 160 },
+        { title: 'Unconfirmed', dataIndex: 'clientCount', width: 100 },
+        { title: 'Action', key: 'trashActions', scopedSlots: { customRender: 'trashActions' }, width: 110 }
+      ],
+      auditColumns: [
+        { title: 'ID', dataIndex: 'id', width: 70 },
+        { title: 'Event', dataIndex: 'eventType', width: 120 },
+        { title: 'Actor', dataIndex: 'actorUserId', width: 80 },
+        { title: 'Parent', dataIndex: 'parentUserId', width: 80 },
+        { title: 'Target', dataIndex: 'targetUserId', width: 80 },
+        { title: 'Amount', dataIndex: 'amount', width: 100 },
+        { title: 'Time', dataIndex: 'createdAt', width: 160 }
+      ]
     },
     computed: {
       capacityPct() {
@@ -490,6 +577,7 @@
             this.dashboard = res.obj;
           }
           await this.loadLedger();
+          await this.loadSubResellers();
           const reqRes = await HttpUtil.get('/panel/api/wallet/topup-requests');
           if (reqRes && reqRes.success && Array.isArray(reqRes.obj)) {
             this.pendingRequests = reqRes.obj.filter(x => x.state === 'pending');
@@ -497,6 +585,47 @@
         } finally {
           this.loading = false;
         }
+      },
+      async loadSubResellers() {
+        const [r1, r2, r3] = await Promise.all([
+          HttpUtil.get('/panel/api/wallet/sub-resellers'),
+          HttpUtil.get('/panel/api/wallet/sub-resellers/trash'),
+          HttpUtil.get('/panel/api/wallet/sub-resellers/audit')
+        ]);
+        if (r1 && r1.success && Array.isArray(r1.obj)) this.subResellers = r1.obj;
+        if (r2 && r2.success && Array.isArray(r2.obj)) this.trashedSubResellers = r2.obj;
+        if (r3 && r3.success && Array.isArray(r3.obj)) this.subAuditRows = r3.obj;
+      },
+      async createSubReseller() {
+        const ids = (this.subForm.groupIdsText || '').split(',').map(x => parseInt(x.trim(), 10)).filter(n => n > 0);
+        const res = await HttpUtil.post('/panel/api/wallet/sub-resellers', {
+          childUserId: this.subForm.childUserId,
+          allowedGroupIds: ids,
+          maxDownloadKbps: this.subForm.maxDownloadKbps,
+          maxUploadKbps: this.subForm.maxUploadKbps
+        });
+        if (res && res.success) { this.$message.success('Created'); this.loadSubResellers(); }
+      },
+      async transferSubCredit() {
+        const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/' + this.transferForm.childId + '/transfer', {
+          amount: this.transferForm.amount,
+          durationDays: this.transferForm.durationDays
+        });
+        if (res && res.success) { this.$message.success('Transferred'); this.loadAll(); }
+      },
+      async saveResellerPolicy() {
+        const res = await HttpUtil.post('/panel/api/wallet/resellers/' + this.policyForm.ownerId + '/policy', this.policyForm);
+        if (res && res.success) { this.$message.success('Saved'); this.loadSubResellers(); }
+      },
+      async trashSubReseller(childId) {
+        const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/' + childId + '/trash', {
+          refundFreeBalance: !!this.trashRefundMap[childId]
+        });
+        if (res && res.success) { this.$message.success('Moved to trash'); this.loadAll(); }
+      },
+      async restoreSubReseller(trashId) {
+        const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/trash/' + trashId + '/restore', {});
+        if (res && res.success) { this.$message.success('Restored'); this.loadAll(); }
       },
       async loadLedger() {
         const res = await HttpUtil.get('/panel/api/wallet/ledger?eventType=' + encodeURIComponent(this.ledgerFilter));

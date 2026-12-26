@@ -24,6 +24,11 @@ const (
 	WalletLedgerHoldRelease    = "wallet_hold_release"
 	WalletLedgerExpire         = "wallet_expire"
 	WalletLedgerAdjustment     = "wallet_adjustment"
+	WalletLedgerTransferOut    = "wallet_transfer_out"
+	WalletLedgerTransferIn     = "wallet_transfer_in"
+
+	// TrashKindSubReseller is the PanelTrash.Kind for soft-deleted sub-resellers.
+	TrashKindSubReseller = "sub_reseller"
 
 	// WalletTopupRequest states.
 	WalletTopupStatePending  = "pending"
@@ -57,24 +62,48 @@ func (GroupTier) TableName() string {
 	return "group_tiers"
 }
 
-// OwnerWallet stores integer wallet balances and spend/client caps per Admin/Reseller.
+// OwnerWallet stores integer wallet balances, spend/client caps, and sub-reseller tree policy per Admin/Reseller.
 type OwnerWallet struct {
-	ID                int       `gorm:"primaryKey;autoIncrement" json:"id"`
-	OwnerUserID       int       `gorm:"not null;uniqueIndex" json:"ownerUserId"`
-	AvailableBalance  int64     `gorm:"not null;default:0" json:"availableBalance"`
-	HeldBalance       int64     `gorm:"not null;default:0" json:"heldBalance"`
-	TotalSpent        int64     `gorm:"not null;default:0" json:"totalSpent"`
-	TotalHoldRefunded int64     `gorm:"not null;default:0" json:"totalHoldRefunded"`
-	Currency          string    `gorm:"size:16;not null;default:'IRT'" json:"currency"`
-	MaxClients        int       `gorm:"not null;default:0" json:"maxClients"`      // 0 = unlimited
-	DailySpendCap     int64     `gorm:"not null;default:0" json:"dailySpendCap"`   // 0 = unlimited
-	MonthlySpendCap   int64     `gorm:"not null;default:0" json:"monthlySpendCap"` // 0 = unlimited
-	CreatedAt         time.Time `json:"createdAt"`
-	UpdatedAt         time.Time `json:"updatedAt"`
+	ID                  int       `gorm:"primaryKey;autoIncrement" json:"id"`
+	OwnerUserID         int       `gorm:"not null;uniqueIndex" json:"ownerUserId"`
+	ParentUserID        int       `gorm:"not null;default:0;index" json:"parentUserId"`
+	ResellerDepth       int       `gorm:"not null;default:0" json:"resellerDepth"`
+	CanCreateResellers  bool      `gorm:"not null;default:false" json:"canCreateResellers"`
+	MaxSubResellers     int       `gorm:"not null;default:0" json:"maxSubResellers"`     // 0 = unlimited
+	MaxResellerDepth    int       `gorm:"not null;default:1" json:"maxResellerDepth"`    // max depth below root
+	MaxDownloadKbps     int64     `gorm:"not null;default:0" json:"maxDownloadKbps"`     // 0 = unlimited
+	MaxUploadKbps       int64     `gorm:"not null;default:0" json:"maxUploadKbps"`       // 0 = unlimited
+	AllowedGroupIDsJSON string    `gorm:"type:text;not null;default:'[]'" json:"allowedGroupIdsJson"`
+	AvailableBalance    int64     `gorm:"not null;default:0" json:"availableBalance"`
+	HeldBalance         int64     `gorm:"not null;default:0" json:"heldBalance"`
+	TotalSpent          int64     `gorm:"not null;default:0" json:"totalSpent"`
+	TotalHoldRefunded   int64     `gorm:"not null;default:0" json:"totalHoldRefunded"`
+	Currency            string    `gorm:"size:16;not null;default:'IRT'" json:"currency"`
+	MaxClients          int       `gorm:"not null;default:0" json:"maxClients"`      // 0 = unlimited
+	DailySpendCap       int64     `gorm:"not null;default:0" json:"dailySpendCap"`   // 0 = unlimited
+	MonthlySpendCap     int64     `gorm:"not null;default:0" json:"monthlySpendCap"` // 0 = unlimited
+	CreatedAt           time.Time `json:"createdAt"`
+	UpdatedAt           time.Time `json:"updatedAt"`
 }
 
 func (OwnerWallet) TableName() string {
 	return "owner_wallets"
+}
+
+// ResellerAuditEvent records an immutable Activity/Audit trail entry for all sub-reseller lifecycle operations.
+type ResellerAuditEvent struct {
+	ID           int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	ActorUserID  int       `gorm:"not null;index" json:"actorUserId"`
+	ParentUserID int       `gorm:"not null;index" json:"parentUserId"`
+	TargetUserID int       `gorm:"not null;index" json:"targetUserId"`
+	EventType    string    `gorm:"size:32;not null;index" json:"eventType"` // created|updated|transfer|suspended|trashed|restored|purged
+	Amount       int64     `json:"amount,omitempty"`
+	DetailsJSON  string    `gorm:"type:text" json:"detailsJson,omitempty"`
+	CreatedAt    time.Time `gorm:"index" json:"createdAt"`
+}
+
+func (ResellerAuditEvent) TableName() string {
+	return "reseller_audit_events"
 }
 
 // WalletCreditBatch tracks expiring credit batches and queued Auto-Renewal batches.
