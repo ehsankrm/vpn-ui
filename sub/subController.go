@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/config"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
@@ -93,6 +94,8 @@ func (a *SUBController) initRouter(g *gin.RouterGroup) {
 	// .conf). Under the raw sub path so it inherits the same host, port and base path,
 	// and so the subId stays the only credential involved.
 	gLink.GET(":subid/configs/:key", a.subConfig)
+	gLink.POST(":subid/self-service/rotate-link", a.subRotateLink)
+	gLink.POST(":subid/self-service/tg-alert", a.subTgAlert)
 	if a.jsonEnabled {
 		gJson := g.Group(a.subJsonPath)
 		gJson.Use(resolvePasarGuardSubscription)
@@ -122,8 +125,12 @@ func (a *SUBController) subs(c *gin.Context) {
 	if err != nil {
 		c.String(400, "Error!")
 	} else {
+		tierFilter := c.Query("tier")
+		onlineOnly := c.Query("online") == "1"
+		lowPing := c.Query("lowping") == "1"
+		filteredSubs := FilterSubscriptionLinks(subs, tierFilter, onlineOnly, lowPing)
 		result := ""
-		for _, sub := range subs {
+		for _, sub := range filteredSubs {
 			result += sub + "\n"
 		}
 
@@ -150,7 +157,7 @@ func (a *SUBController) subs(c *gin.Context) {
 				// Remove trailing slash if exists, add subId, then add trailing slash
 				basePathStr = strings.TrimRight(basePathStr, "/") + "/" + subId + "/"
 			}
-			page := a.subService.BuildPageData(subId, hostHeader, traffic, lastOnline, subs, subURL, subJsonURL, subClashURL, basePathStr)
+			page := a.subService.BuildPageData(subId, hostHeader, traffic, lastOnline, filteredSubs, subURL, subJsonURL, subClashURL, basePathStr)
 			// Match each download to its inbound and account, including accounts
 			// that share a subscription ID.
 			profiles := subscription.ConfigLinks(subId, host, scheme, hostWithPort, a.subPath)
@@ -200,6 +207,11 @@ func (a *SUBController) subs(c *gin.Context) {
 					iosApps = append(iosApps, app)
 				}
 			}
+			portal := BuildSubPortalData(
+				subId, host, subURL, a.subSupportUrl, filteredSubs, native,
+				traffic.Up+traffic.Down, traffic.Total, traffic.ExpiryTime, lastOnline,
+				tierFilter, onlineOnly, lowPing, time.Now(),
+			)
 			c.Header("Cache-Control", "no-store")
 			c.Header("Referrer-Policy", "no-referrer")
 			c.HTML(200, "subpage.html", gin.H{
@@ -232,6 +244,7 @@ func (a *SUBController) subs(c *gin.Context) {
 				"fairUsePolicies": subscription.scope.fairUsePolicies(),
 				"androidApps":     androidApps,
 				"iosApps":         iosApps,
+				"portal":          portal,
 			})
 			return
 		}
@@ -337,3 +350,42 @@ func (a *SUBController) ApplyCommonHeaders(
 		c.Writer.Header().Set("Routing", profileRoutingRules)
 	}
 }
+
+// subRotateLink rotates the account's subscription ID behind an explicit confirmation field.
+func (a *SUBController) subRotateLink(c *gin.Context) {
+	subID := c.Param("subid")
+	var req struct {
+		Confirm bool `json:"confirm" form:"confirm"`
+	}
+	_ = c.ShouldBind(&req)
+	if !req.Confirm {
+		c.JSON(400, gin.H{"success": false, "msg": "confirmation required"})
+		return
+	}
+	newID, err := RotateAccountSubID(subID)
+	if err != nil {
+		c.JSON(404, gin.H{"success": false, "msg": "subscription not found"})
+		return
+	}
+	scheme, _, hostWithPort, _ := a.subService.ResolveRequest(c)
+	newURL, _, _ := a.subService.BuildURLs(scheme, hostWithPort, a.subPath, a.subJsonPath, a.subClashPath, newID)
+	c.JSON(200, gin.H{"success": true, "newSubId": newID, "newUrl": newURL})
+}
+
+// subTgAlert saves the subscriber's opt-in preference for expiry/quota Telegram alerts.
+func (a *SUBController) subTgAlert(c *gin.Context) {
+	subID := c.Param("subid")
+	var req struct {
+		Enabled bool `json:"enabled" form:"enabled"`
+	}
+	if err := c.ShouldBind(&req); err != nil {
+		c.JSON(400, gin.H{"success": false, "msg": "invalid request"})
+		return
+	}
+	if err := RecordSubTgAlert(subID, req.Enabled); err != nil {
+		c.JSON(500, gin.H{"success": false, "msg": "could not save preference"})
+		return
+	}
+	c.JSON(200, gin.H{"success": true, "enabled": req.Enabled})
+}
+

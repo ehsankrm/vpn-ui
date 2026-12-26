@@ -13,6 +13,132 @@
         width: 220px;
     }
 
+    /* v1.1.6 Subscriber Portal Bento Theme */
+    .sub-v116-panel {
+        background: #151f31;
+        border: 1px solid #2c3950;
+        border-radius: 16px;
+        padding: 14px;
+        margin: 14px 0;
+        color: #eef3f9;
+        font-family: 'Vazirmatn UI NL', system-ui, -apple-system, sans-serif;
+    }
+    body:not(.dark-theme):not(.dark-mode) .sub-v116-panel {
+        background: var(--card-bg, #151f31);
+    }
+    .sub-v116-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        background: #111929;
+        border: 1px solid #222d42;
+        border-radius: 14px;
+        padding: 10px 14px;
+        margin-bottom: 12px;
+    }
+    .sub-v116-brand { font-weight: 700; font-size: 15px; color: #3ad3ba; }
+    .sub-v116-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .sub-v116-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 6px 10px;
+        border-radius: 10px;
+        border: 1px solid #2c3950;
+        background: #0a1222;
+        color: #eef3f9;
+        font-size: 12px;
+        text-decoration: none;
+        cursor: pointer;
+    }
+    .sub-v116-btn:hover { border-color: #3ad3ba; color: #3ad3ba; }
+    .sub-v116-btn-primary { background: #008771; border-color: #008771; color: #fff; }
+    .sub-v116-btn-warn { border-color: #ffa031; color: #ffa031; }
+    .sub-v116-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .sub-v116-chip {
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 11px;
+        background: #222d42;
+        border: 1px solid #2c3950;
+        color: #529fff;
+    }
+    .sub-v116-chip-gold { color: #ffa031; border-color: #ffa031; }
+    .sub-v116-chip-ok { color: #3ad3ba; border-color: #008771; }
+    .sub-v116-stats {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+        gap: 8px;
+        margin: 10px 0;
+    }
+    .sub-v116-stat {
+        background: #111929;
+        border: 1px solid #222d42;
+        border-radius: 12px;
+        padding: 10px;
+    }
+    .sub-v116-stat-label { font-size: 11px; color: #9db0ca; }
+    .sub-v116-stat-val { font-size: 14px; font-weight: 700; margin-top: 2px; }
+    .sub-v116-chart {
+        display: grid;
+        grid-template-columns: repeat(7, minmax(0, 1fr));
+        gap: 6px;
+        align-items: end;
+        height: 76px;
+        padding: 8px 0 2px;
+    }
+    .sub-v116-bar-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end; }
+    .sub-v116-bar { width: 100%; max-width: 24px; min-height: 4px; border-radius: 6px 6px 2px 2px; background: linear-gradient(180deg, #3ad3ba, #008771); }
+    .sub-v116-bar-label { font-size: 10px; color: #9db0ca; }
+    .sub-v116-proto-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 10px;
+        margin-top: 8px;
+    }
+    .sub-v116-proto-card {
+        background: #111929;
+        border: 1px solid #2c3950;
+        border-radius: 14px;
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+    .sub-v116-proto-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .sub-v116-dot { width: 8px; height: 8px; border-radius: 50%; background: #3ad3ba; display: inline-block; }
+    .sub-v116-dot-warn { background: #ffa031; }
+    .sub-v116-preview {
+        font-family: ui-monospace, monospace;
+        font-size: 11px;
+        color: #9db0ca;
+        background: #0a1222;
+        border-radius: 8px;
+        padding: 6px 8px;
+        overflow-wrap: anywhere;
+    }
+    .sub-v116-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+    .sub-v116-table th, .sub-v116-table td { padding: 6px 8px; border-bottom: 1px solid #222d42; text-align: start; }
+    .sub-v116-banner {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        border: 1px solid #ffa031;
+        background: rgba(255, 160, 49, 0.08);
+        border-radius: 12px;
+        padding: 10px 12px;
+        margin: 10px 0;
+        font-size: 12px;
+    }
+    @media (max-width: 420px) {
+        .sub-v116-panel { padding: 10px; }
+        .sub-v116-proto-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+
     .subscription-page tr-qr-box.qr-box .qr-tag {
         width: 100%;
         justify-content: center;
@@ -350,6 +476,182 @@
                         {{ with .connections.GRE }}{{ template "subscription/config-grid" . }}{{ end }}
                     </div>
                     {{ end }}
+                    {{ end }}
+
+                    {{ if .portal }}
+                    <div class="sub-v116-panel" v-pre>
+                        <!-- White-label header -->
+                        <div class="sub-v116-header">
+                            <span class="sub-v116-brand">{{ if .portal.OwnerBrand }}{{ .portal.OwnerBrand }}{{ else }}{{ .brand_name }}{{ end }}</span>
+                            <div class="sub-v116-actions">
+                                <a class="sub-v116-btn" href="?lang=fa-IR">فارسی</a>
+                                <a class="sub-v116-btn" href="?lang=en-US">EN</a>
+                                <button type="button" class="sub-v116-btn" id="sub-tg-alert-btn"
+                                    onclick="fetch('{{ .portal.TgAlertEndpoint }}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:{{ if .portal.TgAlertEnabled }}false{{ else }}true{{ end }}})}).then(function(){location.reload();})">
+                                    {{ i18n "subscription.portal.tgAlert" }}
+                                </button>
+                                {{ if .portal.OwnerSupportURL }}
+                                <a class="sub-v116-btn sub-v116-btn-primary" href="{{ .portal.OwnerSupportURL }}" target="_blank" rel="noopener noreferrer">{{ i18n "subscription.portal.support" }}</a>
+                                {{ end }}
+                            </div>
+                        </div>
+
+                        <!-- Account tags & stats summary -->
+                        {{ if .portal.AccountName }}
+                        <div style="font-weight:700;font-size:14px;"><bdi dir="auto">{{ .portal.AccountName }}</bdi></div>
+                        {{ end }}
+                        {{ if .portal.Tags }}
+                        <div class="sub-v116-chips">
+                            {{ range .portal.Tags }}<span class="sub-v116-chip">{{ . }}</span>{{ end }}
+                        </div>
+                        {{ end }}
+
+                        <div class="sub-v116-stats">
+                            <div class="sub-v116-stat">
+                                <div class="sub-v116-stat-label">{{ i18n "subscription.portal.lastSeenSafe" }}</div>
+                                <div class="sub-v116-stat-val"><bdi>{{ .portal.LastSeenSafe }}</bdi></div>
+                            </div>
+                            <div class="sub-v116-stat">
+                                <div class="sub-v116-stat-label">{{ i18n "subscription.portal.estimatedDaysLeft" }}</div>
+                                <div class="sub-v116-stat-val">{{ if gt .portal.EstimatedDaysLeft 0 }}<bdi>{{ .portal.EstimatedDaysLeft }}</bdi>{{ else }}-{{ end }}</div>
+                            </div>
+                            <div class="sub-v116-stat">
+                                <div class="sub-v116-stat-label">{{ i18n "subscription.portal.speedCap" }}</div>
+                                <div class="sub-v116-stat-val">{{ if gt .portal.EffectiveSpeedKbps 0 }}<bdi>{{ .portal.EffectiveSpeedKbps }} kbps</bdi>{{ else }}{{ i18n "subscription.unlimited" }}{{ end }}</div>
+                            </div>
+                            <div class="sub-v116-stat">
+                                <div class="sub-v116-stat-label">{{ i18n "subscription.portal.devices" }}</div>
+                                <div class="sub-v116-stat-val"><bdi>{{ .portal.OnlineDevices }} / {{ if gt .portal.MaxDevices 0 }}{{ .portal.MaxDevices }}{{ else }}∞{{ end }}</bdi></div>
+                            </div>
+                        </div>
+
+                        {{ if .portal.RenewalAlertNeeded }}
+                        <div class="sub-v116-banner">
+                            <span>{{ i18n "subscription.portal.renewalBanner" }}</span>
+                            {{ if .portal.RenewalRequestURL }}
+                            <a class="sub-v116-btn sub-v116-btn-warn" href="{{ .portal.RenewalRequestURL }}" target="_blank" rel="noopener noreferrer">{{ i18n "subscription.portal.requestRenewal" }}</a>
+                            {{ end }}
+                        </div>
+                        {{ end }}
+
+                        <!-- Smart link filter bar -->
+                        <div class="sub-v116-actions" style="margin:10px 0;">
+                            <a class="sub-v116-btn{{ if not .portal.ActiveTierFilter }} sub-v116-btn-primary{{ end }}" href="?">{{ i18n "subscription.portal.filterAll" }}</a>
+                            <a class="sub-v116-btn{{ if eq .portal.ActiveTierFilter "gold" }} sub-v116-btn-primary{{ end }}" href="?tier=gold">{{ i18n "subscription.portal.tierGold" }}</a>
+                            <a class="sub-v116-btn{{ if eq .portal.ActiveTierFilter "silver" }} sub-v116-btn-primary{{ end }}" href="?tier=silver">{{ i18n "subscription.portal.tierSilver" }}</a>
+                            <a class="sub-v116-btn{{ if eq .portal.ActiveTierFilter "bronze" }} sub-v116-btn-primary{{ end }}" href="?tier=bronze">{{ i18n "subscription.portal.tierBronze" }}</a>
+                            <a class="sub-v116-btn{{ if eq .portal.ActiveTierFilter "eco" }} sub-v116-btn-primary{{ end }}" href="?tier=eco">{{ i18n "subscription.portal.tierEco" }}</a>
+                            <a class="sub-v116-btn{{ if .portal.ActiveOnlineOnly }} sub-v116-btn-primary{{ end }}" href="?online=1">{{ i18n "subscription.portal.filterOnline" }}</a>
+                            <a class="sub-v116-btn{{ if .portal.ActiveLowPing }} sub-v116-btn-primary{{ end }}" href="?lowping=1">{{ i18n "subscription.portal.filterLowPing" }}</a>
+                        </div>
+
+                        <!-- 7-day usage chart -->
+                        {{ if .portal.DailyUsage }}
+                        <div style="margin-top:12px;">
+                            <div class="sub-v116-stat-label">{{ i18n "subscription.portal.chart7d" }}</div>
+                            <div class="sub-v116-chart">
+                                {{ range .portal.DailyUsage }}
+                                <div class="sub-v116-bar-wrap">
+                                    <div class="sub-v116-bar" style="height:{{ if gt .Percent 8 }}{{ .Percent }}{{ else }}8{{ end }}%;"></div>
+                                    <span class="sub-v116-bar-label">{{ .Label }}</span>
+                                </div>
+                                {{ end }}
+                            </div>
+                        </div>
+                        {{ end }}
+
+                        <!-- Separate per-protocol cards (no lumped "other files") -->
+                        {{ if .portal.ProtocolCards }}
+                        <div style="margin-top:14px;">
+                            <div class="sub-v116-stat-label">{{ i18n "subscription.portal.protocolsTitle" }}</div>
+                            <div class="sub-v116-proto-grid">
+                                {{ range .portal.ProtocolCards }}
+                                <section class="sub-v116-proto-card">
+                                    <div class="sub-v116-proto-head">
+                                        <strong><span class="sub-v116-dot{{ if eq .Health "degraded" }} sub-v116-dot-warn{{ end }}"></span> {{ .Label }}</strong>
+                                        {{ if .TierBadge }}<span class="sub-v116-chip sub-v116-chip-gold">{{ .TierBadge }}</span>{{ end }}
+                                    </div>
+                                    {{ if .Preview }}<div class="sub-v116-preview" dir="ltr">{{ .Preview }}</div>{{ end }}
+                                    <div class="sub-v116-actions">
+                                        {{ if .Link }}
+                                        <button type="button" class="sub-v116-btn" data-copy-link="{{ .Link }}" onclick="navigator.clipboard&&navigator.clipboard.writeText(this.getAttribute('data-copy-link'))">{{ i18n "copy" }}</button>
+                                        {{ if .IsOpenLink }}
+                                        <a class="sub-v116-btn sub-v116-btn-primary" href="{{ .Link }}" target="_blank" rel="noopener noreferrer">{{ i18n "subscription.portal.openLink" }}</a>
+                                        {{ end }}
+                                        {{ end }}
+                                        {{ range .Downloads }}
+                                        <a class="sub-v116-btn sub-v116-btn-primary" href="{{ .Url }}" download="{{ .Filename }}">↓ <bdi dir="auto">{{ .Label }}</bdi></a>
+                                        {{ end }}
+                                    </div>
+                                </section>
+                                {{ end }}
+                            </div>
+                        </div>
+                        {{ end }}
+
+                        <!-- Native Phone IKEv2 Card (MSCHAPv2 / PSK / RSA) -->
+                        {{ if .portal.Ikev2Tabs }}
+                        <div style="margin-top:14px;">
+                            <div class="sub-v116-stat-label">{{ i18n "subscription.portal.ikev2NativeTitle" }}</div>
+                            <div class="sub-v116-proto-grid">
+                                {{ range .portal.Ikev2Tabs }}
+                                <section class="sub-v116-proto-card">
+                                    <strong>IKEv2 · {{ .Mode }}</strong>
+                                    <div class="sub-v116-preview" dir="ltr">{{ .Server }}</div>
+                                    {{ if .Username }}<div class="sub-v116-preview" dir="ltr">{{ .Username }}</div>{{ end }}
+                                    <div class="sub-v116-actions">
+                                        {{ if .MobileCfg }}<a class="sub-v116-btn sub-v116-btn-primary" href="{{ .MobileCfg }}">.mobileconfig</a>{{ end }}
+                                        {{ if .CADownload }}<a class="sub-v116-btn" href="{{ .CADownload }}">CA .crt</a>{{ end }}
+                                    </div>
+                                </section>
+                                {{ end }}
+                            </div>
+                        </div>
+                        {{ end }}
+
+                        <!-- Troubleshooting & 3-step guide -->
+                        <details style="margin-top:14px;">
+                            <summary class="sub-v116-stat-label" style="cursor:pointer;">{{ i18n "subscription.portal.troubleshootTitle" }}</summary>
+                            <ol style="font-size:12px;margin:8px 0 0;padding-inline-start:20px;line-height:1.7;">
+                                <li>{{ i18n "subscription.portal.troubleshootStep1" }} ({{ .portal.FallbackProtocol }})</li>
+                                <li>{{ i18n "subscription.portal.troubleshootStep2" }}</li>
+                                <li>{{ i18n "subscription.portal.troubleshootStep3" }}</li>
+                            </ol>
+                        </details>
+
+                        <!-- Recent 10 renewals -->
+                        {{ if .portal.RecentRenewals }}
+                        <div style="margin-top:14px;">
+                            <div class="sub-v116-stat-label">{{ i18n "subscription.portal.recentRenewals" }}</div>
+                            <table class="sub-v116-table">
+                                <thead>
+                                    <tr>
+                                        <th>{{ i18n "subscription.portal.colDate" }}</th>
+                                        <th>{{ i18n "subscription.portal.colQuota" }}</th>
+                                        <th>{{ i18n "subscription.portal.colActor" }}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {{ range .portal.RecentRenewals }}
+                                    <tr>
+                                        <td dir="ltr">{{ .At }}</td>
+                                        <td dir="ltr">{{ .AddGB }} GiB</td>
+                                        <td>{{ .Actor }}</td>
+                                    </tr>
+                                    {{ end }}
+                                </tbody>
+                            </table>
+                        </div>
+                        {{ end }}
+
+                        <!-- Self-Service bar -->
+                        <div class="sub-v116-actions" style="margin-top:14px;padding-top:10px;border-top:1px solid #222d42;">
+                            <button type="button" class="sub-v116-btn sub-v116-btn-warn" id="sub-rotate-link-btn"
+                                onclick="if(confirm('{{ i18n "subscription.portal.rotateConfirm" }}')){fetch('{{ .portal.RotateEndpoint }}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true})}).then(function(r){return r.json()}).then(function(d){if(d&&d.success&&d.newUrl){location.href=d.newUrl;}})}">
+                                {{ i18n "subscription.portal.rotateLink" }}
+                            </button>
+                        </div>
+                    </div>
                     {{ end }}
 
                     {{ if or .androidApps .iosApps }}
