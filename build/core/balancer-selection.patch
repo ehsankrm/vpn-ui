@@ -48,6 +48,14 @@ index c9b0911c..f8722872 100644
  }
  
  // PickOutbound picks the tag of a outbound
+@@ -98,6 +130,7 @@ func (b *Balancer) PickOutbound() (string, error) {
+ 		// will use default handler
+ 		return "", errors.New("balancing strategy returns empty tag")
+ 	}
++	b.recordSelection(tag)
+ 	return tag, nil
+ }
+ 
 diff --git a/app/router/command/balancer_selections.go b/app/router/command/balancer_selections.go
 new file mode 100644
 index 00000000..edb771a6
