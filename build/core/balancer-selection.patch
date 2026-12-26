@@ -1,14 +1,16 @@
+diff --git a/app/router/balancing.go b/app/router/balancing.go
+index c9b0911c..f8722872 100644
 --- a/app/router/balancing.go
 +++ b/app/router/balancing.go
-@@ -3,6 +3,7 @@
+@@ -2,6 +2,7 @@ package router
+ 
  import (
  	"context"
- 	sync "sync"
 +	"time"
+ 	sync "sync"
  
  	"github.com/xtls/xray-core/app/observatory"
- 	"github.com/xtls/xray-core/common"
-@@ -89,6 +90,35 @@
+@@ -74,6 +75,37 @@ type Balancer struct {
  	fallbackTag string
  
  	override override
@@ -29,10 +31,12 @@
 +}
 +
 +func (r *Router) BalancerSelections() map[string]BalancerSelection {
-+	r.mu.Lock()
-+	defer r.mu.Unlock()
-+	selections := make(map[string]BalancerSelection, len(r.balancers))
-+	for tag, balancer := range r.balancers {
++	balancers := r.balancers.Load()
++	if balancers == nil {
++		return map[string]BalancerSelection{}
++	}
++	selections := make(map[string]BalancerSelection, len(*balancers))
++	for tag, balancer := range *balancers {
 +		balancer.lastMu.Lock()
 +		last := balancer.last
 +		balancer.lastMu.Unlock()
@@ -44,71 +48,18 @@
  }
  
  // PickOutbound picks the tag of a outbound
---- a/app/router/router.go
-+++ b/app/router/router.go
-@@ -32,6 +32,7 @@
- 	routing.Context
- 	outboundGroupTags []string
- 	outboundTag       string
-+	balancer          *Balancer
- 	ruleTag           string
- }
- 
-@@ -105,7 +106,7 @@
- 	if rule.Webhook != nil {
- 		rule.Webhook.Fire(originalCtx, tag)
- 	}
--	return &Route{Context: ctx, outboundTag: tag, ruleTag: rule.RuleTag}, nil
-+	return &Route{Context: ctx, outboundTag: tag, ruleTag: rule.RuleTag, balancer: rule.Balancer}, nil
- }
- 
- // AddRule implements routing.Router.
-@@ -329,6 +330,13 @@
- 	return r.outboundGroupTags
- }
- 
-+// RecordBalancerSelection is called when the dispatcher has picked a handler.
-+func (r *Route) RecordBalancerSelection() {
-+	if r.balancer != nil {
-+		r.balancer.recordSelection(r.outboundTag)
-+	}
-+}
-+
- // GetOutboundTag implements routing.Route.
- func (r *Route) GetOutboundTag() string {
- 	return r.outboundTag
---- a/app/dispatcher/default.go
-+++ b/app/dispatcher/default.go
-@@ -509,6 +509,9 @@
- 		if route, err := d.router.PickRoute(routingLink); err == nil {
- 			outTag := route.GetOutboundTag()
- 			if h := d.ohm.GetHandler(outTag); h != nil {
-+				if tracked, ok := route.(interface{ RecordBalancerSelection() }); ok {
-+					tracked.RecordBalancerSelection()
-+				}
- 				isPickRoute = 2
- 				if route.GetRuleTag() == "" {
- 					errors.LogInfo(ctx, "taking detour [", outTag, "] for [", destination, "]")
---- a/app/router/command/command.go
-+++ b/app/router/command/command.go
-@@ -145,6 +145,7 @@
- 	common.Must(s.v.RequireFeatures(func(router routing.Router, stats stats.Manager) {
- 		rs := NewRoutingServer(router, nil)
- 		RegisterRoutingServiceServer(server, rs)
-+		registerBalancerSelections(server, router)
- 
- 		// For compatibility purposes
- 		vCoreDesc := RoutingService_ServiceDesc
+diff --git a/app/router/command/balancer_selections.go b/app/router/command/balancer_selections.go
+new file mode 100644
+index 00000000..edb771a6
 --- /dev/null
-+++ b/app/router/command/balancer_selection.go
-@@ -0,0 +1,57 @@
++++ b/app/router/command/balancer_selections.go
+@@ -0,0 +1,55 @@
 +package command
 +
 +import (
 +	"context"
 +
 +	"github.com/xtls/xray-core/app/router"
-+	"github.com/xtls/xray-core/features/routing"
 +	"google.golang.org/grpc"
 +	"google.golang.org/protobuf/types/known/emptypb"
 +	"google.golang.org/protobuf/types/known/structpb"
@@ -131,9 +82,8 @@
 +
 +// This read-only companion runs on the same API as RoutingService. Old cores
 +// return Unimplemented, which lets the panel still show configuration and preferences.
-+func registerBalancerSelections(server *grpc.Server, r routing.Router) {
-+	live, ok := r.(*router.Router)
-+	if !ok {
++func registerBalancerSelections(server *grpc.Server, live *router.Router) {
++	if live == nil {
 +		return
 +	}
 +	const serviceName = "vpnui.router.BalancerSelections"
@@ -159,3 +109,15 @@
 +		}},
 +	}, balancerSelectionService{router: live})
 +}
+diff --git a/app/router/command/command.go b/app/router/command/command.go
+index 56c38671..8fbf0614 100644
+--- a/app/router/command/command.go
++++ b/app/router/command/command.go
+@@ -126,6 +126,7 @@ type service struct {
+ func (s *service) Register(server *grpc.Server) {
+ 	rs := NewRoutingServer(s.router, nil)
+ 	RegisterRoutingServiceServer(server, rs)
++	registerBalancerSelections(server, s.router)
+ 
+ 	// For compatibility purposes
+ 	vCoreDesc := RoutingService_ServiceDesc

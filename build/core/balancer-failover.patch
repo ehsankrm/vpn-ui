@@ -1,8 +1,8 @@
 diff --git a/app/observatory/observer.go b/app/observatory/observer.go
-index 02dbaf1..5b75799 100644
+index 9d3fc887..0fdfc157 100644
 --- a/app/observatory/observer.go
 +++ b/app/observatory/observer.go
-@@ -39,7 +39,9 @@ type Observer struct {
+@@ -33,7 +33,9 @@ type Observer struct {
  }
  
  func (o *Observer) GetObservation(ctx context.Context) (proto.Message, error) {
@@ -12,8 +12,8 @@ index 02dbaf1..5b75799 100644
 +	return &ObservationResult{Status: slices.Clone(o.status)}, nil
  }
  
- func (o *Observer) Type() interface{} {
-@@ -197,11 +199,12 @@ func (o *Observer) probe(outbound string) ProbeResult {
+ func (o *Observer) Start() error {
+@@ -189,11 +191,12 @@ func (o *Observer) probe(outbound string) ProbeResult {
  func (o *Observer) updateStatusForResult(outbound string, result *ProbeResult) {
  	o.statusLock.Lock()
  	defer o.statusLock.Unlock()
@@ -30,126 +30,39 @@ index 02dbaf1..5b75799 100644
  		o.status = append(o.status, status)
  	}
  
-diff --git a/app/router/balancing.go b/app/router/balancing.go
-index 5f8cb1c..0f07854 100644
---- a/app/router/balancing.go
-+++ b/app/router/balancing.go
-@@ -136,6 +136,8 @@ func (b *Balancer) SelectOutbounds() ([]string, error) {
- 
- // GetPrincipleTarget implements routing.BalancerPrincipleTarget
- func (r *Router) GetPrincipleTarget(tag string) ([]string, error) {
-+	r.mu.Lock()
-+	defer r.mu.Unlock()
- 	if b, ok := r.balancers[tag]; ok {
- 		if s, ok := b.strategy.(BalancingPrincipleTarget); ok {
- 			candidates, err := b.SelectOutbounds()
-@@ -151,6 +153,8 @@ func (r *Router) GetPrincipleTarget(tag string) ([]string, error) {
- 
- // SetOverrideTarget implements routing.BalancerOverrider
- func (r *Router) SetOverrideTarget(tag, target string) error {
-+	r.mu.Lock()
-+	defer r.mu.Unlock()
- 	if b, ok := r.balancers[tag]; ok {
- 		b.override.Put(target)
- 		return nil
-@@ -160,6 +164,8 @@ func (r *Router) SetOverrideTarget(tag, target string) error {
- 
- // GetOverrideTarget implements routing.BalancerOverrider
- func (r *Router) GetOverrideTarget(tag string) (string, error) {
-+	r.mu.Lock()
-+	defer r.mu.Unlock()
- 	if b, ok := r.balancers[tag]; ok {
- 		return b.override.Get(), nil
- 	}
 diff --git a/app/router/config.go b/app/router/config.go
-index 0a76905..69be1d7 100644
+index e2b63a16..02c2a10b 100644
 --- a/app/router/config.go
 +++ b/app/router/config.go
-@@ -120,6 +120,23 @@ func (rr *RoutingRule) BuildCondition() (Condition, error) {
+@@ -125,7 +125,7 @@ func (rr *RoutingRule) BuildCondition() (Condition, error) {
  // Build builds the balancing rule
- func (br *BalancingRule) Build(ohm outbound.Manager, dispatcher routing.Dispatcher) (*Balancer, error) {
- 	switch strings.ToLower(br.Strategy) {
-+	case "gateway":
-+		strategy, err := newGatewayStrategy(br, ohm, dispatcher)
-+		if err != nil {
-+			return nil, err
-+		}
-+		selectors := append(append([]string(nil), strategy.normal...), strategy.emergency...)
-+		return &Balancer{selectors: selectors, strategy: strategy, fallbackTag: br.FallbackTag, ohm: ohm}, nil
+ func (br *BalancingRule) Build(ctx context.Context, ohm outbound.Manager, observer observatory.Observatory) (*Balancer, error) {
+ 	strategy := strings.ToLower(br.Strategy)
+-	needsObserver := strategy == "leastping" || strategy == "leastload" ||
++	needsObserver := strategy == "leastping" || strategy == "leastload" || strategy == "failover" ||
+ 		(br.FallbackTag != "" && (strategy == "" || strategy == "random" || strategy == "roundrobin"))
+ 	if needsObserver && observer == nil {
+ 		return nil, errors.New("balancing strategy ", br.Strategy, " requires an observatory")
+@@ -135,6 +135,16 @@ func (br *BalancingRule) Build(ctx context.Context, ohm outbound.Manager, observ
+ 		fallbackObserver = observer
+ 	}
+ 	switch strategy {
 +	case "failover":
 +		if len(br.OutboundSelector) < 2 {
 +			return nil, errors.New("failover requires a primary and at least one backup")
 +		}
 +		return &Balancer{
 +			selectors:   br.OutboundSelector,
-+			strategy:    &LeastPingStrategy{failoverTags: br.OutboundSelector},
++			strategy:    &LeastPingStrategy{ctx: ctx, observatory: observer, failoverTags: br.OutboundSelector},
 +			fallbackTag: br.FallbackTag,
 +			ohm:         ohm,
 +		}, nil
  	case "leastping":
  		return &Balancer{
  			selectors:   br.OutboundSelector,
-diff --git a/app/router/router.go b/app/router/router.go
-index df770a3..7fa1c82 100644
---- a/app/router/router.go
-+++ b/app/router/router.go
-@@ -126,6 +126,7 @@ func (r *Router) ReloadRules(config *Config, shouldAppend bool) error {
- 	defer r.mu.Unlock()
- 
- 	if !shouldAppend {
-+		r.closeGateways()
- 		for _, rule := range r.rules {
- 			if rule.Webhook != nil {
- 				rule.Webhook.Close()
-@@ -194,7 +195,7 @@ func (r *Router) ReloadRules(config *Config, shouldAppend bool) error {
- 		}
- 		r.rules = append(r.rules, rr)
- 	}
--
-+	r.startGateways()
- 	return nil
- }
- 
-@@ -278,9 +279,28 @@ func (r *Router) pickRouteInternal(ctx routing.Context) (*Rule, routing.Context,
- 
- // Start implements common.Runnable.
- func (r *Router) Start() error {
-+	r.mu.Lock()
-+	defer r.mu.Unlock()
-+	r.startGateways()
- 	return nil
- }
- 
-+func (r *Router) startGateways() {
-+	for _, b := range r.balancers {
-+		if gateway, ok := b.strategy.(*gatewayStrategy); ok {
-+			gateway.start(r.ctx)
-+		}
-+	}
-+}
-+
-+func (r *Router) closeGateways() {
-+	for _, b := range r.balancers {
-+		if gateway, ok := b.strategy.(*gatewayStrategy); ok {
-+			gateway.close()
-+		}
-+	}
-+}
-+
- // closeWebhooks closes all webhook notifiers in the current rule set.
- func (r *Router) closeWebhooks() {
- 	for _, rule := range r.rules {
-@@ -294,6 +314,7 @@ func (r *Router) closeWebhooks() {
- func (r *Router) Close() error {
- 	r.mu.Lock()
- 	defer r.mu.Unlock()
-+	r.closeGateways()
- 	r.closeWebhooks()
- 	return nil
- }
 diff --git a/app/router/strategy_gateway.go b/app/router/strategy_gateway.go
 new file mode 100644
-index 0000000..945d43e
+index 00000000..c61f8175
 --- /dev/null
 +++ b/app/router/strategy_gateway.go
 @@ -0,0 +1,288 @@
@@ -168,8 +81,8 @@ index 0000000..945d43e
 +	"time"
 +
 +	"github.com/xtls/xray-core/common/net"
-+	"github.com/xtls/xray-core/features/outbound"
-+	"github.com/xtls/xray-core/features/routing"
++	"github.com/xtls/xray-core/app/outbound"
++	"github.com/xtls/xray-core/app/routing"
 +	"github.com/xtls/xray-core/transport/internet/tagged"
 +	"google.golang.org/protobuf/types/known/structpb"
 +)
@@ -442,7 +355,7 @@ index 0000000..945d43e
 +	return max(1, delay)
 +}
 diff --git a/app/router/strategy_leastping.go b/app/router/strategy_leastping.go
-index ada3492..5fd48c5 100644
+index c20d4236..b0154e25 100644
 --- a/app/router/strategy_leastping.go
 +++ b/app/router/strategy_leastping.go
 @@ -2,6 +2,7 @@ package router
@@ -452,17 +365,17 @@ index ada3492..5fd48c5 100644
 +	"slices"
  
  	"github.com/xtls/xray-core/app/observatory"
- 	"github.com/xtls/xray-core/common"
-@@ -13,6 +14,8 @@ import (
+ 	"github.com/xtls/xray-core/common/errors"
+@@ -10,6 +11,8 @@ import (
  type LeastPingStrategy struct {
  	ctx         context.Context
- 	observatory extension.Observatory
+ 	observatory observatory.Observatory
 +	// For failover, the first tag is preferred and all tags are exact.
 +	failoverTags []string
  }
  
  func (l *LeastPingStrategy) GetPrincipleTarget(strings []string) []string {
-@@ -37,31 +40,39 @@ func (l *LeastPingStrategy) PickOutbound(strings []string) string {
+@@ -26,18 +29,8 @@ func (l *LeastPingStrategy) PickOutbound(strings []string) string {
  		errors.LogInfoInner(l.ctx, err, "cannot get observer report")
  		return ""
  	}
@@ -482,9 +395,11 @@ index ada3492..5fd48c5 100644
  	}
  
  	// No way to understand observeReport
- 	return ""
+@@ -54,3 +47,26 @@ func (o outboundList) contains(name string) bool {
+ 	}
+ 	return false
  }
- 
++
 +func (l *LeastPingStrategy) pickObservedOutbound(candidates []string, result *observatory.ObservationResult) string {
 +	var selected string
 +	var bestDelay int64
@@ -507,20 +422,8 @@ index ada3492..5fd48c5 100644
 +	}
 +	return selected
 +}
-+
- type outboundList []string
- 
- func (o outboundList) contains(name string) bool {
--	for _, v := range o {
--		if v == name {
--			return true
--		}
--	}
--	return false
-+	return slices.Contains(o, name)
- }
 diff --git a/infra/conf/router.go b/infra/conf/router.go
-index af83c74..789b3c9 100644
+index 85d50ad1..2339ec1a 100644
 --- a/infra/conf/router.go
 +++ b/infra/conf/router.go
 @@ -38,7 +38,7 @@ func (r *BalancingRule) Build() (*router.BalancingRule, error) {
@@ -533,44 +436,42 @@ index af83c74..789b3c9 100644
  		return nil, errors.New("unknown balancing strategy: " + r.Strategy.Type)
  	}
 diff --git a/infra/conf/router_strategy.go b/infra/conf/router_strategy.go
-index 464cbcf..0a95064 100644
+index f82a09bd..d7cd77ec 100644
 --- a/infra/conf/router_strategy.go
 +++ b/infra/conf/router_strategy.go
-@@ -2,6 +2,7 @@ package conf
- 
- import (
- 	"google.golang.org/protobuf/proto"
-+	"google.golang.org/protobuf/types/known/structpb"
+@@ -4,6 +4,7 @@ import (
  	"strings"
  
- 	"github.com/xtls/xray-core/app/observatory/burst"
-@@ -11,6 +12,8 @@ import (
+ 	"google.golang.org/protobuf/proto"
++	"google.golang.org/protobuf/types/known/structpb"
  
- const (
- 	strategyRandom     string = "random"
-+	strategyGateway    string = "gateway"
-+	strategyFailover   string = "failover"
+ 	"github.com/xtls/xray-core/app/observatory/burst"
+ 	"github.com/xtls/xray-core/app/router"
+@@ -15,6 +16,8 @@ const (
  	strategyLeastPing  string = "leastping"
  	strategyRoundRobin string = "roundrobin"
  	strategyLeastLoad  string = "leastload"
-@@ -19,12 +22,20 @@ const (
- var (
- 	strategyConfigLoader = NewJSONConfigLoader(ConfigCreatorCache{
- 		strategyRandom:     func() interface{} { return new(strategyEmptyConfig) },
-+		strategyGateway:    func() interface{} { return new(strategyGatewayConfig) },
-+		strategyFailover:   func() interface{} { return new(strategyEmptyConfig) },
- 		strategyLeastPing:  func() interface{} { return new(strategyEmptyConfig) },
- 		strategyRoundRobin: func() interface{} { return new(strategyEmptyConfig) },
- 		strategyLeastLoad:  func() interface{} { return new(strategyLeastLoadConfig) },
- 	}, "type", "settings")
++	strategyGateway    string = "gateway"
++	strategyFailover   string = "failover"
  )
  
+ var strategyConfigLoader = NewJSONConfigLoader(ConfigCreatorCache{
+@@ -22,6 +25,8 @@ var strategyConfigLoader = NewJSONConfigLoader(ConfigCreatorCache{
+ 	strategyLeastPing:  func() interface{} { return new(strategyEmptyConfig) },
+ 	strategyRoundRobin: func() interface{} { return new(strategyEmptyConfig) },
+ 	strategyLeastLoad:  func() interface{} { return new(strategyLeastLoadConfig) },
++	strategyGateway:    func() interface{} { return new(strategyGatewayConfig) },
++	strategyFailover:   func() interface{} { return new(strategyEmptyConfig) },
+ }, "type", "settings")
+ 
+ type strategyEmptyConfig struct{}
+@@ -98,3 +103,9 @@ func (v *strategyLeastLoadConfig) Build() (proto.Message, error) {
+ 	}
+ 	return config, nil
+ }
++
 +type strategyGatewayConfig map[string]any
 +
 +func (v *strategyGatewayConfig) Build() (proto.Message, error) {
 +	return structpb.NewStruct(map[string]any(*v))
 +}
-+
- type strategyEmptyConfig struct {
- }
- 
