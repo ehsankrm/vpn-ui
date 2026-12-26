@@ -157,6 +157,21 @@ func TestNodeRealDataPlane(t *testing.T) {
 		child.Process.Signal(os.Interrupt)
 		child.Wait()
 		if t.Failed() {
+			var tr xray.ClientTraffic
+			db.Where("email = ?", email).First(&tr)
+			var counters []model.NodeCounter
+			db.Where("node_id = ?", node.ID).Find(&counters)
+			var rn model.RemoteNode
+			db.First(&rn, node.ID)
+			t.Logf("DIAG central client_traffic=%+v counters=%+v nodeLastError=%q", tr, counters, rn.LastError)
+			if wdb, err := sql.Open("sqlite3", filepath.Join(folder, "vpn-ui.db")+"?_busy_timeout=1000"); err == nil {
+				var wUp, wDown, wAll int64
+				_ = wdb.QueryRow("SELECT up,down,all_time FROM client_traffics WHERE email = ?", email).Scan(&wUp, &wDown, &wAll)
+				var pending string
+				_ = wdb.QueryRow("SELECT value FROM settings WHERE key = 'nodePendingReport'").Scan(&pending)
+				t.Logf("DIAG worker client_traffic up=%d down=%d all=%d pending=%s", wUp, wDown, wAll, pending)
+				_ = wdb.Close()
+			}
 			raw, _ := os.ReadFile(agentLog.Name())
 			t.Log(string(raw))
 			configRaw, _ := os.ReadFile(filepath.Join(folder, "bin", "config.json"))
