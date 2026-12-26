@@ -104,6 +104,29 @@ func addMembershipTrafficErr(tx *gorm.DB, deltas map[membershipUsageKey]*members
 		if err != nil {
 			return fmt.Errorf("cannot attribute traffic to inbound %d for %s: %w", key.inboundId, key.emailKey, err)
 		}
+		consumed := d.up + d.down
+		if consumed > 0 && tx.Migrator().HasTable(&model.WalletAccountHold{}) && tx.Migrator().HasTable(&model.GroupInbound{}) && tx.Migrator().HasTable(&model.AccountGroup{}) {
+			var accountID int
+			if err := tx.Model(&model.Account{}).Select("id").Where("LOWER(TRIM(email)) = ?", key.emailKey).Limit(1).Scan(&accountID).Error; err == nil && accountID > 0 {
+				var groupID int
+				err := tx.Raw(`
+					SELECT ag.group_id
+					FROM account_groups ag
+					INNER JOIN group_inbounds gi ON gi.group_id = ag.group_id
+					INNER JOIN client_groups cg ON cg.id = ag.group_id
+					WHERE ag.account_id = ? AND gi.inbound_id = ? AND cg.tier_id IS NOT NULL AND cg.tier_id > 0
+					ORDER BY ag.group_id ASC
+					LIMIT 1`, accountID, key.inboundId).Scan(&groupID).Error
+				if err == nil && groupID > 0 {
+					var cumulative int64
+					_ = tx.Raw(`SELECT COALESCE(all_time, 0) FROM account_inbounds WHERE account_id = ? AND inbound_id = ? LIMIT 1`, accountID, key.inboundId).Scan(&cumulative).Error
+					idemKey := fmt.Sprintf("wallet-usage:%d:%d:%d:%d:%d", accountID, groupID, key.inboundId, cumulative, consumed)
+					if _, sErr := database.SettleUsageByGroupTx(tx, accountID, groupID, consumed, idemKey, "membership usage settlement", time.Now().UTC()); sErr != nil {
+						logger.Warning("wallet usage settle: ", sErr)
+					}
+				}
+			}
+		}
 	}
 	return nil
 }
