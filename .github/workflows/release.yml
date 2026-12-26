@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the verified assets to v1.1.4
+        description: Publish the verified assets to v1.1.6
         required: true
         default: false
         type: boolean
@@ -125,7 +125,7 @@ jobs:
           test "$PORT_BEFORE" = "$(sudo env VPNUI_OFFLINE=1 /opt/vpn-ui/vpn-ui-amd64 info --get port)"
           sudo systemctl is-active --quiet vpn-ui
           mkdir -p /tmp/offline-rollback-test
-          printf '#!/usr/bin/env bash\nif [[ ${1:-} == -v ]]; then echo 1.1.4; exit 0; fi\nexit 19\n' > /tmp/offline-rollback-test/vpn-ui-amd64
+          printf '#!/usr/bin/env bash\nif [[ ${1:-} == -v ]]; then echo 1.1.6; exit 0; fi\nexit 19\n' > /tmp/offline-rollback-test/vpn-ui-amd64
           chmod +x /tmp/offline-rollback-test/vpn-ui-amd64
           BINARY_BEFORE=$(sudo sha256sum /opt/vpn-ui/vpn-ui-amd64 | cut -d ' ' -f 1)
           if sudo unshare --net bash install-offline.sh --lang en /tmp/offline-rollback-test/vpn-ui-amd64 > /tmp/offline-rollback.log 2>&1; then
@@ -328,7 +328,7 @@ jobs:
     needs: [release, core_checks, panel_checks, browser_checks]
     if: >-
       ${{ !cancelled() && inputs.publish &&
-          github.ref == 'refs/heads/release/v1.1.4-final' &&
+          github.ref == 'refs/heads/release/v1.1.6' &&
           (inputs.verified_run != '' ||
             (needs.release.result == 'success' && needs.core_checks.result == 'success' &&
              needs.panel_checks.result == 'success' && needs.browser_checks.result == 'success')) }}
@@ -336,7 +336,7 @@ jobs:
       actions: read
       contents: write
     concurrency:
-      group: vpn-ui-v1.1.4-publish
+      group: vpn-ui-v1.1.6-publish
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     steps:
@@ -346,8 +346,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERIFIED_RUN: ${{ inputs.verified_run }}
         run: |
-          if [[ "${GITHUB_REF:-}" != "refs/heads/release/v1.1.4-final" ]]; then
-            echo "Refusing to publish from ref '${GITHUB_REF:-}'; only refs/heads/release/v1.1.4-final is allowed." >&2
+          if [[ "${GITHUB_REF:-}" != "refs/heads/release/v1.1.6" ]]; then
+            echo "Refusing to publish from ref '${GITHUB_REF:-}'; only refs/heads/release/v1.1.6 is allowed." >&2
             exit 1
           fi
           run_id="${VERIFIED_RUN:-$GITHUB_RUN_ID}"
@@ -355,7 +355,7 @@ jobs:
             [[ "$run_id" =~ ^[0-9]+$ ]]
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" |
               jq -e --arg repo "$GITHUB_REPOSITORY" '
-                .path == ".github/workflows/release.yml" and .head_branch == "release/v1.1.4-final" and
+                .path == ".github/workflows/release.yml" and .head_branch == "release/v1.1.6" and
                 .head_repository.full_name == $repo and .status == "completed" and .conclusion == "success"
               ' >/dev/null
           fi
@@ -426,7 +426,7 @@ jobs:
           RELEASE_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
-          tag="v1.1.4"
+          tag="v1.1.6"
           if existing_ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" 2>/dev/null)"; then
             tag_sha="$(jq -r '.object.sha' <<< "$existing_ref")"
             tag_type="$(jq -r '.object.type' <<< "$existing_ref")"
@@ -434,7 +434,7 @@ jobs:
               tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_sha" --jq '.object.sha')"
             fi
             git merge-base --is-ancestor "$tag_sha" "$RELEASE_COMMIT" || {
-              echo "Existing tag $tag is not part of the selected release/v1.1.4-final branch history."
+              echo "Existing tag $tag is not part of the selected release/v1.1.6 branch history."
               exit 1
             }
             if [[ -n "$VERIFIED_RUN" ]]; then
@@ -463,4 +463,4 @@ jobs:
         run: |
           cd dist
           sha256sum vpn-ui-amd64 vpn-ui-arm64 vpn-ui-node-amd64 vpn-ui-node-arm64 vpn-ui-auto-migration.zip install-offline.sh install-node.sh > SHA256SUMS
-          gh release upload v1.1.4 vpn-ui-amd64 vpn-ui-arm64 vpn-ui-node-amd64 vpn-ui-node-arm64 vpn-ui-auto-migration.zip install-offline.sh install-node.sh SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload v1.1.6 vpn-ui-amd64 vpn-ui-arm64 vpn-ui-node-amd64 vpn-ui-node-arm64 vpn-ui-auto-migration.zip install-offline.sh install-node.sh SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
