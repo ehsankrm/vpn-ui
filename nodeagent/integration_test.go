@@ -154,6 +154,16 @@ func TestNodeRealDataPlane(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
+		if t.Failed() {
+			var probe xray.XrayAPI
+			if err := probe.Init(62790); err != nil {
+				t.Logf("DIAG live xrayAPI.Init(62790) err=%v", err)
+			} else {
+				traffics, clients, err := probe.GetTraffic(false)
+				t.Logf("DIAG live xrayAPI.GetTraffic err=%v traffics=%+v clients=%+v", err, traffics, clients)
+				probe.Close()
+			}
+		}
 		child.Process.Signal(os.Interrupt)
 		child.Wait()
 		if t.Failed() {
@@ -167,9 +177,11 @@ func TestNodeRealDataPlane(t *testing.T) {
 			if wdb, err := sql.Open("sqlite3", filepath.Join(folder, "vpn-ui.db")+"?_busy_timeout=1000"); err == nil {
 				var wUp, wDown, wAll int64
 				_ = wdb.QueryRow("SELECT up,down,all_time FROM client_traffics WHERE email = ?", email).Scan(&wUp, &wDown, &wAll)
+				var iUp, iDown, iAll int64
+				_ = wdb.QueryRow("SELECT up,down,all_time FROM inbounds WHERE id = ?", in.Id).Scan(&iUp, &iDown, &iAll)
 				var pending string
 				_ = wdb.QueryRow("SELECT value FROM settings WHERE key = 'nodePendingReport'").Scan(&pending)
-				t.Logf("DIAG worker client_traffic up=%d down=%d all=%d pending=%s", wUp, wDown, wAll, pending)
+				t.Logf("DIAG worker client_traffic up=%d down=%d all=%d inbound up=%d down=%d all=%d pending=%s", wUp, wDown, wAll, iUp, iDown, iAll, pending)
 				_ = wdb.Close()
 			}
 			raw, _ := os.ReadFile(agentLog.Name())
