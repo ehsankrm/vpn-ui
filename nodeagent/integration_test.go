@@ -47,6 +47,11 @@ func TestNodeProcessHelper(t *testing.T) {
 	defer stop()
 	ctx, cancel := context.WithTimeout(signalCtx, 7*time.Minute)
 	defer cancel()
+	defer func() {
+		for _, line := range logger.GetLogs(60, "debug") {
+			t.Log("WLOG:", line)
+		}
+	}()
 	if err = a.Run(ctx); err != nil && ctx.Err() == nil {
 		t.Fatal(err)
 	}
