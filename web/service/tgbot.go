@@ -761,6 +761,34 @@ func (t *Tgbot) answerCommand(message *telego.Message, chatId int64, isAdmin boo
 			t.telegramManagerCommand(chatId, message.Text)
 		}
 		return
+	case "wallet":
+		if actor, err := telegramManagerActor(database.GetDB(), chatId); err == nil && actor != nil {
+			targetID := 0
+			if len(commandArgs) > 0 {
+				if parsed, convErr := strconv.Atoi(strings.TrimSpace(commandArgs[0])); convErr == nil {
+					targetID = parsed
+				}
+			}
+			if text, wErr := FormatWalletCommandText(actor, targetID); wErr == nil {
+				t.SendMsgToTgbot(chatId, text)
+			} else {
+				t.SendMsgToTgbot(chatId, "⛔ دسترسی مجاز نیست.")
+			}
+		} else {
+			t.SendMsgToTgbot(chatId, "⛔ دسترسی مجاز نیست.")
+		}
+		return
+	case "resellers":
+		if actor, err := telegramManagerActor(database.GetDB(), chatId); err == nil && actor != nil {
+			if text, rErr := FormatResellersCommandText(actor); rErr == nil {
+				t.SendMsgToTgbot(chatId, text)
+			} else {
+				t.SendMsgToTgbot(chatId, "⛔ دسترسی مجاز نیست.")
+			}
+		} else {
+			t.SendMsgToTgbot(chatId, "⛔ دسترسی مجاز نیست.")
+		}
+		return
 	case "help":
 		if !linkedTelegramCommandAllowed(database.GetDB(), chatId, telegramFeatureHelp) {
 			return
@@ -962,6 +990,23 @@ func (t *Tgbot) answerCallback(callbackQuery *telego.CallbackQuery, isAdmin bool
 	}
 
 	if isAdmin {
+		if strings.HasPrefix(callbackQuery.Data, "wallet_topup_") {
+			parts := strings.SplitN(callbackQuery.Data, ":", 2)
+			if len(parts) == 2 {
+				reqID, convErr := strconv.Atoi(parts[1])
+				action := strings.TrimPrefix(parts[0], "wallet_topup_")
+				actor, actorErr := telegramManagerActor(database.GetDB(), chatId)
+				if convErr == nil && actorErr == nil {
+					if req, err := HandleTopupApprovalAction(actor, reqID, action); err == nil {
+						t.sendCallbackAnswerTgBot(callbackQuery.ID, fmt.Sprintf("Done: #%d -> %s", req.ID, req.State))
+						t.SendMsgToTgbot(chatId, fmt.Sprintf("✅ درخواست شارژ #%d به وضعیت %s تغییر یافت.", req.ID, req.State))
+						return
+					}
+				}
+			}
+			t.sendCallbackAnswerTgBot(callbackQuery.ID, "⛔ دسترسی مجاز نیست.")
+			return
+		}
 		// get query from hash storage
 		decodedQuery, err := t.decodeQuery(callbackQuery.Data)
 		if err != nil {

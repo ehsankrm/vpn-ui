@@ -16,7 +16,7 @@
 در ترمینال سرور اجرا کنید:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/scripts/install-telegram-bot.sh -o install-telegram-bot.sh && sudo bash install-telegram-bot.sh
 ```
 
 ۱. گزینهٔ **۱، نصب تازه** را انتخاب کنید. توکن BotFather و شناسهٔ عددی ادمین را وارد کنید. نصب‌کننده سرویس `vpn-ui-telegram-bot` را می‌سازد و اجرا می‌کند.
@@ -53,7 +53,7 @@ sudo vpn-ui-bot
 اگر نسخهٔ قدیمی منو هنگام آپدیت به‌علت نبود فایل اجرایی شکست می‌خورد، یک بار اسکریپت به‌روز را مستقیم اجرا کنید. در نسخهٔ جدید، فایل‌های اجرایی آماده و وابستگی‌های ورودی پیش از توقف سرویس بررسی می‌شوند؛ در صورت نقص، آپدیت بدون توقف نسخهٔ موجود متوقف می‌شود:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/admin6501/vpn-ui/main/telegram-bot/manage-server.sh -o /tmp/vpn-ui-bot-update.sh && sudo bash /tmp/vpn-ui-bot-update.sh --update
+curl -fsSL https://raw.githubusercontent.com/ehsankrm/vpn-ui/main/telegram-bot/manage-server.sh -o /tmp/vpn-ui-bot-update.sh && sudo bash /tmp/vpn-ui-bot-update.sh --update
 ```
 
 بکاپ محلی زیر `/var/lib/vpn-ui-bot/backups` ذخیره می‌شود و دیتابیس ربات است، نه بکاپ پنل. پیش از ریستور، فایل بررسی و از دیتابیس فعلی بکاپ گرفته می‌شود؛ پس از آن سفارش‌های در جریان و سرویس‌ها را با پنل تطبیق دهید. تنظیمات و توکن فعلی حفظ می‌شوند؛ اگر توکن عوض شده باشد ممکن است رمز اتصال پنل را دوباره تنظیم کنید. بکاپ خودکار فقط به ادمین‌های اصلی ثبت‌شده هنگام نصب ارسال می‌شود و آن‌ها باید ابتدا `/start` زده باشند.

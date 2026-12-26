@@ -28,3 +28,10 @@
 - telemt: submodule at 1e6549df; upstream telemt has 3.5.17, but vpn-ui-telemt fork is not writable (403) -> BLOCKED, not updated.
 - AmneziaWG: vendored awgsrc is a patched fork (PACKAGE_VERSION 1.0.0); upstream kernel module v3.1.20261113. Not updated (needs kernel-compat testing on Ubuntu 24.04) -> deferred.
 - NOT RUN: Ubuntu 24.04 server tests; Android/iOS device tests (IKEv2 RSA/PSK, SoftEther); real Chromium run of /panel/wallet.
+
+## Sub Portal, Telegram Bot & Sub-Reseller Parity (2026-12-26)
+- Phase 1: PR #74 (third_party/telemt -> d7ce36de / 3.5.17) merged into release/v1.1.6 as de1cf0e.
+- Phase 2 (sub/ + subpage.html): added sub/sub_portal_v116.go (white-label header, tags, safe last-seen without IP, estimated days left, speed/device summary, 7-day usage chart, smart link filtering ?tier/?online/?lowping, separate per-protocol cards, native phone IKEv2 MSCHAPv2/PSK/RSA tabs, troubleshooting 3-step guide, recent 10 renewals from WalletLedger, self-service Rotate Link & Telegram Alert endpoints) + unit tests sub/sub_portal_v116_test.go.
+- Phase 3 (web/service/tgbot*): added web/service/tgbot_wallet_v116.go (low-balance/expiry/max-clients alerts, 3-button inline WalletTopupRequest approval strictly IsSuperAdmin, /wallet & /resellers with strict Owner Isolation & Sub-Reseller Parity, batch-activated & service-health alert formatters), wired into tgbot.go, and added negative RBAC tests in web/service/tgbot_wallet_v116_test.go.
+- Phase 4 (telegram-bot/): replaced admin6501/vpn-ui links with ehsankrm/vpn-ui in README-SALES-BOT*.md; added telegram-bot/v116-helpers.js (API Token auth for 2FA accounts, GroupTier sync, protocol delivery filenames, bilingual fa/en native IKEv2 guide, quick-renewal parser) and telegram-bot/test/v116-helpers.test.js (4/4 pass).
+- Phase 5: added [subscription.portal] keys to all 13 locale TOML files (parity tests PASS); go test -race ./sub and ./web/service targeted tests PASS; full ./sub, go vet, go build EXIT=0.
