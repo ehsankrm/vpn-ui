@@ -232,6 +232,8 @@ func holdForAccountTx(tx *gorm.DB, in HoldForAccountInput) (*model.WalletAccount
 	if err := tx.Save(w).Error; err != nil {
 		return nil, nil, err
 	}
+	var prior model.WalletAccountHold
+	priorErr := tx.Where("account_id = ?", in.AccountID).First(&prior).Error
 	hold = model.WalletAccountHold{
 		AccountID:       in.AccountID,
 		OwnerUserID:     in.OwnerUserID,
@@ -247,8 +249,20 @@ func holdForAccountTx(tx *gorm.DB, in HoldForAccountInput) (*model.WalletAccount
 		CreatedAt:       in.Now,
 		UpdatedAt:       in.Now,
 	}
-	if err := tx.Create(&hold).Error; err != nil {
-		return nil, nil, err
+	if priorErr == nil {
+		hold.ID = prior.ID
+		hold.SettledAmount = prior.SettledAmount
+		hold.RefundedAmount = prior.RefundedAmount
+		hold.ReleasedAmount = prior.ReleasedAmount
+		hold.ConsumedBytes = prior.ConsumedBytes
+		hold.CreatedAt = prior.CreatedAt
+		if err := tx.Save(&hold).Error; err != nil {
+			return nil, nil, err
+		}
+	} else {
+		if err := tx.Create(&hold).Error; err != nil {
+			return nil, nil, err
+		}
 	}
 	entry := model.WalletLedger{
 		IdempotencyKey: in.IdempotencyKey,

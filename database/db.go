@@ -119,6 +119,7 @@ func initModels() error {
 		&model.WalletLedger{},
 		&model.WalletTopupRequest{},
 		&model.WalletAccountHold{},
+		&model.ResellerAuditEvent{},
 	}
 	for _, model := range models {
 		if err := db.AutoMigrate(model); err != nil {

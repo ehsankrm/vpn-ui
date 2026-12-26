@@ -44,6 +44,7 @@ func registerWalletRoutes(api *gin.RouterGroup) {
 	admin.POST("/owners/:ownerId/adjust", adjustOwnerWalletHandler)
 	admin.POST("/topup-requests/:id/approve", approveTopupRequestHandler)
 	admin.POST("/topup-requests/:id/reject", rejectTopupRequestHandler)
+	registerSubResellerRoutes(w)
 }
 
 func resolveTargetOwnerID(c *gin.Context, caller *model.User, raw string) (int, bool) {

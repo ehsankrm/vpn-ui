@@ -432,7 +432,11 @@ func enforceAccountGroupQuotaCoverageTx(tx *gorm.DB, account *model.Account, gro
 	// Strictly a no-op for legacy owners without a wallet or untiered groups.
 	sortedForKey := uniqueGroupIDs(groupIDs)
 	sort.Ints(sortedForKey)
-	walletKey := fmt.Sprintf("wallet-group-assign:%d:%v:%d", account.Id, sortedForKey, account.TotalGB)
+	var holdGen int64
+	if tx.Migrator().HasTable(&model.WalletAccountHold{}) {
+		_ = tx.Model(&model.WalletAccountHold{}).Where("account_id = ? AND state = ?", account.Id, model.WalletHoldStateReleased).Count(&holdGen).Error
+	}
+	walletKey := fmt.Sprintf("wallet-group-assign:%d:g%d:%v:%d", account.Id, holdGen, sortedForKey, account.TotalGB)
 	if hold, err := database.HoldOrUpdateAccountGroupsTx(tx, account.Id, ownerID, sortedForKey, account.TotalGB, ownerID, walletKey, "account group wallet hold", time.Now().UTC()); err != nil {
 		return nil, err
 	} else if hold != nil {
