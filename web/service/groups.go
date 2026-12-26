@@ -402,6 +402,14 @@ func refundRemovedGroupQuotaMembershipsTx(tx *gorm.DB, account *model.Account, r
 			return err
 		}
 	}
+	remaining, err := accountGroupIDsTx(tx, account.Id)
+	if err != nil {
+		return err
+	}
+	walletKey := fmt.Sprintf("wallet-group-remove:%d:%d", account.Id, time.Now().UnixNano())
+	if _, err := database.ReleaseOrShrinkAccountGroupsTx(tx, account.Id, remaining, 0, walletKey, reason, time.Now().UTC()); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -418,6 +426,26 @@ func enforceAccountGroupQuotaCoverageTx(tx *gorm.DB, account *model.Account, gro
 	// Never bill the actor merely because they can see an unowned legacy account.
 	if ownerID <= 0 {
 		return nil, nil
+	}
+	// v1.1.6 Tiered Credit Wallet wiring: fail-closed Max-Tier Hold / delta update
+	// when owner has a wallet and any assigned group is linked to a GroupTier.
+	// Strictly a no-op for legacy owners without a wallet or untiered groups.
+	walletKey := fmt.Sprintf("wallet-group-assign:%d:%d", account.Id, time.Now().UnixNano())
+	if hold, err := database.HoldOrUpdateAccountGroupsTx(tx, account.Id, ownerID, groupIDs, account.TotalGB, ownerID, walletKey, "account group wallet hold", time.Now().UTC()); err != nil {
+		return nil, err
+	} else if hold != nil {
+		if hold.MaxDownloadKbps > 0 {
+			limitKBs := float64(hold.MaxDownloadKbps) / 8.0
+			if account.SpeedLimitDown == nil || *account.SpeedLimitDown == 0 || limitKBs < *account.SpeedLimitDown {
+				account.SpeedLimitDown = &limitKBs
+			}
+		}
+		if hold.MaxUploadKbps > 0 {
+			limitKBs := float64(hold.MaxUploadKbps) / 8.0
+			if account.SpeedLimitUp == nil || *account.SpeedLimitUp == 0 || limitKBs < *account.SpeedLimitUp {
+				account.SpeedLimitUp = &limitKBs
+			}
+		}
 	}
 	var quotaCount int64
 	if err := tx.Model(&model.Quota{}).Where("owner_user_id = ?", ownerID).Count(&quotaCount).Error; err != nil {

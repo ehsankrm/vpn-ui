@@ -72,4 +72,14 @@ func TestIkev2RenderSwanctlRSAAndPSKID(t *testing.T) {
 			t.Fatalf("eap-mschapv2 swanctl config missing %q:\n%s", want, eapCfg)
 		}
 	}
+
+	// 4. PSK ID injection strings must be rejected
+	for _, bad := range []string{"evil\n}\n", "a{b}", "foo bar", "x;y", "id#comment", "a\rb"} {
+		if got := sanitizeIkev2PskID(bad); got != "" {
+			t.Fatalf("sanitizeIkev2PskID(%q) = %q, want empty", bad, got)
+		}
+	}
+	if got := sanitizeIkev2PskID("  vpn.example.com  "); got != "vpn.example.com" {
+		t.Fatalf("sanitizeIkev2PskID valid = %q, want vpn.example.com", got)
+	}
 }

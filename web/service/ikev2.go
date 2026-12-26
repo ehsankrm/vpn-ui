@@ -144,6 +144,21 @@ func (o *ikev2Settings) authMode() string {
 	return m
 }
 
+// sanitizeIkev2PskID rejects values containing control characters, braces, semicolons,
+// hash comments, quotes, or internal whitespace so swanctl.conf cannot be injected.
+func sanitizeIkev2PskID(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	for _, r := range s {
+		if r <= 0x20 || r == 0x7f || r == '{' || r == '}' || r == ';' || r == '#' || r == '"' || r == '\'' || r == '\\' {
+			return ""
+		}
+	}
+	return s
+}
+
 // ikev2Client is the minimal client shape parsed from Settings JSON. A dedicated
 // struct (like ocservClient) so the UI's extra string fields (tgId, totalGB…) don't
 // break json.Unmarshal into typed fields.
@@ -820,7 +835,7 @@ func (s *Ikev2Service) buildConnConf(inbound *model.Inbound, settings *ikev2Sett
 	b.WriteString("        fragmentation = yes\n")
 	b.WriteString("        dpd_delay = 300s\n")
 
-	pskID := strings.TrimSpace(settings.PskID)
+	pskID := sanitizeIkev2PskID(settings.PskID)
 	switch settings.authMode() {
 	case "psk":
 		// Shared pre-shared key. No per-account RADIUS identity — a single secret.
