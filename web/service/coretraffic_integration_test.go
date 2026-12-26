@@ -142,10 +142,10 @@ func TestCoreTrafficRealConcurrentProtocols(t *testing.T) {
 	client := map[string]any{
 		"log": map[string]any{"loglevel": "debug"}, "inbounds": ins, "routing": map[string]any{"rules": rules},
 		"outbounds": []any{
-			map[string]any{"tag": "vmess-out", "protocol": "vmess", "settings": map[string]any{"vnext": []any{map[string]any{"address": "127.0.0.1", "port": vmessPort, "users": []any{map[string]any{"id": uuid, "security": "aes-128-gcm"}}}}}},
-			map[string]any{"tag": "ss-out", "protocol": "shadowsocks", "settings": map[string]any{"servers": []any{map[string]any{"address": "127.0.0.1", "port": ssPort, "method": "chacha20-ietf-poly1305", "password": "integration-secret"}}}},
-			map[string]any{"tag": "vless-out", "protocol": "vless", "settings": map[string]any{"vnext": []any{map[string]any{"address": "127.0.0.1", "port": vlessPort, "users": []any{map[string]any{"id": uuid, "encryption": "none"}}}}}},
-			map[string]any{"tag": "trojan-out", "protocol": "trojan", "settings": map[string]any{"servers": []any{map[string]any{"address": "127.0.0.1", "port": trojanPort, "password": "trojan-integration-secret"}}}},
+			map[string]any{"tag": "vmess-out", "protocol": "vmess", "settings": map[string]any{"address": "127.0.0.1", "port": vmessPort, "id": uuid, "security": "aes-128-gcm"}},
+			map[string]any{"tag": "ss-out", "protocol": "shadowsocks", "settings": map[string]any{"address": "127.0.0.1", "port": ssPort, "method": "chacha20-ietf-poly1305", "password": "integration-secret"}},
+			map[string]any{"tag": "vless-out", "protocol": "vless", "settings": map[string]any{"address": "127.0.0.1", "port": vlessPort, "id": uuid, "encryption": "none"}},
+			map[string]any{"tag": "trojan-out", "protocol": "trojan", "settings": map[string]any{"address": "127.0.0.1", "port": trojanPort, "password": "trojan-integration-secret"}},
 		},
 	}
 	start := func(name string, conf any, ready int) {

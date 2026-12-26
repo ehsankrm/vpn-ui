@@ -1,0 +1,690 @@
+{{ template "page/head_start" .}}
+<style>
+  .wl-wrap {
+    padding: 16px;
+    font-family: var(--font-sans, 'Vazirmatn UI NL', system-ui, sans-serif);
+    color: var(--text, #e8edf5);
+  }
+  .wl-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .wl-title {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 700;
+  }
+  .wl-sub {
+    margin: 4px 0 0;
+    font-size: 12.5px;
+    opacity: 0.75;
+  }
+  .wl-grid-kpi {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .wl-card {
+    background: var(--surface, #151f31);
+    border: 1px solid var(--border, #2c3950);
+    border-radius: 16px;
+    padding: 16px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
+  }
+  .wl-kpi-label {
+    font-size: 12px;
+    opacity: 0.75;
+    margin-bottom: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .wl-kpi-value {
+    font-size: 22px;
+    font-weight: 700;
+    color: #3ad3ba;
+    line-height: 1.25;
+  }
+  .wl-kpi-sub {
+    font-size: 11.5px;
+    opacity: 0.75;
+    margin-top: 6px;
+  }
+  .wl-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    border: 1px solid transparent;
+  }
+  .wl-tag-teal { background: rgba(0, 135, 113, 0.18); color: #3ad3ba; border-color: rgba(58, 211, 186, 0.35); }
+  .wl-tag-orange { background: rgba(255, 160, 49, 0.16); color: #ffa031; border-color: rgba(255, 160, 49, 0.35); }
+  .wl-tag-blue { background: rgba(82, 159, 255, 0.16); color: #529fff; border-color: rgba(82, 159, 255, 0.35); }
+  .wl-tier-row {
+    border: 1px solid var(--border, #2c3950);
+    border-radius: 14px;
+    padding: 12px 14px;
+    margin-bottom: 10px;
+    background: rgba(10, 18, 34, 0.32);
+    transition: border-color .15s ease;
+  }
+  .wl-tier-row:hover { border-color: #3ad3ba; }
+  .wl-tier-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    cursor: pointer;
+  }
+  .wl-tier-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 180px;
+  }
+  .wl-tier-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .wl-tier-groups {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px dashed var(--border, #2c3950);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .wl-bar-track {
+    height: 8px;
+    border-radius: 999px;
+    background: rgba(44, 57, 80, 0.7);
+    overflow: hidden;
+    margin-top: 8px;
+  }
+  .wl-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #008771, #3ad3ba);
+    transition: width .25s ease;
+  }
+  .wl-section-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .wl-preset-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+  @media (max-width: 480px) {
+    .wl-wrap { padding: 10px; }
+    .wl-card { padding: 12px; border-radius: 14px; }
+    .wl-kpi-value { font-size: 19px; }
+    .wl-grid-kpi { grid-template-columns: 1fr; }
+    .wl-section-grid { grid-template-columns: 1fr; }
+  }
+</style>
+{{ template "page/head_end" .}}
+
+{{ template "page/body_start" .}}
+<a-layout id="app" v-cloak :class="themeSwitcher.currentTheme + ' wallet-page'">
+  <a-sidebar></a-sidebar>
+  <a-layout id="content-layout">
+    <a-layout-content class="wl-wrap">
+      <div class="wl-header">
+        <div>
+          <h1 class="wl-title">{{ i18n "pages.wallet.title" }}</h1>
+          <p class="wl-sub">{{ i18n "pages.wallet.subtitle" }}</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <a-tag v-if="isPanelOwner" color="cyan">{{ i18n "pages.wallet.ownerOnlyBadge" }}</a-tag>
+          <a-button type="default" icon="reload" :loading="loading" @click="loadAll"></a-button>
+          <a-button type="primary" icon="download" @click="exportCsv">{{ i18n "pages.wallet.exportCsv" }}</a-button>
+        </div>
+      </div>
+
+      <!-- KPI Bento Cards -->
+      <div class="wl-grid-kpi">
+        <div class="bo-tile wl-card">
+          <div class="wl-kpi-label">
+            <span>{{ i18n "pages.wallet.availableBalance" }}</span>
+            <span class="wl-tag wl-tag-teal">[[ dashboard.wallet.currency || 'IRT' ]]</span>
+          </div>
+          <div class="wl-kpi-value">[[ fmtNum(dashboard.wallet.availableBalance) ]]</div>
+          <div class="wl-kpi-sub">[[ fmtShort(dashboard.wallet.availableBalance) ]]</div>
+        </div>
+
+        <div class="bo-tile wl-card">
+          <div class="wl-kpi-label">
+            <span>{{ i18n "pages.wallet.heldBalance" }}</span>
+            <span class="wl-tag wl-tag-orange">Hold</span>
+          </div>
+          <div class="wl-kpi-value" style="color:#ffa031;">[[ fmtNum(dashboard.wallet.heldBalance) ]]</div>
+          <div class="wl-kpi-sub">
+            {{ i18n "pages.wallet.totalSpent" }}: <b>[[ fmtNum(dashboard.wallet.totalSpent) ]]</b>
+            &middot; {{ i18n "pages.wallet.totalHoldRefunded" }}: <b style="color:#3ad3ba;">[[ fmtNum(dashboard.wallet.totalHoldRefunded) ]]</b>
+          </div>
+        </div>
+
+        <div class="bo-tile wl-card">
+          <div class="wl-kpi-label">
+            <span>{{ i18n "pages.wallet.accountCapacity" }}</span>
+            <span class="wl-tag wl-tag-blue">[[ dashboard.activeClientsCount ]] / [[ dashboard.wallet.maxClients || '∞' ]]</span>
+          </div>
+          <div class="wl-kpi-value" style="color:#529fff;">
+            [[ dashboard.activeClientsCount ]]
+            <span style="font-size:14px;opacity:.7;">/ [[ dashboard.wallet.maxClients > 0 ? dashboard.wallet.maxClients : '{{ i18n "pages.wallet.unlimited" }}' ]]</span>
+          </div>
+          <div class="wl-bar-track">
+            <div class="wl-bar-fill" :style="{ width: capacityPct + '%', background: capacityPct >= 85 ? '#ffa031' : '#529fff' }"></div>
+          </div>
+        </div>
+
+        <div class="bo-tile wl-card">
+          <div class="wl-kpi-label">
+            <span>{{ i18n "pages.wallet.activeExpiry" }}</span>
+            <span class="wl-tag wl-tag-teal">7d Avg</span>
+          </div>
+          <div class="wl-kpi-value" style="font-size:17px;">
+            [[ dashboard.activeExpiresAt ? fmtDate(dashboard.activeExpiresAt) : '{{ i18n "pages.wallet.unlimited" }}' ]]
+          </div>
+          <div class="wl-kpi-sub">
+            {{ i18n "pages.wallet.estimatedDaysLeft" }}:
+            <b>[[ dashboard.estimatedDaysLeft > 0 ? dashboard.estimatedDaysLeft : '—' ]]</b>
+          </div>
+        </div>
+
+        <div class="bo-tile wl-card">
+          <div class="wl-kpi-label">
+            <span>{{ i18n "pages.wallet.queuedReserve" }}</span>
+            <span class="wl-tag wl-tag-orange">[[ dashboard.queuedBatchCount ]]</span>
+          </div>
+          <div class="wl-kpi-value" style="color:#e8edf5;">[[ fmtNum(dashboard.queuedAmountTotal) ]]</div>
+          <div class="wl-kpi-sub">{{ i18n "pages.wallet.queuedReserveNote" }}</div>
+        </div>
+      </div>
+
+      <!-- Purchasing Power by Tier (with ornate SVG gradient badges & N:1 Accordion) -->
+      <div class="bo-tile wl-card" style="margin-bottom:16px;">
+        <div class="wl-header" style="margin-bottom:10px;">
+          <div>
+            <h2 style="margin:0;font-size:16px;font-weight:700;">{{ i18n "pages.wallet.tierPowerTitle" }}</h2>
+            <p class="wl-sub">{{ i18n "pages.wallet.tierPowerNote" }}</p>
+          </div>
+        </div>
+
+        <div v-for="tier in dashboard.tiers" :key="tier.id" class="wl-tier-row">
+          <div class="wl-tier-head" @click="toggleTier(tier.id)">
+            <div class="wl-tier-left">
+              <!-- Ornate circular SVG badge by tier -->
+              <svg v-if="tier.badgeKey === 'gold'" width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
+                <defs><linearGradient id="wlGold" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ffd76a"/><stop offset="100%" stop-color="#d48806"/></linearGradient></defs>
+                <circle cx="18" cy="18" r="17" fill="url(#wlGold)" stroke="#fff3c4" stroke-width="1"/>
+                <path d="M10 23l1.5-9 4.5 4 2-5 2 5 4.5-4L26 23H10z" fill="#3b2600"/>
+              </svg>
+              <svg v-else-if="tier.badgeKey === 'silver'" width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
+                <defs><linearGradient id="wlSilver" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#e2e8f0"/><stop offset="100%" stop-color="#64748b"/></linearGradient></defs>
+                <circle cx="18" cy="18" r="17" fill="url(#wlSilver)" stroke="#f8fafc" stroke-width="1"/>
+                <polygon points="18,9 26,13.5 26,22.5 18,27 10,22.5 10,13.5" fill="none" stroke="#1e293b" stroke-width="2"/>
+              </svg>
+              <svg v-else-if="tier.badgeKey === 'bronze'" width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
+                <defs><linearGradient id="wlBronze" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f0a875"/><stop offset="100%" stop-color="#9a5023"/></linearGradient></defs>
+                <circle cx="18" cy="18" r="17" fill="url(#wlBronze)" stroke="#ffd8bc" stroke-width="1"/>
+                <path d="M18 9l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9v-6l7-3z" fill="#3e1d08"/>
+              </svg>
+              <svg v-else width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
+                <defs><linearGradient id="wlEco" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3ad3ba"/><stop offset="100%" stop-color="#008771"/></linearGradient></defs>
+                <circle cx="18" cy="18" r="17" fill="url(#wlEco)" stroke="#b5f5ec" stroke-width="1"/>
+                <path d="M12 24c0-7 5-12 13-12 0 8-5 13-12 13l-1-1z" fill="#062c25"/>
+              </svg>
+              <div>
+                <div style="font-weight:700;font-size:14.5px;">[[ tier.name ]]</div>
+                <div style="font-size:11.5px;opacity:.75;">{{ i18n "pages.wallet.pricePerGib" }}: <b>[[ fmtNum(tier.pricePerGib) ]]</b> [[ tier.currency ]]</div>
+              </div>
+            </div>
+            <div class="wl-tier-meta">
+              <span class="wl-tag wl-tag-blue">
+                {{ i18n "pages.wallet.speedLimit" }}:
+                [[ tier.maxDownloadKbps > 0 || tier.maxUploadKbps > 0 ? (tier.maxDownloadKbps || '∞') + '/' + (tier.maxUploadKbps || '∞') + ' kbps' : '{{ i18n "pages.wallet.unlimited" }}' ]]
+              </span>
+              <span class="wl-tag wl-tag-orange">
+                {{ i18n "pages.wallet.tierClients" }}: [[ tier.activeClients ]] / [[ tier.maxClients > 0 ? tier.maxClients : '∞' ]]
+              </span>
+              <span class="wl-tag wl-tag-teal">
+                {{ i18n "pages.wallet.maxPurchasable" }}: <b>[[ fmtNum(tier.maxPurchasableGib) ]] GiB</b>
+              </span>
+            </div>
+          </div>
+          <div class="wl-bar-track">
+            <div class="wl-bar-fill" :style="{ width: Math.min(100, tier.consumedSharePct || 0) + '%', background: tier.colorHex || '#3ad3ba' }"></div>
+          </div>
+          <div v-if="expandedTiers[tier.id]" class="wl-tier-groups">
+            <span style="font-size:11.5px;opacity:.75;margin-inline-end:6px;">{{ i18n "pages.wallet.linkedGroups" }}:</span>
+            <span v-if="!tier.groups || !tier.groups.length" style="font-size:11.5px;opacity:.6;">{{ i18n "pages.wallet.noGroupsLinked" }}</span>
+            <a-tag v-for="g in tier.groups" :key="g.id" color="blue">[[ g.name ]] (#[[ g.id ]])</a-tag>
+          </div>
+        </div>
+      </div>
+
+      <!-- Usage Breakdown + Live Hold Preview + Top-Up Request -->
+      <div class="wl-section-grid">
+        <div class="bo-tile wl-card">
+          <h3 style="margin:0 0 12px;font-size:15px;font-weight:700;">{{ i18n "pages.wallet.usageBreakdown" }}</h3>
+          <div v-for="tier in dashboard.tiers" :key="'u-' + tier.id" style="margin-bottom:10px;">
+            <div style="display:flex;justify-content:space-between;font-size:12px;">
+              <span>[[ tier.name ]]</span>
+              <span><b>[[ (tier.consumedSharePct || 0).toFixed(1) ]]%</b> ([[ fmtBytes(tier.consumedBytesTotal || 0) ]])</span>
+            </div>
+            <div class="wl-bar-track">
+              <div class="wl-bar-fill" :style="{ width: Math.min(100, tier.consumedSharePct || 0) + '%', background: tier.colorHex || '#3ad3ba' }"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bo-tile wl-card">
+          <h3 style="margin:0 0 12px;font-size:15px;font-weight:700;">{{ i18n "pages.wallet.livePreview" }}</h3>
+          <a-form layout="vertical">
+            <a-form-item label="{{ i18n "pages.wallet.previewGroups" }}">
+              <a-input v-model="previewForm.groupIdsText" placeholder="1, 2, 3"></a-input>
+            </a-form-item>
+            <a-form-item label="{{ i18n "pages.wallet.previewVolume" }}">
+              <a-input-number v-model="previewForm.volumeGib" :min="1" style="width:100%;"></a-input-number>
+            </a-form-item>
+            <a-button type="primary" block @click="runPreview">{{ i18n "pages.wallet.previewCalculate" }}</a-button>
+          </a-form>
+          <div v-if="previewResult" style="margin-top:12px;font-size:12.5px;">
+            <div>{{ i18n "pages.wallet.previewMaxTier" }}: <b>[[ previewResult.maxTier ? previewResult.maxTier.name : '—' ]]</b></div>
+            <div>{{ i18n "pages.wallet.previewHoldAmount" }}: <b style="color:#ffa031;">[[ fmtNum(previewResult.holdAmount) ]]</b></div>
+            <div>{{ i18n "pages.wallet.previewBalanceAfter" }}: <b :style="{ color: previewResult.canAfford ? '#3ad3ba' : '#f5222d' }">[[ fmtNum(previewResult.balanceAfter) ]]</b></div>
+            <a-alert v-if="!previewResult.canAfford" type="error" show-icon message="{{ i18n "pages.wallet.previewFailClosed" }}" style="margin-top:8px;"></a-alert>
+          </div>
+        </div>
+
+        <div class="bo-tile wl-card">
+          <h3 style="margin:0 0 12px;font-size:15px;font-weight:700;">{{ i18n "pages.wallet.topupRequestTitle" }}</h3>
+          <a-form layout="vertical">
+            <a-form-item label="{{ i18n "pages.wallet.amount" }}">
+              <a-input-number v-model="topupReq.amount" :min="1" style="width:100%;"></a-input-number>
+            </a-form-item>
+            <a-form-item label="{{ i18n "pages.wallet.durationDays" }}">
+              <a-input-number v-model="topupReq.durationDays" :min="0" style="width:100%;"></a-input-number>
+            </a-form-item>
+            <a-form-item label="{{ i18n "pages.wallet.trackingCode" }}">
+              <a-input v-model="topupReq.trackingCode"></a-input>
+            </a-form-item>
+            <a-button type="primary" block @click="submitTopupRequest">{{ i18n "pages.wallet.submitRequest" }}</a-button>
+          </a-form>
+        </div>
+      </div>
+
+      <!-- Super Admin ONLY Controls -->
+      <div v-if="isPanelOwner" class="bo-tile wl-card" style="margin-bottom:16px;border-color:rgba(58,211,186,0.45);">
+        <div class="wl-header" style="margin-bottom:12px;">
+          <h2 style="margin:0;font-size:16px;font-weight:700;">{{ i18n "pages.wallet.superAdminPanel" }}</h2>
+          <span class="wl-tag wl-tag-teal">{{ i18n "pages.wallet.ownerOnlyBadge" }}</span>
+        </div>
+
+        <div class="wl-section-grid">
+          <!-- Create Tier -->
+          <div>
+            <h4>{{ i18n "pages.wallet.createTier" }}</h4>
+            <a-input v-model="newTier.name" placeholder="{{ i18n "pages.wallet.tierName" }}" style="margin-bottom:6px;"></a-input>
+            <a-select v-model="newTier.badgeKey" style="width:100%;margin-bottom:6px;">
+              <a-select-option value="gold">Gold</a-select-option>
+              <a-select-option value="silver">Silver</a-select-option>
+              <a-select-option value="bronze">Bronze</a-select-option>
+              <a-select-option value="eco">Eco</a-select-option>
+              <a-select-option value="custom">Custom</a-select-option>
+            </a-select>
+            <a-input-number v-model="newTier.pricePerGib" :min="0" placeholder="{{ i18n "pages.wallet.pricePerGib" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <div style="display:flex;gap:6px;margin-bottom:6px;">
+              <a-input-number v-model="newTier.maxDownloadKbps" :min="0" placeholder="Down kbps" style="width:50%;"></a-input-number>
+              <a-input-number v-model="newTier.maxUploadKbps" :min="0" placeholder="Up kbps" style="width:50%;"></a-input-number>
+            </div>
+            <a-input-number v-model="newTier.maxClients" :min="0" placeholder="{{ i18n "pages.wallet.maxClients" }}" style="width:100%;margin-bottom:8px;"></a-input-number>
+            <a-button type="primary" block @click="createTier">{{ i18n "pages.wallet.save" }}</a-button>
+          </div>
+
+          <!-- Top-Up / Queued Batch with Presets -->
+          <div>
+            <h4>{{ i18n "pages.wallet.topupOwner" }}</h4>
+            <div class="wl-preset-row">
+              <a-button size="small" @click="adminTopup.amount = 500000">500K</a-button>
+              <a-button size="small" @click="adminTopup.amount = 1000000">1M</a-button>
+              <a-button size="small" @click="adminTopup.amount = 5000000">5M</a-button>
+            </div>
+            <a-input-number v-model="adminTopup.ownerUserId" :min="1" placeholder="{{ i18n "pages.wallet.ownerUserId" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <a-input-number v-model="adminTopup.amount" :min="1" placeholder="{{ i18n "pages.wallet.amount" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <a-input-number v-model="adminTopup.durationDays" :min="0" placeholder="{{ i18n "pages.wallet.durationDays" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <a-select v-model="adminTopup.mode" style="width:100%;margin-bottom:8px;">
+              <a-select-option value="active">{{ i18n "pages.wallet.modeActive" }}</a-select-option>
+              <a-select-option value="queued">{{ i18n "pages.wallet.modeQueued" }}</a-select-option>
+            </a-select>
+            <a-button type="primary" block @click="submitAdminTopup">{{ i18n "pages.wallet.save" }}</a-button>
+          </div>
+
+          <!-- Pending Requests -->
+          <div>
+            <h4>{{ i18n "pages.wallet.pendingRequests" }}</h4>
+            <div v-for="r in pendingRequests" :key="r.id" style="border:1px solid #2c3950;border-radius:10px;padding:8px;margin-bottom:6px;font-size:12px;">
+              <div>Owner #[[ r.ownerUserId ]] — <b>[[ fmtNum(r.amount) ]]</b> ([[ r.durationDays ]]d)</div>
+              <div style="opacity:.7;">[[ r.trackingCode ]]</div>
+              <div style="display:flex;gap:6px;margin-top:6px;">
+                <a-button size="small" type="primary" @click="approveReq(r.id, 'active')">{{ i18n "pages.wallet.approveActive" }}</a-button>
+                <a-button size="small" @click="approveReq(r.id, 'queued')">{{ i18n "pages.wallet.approveQueued" }}</a-button>
+                <a-button size="small" type="danger" @click="rejectReq(r.id)">{{ i18n "pages.wallet.reject" }}</a-button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Append-Only Ledger -->
+      <div class="bo-tile wl-card">
+        <div class="wl-header" style="margin-bottom:10px;">
+          <h2 style="margin:0;font-size:16px;font-weight:700;">{{ i18n "pages.wallet.ledgerTitle" }}</h2>
+          <a-select v-model="ledgerFilter" style="min-width:180px;" @change="loadLedger">
+            <a-select-option value="all">{{ i18n "pages.wallet.filterAll" }}</a-select-option>
+            <a-select-option value="wallet_topup">wallet_topup</a-select-option>
+            <a-select-option value="wallet_batch_queued">wallet_batch_queued</a-select-option>
+            <a-select-option value="wallet_batch_activated">wallet_batch_activated</a-select-option>
+            <a-select-option value="wallet_hold">wallet_hold</a-select-option>
+            <a-select-option value="wallet_settle">wallet_settle</a-select-option>
+            <a-select-option value="wallet_hold_refund">wallet_hold_refund</a-select-option>
+            <a-select-option value="wallet_hold_release">wallet_hold_release</a-select-option>
+            <a-select-option value="wallet_expire">wallet_expire</a-select-option>
+            <a-select-option value="wallet_adjustment">wallet_adjustment</a-select-option>
+          </a-select>
+        </div>
+        <a-table :data-source="ledgerRows" :columns="ledgerColumns" row-key="id" :scroll="{ x: 760 }" :pagination="{ pageSize: 15 }" size="small"></a-table>
+      </div>
+
+      <!-- Sub-Reseller Management, Atomic Transfers, Trash/Restore & Audit -->
+      <div class="bo-tile wl-card" style="margin-top:16px;">
+        <div class="wl-header" style="margin-bottom:12px;">
+          <h2 style="margin:0;font-size:16px;font-weight:700;">{{ i18n "pages.subReseller.title" }}</h2>
+          <a-button size="small" icon="reload" @click="loadSubResellers"></a-button>
+        </div>
+        <div class="wl-section-grid">
+          <div>
+            <h4>{{ i18n "pages.subReseller.createSubReseller" }}</h4>
+            <a-input-number v-model="subForm.childUserId" :min="1" placeholder="{{ i18n "pages.subReseller.phChildUserId" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <a-input v-model="subForm.groupIdsText" placeholder="{{ i18n "pages.subReseller.phGroupIds" }}" style="margin-bottom:6px;"></a-input>
+            <div style="display:flex;gap:6px;margin-bottom:6px;">
+              <a-input-number v-model="subForm.maxDownloadKbps" :min="0" placeholder="{{ i18n "pages.subReseller.phDownKbps" }}" style="width:50%;"></a-input-number>
+              <a-input-number v-model="subForm.maxUploadKbps" :min="0" placeholder="{{ i18n "pages.subReseller.phUpKbps" }}" style="width:50%;"></a-input-number>
+            </div>
+            <a-button type="primary" block @click="createSubReseller">{{ i18n "pages.wallet.save" }}</a-button>
+          </div>
+          <div>
+            <h4>{{ i18n "pages.subReseller.transferCredit" }}</h4>
+            <a-input-number v-model="transferForm.childId" :min="1" placeholder="{{ i18n "pages.subReseller.phChildUserId" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <a-input-number v-model="transferForm.amount" :min="1" placeholder="{{ i18n "pages.wallet.amount" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <a-input-number v-model="transferForm.durationDays" :min="0" placeholder="{{ i18n "pages.wallet.durationDays" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <a-button type="primary" block @click="transferSubCredit">{{ i18n "pages.subReseller.transferCredit" }}</a-button>
+          </div>
+          <div v-if="isPanelOwner">
+            <h4>{{ i18n "pages.subReseller.policyTitle" }}</h4>
+            <a-input-number v-model="policyForm.ownerId" :min="1" placeholder="{{ i18n "pages.subReseller.phOwnerUserId" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <div style="margin-bottom:6px;"><a-checkbox v-model="policyForm.canCreateResellers">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox></div>
+            <div style="display:flex;gap:6px;margin-bottom:6px;">
+              <a-input-number v-model="policyForm.maxSubResellers" :min="0" placeholder="{{ i18n "pages.subReseller.maxSubResellers" }}" style="width:50%;"></a-input-number>
+              <a-input-number v-model="policyForm.maxResellerDepth" :min="0" placeholder="{{ i18n "pages.subReseller.maxResellerDepth" }}" style="width:50%;"></a-input-number>
+            </div>
+            <a-button type="primary" block @click="saveResellerPolicy">{{ i18n "pages.wallet.save" }}</a-button>
+          </div>
+        </div>
+        <a-tabs default-active-key="tree">
+          <a-tab-pane key="tree" tab="{{ i18n "pages.subReseller.title" }}">
+            <a-table :data-source="subResellers" :columns="subColumns" row-key="ownerUserId" size="small" :pagination="{ pageSize: 10 }" :scroll="{ x: 640 }">
+              <template slot="subActions" slot-scope="text, record">
+                <a-checkbox v-model="trashRefundMap[record.ownerUserId]" style="margin-inline-end:6px;">{{ i18n "pages.subReseller.refundToParent" }}</a-checkbox>
+                <a-button size="small" type="danger" @click="trashSubReseller(record.ownerUserId)">{{ i18n "pages.subReseller.trash" }}</a-button>
+              </template>
+            </a-table>
+          </a-tab-pane>
+          <a-tab-pane key="trash" tab="{{ i18n "pages.subReseller.trash" }}">
+            <a-table :data-source="trashedSubResellers" :columns="trashColumns" row-key="id" size="small" :pagination="{ pageSize: 10 }" :scroll="{ x: 520 }">
+              <template slot="trashActions" slot-scope="text, record">
+                <a-button size="small" type="primary" @click="restoreSubReseller(record.id)">{{ i18n "pages.subReseller.restore" }}</a-button>
+              </template>
+            </a-table>
+          </a-tab-pane>
+          <a-tab-pane key="audit" tab="{{ i18n "pages.subReseller.auditLog" }}">
+            <a-table :data-source="subAuditRows" :columns="auditColumns" row-key="id" size="small" :pagination="{ pageSize: 10 }" :scroll="{ x: 640 }"></a-table>
+          </a-tab-pane>
+        </a-tabs>
+      </div>
+    </a-layout-content>
+  </a-layout>
+</a-layout>
+
+{{ template "page/body_scripts" .}}
+<script>
+  const app = new Vue({
+    delimiters: ['[[', ']]'],
+    el: '#app',
+    data: {
+      themeSwitcher,
+      isPanelOwner: {{ if .is_panel_owner }}true{{ else }}false{{ end }},
+      loading: false,
+      dashboard: {
+        wallet: { availableBalance: 0, heldBalance: 0, totalSpent: 0, totalHoldRefunded: 0, maxClients: 0, currency: 'IRT' },
+        activeClientsCount: 0,
+        activeExpiresAt: null,
+        estimatedDaysLeft: 0,
+        queuedAmountTotal: 0,
+        queuedBatchCount: 0,
+        tiers: []
+      },
+      expandedTiers: {},
+      ledgerFilter: 'all',
+      ledgerRows: [],
+      ledgerColumns: [
+        { title: 'ID', dataIndex: 'id', width: 70 },
+        { title: 'Event', dataIndex: 'eventType', width: 170 },
+        { title: 'Amount', dataIndex: 'amount', width: 120 },
+        { title: 'Balance After', dataIndex: 'balanceAfter', width: 120 },
+        { title: 'Held After', dataIndex: 'heldAfter', width: 110 },
+        { title: 'Time', dataIndex: 'createdAt', width: 170 }
+      ],
+      previewForm: { groupIdsText: '', volumeGib: 10 },
+      previewResult: null,
+      topupReq: { amount: 1000000, durationDays: 30, trackingCode: '', note: '' },
+      pendingRequests: [],
+      newTier: { name: '', badgeKey: 'gold', colorHex: '#d48806', pricePerGib: 20000, maxDownloadKbps: 0, maxUploadKbps: 0, maxClients: 0 },
+      adminTopup: { ownerUserId: 1, amount: 1000000, durationDays: 30, mode: 'active' },
+      subResellers: [],
+      trashedSubResellers: [],
+      subAuditRows: [],
+      trashRefundMap: {},
+      subForm: { childUserId: 2, groupIdsText: '', maxDownloadKbps: 0, maxUploadKbps: 0 },
+      transferForm: { childId: 2, amount: 100000, durationDays: 30 },
+      policyForm: { ownerId: 2, canCreateResellers: true, maxSubResellers: 5, maxResellerDepth: 2 },
+      subColumns: [
+        { title: 'User ID', dataIndex: 'ownerUserId', width: 90 },
+        { title: 'Parent', dataIndex: 'parentUserId', width: 90 },
+        { title: 'Depth', dataIndex: 'resellerDepth', width: 70 },
+        { title: 'Available', dataIndex: 'availableBalance', width: 120 },
+        { title: 'Held', dataIndex: 'heldBalance', width: 100 },
+        { title: 'Action', key: 'subActions', scopedSlots: { customRender: 'subActions' }, width: 220 }
+      ],
+      trashColumns: [
+        { title: 'ID', dataIndex: 'id', width: 70 },
+        { title: 'Name', dataIndex: 'name', width: 160 },
+        { title: 'Unconfirmed', dataIndex: 'clientCount', width: 100 },
+        { title: 'Action', key: 'trashActions', scopedSlots: { customRender: 'trashActions' }, width: 110 }
+      ],
+      auditColumns: [
+        { title: 'ID', dataIndex: 'id', width: 70 },
+        { title: 'Event', dataIndex: 'eventType', width: 120 },
+        { title: 'Actor', dataIndex: 'actorUserId', width: 80 },
+        { title: 'Parent', dataIndex: 'parentUserId', width: 80 },
+        { title: 'Target', dataIndex: 'targetUserId', width: 80 },
+        { title: 'Amount', dataIndex: 'amount', width: 100 },
+        { title: 'Time', dataIndex: 'createdAt', width: 160 }
+      ]
+    },
+    computed: {
+      capacityPct() {
+        const max = this.dashboard.wallet.maxClients || 0;
+        if (max <= 0) return 0;
+        return Math.min(100, Math.round((this.dashboard.activeClientsCount / max) * 100));
+      }
+    },
+    methods: {
+      fmtNum(v) {
+        return Number(v || 0).toLocaleString();
+      },
+      fmtShort(v) {
+        const n = Number(v || 0);
+        if (n >= 1000000) return (n / 1000000).toFixed(2) + ' M';
+        if (n >= 1000) return (n / 1000).toFixed(1) + ' K';
+        return String(n);
+      },
+      fmtBytes(b) {
+        const n = Number(b || 0);
+        if (n >= 1073741824) return (n / 1073741824).toFixed(2) + ' GiB';
+        if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MiB';
+        return n + ' B';
+      },
+      fmtDate(s) {
+        try { return new Date(s).toLocaleDateString(); } catch (e) { return s; }
+      },
+      toggleTier(id) {
+        this.$set(this.expandedTiers, id, !this.expandedTiers[id]);
+      },
+      async loadAll() {
+        this.loading = true;
+        try {
+          const res = await HttpUtil.get('/panel/api/wallet/dashboard');
+          if (res && res.success && res.obj) {
+            this.dashboard = res.obj;
+          }
+          await this.loadLedger();
+          await this.loadSubResellers();
+          const reqRes = await HttpUtil.get('/panel/api/wallet/topup-requests');
+          if (reqRes && reqRes.success && Array.isArray(reqRes.obj)) {
+            this.pendingRequests = reqRes.obj.filter(x => x.state === 'pending');
+          }
+        } finally {
+          this.loading = false;
+        }
+      },
+      async loadSubResellers() {
+        const [r1, r2, r3] = await Promise.all([
+          HttpUtil.get('/panel/api/wallet/sub-resellers'),
+          HttpUtil.get('/panel/api/wallet/sub-resellers/trash'),
+          HttpUtil.get('/panel/api/wallet/sub-resellers/audit')
+        ]);
+        if (r1 && r1.success && Array.isArray(r1.obj)) this.subResellers = r1.obj;
+        if (r2 && r2.success && Array.isArray(r2.obj)) this.trashedSubResellers = r2.obj;
+        if (r3 && r3.success && Array.isArray(r3.obj)) this.subAuditRows = r3.obj;
+      },
+      async createSubReseller() {
+        const ids = (this.subForm.groupIdsText || '').split(',').map(x => parseInt(x.trim(), 10)).filter(n => n > 0);
+        const res = await HttpUtil.post('/panel/api/wallet/sub-resellers', {
+          childUserId: this.subForm.childUserId,
+          allowedGroupIds: ids,
+          maxDownloadKbps: this.subForm.maxDownloadKbps,
+          maxUploadKbps: this.subForm.maxUploadKbps
+        });
+        if (res && res.success) { this.$message.success('Created'); this.loadSubResellers(); }
+      },
+      async transferSubCredit() {
+        const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/' + this.transferForm.childId + '/transfer', {
+          amount: this.transferForm.amount,
+          durationDays: this.transferForm.durationDays
+        });
+        if (res && res.success) { this.$message.success('Transferred'); this.loadAll(); }
+      },
+      async saveResellerPolicy() {
+        const res = await HttpUtil.post('/panel/api/wallet/resellers/' + this.policyForm.ownerId + '/policy', this.policyForm);
+        if (res && res.success) { this.$message.success('Saved'); this.loadSubResellers(); }
+      },
+      async trashSubReseller(childId) {
+        const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/' + childId + '/trash', {
+          refundFreeBalance: !!this.trashRefundMap[childId]
+        });
+        if (res && res.success) { this.$message.success('Moved to trash'); this.loadAll(); }
+      },
+      async restoreSubReseller(trashId) {
+        const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/trash/' + trashId + '/restore', {});
+        if (res && res.success) { this.$message.success('Restored'); this.loadAll(); }
+      },
+      async loadLedger() {
+        const res = await HttpUtil.get('/panel/api/wallet/ledger?eventType=' + encodeURIComponent(this.ledgerFilter));
+        if (res && res.success && res.obj) {
+          this.ledgerRows = res.obj.rows || [];
+        }
+      },
+      exportCsv() {
+        window.location.href = '{{ .base_path }}panel/api/wallet/ledger/export.csv?eventType=' + encodeURIComponent(this.ledgerFilter);
+      },
+      async runPreview() {
+        const ids = (this.previewForm.groupIdsText || '').split(',').map(x => parseInt(x.trim(), 10)).filter(n => n > 0);
+        const res = await HttpUtil.post('/panel/api/wallet/preview-hold', {
+          groupIds: ids,
+          allocatedBytes: Number(this.previewForm.volumeGib || 0) * 1073741824
+        });
+        if (res && res.success) {
+          this.previewResult = res.obj;
+        }
+      },
+      async submitTopupRequest() {
+        const res = await HttpUtil.post('/panel/api/wallet/topup-requests', this.topupReq);
+        if (res && res.success) {
+          this.$message.success('Submitted');
+          this.loadAll();
+        }
+      },
+      async createTier() {
+        const res = await HttpUtil.post('/panel/api/wallet/tiers', this.newTier);
+        if (res && res.success) {
+          this.$message.success('Tier created');
+          this.loadAll();
+        }
+      },
+      async submitAdminTopup() {
+        const res = await HttpUtil.post('/panel/api/wallet/topup', this.adminTopup);
+        if (res && res.success) {
+          this.$message.success('Saved');
+          this.loadAll();
+        }
+      },
+      async approveReq(id, mode) {
+        const res = await HttpUtil.post('/panel/api/wallet/topup-requests/' + id + '/approve', { mode });
+        if (res && res.success) {
+          this.$message.success('Approved');
+          this.loadAll();
+        }
+      },
+      async rejectReq(id) {
+        const res = await HttpUtil.post('/panel/api/wallet/topup-requests/' + id + '/reject', {});
+        if (res && res.success) {
+          this.$message.success('Rejected');
+          this.loadAll();
+        }
+      }
+    },
+    mounted() {
+      this.loadAll();
+    }
+  });
+</script>
+{{ template "page/body_end" .}}

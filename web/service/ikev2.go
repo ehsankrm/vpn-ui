@@ -73,8 +73,10 @@ type ikev2Settings struct {
 	//   "eap-mschapv2" (default) — username/password via RADIUS; server presents a cert
 	//   "psk"                     — a shared pre-shared key (no per-account RADIUS)
 	//   "eap-tls"                 — mutual certificate (client cert); server presents a cert
+	//   "rsa"                     — IPSec IKEv2 RSA pubkey auth (native phone clients without strongSwan)
 	AuthMode string `json:"authMode"`
-	Psk      string `json:"psk"` // psk mode: the shared secret
+	Psk      string `json:"psk"`   // psk mode: the shared secret
+	PskID    string `json:"pskId"` // psk mode: optional IPSec identifier (local & secrets id)
 
 	// ServerAddr is the address clients dial (its SAN must match). Defaults to the
 	// panel-access host / detected server IP when empty.
@@ -140,6 +142,21 @@ func (o *ikev2Settings) authMode() string {
 		return "eap-mschapv2"
 	}
 	return m
+}
+
+// sanitizeIkev2PskID rejects values containing control characters, braces, semicolons,
+// hash comments, quotes, or internal whitespace so swanctl.conf cannot be injected.
+func sanitizeIkev2PskID(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	for _, r := range s {
+		if r <= 0x20 || r == 0x7f || r == '{' || r == '}' || r == ';' || r == '#' || r == '"' || r == '\'' || r == '\\' {
+			return ""
+		}
+	}
+	return s
 }
 
 // ikev2Client is the minimal client shape parsed from Settings JSON. A dedicated
@@ -302,7 +319,7 @@ var (
 // switching the account off, disabled[] is the quota/expiry verdict.
 func ikev2Admissible(settings *ikev2Settings, disabled map[string]bool) bool {
 	switch settings.authMode() {
-	case "psk", "eap-tls":
+	case "psk", "eap-tls", "rsa":
 	default:
 		return true
 	}
@@ -595,7 +612,7 @@ func (s *Ikev2Service) writeCertFiles(inbound *model.Inbound, settings *ikev2Set
 	// self-signed client-signing CA, so write it under its own name here. Removed when
 	// the inbound is not eap-tls so a stale anchor never lingers.
 	clientCAPath := swanctlX509CA + "/" + base + "-clientca.pem"
-	if settings.authMode() == "eap-tls" && strings.TrimSpace(settings.CaCert) != "" {
+	if (settings.authMode() == "eap-tls" || settings.authMode() == "rsa") && strings.TrimSpace(settings.CaCert) != "" {
 		if err := os.WriteFile(clientCAPath, []byte(strings.TrimSpace(settings.CaCert)), 0644); err != nil {
 			return err
 		}
@@ -798,7 +815,7 @@ func (s *Ikev2Service) buildConnConf(inbound *model.Inbound, settings *ikev2Sett
 	// local pool spanning the inbound's whole client block; the account is mapped to
 	// that block for routing and the reconcile sweep enforces the User Limit.
 	switch settings.authMode() {
-	case "eap-tls", "psk":
+	case "eap-tls", "psk", "rsa":
 		b.WriteString(fmt.Sprintf("        pools = %s\n", ikev2PoolName(base)))
 	default:
 		b.WriteString("        pools = radius\n")
@@ -810,7 +827,7 @@ func (s *Ikev2Service) buildConnConf(inbound *model.Inbound, settings *ikev2Sett
 	b.WriteString("        send_cert = always\n")
 	// Native iOS/Android EAP-MSCHAPv2 clients must NOT receive a CERTREQ when only
 	// server-side certificate auth is expected, otherwise they stall or prompt for client cert.
-	if settings.authMode() != "eap-tls" {
+	if settings.authMode() != "eap-tls" && settings.authMode() != "rsa" {
 		b.WriteString("        send_certreq = no\n")
 	}
 	b.WriteString("        mobike = yes\n")
@@ -818,11 +835,24 @@ func (s *Ikev2Service) buildConnConf(inbound *model.Inbound, settings *ikev2Sett
 	b.WriteString("        fragmentation = yes\n")
 	b.WriteString("        dpd_delay = 300s\n")
 
+	pskID := sanitizeIkev2PskID(settings.PskID)
 	switch settings.authMode() {
 	case "psk":
 		// Shared pre-shared key. No per-account RADIUS identity — a single secret.
-		b.WriteString("        local {\n            auth = psk\n        }\n")
+		if pskID != "" {
+			b.WriteString(fmt.Sprintf("        local {\n            auth = psk\n            id = %s\n        }\n", pskID))
+		} else {
+			b.WriteString("        local {\n            auth = psk\n        }\n")
+		}
 		b.WriteString("        remote {\n            auth = psk\n        }\n")
+	case "rsa":
+		// IPSec IKEv2 RSA pubkey auth using the existing CA & cert infrastructure.
+		b.WriteString("        local {\n")
+		b.WriteString("            auth = pubkey\n")
+		b.WriteString(fmt.Sprintf("            certs = %s-server.pem\n", base))
+		b.WriteString(fmt.Sprintf("            id = %s\n", id))
+		b.WriteString("        }\n")
+		b.WriteString("        remote {\n            auth = pubkey\n        }\n")
 	case "eap-tls":
 		// Mutual certificate: server cert + client certs (validated against the CA).
 		b.WriteString("        local {\n")
@@ -852,12 +882,12 @@ func (s *Ikev2Service) buildConnConf(inbound *model.Inbound, settings *ikev2Sett
 	b.WriteString("    }\n")
 	b.WriteString("}\n")
 
-	// psk / eap-tls local address pool: charon leases each device a tunnel IP from
+	// psk / eap-tls / rsa local address pool: charon leases each device a tunnel IP from
 	// the inbound's whole client block. The account is mapped to that block CIDR for
 	// routing (BuildVpnEmailToIPMap), so every pool address flows through Xray, and
 	// the reconcile sweep enforces the User Limit K + strategy on top (charon has no
 	// connect-time hook for locally-authenticated modes).
-	if m := settings.authMode(); m == "eap-tls" || m == "psk" {
+	if m := settings.authMode(); m == "eap-tls" || m == "psk" || m == "rsa" {
 		if blockNet, prefix := ikev2BlockFor(inbound, settings); blockNet != nil {
 			b.WriteString("pools {\n")
 			b.WriteString(fmt.Sprintf("    %s {\n", ikev2PoolName(base)))
@@ -873,7 +903,11 @@ func (s *Ikev2Service) buildConnConf(inbound *model.Inbound, settings *ikev2Sett
 	// PSK mode needs the secret in a secrets{} block.
 	if settings.authMode() == "psk" && strings.TrimSpace(settings.Psk) != "" {
 		b.WriteString("secrets {\n")
-		b.WriteString(fmt.Sprintf("    ike-%s {\n        secret = %s\n    }\n", base, settings.Psk))
+		if pskID != "" {
+			b.WriteString(fmt.Sprintf("    ike-%s {\n        id = %s\n        secret = %s\n    }\n", base, pskID, settings.Psk))
+		} else {
+			b.WriteString(fmt.Sprintf("    ike-%s {\n        secret = %s\n    }\n", base, settings.Psk))
+		}
 		b.WriteString("}\n")
 	}
 
@@ -1169,7 +1203,7 @@ func (s *Ikev2Service) Poll() ([]rbridge.Live, error) {
 		if err != nil {
 			continue
 		}
-		if m := settings.authMode(); m != "psk" && m != "eap-tls" {
+		if m := settings.authMode(); m != "psk" && m != "eap-tls" && m != "rsa" {
 			continue // eap-mschapv2 is tracked by the RADIUS accounting path
 		}
 		if len(settings.Clients) == 0 {

@@ -56,7 +56,7 @@ build_arch() {
             lzo-dev lz4-dev lz4-static
 
         # --- xl2tpd (static) ---
-        git clone --depth 1 https://github.com/xelerance/xl2tpd /src/xl2tpd
+        git clone --depth 1 --branch v1.3.21 https://github.com/xelerance/xl2tpd /src/xl2tpd
         cd /src/xl2tpd
         # Only the main daemon + control tool are needed (pfc requires libpcap).
         make -j"$(nproc)" xl2tpd xl2tpd-control LDFLAGS="-static"

@@ -1,0 +1,267 @@
+package controller
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/mhsanaei/3x-ui/v2/database"
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"github.com/mhsanaei/3x-ui/v2/web/entity"
+	"github.com/mhsanaei/3x-ui/v2/web/session"
+)
+
+func registerSubResellerRoutes(w *gin.RouterGroup) {
+	// Super Admin ONLY: configure reseller delegation policy.
+	w.POST("/resellers/:ownerId/policy", requireWalletSuperAdmin(), configureResellerPolicyHandler)
+
+	// Viewer routes with strict parent/branch isolation inside handlers.
+	v := w.Group("/sub-resellers", requireWalletViewer())
+	v.GET("", listSubResellersHandler)
+	v.POST("", createSubResellerHandler)
+	v.POST("/:childId/transfer", transferSubResellerCreditHandler)
+	v.POST("/:childId/trash", trashSubResellerHandler)
+	v.GET("/trash", listTrashedSubResellersHandler)
+	v.POST("/trash/:trashId/restore", restoreSubResellerHandler)
+	v.GET("/audit", listSubResellerAuditHandler)
+}
+
+type resellerPolicyForm struct {
+	CanCreateResellers bool  `json:"canCreateResellers" form:"canCreateResellers"`
+	MaxSubResellers    int   `json:"maxSubResellers" form:"maxSubResellers"`
+	MaxResellerDepth   int   `json:"maxResellerDepth" form:"maxResellerDepth"`
+	MaxDownloadKbps    int64 `json:"maxDownloadKbps" form:"maxDownloadKbps"`
+	MaxUploadKbps      int64 `json:"maxUploadKbps" form:"maxUploadKbps"`
+	AllowedGroupIDs    []int `json:"allowedGroupIds" form:"allowedGroupIds"`
+}
+
+func configureResellerPolicyHandler(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	ownerID, err := strconv.Atoi(c.Param("ownerId"))
+	if err != nil || ownerID <= 0 {
+		jsonObj(c, nil, database.ErrWalletInvalidInput)
+		return
+	}
+	var f resellerPolicyForm
+	if err := c.ShouldBind(&f); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	caller := session.GetLoginUser(c)
+	w, err := database.ConfigureResellerPolicy(db, database.ResellerPolicyInput{
+		OwnerUserID:        ownerID,
+		CanCreateResellers: f.CanCreateResellers,
+		MaxSubResellers:    f.MaxSubResellers,
+		MaxResellerDepth:   f.MaxResellerDepth,
+		MaxDownloadKbps:    f.MaxDownloadKbps,
+		MaxUploadKbps:      f.MaxUploadKbps,
+		AllowedGroupIDs:    f.AllowedGroupIDs,
+		ActorUserID:        caller.Id,
+	})
+	jsonObj(c, w, err)
+}
+
+func listSubResellersHandler(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	caller := session.GetLoginUser(c)
+	var rows []model.OwnerWallet
+	q := db.Model(&model.OwnerWallet{}).Order("id ASC")
+	if !isWalletSuperAdmin(caller) {
+		q = q.Where("parent_user_id = ?", caller.Id)
+	}
+	if err := q.Find(&rows).Error; err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	jsonObj(c, rows, nil)
+}
+
+type createSubResellerForm struct {
+	ChildUserID     int   `json:"childUserId" form:"childUserId"`
+	AllowedGroupIDs []int `json:"allowedGroupIds" form:"allowedGroupIds"`
+	MaxDownloadKbps int64 `json:"maxDownloadKbps" form:"maxDownloadKbps"`
+	MaxUploadKbps   int64 `json:"maxUploadKbps" form:"maxUploadKbps"`
+	MaxClients      int   `json:"maxClients" form:"maxClients"`
+	ParentUserID    int   `json:"parentUserId" form:"parentUserId"`
+}
+
+func createSubResellerHandler(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	var f createSubResellerForm
+	if err := c.ShouldBind(&f); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	caller := session.GetLoginUser(c)
+	parentID := caller.Id
+	if f.ParentUserID > 0 && isWalletSuperAdmin(caller) {
+		parentID = f.ParentUserID
+	}
+	child, err := database.CreateSubReseller(db, database.CreateSubResellerInput{
+		ParentUserID:    parentID,
+		ChildUserID:     f.ChildUserID,
+		AllowedGroupIDs: f.AllowedGroupIDs,
+		MaxDownloadKbps: f.MaxDownloadKbps,
+		MaxUploadKbps:   f.MaxUploadKbps,
+		MaxClients:      f.MaxClients,
+		ActorUserID:     caller.Id,
+		ActorIsOwner:    isWalletSuperAdmin(caller),
+	})
+	if errors.Is(err, database.ErrSubResellerAccessDenied) {
+		c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: err.Error()})
+		return
+	}
+	jsonObj(c, child, err)
+}
+
+type transferCreditForm struct {
+	Amount         int64  `json:"amount" form:"amount"`
+	DurationDays   int    `json:"durationDays" form:"durationDays"`
+	IdempotencyKey string `json:"idempotencyKey" form:"idempotencyKey"`
+	Note           string `json:"note" form:"note"`
+}
+
+func transferSubResellerCreditHandler(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	childID, err := strconv.Atoi(c.Param("childId"))
+	if err != nil || childID <= 0 {
+		jsonObj(c, nil, database.ErrWalletInvalidInput)
+		return
+	}
+	var f transferCreditForm
+	if err := c.ShouldBind(&f); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	if strings.TrimSpace(f.IdempotencyKey) == "" {
+		f.IdempotencyKey = fmt.Sprintf("transfer:%d:%d:%d", childID, f.Amount, time.Now().UnixNano())
+	}
+	caller := session.GetLoginUser(c)
+	err = database.TransferWalletCredit(db, database.TransferWalletCreditInput{
+		ParentUserID:   caller.Id,
+		ChildUserID:    childID,
+		Amount:         f.Amount,
+		DurationDays:   f.DurationDays,
+		ActorUserID:    caller.Id,
+		ActorIsOwner:   isWalletSuperAdmin(caller),
+		IdempotencyKey: f.IdempotencyKey,
+		Note:           f.Note,
+	})
+	if errors.Is(err, database.ErrSubResellerAccessDenied) {
+		c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: I18nWeb(c, "pages.admins.ownerOnly")})
+		return
+	}
+	jsonMsg(c, "", err)
+}
+
+type trashSubResellerForm struct {
+	RefundFreeBalance bool   `json:"refundFreeBalance" form:"refundFreeBalance"`
+	IdempotencyKey    string `json:"idempotencyKey" form:"idempotencyKey"`
+}
+
+func trashSubResellerHandler(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	childID, err := strconv.Atoi(c.Param("childId"))
+	if err != nil || childID <= 0 {
+		jsonObj(c, nil, database.ErrWalletInvalidInput)
+		return
+	}
+	var f trashSubResellerForm
+	_ = c.ShouldBind(&f)
+	caller := session.GetLoginUser(c)
+	trash, err := database.TrashSubReseller(db, database.TrashSubResellerInput{
+		ParentUserID:              caller.Id,
+		ChildUserID:               childID,
+		ActorUserID:               caller.Id,
+		ActorIsOwner:              isWalletSuperAdmin(caller),
+		RefundFreeBalanceToParent: f.RefundFreeBalance,
+		IdempotencyKey:            f.IdempotencyKey,
+	})
+	if errors.Is(err, database.ErrSubResellerAccessDenied) {
+		c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: I18nWeb(c, "pages.admins.ownerOnly")})
+		return
+	}
+	jsonObj(c, trash, err)
+}
+
+func listTrashedSubResellersHandler(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	caller := session.GetLoginUser(c)
+	q := db.Model(&model.PanelTrash{}).Where("kind = ?", model.TrashKindSubReseller).Order("id DESC")
+	if !isWalletSuperAdmin(caller) {
+		q = q.Where("owner_id = ?", caller.Id)
+	}
+	var rows []model.PanelTrash
+	if err := q.Limit(100).Find(&rows).Error; err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	jsonObj(c, rows, nil)
+}
+
+func restoreSubResellerHandler(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	trashID, err := strconv.ParseInt(c.Param("trashId"), 10, 64)
+	if err != nil || trashID <= 0 {
+		jsonObj(c, nil, database.ErrWalletInvalidInput)
+		return
+	}
+	caller := session.GetLoginUser(c)
+	w, err := database.RestoreSubResellerFromTrash(db, trashID, caller.Id, isWalletSuperAdmin(caller), time.Now().UTC())
+	if errors.Is(err, database.ErrSubResellerAccessDenied) {
+		c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: I18nWeb(c, "pages.admins.ownerOnly")})
+		return
+	}
+	jsonObj(c, w, err)
+}
+
+func listSubResellerAuditHandler(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	caller := session.GetLoginUser(c)
+	q := db.Model(&model.ResellerAuditEvent{}).Order("id DESC")
+	if !isWalletSuperAdmin(caller) {
+		q = q.Where("parent_user_id = ? OR target_user_id = ?", caller.Id, caller.Id)
+	}
+	var rows []model.ResellerAuditEvent
+	if err := q.Limit(100).Find(&rows).Error; err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	jsonObj(c, rows, nil)
+}

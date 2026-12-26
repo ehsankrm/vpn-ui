@@ -1,0 +1,552 @@
+package database
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"gorm.io/gorm"
+)
+
+var (
+	ErrSubResellerDisabled       = errors.New("parent is not allowed to create sub-resellers")
+	ErrSubResellerLimitReached   = errors.New("max sub-resellers limit reached")
+	ErrSubResellerDepthExceeded  = errors.New("max reseller depth exceeded")
+	ErrSubResellerGroupEscalate  = errors.New("sub-reseller groups must be a subset of parent groups")
+	ErrSubResellerSpeedEscalate  = errors.New("sub-reseller speed limit cannot exceed parent speed limit")
+	ErrSubResellerExpiryEscalate = errors.New("sub-reseller batch expiry cannot exceed parent expiry")
+	ErrSubResellerAccessDenied   = errors.New("sub-reseller access denied")
+	ErrSubResellerTrashNotFound  = errors.New("trashed sub-reseller not found")
+)
+
+type ResellerPolicyInput struct {
+	OwnerUserID        int
+	CanCreateResellers bool
+	MaxSubResellers    int
+	MaxResellerDepth   int
+	MaxDownloadKbps    int64
+	MaxUploadKbps      int64
+	AllowedGroupIDs    []int
+	ActorUserID        int
+	Now                time.Time
+}
+
+func recordResellerAuditTx(tx *gorm.DB, actorID, parentID, targetID int, eventType string, amount int64, details any, now time.Time) error {
+	if !tx.Migrator().HasTable(&model.ResellerAuditEvent{}) {
+		return nil
+	}
+	var raw string
+	if details != nil {
+		if b, err := json.Marshal(details); err == nil {
+			raw = string(b)
+		}
+	}
+	return tx.Create(&model.ResellerAuditEvent{
+		ActorUserID:  actorID,
+		ParentUserID: parentID,
+		TargetUserID: targetID,
+		EventType:    eventType,
+		Amount:       amount,
+		DetailsJSON:  raw,
+		CreatedAt:    now,
+	}).Error
+}
+
+func parseGroupIDsJSON(raw string) []int {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "[]" {
+		return nil
+	}
+	var out []int
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out
+}
+
+func encodeSortedGroupIDs(ids []int) string {
+	if len(ids) == 0 {
+		return "[]"
+	}
+	seen := map[int]bool{}
+	clean := make([]int, 0, len(ids))
+	for _, id := range ids {
+		if id > 0 && !seen[id] {
+			seen[id] = true
+			clean = append(clean, id)
+		}
+	}
+	sort.Ints(clean)
+	b, _ := json.Marshal(clean)
+	return string(b)
+}
+
+func isSubsetGroups(child, parent []int) bool {
+	if len(parent) == 0 {
+		return true
+	}
+	allowed := map[int]bool{}
+	for _, id := range parent {
+		allowed[id] = true
+	}
+	for _, id := range child {
+		if !allowed[id] {
+			return false
+		}
+	}
+	return len(child) > 0
+}
+
+// ConfigureResellerPolicy updates Super Admin-controlled delegation settings on an OwnerWallet.
+func ConfigureResellerPolicy(db *gorm.DB, in ResellerPolicyInput) (*model.OwnerWallet, error) {
+	if in.OwnerUserID <= 0 || in.MaxSubResellers < 0 || in.MaxResellerDepth < 0 || in.MaxDownloadKbps < 0 || in.MaxUploadKbps < 0 {
+		return nil, ErrWalletInvalidInput
+	}
+	now := in.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	var w *model.OwnerWallet
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		w, err = GetOrCreateOwnerWalletTx(tx, in.OwnerUserID)
+		if err != nil {
+			return err
+		}
+		w.CanCreateResellers = in.CanCreateResellers
+		w.MaxSubResellers = in.MaxSubResellers
+		w.MaxResellerDepth = in.MaxResellerDepth
+		w.MaxDownloadKbps = in.MaxDownloadKbps
+		w.MaxUploadKbps = in.MaxUploadKbps
+		w.AllowedGroupIDsJSON = encodeSortedGroupIDs(in.AllowedGroupIDs)
+		if err := tx.Save(w).Error; err != nil {
+			return err
+		}
+		return recordResellerAuditTx(tx, in.ActorUserID, w.ParentUserID, w.OwnerUserID, "updated", 0, map[string]any{
+			"canCreateResellers": w.CanCreateResellers,
+			"maxSubResellers":    w.MaxSubResellers,
+			"maxResellerDepth":   w.MaxResellerDepth,
+			"maxDownloadKbps":    w.MaxDownloadKbps,
+			"maxUploadKbps":      w.MaxUploadKbps,
+			"allowedGroupIds":    parseGroupIDsJSON(w.AllowedGroupIDsJSON),
+		}, now)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return w, nil
+}
+
+type CreateSubResellerInput struct {
+	ParentUserID    int
+	ChildUserID     int
+	AllowedGroupIDs []int
+	MaxDownloadKbps int64
+	MaxUploadKbps   int64
+	MaxClients      int
+	ActorUserID     int
+	ActorIsOwner    bool
+	Now             time.Time
+}
+
+// CreateSubReseller creates a child OwnerWallet enforcing strict non-escalation rules.
+func CreateSubReseller(db *gorm.DB, in CreateSubResellerInput) (*model.OwnerWallet, error) {
+	if in.ParentUserID <= 0 || in.ChildUserID <= 0 || in.ParentUserID == in.ChildUserID {
+		return nil, ErrWalletInvalidInput
+	}
+	if in.MaxDownloadKbps < 0 || in.MaxUploadKbps < 0 || in.MaxClients < 0 {
+		return nil, ErrWalletInvalidInput
+	}
+	now := in.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+
+	var child *model.OwnerWallet
+	err := db.Transaction(func(tx *gorm.DB) error {
+		parent, err := GetOrCreateOwnerWalletTx(tx, in.ParentUserID)
+		if err != nil {
+			return err
+		}
+		if !in.ActorIsOwner && !parent.CanCreateResellers {
+			return ErrSubResellerDisabled
+		}
+		if parent.MaxSubResellers > 0 {
+			var cnt int64
+			if err := tx.Model(&model.OwnerWallet{}).Where("parent_user_id = ?", in.ParentUserID).Count(&cnt).Error; err != nil {
+				return err
+			}
+			if int(cnt) >= parent.MaxSubResellers {
+				return ErrSubResellerLimitReached
+			}
+		}
+		newDepth := parent.ResellerDepth + 1
+		if parent.MaxResellerDepth > 0 && newDepth > parent.MaxResellerDepth {
+			return ErrSubResellerDepthExceeded
+		}
+		parentGroups := parseGroupIDsJSON(parent.AllowedGroupIDsJSON)
+		if len(parentGroups) > 0 && !isSubsetGroups(in.AllowedGroupIDs, parentGroups) {
+			return ErrSubResellerGroupEscalate
+		}
+		if parent.MaxDownloadKbps > 0 && (in.MaxDownloadKbps == 0 || in.MaxDownloadKbps > parent.MaxDownloadKbps) {
+			return ErrSubResellerSpeedEscalate
+		}
+		if parent.MaxUploadKbps > 0 && (in.MaxUploadKbps == 0 || in.MaxUploadKbps > parent.MaxUploadKbps) {
+			return ErrSubResellerSpeedEscalate
+		}
+
+		child, err = GetOrCreateOwnerWalletTx(tx, in.ChildUserID)
+		if err != nil {
+			return err
+		}
+		child.ParentUserID = in.ParentUserID
+		child.ResellerDepth = newDepth
+		child.AllowedGroupIDsJSON = encodeSortedGroupIDs(in.AllowedGroupIDs)
+		child.MaxDownloadKbps = in.MaxDownloadKbps
+		child.MaxUploadKbps = in.MaxUploadKbps
+		child.MaxClients = in.MaxClients
+		child.CanCreateResellers = false // Only Super Admin can grant further delegation.
+		if err := tx.Save(child).Error; err != nil {
+			return err
+		}
+		return recordResellerAuditTx(tx, in.ActorUserID, in.ParentUserID, in.ChildUserID, "created", 0, map[string]any{
+			"depth":           newDepth,
+			"allowedGroupIds": parseGroupIDsJSON(child.AllowedGroupIDsJSON),
+			"maxDownloadKbps": child.MaxDownloadKbps,
+			"maxUploadKbps":   child.MaxUploadKbps,
+			"maxClients":      child.MaxClients,
+		}, now)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return child, nil
+}
+
+type TransferWalletCreditInput struct {
+	ParentUserID   int
+	ChildUserID    int
+	Amount         int64
+	DurationDays   int
+	ActorUserID    int
+	ActorIsOwner   bool
+	IdempotencyKey string
+	Note           string
+	Now            time.Time
+}
+
+// TransferWalletCredit performs an atomic two-sided credit transfer (wallet_transfer_out + wallet_transfer_in).
+// Guarantees zero money printing and enforces child expiry <= parent active expiry.
+func TransferWalletCredit(db *gorm.DB, in TransferWalletCreditInput) error {
+	if in.ParentUserID <= 0 || in.ChildUserID <= 0 || in.Amount <= 0 || in.DurationDays < 0 || strings.TrimSpace(in.IdempotencyKey) == "" {
+		return ErrWalletInvalidInput
+	}
+	now := in.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+
+	return db.Transaction(func(tx *gorm.DB) error {
+		outKey := in.IdempotencyKey + ":out"
+		inKey := in.IdempotencyKey + ":in"
+		var existing model.WalletLedger
+		if err := tx.Where("idempotency_key = ?", outKey).First(&existing).Error; err == nil {
+			return nil
+		}
+
+		child, err := GetOrCreateOwnerWalletTx(tx, in.ChildUserID)
+		if err != nil {
+			return err
+		}
+		if !in.ActorIsOwner && child.ParentUserID != in.ParentUserID {
+			return ErrSubResellerAccessDenied
+		}
+		if _, err := ExpireAndAutoActivateBatchesTx(tx, in.ParentUserID, now); err != nil {
+			return err
+		}
+		parent, err := GetOrCreateOwnerWalletTx(tx, in.ParentUserID)
+		if err != nil {
+			return err
+		}
+		if parent.AvailableBalance < in.Amount {
+			return ErrInsufficientWalletFunds
+		}
+
+		// Compute child expiry and enforce childExpiry <= parent earliest active expiry when parent is bounded.
+		var parentExp *time.Time
+		var earliest model.WalletCreditBatch
+		if err := tx.Where("owner_user_id = ? AND state = ? AND expires_at IS NOT NULL", in.ParentUserID, model.WalletBatchStateActive).
+			Order("expires_at ASC").First(&earliest).Error; err == nil {
+			parentExp = earliest.ExpiresAt
+		}
+		var childExp *time.Time
+		if in.DurationDays > 0 {
+			exp := now.Add(time.Duration(in.DurationDays) * 24 * time.Hour)
+			childExp = &exp
+		}
+		if parentExp != nil {
+			if childExp == nil || childExp.After(*parentExp) {
+				return ErrSubResellerExpiryEscalate
+			}
+		}
+
+		if _, err := consumeBatchesFIFOTx(tx, in.ParentUserID, in.Amount, now); err != nil {
+			return err
+		}
+		parent.AvailableBalance -= in.Amount
+		if err := tx.Save(parent).Error; err != nil {
+			return err
+		}
+
+		activatedAt := now
+		batch := model.WalletCreditBatch{
+			OwnerUserID:     in.ChildUserID,
+			Amount:          in.Amount,
+			RemainingAmount: in.Amount,
+			DurationDays:    in.DurationDays,
+			State:           model.WalletBatchStateActive,
+			ActivatedAt:     &activatedAt,
+			ExpiresAt:       childExp,
+			Note:            fmt.Sprintf("transfer from parent #%d: %s", in.ParentUserID, in.Note),
+			CreatedBy:       in.ActorUserID,
+			CreatedAt:       now,
+			UpdatedAt:       now,
+		}
+		if err := tx.Create(&batch).Error; err != nil {
+			return err
+		}
+		child.AvailableBalance += in.Amount
+		if err := tx.Save(child).Error; err != nil {
+			return err
+		}
+
+		if err := tx.Create(&model.WalletLedger{
+			IdempotencyKey: outKey,
+			OwnerUserID:    in.ParentUserID,
+			EventType:      model.WalletLedgerTransferOut,
+			Amount:         -in.Amount,
+			BalanceAfter:   parent.AvailableBalance,
+			HeldAfter:      parent.HeldBalance,
+			ActorUserID:    in.ActorUserID,
+			Note:           fmt.Sprintf("transfer to sub-reseller #%d: %s", in.ChildUserID, in.Note),
+			CreatedAt:      now,
+		}).Error; err != nil {
+			return err
+		}
+		if err := tx.Create(&model.WalletLedger{
+			IdempotencyKey: inKey,
+			OwnerUserID:    in.ChildUserID,
+			EventType:      model.WalletLedgerTransferIn,
+			Amount:         in.Amount,
+			BalanceAfter:   child.AvailableBalance,
+			HeldAfter:      child.HeldBalance,
+			BatchID:        batch.ID,
+			ActorUserID:    in.ActorUserID,
+			Note:           fmt.Sprintf("transfer from parent #%d: %s", in.ParentUserID, in.Note),
+			CreatedAt:      now,
+		}).Error; err != nil {
+			return err
+		}
+		return recordResellerAuditTx(tx, in.ActorUserID, in.ParentUserID, in.ChildUserID, "transfer", in.Amount, map[string]any{
+			"batchId": batch.ID,
+			"note":    in.Note,
+		}, now)
+	})
+}
+
+type subResellerTrashSnapshot struct {
+	ChildUserID         int                       `json:"childUserId"`
+	ParentUserID        int                       `json:"parentUserId"`
+	Wallet              model.OwnerWallet         `json:"wallet"`
+	RefundedToParent    int64                     `json:"refundedToParent"`
+	UnconfirmedAccounts int64                     `json:"unconfirmedAccounts"` // D14: never auto-confirmed
+	Batches             []model.WalletCreditBatch `json:"batches"`
+}
+
+type TrashSubResellerInput struct {
+	ParentUserID              int
+	ChildUserID               int
+	ActorUserID               int
+	ActorIsOwner              bool
+	RefundFreeBalanceToParent bool
+	IdempotencyKey            string
+	Now                       time.Time
+}
+
+// TrashSubReseller soft-deletes a sub-reseller into PanelTrash (never permanent delete),
+// optionally refunding free balance atomically back to parent while respecting D14 (never auto-confirming unconfirmed accounts).
+func TrashSubReseller(db *gorm.DB, in TrashSubResellerInput) (*model.PanelTrash, error) {
+	if in.ChildUserID <= 0 {
+		return nil, ErrWalletInvalidInput
+	}
+	now := in.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	var trash model.PanelTrash
+
+	err := db.Transaction(func(tx *gorm.DB) error {
+		child, err := GetOrCreateOwnerWalletTx(tx, in.ChildUserID)
+		if err != nil {
+			return err
+		}
+		if !in.ActorIsOwner && child.ParentUserID != in.ParentUserID {
+			return ErrSubResellerAccessDenied
+		}
+		parentID := child.ParentUserID
+		if parentID <= 0 {
+			parentID = in.ParentUserID
+		}
+
+		var refunded int64
+		if in.RefundFreeBalanceToParent && child.AvailableBalance > 0 && parentID > 0 {
+			amt := child.AvailableBalance
+			key := in.IdempotencyKey
+			if strings.TrimSpace(key) == "" {
+				key = fmt.Sprintf("trash-refund:%d:%d", in.ChildUserID, now.UnixNano())
+			}
+			if _, err := consumeBatchesFIFOTx(tx, in.ChildUserID, amt, now); err != nil {
+				return err
+			}
+			child.AvailableBalance -= amt
+			if err := tx.Save(child).Error; err != nil {
+				return err
+			}
+			parent, err := GetOrCreateOwnerWalletTx(tx, parentID)
+			if err != nil {
+				return err
+			}
+			if err := restoreToActiveBatchTx(tx, parentID, amt, now); err != nil {
+				return err
+			}
+			parent.AvailableBalance += amt
+			if err := tx.Save(parent).Error; err != nil {
+				return err
+			}
+			refunded = amt
+			_ = tx.Create(&model.WalletLedger{
+				IdempotencyKey: key + ":out",
+				OwnerUserID:    in.ChildUserID,
+				EventType:      model.WalletLedgerTransferOut,
+				Amount:         -amt,
+				BalanceAfter:   child.AvailableBalance,
+				HeldAfter:      child.HeldBalance,
+				ActorUserID:    in.ActorUserID,
+				Note:           "trash refund to parent",
+				CreatedAt:      now,
+			}).Error
+			_ = tx.Create(&model.WalletLedger{
+				IdempotencyKey: key + ":in",
+				OwnerUserID:    parentID,
+				EventType:      model.WalletLedgerTransferIn,
+				Amount:         amt,
+				BalanceAfter:   parent.AvailableBalance,
+				HeldAfter:      parent.HeldBalance,
+				ActorUserID:    in.ActorUserID,
+				Note:           fmt.Sprintf("trash refund from sub-reseller #%d", in.ChildUserID),
+				CreatedAt:      now,
+			}).Error
+		}
+
+		var batches []model.WalletCreditBatch
+		_ = tx.Where("owner_user_id = ?", in.ChildUserID).Find(&batches).Error
+
+		// D14 compliance: count unconfirmed accounts if accounts table exists; NEVER auto-confirm or auto-transfer them.
+		var unconfirmed int64
+		if tx.Migrator().HasTable(&model.Account{}) {
+			_ = tx.Model(&model.Account{}).Where("owner_id = ? AND owner_confirmed = ?", in.ChildUserID, false).Count(&unconfirmed).Error
+		}
+
+		snap := subResellerTrashSnapshot{
+			ChildUserID:         in.ChildUserID,
+			ParentUserID:        parentID,
+			Wallet:              *child,
+			RefundedToParent:    refunded,
+			UnconfirmedAccounts: unconfirmed,
+			Batches:             batches,
+		}
+		payload, _ := json.Marshal(snap)
+
+		trash = model.PanelTrash{
+			OwnerID:     parentID,
+			Kind:        model.TrashKindSubReseller,
+			Name:        fmt.Sprintf("sub-reseller-%d", in.ChildUserID),
+			ClientCount: int(unconfirmed),
+			DeletedAt:   now.Unix(),
+			Payload:     string(payload),
+		}
+		if err := tx.Create(&trash).Error; err != nil {
+			return err
+		}
+
+		if tx.Migrator().HasTable(&model.User{}) {
+			_ = tx.Model(&model.User{}).Where("id = ?", in.ChildUserID).Update("enable", false).Error
+		}
+		return recordResellerAuditTx(tx, in.ActorUserID, parentID, in.ChildUserID, "trashed", refunded, map[string]any{
+			"trashId":             trash.Id,
+			"refundedToParent":    refunded,
+			"unconfirmedAccounts": unconfirmed,
+		}, now)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &trash, nil
+}
+
+// RestoreSubResellerFromTrash restores a soft-deleted sub-reseller scoped strictly to its parent or Super Admin.
+func RestoreSubResellerFromTrash(db *gorm.DB, trashID int64, actorID int, actorIsOwner bool, now time.Time) (*model.OwnerWallet, error) {
+	if trashID <= 0 {
+		return nil, ErrWalletInvalidInput
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	var restored *model.OwnerWallet
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var trash model.PanelTrash
+		if err := tx.Where("id = ? AND kind = ?", trashID, model.TrashKindSubReseller).First(&trash).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrSubResellerTrashNotFound
+			}
+			return err
+		}
+		if !actorIsOwner && trash.OwnerID != actorID {
+			return ErrSubResellerAccessDenied
+		}
+		var snap subResellerTrashSnapshot
+		if err := json.Unmarshal([]byte(trash.Payload), &snap); err != nil {
+			return err
+		}
+		w, err := GetOrCreateOwnerWalletTx(tx, snap.ChildUserID)
+		if err != nil {
+			return err
+		}
+		w.ParentUserID = snap.ParentUserID
+		w.ResellerDepth = snap.Wallet.ResellerDepth
+		w.AllowedGroupIDsJSON = snap.Wallet.AllowedGroupIDsJSON
+		w.MaxDownloadKbps = snap.Wallet.MaxDownloadKbps
+		w.MaxUploadKbps = snap.Wallet.MaxUploadKbps
+		w.MaxClients = snap.Wallet.MaxClients
+		if err := tx.Save(w).Error; err != nil {
+			return err
+		}
+		restored = w
+
+		if tx.Migrator().HasTable(&model.User{}) {
+			_ = tx.Model(&model.User{}).Where("id = ?", snap.ChildUserID).Update("enable", true).Error
+		}
+		if err := tx.Delete(&trash).Error; err != nil {
+			return err
+		}
+		return recordResellerAuditTx(tx, actorID, snap.ParentUserID, snap.ChildUserID, "restored", 0, map[string]any{
+			"trashId": trashID,
+		}, now)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return restored, nil
+}
