@@ -283,6 +283,15 @@ func RecordCoreQuotaLedgerTx(tx *gorm.DB, sourceKey string, records []*xray.Clie
 			return err
 		}
 
+		var totalAllocs int64
+		if err := tx.Model(&model.QuotaAllocation{}).Where("account_id = ?", acc.Id).Count(&totalAllocs).Error; err != nil {
+			return err
+		}
+		if totalAllocs == 0 {
+			// Legacy accounts without any QuotaAllocation rows are left untouched.
+			continue
+		}
+
 		// Core counters identify a technical Inbound. Quota ownership is group-scoped,
 		// so resolve the canonical GroupID from GroupInbound before matching
 		// allocations or quota scopes. When the GroupInbound table exists, an
