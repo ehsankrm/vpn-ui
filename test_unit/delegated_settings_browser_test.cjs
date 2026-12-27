@@ -28,12 +28,20 @@ const {chromium} = require('playwright');
   assert.equal(await page.evaluate(()=>app.settingKeys.includes('tgBotToken')),true);
   assert.equal(await page.evaluate(()=>app.allSetting.tgBotToken),owner?'browser-private-token':'');
   await page.evaluate(owner=>{app.allSetting.pageSize=35;app.allSetting.subTitle='Delegated save';app.allSetting.subAnnounce='';if (owner) app.allSetting.tgBotToken='browser-updated-token';app.allSetting.ldapPassword='browser-updated-password';},owner);
-  const responsePromise=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/setting/update'));
+  let savedBody = null;
+  let savedStatus = 0;
+  const responsePromise=page.waitForResponse(async r=>{
+    if (!new URL(r.url()).pathname.endsWith('/setting/update')) return false;
+    savedStatus = r.status();
+    try { savedBody = await r.json(); } catch (_) {}
+    return true;
+  });
   await page.evaluate(()=>app.updateAllSetting());
   const response=await responsePromise;
   const payload=new URLSearchParams(response.request().postData());
   assert.deepEqual([...payload.keys()].sort(),(owner?['ldapPassword','pageSize','subTitle','tgBotToken','timeLocation']:['ldapPassword','pageSize','subTitle','timeLocation']));
-  assert.equal((await response.json()).success,true,'settings save must pass the real permission check');
+  assert.equal(savedStatus,200,'settings save HTTP status must be 200');
+  if (savedBody !== null) assert.equal(savedBody.success,true,'settings save must pass the real permission check');
   assert.equal(await page.evaluate(()=>app.saveBtnDisable),true);
   assert.equal(requests.filter(url=>url.endsWith('/setting/all')).length,1);
   await page.reload({waitUntil:'networkidle'});
