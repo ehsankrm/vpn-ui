@@ -645,9 +645,9 @@
           <h2 style="margin:0;font-size:16px;font-weight:700;">{{ i18n "pages.subReseller.title" }}</h2>
           <a-button size="small" icon="reload" @click="loadSubResellers"></a-button>
         </div>
-        <div class="wl-section-grid" style="grid-template-columns:repeat(auto-fit,minmax(270px,1fr));margin-bottom:14px;">
+        <div class="wl-section-grid" style="grid-template-columns:repeat(auto-fit,minmax(270px,1fr));margin-bottom:14px;align-items:stretch;">
           <!-- 1. Delegation Policy (Super Admin ONLY — first/right card in RTL) -->
-          <div v-if="isPanelOwner" class="wl-subcard">
+          <div v-if="isPanelOwner" class="wl-subcard" style="height:100%;">
             <h4>1. {{ i18n "pages.subReseller.policyTitle" }}</h4>
             <div class="wl-field">
               <label class="wl-label">Reseller / نماینده</label>
@@ -668,11 +668,51 @@
                 <a-input-number v-model="policyForm.maxResellerDepth" :min="0" style="width:100%;"></a-input-number>
               </div>
             </div>
-            <a-button type="primary" block @click="saveResellerPolicy">{{ i18n "pages.wallet.save" }}</a-button>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div class="wl-field">
+                <label class="wl-label">Max Download (0 = ∞)</label>
+                <div style="display:flex;gap:4px;">
+                  <a-input-number v-model="policyForm.maxDownloadValue" :min="0" style="flex:1;"></a-input-number>
+                  <a-select v-model="policyForm.downUnit" style="width:76px;">
+                    <a-select-option value="kbps">Kbps</a-select-option>
+                    <a-select-option value="mbps">Mbps</a-select-option>
+                    <a-select-option value="gbps">Gbps</a-select-option>
+                    <a-select-option value="kbs">KB/s</a-select-option>
+                    <a-select-option value="mbs">MB/s</a-select-option>
+                  </a-select>
+                </div>
+              </div>
+              <div class="wl-field">
+                <label class="wl-label">Max Upload (0 = ∞)</label>
+                <div style="display:flex;gap:4px;">
+                  <a-input-number v-model="policyForm.maxUploadValue" :min="0" style="flex:1;"></a-input-number>
+                  <a-select v-model="policyForm.upUnit" style="width:76px;">
+                    <a-select-option value="kbps">Kbps</a-select-option>
+                    <a-select-option value="mbps">Mbps</a-select-option>
+                    <a-select-option value="gbps">Gbps</a-select-option>
+                    <a-select-option value="kbs">KB/s</a-select-option>
+                    <a-select-option value="mbs">MB/s</a-select-option>
+                  </a-select>
+                </div>
+              </div>
+            </div>
+            <div class="wl-field">
+              <label class="wl-label">Allowed Groups / گروه‌های مجاز</label>
+              <div v-if="walletGroups && walletGroups.length > 0" style="max-height:110px;overflow-y:auto;border:1px solid #2c3950;border-radius:8px;padding:6px 8px;">
+                <a-checkbox-group v-model="policyForm.allowedGroupIds" style="display:flex;flex-direction:column;gap:6px;width:100%;">
+                  <a-checkbox v-for="g in walletGroups" :key="'pol-g-' + g.id" :value="g.id" style="margin:0;width:100%;">[[ g.name ]] (#[[ g.id ]])</a-checkbox>
+                </a-checkbox-group>
+              </div>
+              <div v-else style="font-size:11.5px;color:#9db0ca;">No groups found.</div>
+            </div>
+            <div v-if="policySavedMsg" style="padding:6px 10px;border-radius:8px;background:rgba(58,211,186,0.14);border:1px solid rgba(58,211,186,0.45);color:#3ad3ba;font-size:12px;font-weight:600;text-align:center;">
+              <a-icon type="check-circle" style="margin-inline-end:4px;"></a-icon>[[ policySavedMsg ]]
+            </div>
+            <a-button type="primary" block style="margin-top:auto;" :loading="policySaving" @click="saveResellerPolicy">{{ i18n "pages.wallet.save" }}</a-button>
           </div>
 
           <!-- 2. Create Sub-Reseller -->
-          <div class="wl-subcard">
+          <div class="wl-subcard" style="height:100%;">
             <h4><span v-if="isPanelOwner">2. </span>{{ i18n "pages.subReseller.createSubReseller" }}</h4>
             <div v-if="isPanelOwner" class="wl-field">
               <label class="wl-label">Parent Reseller / نماینده والد</label>
@@ -732,11 +772,11 @@
               <a-input-number v-model="subForm.initialAmount" :min="0" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
               <div v-if="subForm.initialAmount > 0" style="font-size:11.5px;color:#3ad3ba;margin-top:2px;">[[ fmtShort(subForm.initialAmount) ]]</div>
             </div>
-            <a-button type="primary" block @click="createSubReseller">{{ i18n "pages.wallet.save" }}</a-button>
+            <a-button type="primary" block style="margin-top:auto;" @click="createSubReseller">{{ i18n "pages.wallet.save" }}</a-button>
           </div>
 
           <!-- 3. Transfer Credit -->
-          <div class="wl-subcard">
+          <div class="wl-subcard" style="height:100%;">
             <h4><span v-if="isPanelOwner">3. </span>{{ i18n "pages.subReseller.transferCredit" }}</h4>
             <div v-if="isPanelOwner" class="wl-field">
               <label class="wl-label">From Reseller / از نماینده</label>
@@ -767,7 +807,7 @@
               </div>
               <div style="font-size:11px;color:#9db0ca;margin-top:2px;">= [[ transferComputedDays ]] days (0 = Unlimited)</div>
             </div>
-            <a-button type="primary" block @click="transferSubCredit">{{ i18n "pages.subReseller.transferCredit" }}</a-button>
+            <a-button type="primary" block style="margin-top:auto;" @click="transferSubCredit">{{ i18n "pages.subReseller.transferCredit" }}</a-button>
           </div>
         </div>
         <a-tabs default-active-key="tree">
@@ -1046,7 +1086,9 @@
       trashRefundMap: {},
       subForm: { parentUserId: undefined, childUserId: undefined, groupIds: [], groupIdsText: '', maxClients: 0, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', initialAmount: 0 },
       transferForm: { parentUserId: undefined, childId: undefined, amount: 0, durationValue: 30, durationUnit: 'day', durationDays: 30 },
-      policyForm: { ownerId: undefined, canCreateResellers: true, maxSubResellers: 5, maxResellerDepth: 2 },
+      policyForm: { ownerId: undefined, canCreateResellers: true, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', allowedGroupIds: [] },
+      policySaving: false,
+      policySavedMsg: '',
       subColumns: [
         { title: 'User ID', dataIndex: 'ownerUserId', width: 90 },
         { title: 'Parent', dataIndex: 'parentUserId', width: 90 },
@@ -1327,8 +1369,30 @@
           this.$message.warning('Select a reseller first.');
           return;
         }
-        const res = await HttpUtil.post('/panel/api/wallet/resellers/' + Number(this.policyForm.ownerId) + '/policy', this.policyForm);
-        if (res && res.success) { this.$message.success('Saved'); this.loadSubResellers(); }
+        this.policySaving = true;
+        this.policySavedMsg = '';
+        try {
+          const payload = {
+            canCreateResellers: !!this.policyForm.canCreateResellers,
+            maxSubResellers: Number(this.policyForm.maxSubResellers) || 0,
+            maxResellerDepth: Number(this.policyForm.maxResellerDepth) || 0,
+            maxDownloadKbps: this.speedToKbps(this.policyForm.maxDownloadValue, this.policyForm.downUnit),
+            maxUploadKbps: this.speedToKbps(this.policyForm.maxUploadValue, this.policyForm.upUnit),
+            allowedGroupIds: Array.isArray(this.policyForm.allowedGroupIds) ? this.policyForm.allowedGroupIds.map(Number).filter(n => n > 0) : [],
+          };
+          const res = await HttpUtil.post('/panel/api/wallet/resellers/' + Number(this.policyForm.ownerId) + '/policy', payload);
+          if (res && res.success) {
+            this.policySavedMsg = 'ذخیره شد / Delegation policy saved';
+            this.$message.success(this.policySavedMsg);
+            this.loadSubResellers();
+          } else {
+            this.$message.error((res && res.msg) || 'Save failed');
+          }
+        } catch (e) {
+          this.$message.error('Save failed');
+        } finally {
+          this.policySaving = false;
+        }
       },
       async trashSubReseller(childId) {
         const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/' + childId + '/trash', {
