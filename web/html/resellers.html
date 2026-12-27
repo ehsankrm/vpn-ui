@@ -507,7 +507,7 @@
         title='{{ i18n "quotaDash.createQuota" }}'
         :visible="quotaCreate.visible"
         :confirm-loading="quotaCreate.saving"
-        ok-text='{{ i18n "create" }}'
+        ok-text='{{ i18n "quotaDash.createQuota" }}'
         cancel-text='{{ i18n "cancel" }}'
         :class="themeSwitcher.currentTheme"
         :mask-closable="false"
@@ -521,7 +521,7 @@
               </a-select-option>
             </a-select>
           </a-form-item>
-          <a-form-item label='{{ i18n "name" }}' required>
+          <a-form-item label='{{ i18n "pages.roles.name" }}' required>
             <a-input v-model="quotaCreate.name" placeholder="Gold Reseller Quota"></a-input>
           </a-form-item>
           <a-row :gutter="12">
