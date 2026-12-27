@@ -396,7 +396,11 @@
           <h3 style="margin:0 0 12px;font-size:15px;font-weight:700;">{{ i18n "pages.wallet.livePreview" }}</h3>
           <a-form layout="vertical">
             <a-form-item label="{{ i18n "pages.wallet.previewGroups" }}">
-              <a-input v-model="previewForm.groupIdsText" placeholder="1, 2, 3"></a-input>
+              <a-select v-if="walletGroups && walletGroups.length > 0" mode="multiple" show-search option-filter-prop="children"
+                v-model="previewForm.groupIds" placeholder="انتخاب گروه / Select groups" style="width:100%;">
+                <a-select-option v-for="g in walletGroups" :key="'pv-g-' + g.id" :value="g.id">[[ g.name ]] (#[[ g.id ]])</a-select-option>
+              </a-select>
+              <a-input v-else v-model="previewForm.groupIdsText" placeholder="1, 2, 3"></a-input>
             </a-form-item>
             <a-form-item label="{{ i18n "pages.wallet.previewVolume" }}">
               <a-input-number v-model="previewForm.volumeGib" :min="1" style="width:100%;"></a-input-number>
@@ -797,7 +801,7 @@
         { title: 'Held After', dataIndex: 'heldAfter', width: 110 },
         { title: 'Time', dataIndex: 'createdAt', width: 170 }
       ],
-      previewForm: { groupIdsText: '', volumeGib: 10 },
+      previewForm: { groupIds: [], groupIdsText: '', volumeGib: 10 },
       previewResult: null,
       topupReq: { amount: 1000000, durationDays: 30, trackingCode: '', note: '' },
       pendingRequests: [],
@@ -1018,7 +1022,9 @@
         window.location.href = '{{ .base_path }}panel/api/wallet/ledger/export.csv?eventType=' + encodeURIComponent(this.ledgerFilter);
       },
       async runPreview() {
-        const ids = (this.previewForm.groupIdsText || '').split(',').map(x => parseInt(x.trim(), 10)).filter(n => n > 0);
+        const ids = (Array.isArray(this.previewForm.groupIds) && this.previewForm.groupIds.length > 0)
+          ? this.previewForm.groupIds.map(n => parseInt(n, 10)).filter(n => n > 0)
+          : (this.previewForm.groupIdsText || '').split(',').map(x => parseInt(x.trim(), 10)).filter(n => n > 0);
         const res = await HttpUtil.post('/panel/api/wallet/preview-hold', {
           groupIds: ids,
           allocatedBytes: Number(this.previewForm.volumeGib || 0) * 1073741824
@@ -1029,10 +1035,12 @@
       },
       applyQuickVolume(gb) {
         this.previewForm.volumeGib = Number(gb) || 10;
-        if (this.previewForm.groupIdsText && this.previewForm.groupIdsText.trim()) {
+        const hasGroups = (Array.isArray(this.previewForm.groupIds) && this.previewForm.groupIds.length > 0)
+          || (this.previewForm.groupIdsText && this.previewForm.groupIdsText.trim());
+        if (hasGroups) {
           this.runPreview();
         } else {
-          this.$message.info('Volume set to ' + this.previewForm.volumeGib + ' GB — enter Group ID(s) to preview cost.');
+          this.$message.info('Volume set to ' + this.previewForm.volumeGib + ' GB — select group(s) to preview cost.');
         }
       },
       addSalePreset() {
