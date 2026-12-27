@@ -316,36 +316,56 @@
         overflow-wrap: anywhere;
     }
 
-    /* QR section */
+    /* QR section — clean centered cards matching approved design */
     .sub-qr-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-        gap: 12px;
-        justify-items: center;
-        margin-top: 10px;
+        grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+        gap: 10px;
+        justify-items: stretch;
+        margin-top: 8px;
     }
     .subscription-page tr-qr-box.qr-box {
-        display: inline-flex;
+        display: flex;
         flex-direction: column;
         align-items: center;
+        gap: 8px;
         width: 100%;
-        max-width: 220px;
+        max-width: none;
         background: var(--sub-card-alt);
-        border: 1px solid var(--sub-border-soft);
+        border: 1px solid var(--sub-border);
         border-radius: 14px;
         padding: 10px;
+        min-width: 0;
     }
     .subscription-page tr-qr-box.qr-box .qr-tag {
         width: 100%;
+        text-align: center;
         justify-content: center;
-        margin-bottom: 8px;
+        margin: 0;
         border-radius: 8px;
+        font-size: 11px;
+        font-weight: 700;
     }
     .subscription-page tr-qr-box.qr-box .qr-bg,
     .subscription-page tr-qr-box.qr-box .qr-bg-sub {
-        margin-inline: auto;
-        border-radius: 10px;
-        overflow: hidden;
+        background: none !important;
+        box-shadow: none !important;
+        width: auto !important;
+        height: auto !important;
+        min-width: 0 !important;
+        min-height: 0 !important;
+        padding: 0 !important;
+        margin: 0 auto !important;
+        border: none !important;
+        display: flex !important;
+        align-items: center;
+        justify-content: center;
+        overflow: visible;
+    }
+    .subscription-page tr-qr-box.qr-box .qr-bg-sub::before,
+    .subscription-page tr-qr-box.qr-box .qr-bg-sub::after {
+        display: none !important;
+        content: none !important;
     }
 
     /* 7-day usage chart */
@@ -381,27 +401,32 @@
         white-space: nowrap;
     }
 
-    /* Separated protocol cards & links */
+    /* Separated protocol cards & links (compact 4-col on wide desktop matching design) */
     .sub-proto-grid {
         display: grid;
         grid-template-columns: minmax(0, 1fr);
-        gap: 12px;
+        gap: 10px;
     }
-    @media (min-width: 640px) {
+    @media (min-width: 600px) {
         .sub-proto-grid {
             grid-template-columns: repeat(2, minmax(0, 1fr));
         }
     }
-    @media (min-width: 980px) {
+    @media (min-width: 880px) {
         .sub-proto-grid {
             grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+    }
+    @media (min-width: 1060px) {
+        .sub-proto-grid {
+            grid-template-columns: repeat(4, minmax(0, 1fr));
         }
     }
     .sub-proto-card {
         background: var(--sub-card-alt);
         border: 1px solid var(--sub-border);
         border-radius: 14px;
-        padding: 12px;
+        padding: 10px;
         display: flex;
         flex-direction: column;
         gap: 8px;
@@ -469,12 +494,15 @@
     }
     .subscription-page .subscription-link-box {
         cursor: pointer;
-        border-radius: 10px;
-        padding: 10px 12px;
-        word-break: break-all;
-        font-size: 12px;
-        line-height: 1.5;
+        border-radius: 8px;
+        padding: 5px 8px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-size: 10.5px;
+        line-height: 1.4;
         text-align: left;
+        direction: ltr;
         font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
         background: var(--sub-bg);
         border: 1px solid var(--sub-border-soft);
@@ -724,7 +752,7 @@
 {{ template "page/head_end" .}}
 
 {{ template "page/body_start" .}}
-<div id="app" v-cloak :class="themeSwitcher.currentTheme + ' subscription-page'">
+<div id="app" v-cloak :dir="lang && (lang.toLowerCase().startsWith('fa') || lang.toLowerCase().startsWith('ar')) ? 'rtl' : 'ltr'" :class="themeSwitcher.currentTheme + ' subscription-page'">
     <div class="sub-shell">
         <!-- 1. White-label top header -->
         <header class="sub-topbar">
@@ -775,15 +803,20 @@
         <!-- 2. Account Hero Summary Card -->
         <section class="sub-bento-card">
             <div class="sub-hero-top">
-                <div style="min-width:0;">
-                    <div class="sub-hero-name" v-pre>
-                        <bdi dir="auto">{{ if and .portal .portal.AccountName }}{{ .portal.AccountName }}{{ else }}{{ .sId }}{{ end }}</bdi>
+                <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+                    <span style="width:42px;height:42px;border-radius:50%;flex:none;display:inline-flex;align-items:center;justify-content:center;background:rgba(58,211,186,0.12);border:1px solid rgba(58,211,186,0.35);color:#3ad3ba;" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+                    </span>
+                    <div style="min-width:0;">
+                        <div class="sub-hero-name" v-pre>
+                            <bdi dir="auto">{{ if and .portal .portal.AccountName }}{{ .portal.AccountName }}{{ else }}{{ .sId }}{{ end }}</bdi>
+                        </div>
+                        {{ if and .portal .portal.Tags }}
+                        <div class="sub-chips" style="margin-top:6px;" v-pre>
+                            {{ range .portal.Tags }}<span class="sub-chip">{{ . }}</span>{{ end }}
+                        </div>
+                        {{ end }}
                     </div>
-                    {{ if and .portal .portal.Tags }}
-                    <div class="sub-chips" style="margin-top:8px;" v-pre>
-                        {{ range .portal.Tags }}<span class="sub-chip">{{ . }}</span>{{ end }}
-                    </div>
-                    {{ end }}
                 </div>
                 {{ if .portal }}
                 <div class="sub-chips" v-pre>
@@ -903,6 +936,7 @@
                                 <canvas id="qrcode" class="qr-cv" title='{{ i18n "copy" }}' @click="copy(app.subUrl)"></canvas>
                             </tr-qr-bg-inner>
                         </tr-qr-bg>
+                        <button type="button" class="sub-btn sub-btn-primary" style="width:100%;min-height:28px;font-size:11px;" @click="copy(app.subUrl)">{{ i18n "copy" }}</button>
                     </tr-qr-box>
                     <tr-qr-box class="qr-box" v-if="app.subJsonUrl">
                         <a-tag color="purple" class="qr-tag">
@@ -913,6 +947,7 @@
                                 <canvas id="qrcode-subjson" class="qr-cv" title='{{ i18n "copy" }}' @click="copy(app.subJsonUrl)"></canvas>
                             </tr-qr-bg-inner>
                         </tr-qr-bg>
+                        <button type="button" class="sub-btn sub-btn-primary" style="width:100%;min-height:28px;font-size:11px;" @click="copy(app.subJsonUrl)">{{ i18n "copy" }}</button>
                     </tr-qr-box>
                     <tr-qr-box class="qr-box" v-if="app.subClashUrl">
                         <a-tag color="purple" class="qr-tag">
@@ -923,6 +958,7 @@
                                 <canvas id="qrcode-subclash" class="qr-cv" title='{{ i18n "copy" }}' @click="copy(app.subClashUrl)"></canvas>
                             </tr-qr-bg-inner>
                         </tr-qr-bg>
+                        <button type="button" class="sub-btn sub-btn-primary" style="width:100%;min-height:28px;font-size:11px;" @click="copy(app.subClashUrl)">{{ i18n "copy" }}</button>
                     </tr-qr-box>
                 </div>
             </section>
@@ -995,9 +1031,13 @@
             <div class="sub-proto-grid" v-pre>
                 {{ range .portal.Ikev2Tabs }}
                 <section class="sub-proto-card">
-                    <strong>IKEv2 · {{ .Mode }}</strong>
+                    <strong style="font-size:12.5px;">IKEv2 · {{ .Mode }}</strong>
+                    <div style="font-size:10.5px;color:var(--sub-muted);margin-bottom:-4px;">{{ i18n "host" }}</div>
                     <div class="sub-preview" dir="ltr">{{ .Server }}</div>
-                    {{ if .Username }}<div class="sub-preview" dir="ltr">{{ .Username }}</div>{{ end }}
+                    {{ if .Username }}
+                    <div style="font-size:10.5px;color:var(--sub-muted);margin-bottom:-4px;">{{ i18n "username" }}</div>
+                    <div class="sub-preview" dir="ltr">{{ .Username }}</div>
+                    {{ end }}
                     <div class="sub-actions">
                         {{ if .MobileCfg }}<a class="sub-btn sub-btn-primary" href="{{ .MobileCfg }}">.mobileconfig</a>{{ end }}
                         {{ if .CADownload }}<a class="sub-btn" href="{{ .CADownload }}">CA .crt</a>{{ end }}
