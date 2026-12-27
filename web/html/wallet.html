@@ -211,6 +211,25 @@
         </div>
       </div>
 
+      <!-- First Choice: Global Panel Currency & Sub-Reseller Access -->
+      <div v-if="isPanelOwner" class="bo-tile wl-card" style="margin-bottom:14px;border-color:rgba(58,211,186,0.45);">
+        <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;">
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+            <span class="wl-label" style="font-size:13px;">Global Panel Currency:</span>
+            <a-select v-model="globalCurrency" style="width:120px;">
+              <a-select-option v-for="cur in supportedCurrencies" :key="'top-cur-' + cur" :value="cur">[[ cur ]]</a-select-option>
+            </a-select>
+            <a-button size="small" type="primary" @click="saveGlobalCurrency">{{ i18n "pages.wallet.save" }}</a-button>
+            <a-tag v-if="currencyLocked" color="orange" style="margin:0;">🔒 Soft-Locked</a-tag>
+            <span style="font-size:11px;color:#ffa031;">⚠ Label only — does NOT convert existing numeric prices/balances.</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="wl-label">Sub-Reseller Creation (Default: OFF):</span>
+            <a-switch v-model="subResellerEnabled" @change="saveSubResellerToggle"></a-switch>
+          </div>
+        </div>
+      </div>
+
       <!-- KPI Bento Cards -->
       <div class="wl-grid-kpi">
         <div class="bo-tile wl-card">
@@ -416,28 +435,9 @@
           <span class="wl-tag wl-tag-teal">{{ i18n "pages.wallet.ownerOnlyBadge" }}</span>
         </div>
 
-        <div class="wl-subcard" style="margin-bottom:14px;">
-          <h4>1. Global Currency &amp; Sub-Reseller Access</h4>
-          <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;">
-            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
-              <span class="wl-label">Global Panel Currency:</span>
-              <a-select v-model="globalCurrency" style="width:110px;">
-                <a-select-option v-for="cur in supportedCurrencies" :key="'gcur-' + cur" :value="cur">[[ cur ]]</a-select-option>
-              </a-select>
-              <a-button size="small" type="primary" @click="saveGlobalCurrency">{{ i18n "pages.wallet.save" }}</a-button>
-              <a-tag v-if="currencyLocked" color="orange" style="margin:0;">🔒 Soft-Locked</a-tag>
-              <span style="font-size:11px;color:#ffa031;">⚠ Label only — does NOT convert existing numeric prices/balances.</span>
-            </div>
-            <div style="display:flex;align-items:center;gap:8px;">
-              <span class="wl-label">Sub-Reseller Creation (Default: OFF):</span>
-              <a-switch v-model="subResellerEnabled" @change="saveSubResellerToggle"></a-switch>
-            </div>
-          </div>
-        </div>
-
         <div class="wl-section-grid" style="margin-bottom:14px;">
           <div class="wl-subcard">
-            <h4>2. Owner Wallet Limits</h4>
+            <h4>1. Owner Wallet Limits</h4>
             <div class="wl-field">
               <label class="wl-label">Account / Owner</label>
               <a-select v-model="ownerLimitsForm.ownerUserId" show-search option-filter-prop="children" style="width:100%;">
@@ -462,7 +462,7 @@
           </div>
 
           <div class="wl-subcard">
-            <h4>3. Custom Price per GiB (Admin / Reseller / Sub-Reseller)</h4>
+            <h4>2. Custom Price per GiB (Admin / Reseller / Sub-Reseller)</h4>
             <div class="wl-field">
               <label class="wl-label">Target User (Admin / Reseller / Sub-Reseller)</label>
               <a-select v-model="customPriceForm.ownerUserId" show-search option-filter-prop="children" style="width:100%;">
@@ -486,7 +486,7 @@
         <div class="wl-section-grid">
           <!-- Create Tier -->
           <div class="wl-subcard">
-            <h4>4. {{ i18n "pages.wallet.createTier" }}</h4>
+            <h4>3. {{ i18n "pages.wallet.createTier" }}</h4>
             <div class="wl-field">
               <label class="wl-label">{{ i18n "pages.wallet.tierName" }}</label>
               <a-input v-model="newTier.name" placeholder="Gold / Silver / Bronze / Eco"></a-input>
@@ -521,6 +521,9 @@
                   <a-select v-model="newTier.downUnit" style="width:82px;">
                     <a-select-option value="kbps">Kbps</a-select-option>
                     <a-select-option value="mbps">Mbps</a-select-option>
+                    <a-select-option value="gbps">Gbps</a-select-option>
+                    <a-select-option value="kbs">KB/s</a-select-option>
+                    <a-select-option value="mbs">MB/s</a-select-option>
                   </a-select>
                 </div>
               </div>
@@ -531,6 +534,9 @@
                   <a-select v-model="newTier.upUnit" style="width:82px;">
                     <a-select-option value="kbps">Kbps</a-select-option>
                     <a-select-option value="mbps">Mbps</a-select-option>
+                    <a-select-option value="gbps">Gbps</a-select-option>
+                    <a-select-option value="kbs">KB/s</a-select-option>
+                    <a-select-option value="mbs">MB/s</a-select-option>
                   </a-select>
                 </div>
               </div>
@@ -552,7 +558,7 @@
 
           <!-- Top-Up / Queued Batch with Presets -->
           <div class="wl-subcard">
-            <h4>5. {{ i18n "pages.wallet.topupOwner" }}</h4>
+            <h4>4. {{ i18n "pages.wallet.topupOwner" }}</h4>
             <div class="wl-field">
               <label class="wl-label">Quick Amount Presets</label>
               <div class="wl-preset-row" style="margin-bottom:0;">
@@ -585,7 +591,7 @@
 
           <!-- Pending Requests -->
           <div class="wl-subcard">
-            <h4>6. {{ i18n "pages.wallet.pendingRequests" }}</h4>
+            <h4>5. {{ i18n "pages.wallet.pendingRequests" }}</h4>
             <div v-if="!pendingRequests.length" style="font-size:12px;opacity:.65;padding:8px 0;">No pending top-up requests.</div>
             <div v-for="r in pendingRequests" :key="r.id" style="border:1px solid #2c3950;border-radius:10px;padding:10px;margin-bottom:6px;font-size:12px;">
               <div>Owner #[[ r.ownerUserId ]] — <b>[[ fmtShort(r.amount) ]]</b> ([[ r.durationDays ]]d)</div>
@@ -722,6 +728,9 @@
                   <a-select v-model="editTier.downUnit" style="width:82px;">
                     <a-select-option value="kbps">Kbps</a-select-option>
                     <a-select-option value="mbps">Mbps</a-select-option>
+                    <a-select-option value="gbps">Gbps</a-select-option>
+                    <a-select-option value="kbs">KB/s</a-select-option>
+                    <a-select-option value="mbs">MB/s</a-select-option>
                   </a-select>
                 </div>
               </a-form-item>
@@ -733,6 +742,9 @@
                   <a-select v-model="editTier.upUnit" style="width:82px;">
                     <a-select-option value="kbps">Kbps</a-select-option>
                     <a-select-option value="mbps">Mbps</a-select-option>
+                    <a-select-option value="gbps">Gbps</a-select-option>
+                    <a-select-option value="kbs">KB/s</a-select-option>
+                    <a-select-option value="mbs">MB/s</a-select-option>
                   </a-select>
                 </div>
               </a-form-item>
@@ -1044,7 +1056,13 @@
       speedToKbps(val, unit) {
         const n = Number(val) || 0;
         if (n <= 0) return 0;
-        return unit === 'mbps' ? Math.round(n * 1000) : Math.round(n);
+        switch (unit) {
+          case 'mbps': return Math.round(n * 1000);
+          case 'gbps': return Math.round(n * 1000000);
+          case 'kbs':  return Math.round(n * 8);
+          case 'mbs':  return Math.round(n * 8000);
+          default:     return Math.round(n);
+        }
       },
       async createTier() {
         const payload = Object.assign({}, this.newTier, {

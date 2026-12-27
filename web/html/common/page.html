@@ -183,8 +183,11 @@
           {{ if .me }}<button hidden type="button" class="ant-btn panel-lock-button" id="panel-lock-now" title='{{ i18n "trustedDevice.lock" }}' aria-label='{{ i18n "trustedDevice.lock" }}'><a-icon type="lock" aria-hidden="true"></a-icon></button>{{ end }}
           <h1 class="bo-topbar-title" v-text="pageTitle"></h1>
         </div>
+        {{ if .me }}<panel-activity></panel-activity>{{ end }}
+      </div>
+      {{ if and .me .perms.panelOwner }}
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:6px 16px;border-top:1px solid var(--border,rgba(44,57,80,0.45));background:rgba(10,18,34,0.18);">
         <div style="display:flex;align-items:center;gap:8px;">
-          {{ if and .me .perms.panelOwner }}
           <a-dropdown :trigger="['click']" overlay-class-name="panel-activity-dropdown">
             <a-button class="panel-activity-trigger" size="small" icon="audit">{{ i18n "pages.activity.resellerAdminActivity" }}</a-button>
             <a-menu slot="overlay">
@@ -203,30 +206,33 @@
               </a-menu-item>
             </a-menu>
           </a-dropdown>
-          <script>
-            window.promptAdminActivityThresholds = async function() {
-              try {
-                const cur = await HttpUtil.get('/panel/api/activity/thresholds?userId=0');
-                const defGb = (cur && cur.obj && cur.obj.lowQuotaGB) || 1;
-                const defDays = (cur && cur.obj && cur.obj.lowValidityDays) || 1;
-                const rawGb = window.prompt('Low quota threshold (GB, 0.1 - 10000):', String(defGb));
-                if (rawGb === null) return;
-                const rawDays = window.prompt('Expiring within (days, 1 - 365):', String(defDays));
-                if (rawDays === null) return;
-                const lowQuotaGB = parseFloat(rawGb);
-                const lowValidityDays = parseInt(rawDays, 10);
-                if (!Number.isFinite(lowQuotaGB) || lowQuotaGB < 0.1 || lowQuotaGB > 10000 || !Number.isFinite(lowValidityDays) || lowValidityDays < 1 || lowValidityDays > 365) {
-                  if (window.antd && antd.message) antd.message.error('Invalid threshold values');
-                  return;
-                }
-                await HttpUtil.post('/panel/api/activity/thresholds', { userId: 0, lowQuotaGB, lowValidityDays });
-              } catch (e) {}
-            };
-          </script>
-          {{ end }}
-          {{ if .me }}<panel-activity></panel-activity>{{ end }}
+          <span id="admin-activity-thresholds-pill" style="font-size:11.5px;color:var(--text-2,#9db0ca);"></span>
         </div>
+        <a href="{{ .base_path }}panel/activity/lowQuota" style="font-size:11.5px;color:var(--accent,#3ad3ba);">{{ i18n "pages.activity.lowQuota" }}</a>
       </div>
+      <script>
+        window.promptAdminActivityThresholds = async function() {
+          try {
+            const cur = await HttpUtil.get('/panel/api/activity/thresholds?userId=0');
+            const defGb = (cur && cur.obj && cur.obj.lowQuotaGB) || 1;
+            const defDays = (cur && cur.obj && cur.obj.lowValidityDays) || 1;
+            const rawGb = window.prompt('Low quota threshold (GB, 0.1 - 10000):', String(defGb));
+            if (rawGb === null) return;
+            const rawDays = window.prompt('Expiring within (days, 1 - 365):', String(defDays));
+            if (rawDays === null) return;
+            const lowQuotaGB = parseFloat(rawGb);
+            const lowValidityDays = parseInt(rawDays, 10);
+            if (!Number.isFinite(lowQuotaGB) || lowQuotaGB < 0.1 || lowQuotaGB > 10000 || !Number.isFinite(lowValidityDays) || lowValidityDays < 1 || lowValidityDays > 365) {
+              if (window.antd && antd.message) antd.message.error('Invalid threshold values');
+              return;
+            }
+            await HttpUtil.post('/panel/api/activity/thresholds', { userId: 0, lowQuotaGB, lowValidityDays });
+            const pill = document.getElementById('admin-activity-thresholds-pill');
+            if (pill) pill.textContent = '< ' + lowQuotaGB + ' GB · ≤ ' + lowValidityDays + 'd';
+          } catch (e) {}
+        };
+      </script>
+      {{ end }}
     </header>
     <main class="bo-content">
 {{ end }}
