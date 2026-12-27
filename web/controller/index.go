@@ -104,10 +104,11 @@ func (a *IndexController) login(c *gin.Context) {
 		// same question BEFORE the password (which is what the old pre-auth
 		// getTwoFactorEnable did once 2FA became per-admin) would hand an
 		// unauthenticated caller an oracle for which usernames exist.
-		if errors.Is(checkErr, service.ErrInvalidTwoFactorCode) && form.TwoFactorCode == "" {
+		if errors.Is(checkErr, service.ErrInvalidTwoFactorCode) {
+			msgKey := "pages.login.toasts.twoFactorRequired"
 			c.JSON(http.StatusOK, entity.Msg{
 				Success: false,
-				Msg:     I18nWeb(c, "pages.login.toasts.twoFactorRequired"),
+				Msg:     I18nWeb(c, msgKey),
 				Obj:     gin.H{"twoFactorRequired": true},
 			})
 			return

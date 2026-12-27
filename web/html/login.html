@@ -353,6 +353,13 @@ body { background:var(--bg); }
               </div>
             </div>
 
+            <div style="text-align:end;margin-top:-6px;" v-if="!twoFactorEnable">
+              <button type="button" @click="twoFactorEnable = true"
+                style="background:none;border:0;padding:0;font-size:12px;color:var(--lgt-accent,#3ad3ba);cursor:pointer;text-decoration:underline;">
+                {{ i18n "twoFactorCode" }}
+              </button>
+            </div>
+
             <div class="lgt-field lgt-code" v-if="twoFactorEnable">
               <label class="lgt-label" for="lgt-code">{{ i18n "twoFactorCode" }}</label>
               <div class="lgt-control" :class="{ 'is-invalid': loginError }">
@@ -360,7 +367,7 @@ body { background:var(--bg); }
                 <input id="lgt-code" name="twoFactorCode" type="text" autocomplete="one-time-code"
                   inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="000000"
                   aria-describedby="lgt-code-hint" v-model.trim="user.twoFactorCode"
-                  :aria-invalid="loginError ? 'true' : 'false'" required>
+                  :aria-invalid="loginError ? 'true' : 'false'">
               </div>
               <p class="lgt-hint" id="lgt-code-hint">{{ i18n "pages.login.toasts.twoFactorRequired" }}</p>
             </div>
