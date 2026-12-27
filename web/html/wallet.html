@@ -791,14 +791,14 @@
             <h4><span v-if="isPanelOwner">3. </span>{{ i18n "pages.subReseller.transferCredit" }}</h4>
             <div v-if="isPanelOwner" class="wl-field">
               <label class="wl-label">From Reseller / از نماینده</label>
-              <a-select v-model="transferForm.parentUserId" show-search option-filter-prop="children" placeholder="Select source reseller..." style="width:100%;">
+              <a-select v-model="transferForm.parentUserId" @change="onTransferParentChange" show-search option-filter-prop="children" placeholder="Select source reseller..." style="width:100%;">
                 <a-select-option v-for="u in ownerOptions" :key="'trp-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
               </a-select>
             </div>
             <div class="wl-field">
               <label class="wl-label">To Sub-Reseller / به زیرنماینده</label>
               <a-select v-model="transferForm.childId" show-search option-filter-prop="children" placeholder="Select sub-reseller..." style="width:100%;">
-                <a-select-option v-for="u in ownerOptions" :key="'trc-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
+                <a-select-option v-for="u in transferTargetOptions" :key="'trc-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
               </a-select>
             </div>
             <div class="wl-field">
@@ -1125,6 +1125,12 @@
       ]
     },
     computed: {
+      transferTargetOptions() {
+        const list = Array.isArray(this.ownerOptions) ? this.ownerOptions : [];
+        if (!this.isPanelOwner || !this.transferForm || !this.transferForm.parentUserId) return list;
+        const pid = Number(this.transferForm.parentUserId);
+        return list.filter(u => Number(u.id) !== pid);
+      },
       capacityPct() {
         const max = this.dashboard.wallet.maxClients || 0;
         if (max <= 0) return 0;
@@ -1371,9 +1377,19 @@
           this.$message.error(res.msg);
         }
       },
+      onTransferParentChange() {
+        if (this.transferForm.childId && Number(this.transferForm.childId) === Number(this.transferForm.parentUserId)) {
+          this.transferForm.childId = undefined;
+        }
+      },
       async transferSubCredit() {
         if (!this.transferForm.childId) {
           this.$message.warning('Select a sub-reseller first.');
+          return;
+        }
+        if (this.isPanelOwner && Number(this.transferForm.parentUserId) > 0 && Number(this.transferForm.childId) === Number(this.transferForm.parentUserId)) {
+          this.$message.warning('امکان انتقال اعتبار به همان نماینده وجود ندارد (Cannot transfer to self).');
+          this.transferForm.childId = undefined;
           return;
         }
         if ((Number(this.transferForm.amount) || 0) <= 0) {
