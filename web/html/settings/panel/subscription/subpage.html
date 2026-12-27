@@ -276,8 +276,13 @@
     }
     .subscription-page .ant-descriptions-bordered .ant-descriptions-view tbody {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 10px;
+    }
+    @media (min-width: 640px) {
+        .subscription-page .ant-descriptions-bordered .ant-descriptions-view tbody {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
     }
     .subscription-page .ant-descriptions-bordered .ant-descriptions-row {
         display: flex;
@@ -652,15 +657,52 @@
         font-weight: 600;
         background: var(--sub-card-alt);
     }
+    .subscription-page tr-qr-box.qr-box .qr-bg-sub-inner {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: #ffffff;
+        padding: 8px;
+        border-radius: 10px;
+    }
+    .subscription-page tr-qr-box.qr-box canvas.qr-cv {
+        display: block;
+        width: 132px !important;
+        height: 132px !important;
+        cursor: pointer;
+    }
     .sub-steps {
         margin: 0;
-        padding-inline-start: 18px;
+        padding: 0;
+        list-style: none;
+        counter-reset: sub-step;
         display: flex;
         flex-direction: column;
-        gap: 8px;
-        font-size: 12px;
-        line-height: 1.7;
+        gap: 10px;
+        font-size: 12.5px;
+        line-height: 1.65;
         color: var(--sub-muted);
+    }
+    .sub-steps li {
+        counter-increment: sub-step;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+    }
+    .sub-steps li::before {
+        content: counter(sub-step);
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 11px;
+        font-weight: 800;
+        background: rgba(0, 135, 113, 0.25);
+        border: 1px solid rgba(58, 211, 186, 0.55);
+        color: #3ad3ba;
     }
     .sub-steps strong { color: var(--sub-text); }
 
@@ -745,11 +787,11 @@
                 </div>
                 {{ if .portal }}
                 <div class="sub-chips" v-pre>
-                    <span class="sub-chip sub-chip-ok">{{ i18n "subscription.portal.estimatedDaysLeft" }}: {{ if gt .portal.EstimatedDaysLeft 0 }}<bdi>{{ .portal.EstimatedDaysLeft }}</bdi>{{ else }}-{{ end }}</span>
-                    <span class="sub-chip sub-chip-muted">{{ i18n "subscription.portal.speedCap" }}: {{ if gt .portal.EffectiveSpeedKbps 0 }}<bdi>{{ .portal.EffectiveSpeedKbps }} kbps</bdi>{{ else }}{{ i18n "subscription.unlimited" }}{{ end }}</span>
-                    <span class="sub-chip sub-chip-muted">{{ i18n "subscription.portal.devices" }}: <bdi>{{ .portal.OnlineDevices }} / {{ if gt .portal.MaxDevices 0 }}{{ .portal.MaxDevices }}{{ else }}∞{{ end }}</bdi></span>
+                    <span class="sub-chip sub-chip-ok" dir="auto"><bdi>{{ i18n "subscription.portal.estimatedDaysLeft" }}</bdi>: {{ if gt .portal.EstimatedDaysLeft 0 }}<bdi dir="ltr">{{ .portal.EstimatedDaysLeft }}</bdi>{{ else }}-{{ end }}</span>
+                    <span class="sub-chip sub-chip-muted" dir="auto"><bdi>{{ i18n "subscription.portal.speedCap" }}</bdi>: {{ if gt .portal.EffectiveSpeedKbps 0 }}<bdi dir="ltr">{{ .portal.EffectiveSpeedKbps }} kbps</bdi>{{ else }}<bdi>{{ i18n "subscription.unlimited" }}</bdi>{{ end }}</span>
+                    <span class="sub-chip sub-chip-muted" dir="auto"><bdi>{{ i18n "subscription.portal.devices" }}</bdi>: <bdi dir="ltr">{{ .portal.OnlineDevices }} / {{ if gt .portal.MaxDevices 0 }}{{ .portal.MaxDevices }}{{ else }}∞{{ end }}</bdi></span>
                     {{ if .portal.LastSeenSafe }}
-                    <span class="sub-chip sub-chip-muted">{{ i18n "subscription.portal.lastSeenSafe" }}: <bdi>{{ .portal.LastSeenSafe }}</bdi></span>
+                    <span class="sub-chip sub-chip-muted" dir="auto"><bdi>{{ i18n "subscription.portal.lastSeenSafe" }}</bdi>: <bdi dir="ltr">{{ .portal.LastSeenSafe }}</bdi></span>
                     {{ end }}
                 </div>
                 {{ end }}
@@ -757,8 +799,8 @@
 
             <div class="sub-progress-wrap" v-if="app.totalByte > 0">
                 <div class="sub-progress-meta">
-                    <span>{{ i18n "usage" }}: <bdi>[[ app.used ]]</bdi> / <bdi>[[ app.total ]]</bdi></span>
-                    <span style="color:var(--sub-accent-hi);font-weight:700;">[[ usagePercent ]]% · {{ i18n "remained" }}: <bdi>[[ app.remained ]]</bdi></span>
+                    <span dir="auto"><bdi>{{ i18n "usage" }}</bdi>: <bdi dir="ltr">[[ app.used ]] / [[ app.total ]]</bdi></span>
+                    <span dir="auto" style="color:var(--sub-accent-hi);font-weight:700;"><bdi dir="ltr">[[ usagePercent ]]%</bdi> · <bdi>{{ i18n "remained" }}</bdi>: <bdi dir="ltr">[[ app.remained ]]</bdi></span>
                 </div>
                 <div class="sub-progress-track">
                     <div class="sub-progress-fill" :style="{ width: usagePercent + '%' }"></div>
@@ -833,7 +875,6 @@
                 <div class="sub-bento-head">
                     <div>
                         <h2 class="sub-bento-title">{{ i18n "pages.settings.subSettings" }}</h2>
-                        <div class="sub-bento-desc">{{ i18n "copy" }}</div>
                     </div>
                     <div class="sub-actions">
                         <button type="button" class="sub-btn sub-btn-primary" @click="copy(app.subUrl)">{{ i18n "copy" }}</button>
@@ -918,7 +959,7 @@
                     <div class="qr-box">
                         <div class="sub-proto-head">
                             <div class="sub-proto-id">
-                                <span class="sub-proto-badge" :style="{ background: linkProto(link).bg, color: linkProto(link).fg }">[[ linkProto(link).short ]]</span>
+                                <span class="sub-proto-badge" :style="{ background: linkProto(link).bg, color: linkProto(link).fg }" v-html="linkProto(link).svg"></span>
                                 <div style="min-width:0;flex:1;">
                                     <div class="sub-proto-title">[[ linkProto(link).label ]]</div>
                                     <a-tag color="purple" style="margin:2px 0 0;max-width:100%;overflow:hidden;text-overflow:ellipsis;font-size:11px;">
