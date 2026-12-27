@@ -393,26 +393,43 @@
         </div>
 
         <div class="bo-tile wl-card">
-          <h3 style="margin:0 0 12px;font-size:15px;font-weight:700;">{{ i18n "pages.wallet.livePreview" }}</h3>
-          <a-form layout="vertical">
-            <a-form-item label="{{ i18n "pages.wallet.previewGroups" }}">
-              <a-select v-if="walletGroups && walletGroups.length > 0" mode="multiple" show-search option-filter-prop="children"
-                v-model="previewForm.groupIds" placeholder="انتخاب گروه / Select groups" style="width:100%;">
-                <a-select-option v-for="g in walletGroups" :key="'pv-g-' + g.id" :value="g.id">[[ g.name ]] (#[[ g.id ]])</a-select-option>
-              </a-select>
-              <a-input v-else v-model="previewForm.groupIdsText" placeholder="1, 2, 3"></a-input>
-            </a-form-item>
-            <a-form-item label="{{ i18n "pages.wallet.previewVolume" }}">
-              <a-input-number v-model="previewForm.volumeGib" :min="1" style="width:100%;"></a-input-number>
-            </a-form-item>
-            <a-button type="primary" block @click="runPreview">{{ i18n "pages.wallet.previewCalculate" }}</a-button>
-          </a-form>
-          <div v-if="previewResult" style="margin-top:12px;font-size:12.5px;">
-            <div>{{ i18n "pages.wallet.previewMaxTier" }}: <b>[[ previewResult.maxTier ? previewResult.maxTier.name : '—' ]]</b></div>
-            <div>{{ i18n "pages.wallet.previewHoldAmount" }}: <b style="color:#ffa031;">[[ fmtNum(previewResult.holdAmount) ]]</b></div>
-            <div>{{ i18n "pages.wallet.previewBalanceAfter" }}: <b :style="{ color: previewResult.canAfford ? '#3ad3ba' : '#f5222d' }">[[ fmtNum(previewResult.balanceAfter) ]]</b></div>
-            <a-alert v-if="!previewResult.canAfford" type="error" show-icon message="{{ i18n "pages.wallet.previewFailClosed" }}" style="margin-top:8px;"></a-alert>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;">
+            <h3 style="margin:0;font-size:15px;font-weight:700;">{{ i18n "pages.wallet.livePreview" }}</h3>
+            <a-button size="small" @click="resetTierCalc">Reset</a-button>
           </div>
+          <div v-if="dashboard.tiers && dashboard.tiers.length > 0" style="display:flex;flex-direction:column;gap:8px;">
+            <div v-for="tier in dashboard.tiers" :key="'calc-' + tier.id"
+              style="display:grid;grid-template-columns:minmax(0,1.2fr) 92px minmax(0,1fr);gap:8px;align-items:center;padding:8px 10px;border:1px solid #2c3950;border-radius:10px;background:rgba(10,18,34,0.45);">
+              <div style="min-width:0;">
+                <div style="display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;">
+                  <span :style="{ width:'9px', height:'9px', borderRadius:'50%', background: tier.colorHex || '#3ad3ba', display:'inline-block', flex:'none' }"></span>
+                  <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">[[ tier.name ]]</span>
+                </div>
+                <div style="font-size:11px;color:#9db0ca;">[[ fmtShort(tier.pricePerGiB) ]] / GB</div>
+              </div>
+              <a-input-number :value="previewTierVolumes[tier.id] || 0" @change="val => setTierCalcVolume(tier.id, val)"
+                :min="0" :precision="0" style="width:100%;" size="small" placeholder="GB"></a-input-number>
+              <div style="text-align:end;font-size:12px;font-weight:700;color:#ffa031;">
+                [[ fmtShort(tierCalcSubtotal(tier)) ]]
+              </div>
+            </div>
+            <div style="margin-top:6px;padding:10px 12px;border:1px solid rgba(58,211,186,0.4);border-radius:10px;background:rgba(0,135,113,0.12);font-size:12.5px;display:flex;flex-direction:column;gap:4px;">
+              <div style="display:flex;justify-content:space-between;">
+                <span style="color:#9db0ca;">Total Volume:</span>
+                <b>[[ tierCalcTotalGb ]] GB</b>
+              </div>
+              <div style="display:flex;justify-content:space-between;">
+                <span style="color:#9db0ca;">Total Cost:</span>
+                <b style="color:#ffa031;">[[ fmtShort(tierCalcTotalCost) ]]</b>
+              </div>
+              <div style="display:flex;justify-content:space-between;">
+                <span style="color:#9db0ca;">{{ i18n "pages.wallet.previewBalanceAfter" }}:</span>
+                <b :style="{ color: tierCalcCanAfford ? '#3ad3ba' : '#f5222d' }">[[ fmtShort(tierCalcBalanceAfter) ]]</b>
+              </div>
+            </div>
+            <a-alert v-if="!tierCalcCanAfford" type="error" show-icon message="{{ i18n "pages.wallet.previewFailClosed" }}" style="margin-top:4px;"></a-alert>
+          </div>
+          <div v-else style="font-size:12px;color:#9db0ca;">No plans (tiers) created yet.</div>
         </div>
 
         <div class="bo-tile wl-card">
@@ -802,6 +819,7 @@
         { title: 'Time', dataIndex: 'createdAt', width: 170 }
       ],
       previewForm: { groupIds: [], groupIdsText: '', volumeGib: 10 },
+      previewTierVolumes: {},
       previewResult: null,
       topupReq: { amount: 1000000, durationDays: 30, trackingCode: '', note: '' },
       pendingRequests: [],
@@ -900,6 +918,21 @@
         const avail = Number((this.dashboard.wallet && this.dashboard.wallet.availableBalance) || 0);
         if (avg <= 0 || avail <= 0) return null;
         return Math.max(0, Math.floor(avail / avg));
+      },
+      tierCalcTotalGb() {
+        const tiers = (this.dashboard && Array.isArray(this.dashboard.tiers)) ? this.dashboard.tiers : [];
+        return tiers.reduce((sum, t) => sum + (Number(this.previewTierVolumes[t.id]) || 0), 0);
+      },
+      tierCalcTotalCost() {
+        const tiers = (this.dashboard && Array.isArray(this.dashboard.tiers)) ? this.dashboard.tiers : [];
+        return tiers.reduce((sum, t) => sum + this.tierCalcSubtotal(t), 0);
+      },
+      tierCalcBalanceAfter() {
+        const avail = Number((this.dashboard.wallet && this.dashboard.wallet.availableBalance) || 0);
+        return avail - this.tierCalcTotalCost;
+      },
+      tierCalcCanAfford() {
+        return this.tierCalcBalanceAfter >= 0;
       }
     },
     methods: {
@@ -1021,6 +1054,18 @@
       exportCsv() {
         window.location.href = '{{ .base_path }}panel/api/wallet/ledger/export.csv?eventType=' + encodeURIComponent(this.ledgerFilter);
       },
+      setTierCalcVolume(tierId, val) {
+        const n = Math.max(0, Math.round(Number(val) || 0));
+        this.$set(this.previewTierVolumes, tierId, n);
+      },
+      tierCalcSubtotal(tier) {
+        const vol = Number(this.previewTierVolumes[tier.id]) || 0;
+        const price = Number(tier.pricePerGiB) || 0;
+        return Math.round(vol * price);
+      },
+      resetTierCalc() {
+        this.previewTierVolumes = {};
+      },
       async runPreview() {
         const ids = (Array.isArray(this.previewForm.groupIds) && this.previewForm.groupIds.length > 0)
           ? this.previewForm.groupIds.map(n => parseInt(n, 10)).filter(n => n > 0)
@@ -1034,13 +1079,11 @@
         }
       },
       applyQuickVolume(gb) {
-        this.previewForm.volumeGib = Number(gb) || 10;
-        const hasGroups = (Array.isArray(this.previewForm.groupIds) && this.previewForm.groupIds.length > 0)
-          || (this.previewForm.groupIdsText && this.previewForm.groupIdsText.trim());
-        if (hasGroups) {
-          this.runPreview();
-        } else {
-          this.$message.info('Volume set to ' + this.previewForm.volumeGib + ' GB — select group(s) to preview cost.');
+        const vol = Number(gb) || 10;
+        this.previewForm.volumeGib = vol;
+        const tiers = (this.dashboard && Array.isArray(this.dashboard.tiers)) ? this.dashboard.tiers : [];
+        if (tiers.length > 0) {
+          this.setTierCalcVolume(tiers[0].id, vol);
         }
       },
       addSalePreset() {
