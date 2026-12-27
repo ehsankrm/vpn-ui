@@ -265,6 +265,7 @@
               </span>
               <span class="wl-tag wl-tag-teal">
                 {{ i18n "pages.wallet.maxPurchasable" }}: <b>[[ fmtNum(tier.maxPurchasableGib) ]] GiB</b>
+                <span v-if="tier.maxPurchasableGib >= 10"> (≈ [[ Math.floor(tier.maxPurchasableGib / 10) ]] × 10GB)</span>
               </span>
             </div>
           </div>
@@ -277,6 +278,27 @@
             <a-tag v-for="g in tier.groups" :key="g.id" color="blue">[[ g.name ]] (#[[ g.id ]])</a-tag>
             <a-button v-if="isPanelOwner" size="small" icon="edit" @click.stop="openEditTier(tier)">{{ i18n "edit" }}</a-button>
             <a-button v-if="isPanelOwner" size="small" type="danger" icon="delete" @click.stop="deleteTier(tier)">{{ i18n "delete" }}</a-button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sale Presets + Quick Estimate Strip -->
+      <div class="bo-tile wl-card" style="margin-bottom:16px;">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
+          <div>
+            <h3 style="margin:0;font-size:14.5px;font-weight:700;">Sale Presets &amp; Quick Renew Preview</h3>
+            <div style="font-size:11.5px;opacity:.75;margin-top:2px;" v-if="estimatedDaysLeft !== null">
+              Estimated credit runway: <b>~[[ estimatedDaysLeft ]] days</b>
+              <span v-if="recentAvgDailySpend > 0"> (avg [[ fmtShort(recentAvgDailySpend) ]]/day)</span>
+            </div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+            <a-button v-for="gb in [10, 30, 50, 100]" :key="'qr-' + gb" size="small" @click="applyQuickVolume(gb)">+[[ gb ]] GB</a-button>
+            <a-button v-for="(sp, idx) in salePresets" :key="'sp-' + idx" size="small" type="primary" ghost @click="applyQuickVolume(sp.gib)">
+              [[ sp.name ]] ([[ sp.gib ]] GB)
+              <span @click.stop="removeSalePreset(idx)" style="margin-inline-start:4px;opacity:.7;">×</span>
+            </a-button>
+            <a-button size="small" icon="plus" @click="addSalePreset()">Save Preset</a-button>
           </div>
         </div>
       </div>
@@ -634,6 +656,7 @@
       ownerOptions: [],
       globalCurrency: 'IRT',
       currencyLocked: false,
+      salePresets: (function(){ try { return JSON.parse(localStorage.getItem('vpnui_sale_presets') || '[]'); } catch(e) { return []; } })(),
       supportedCurrencies: ['USD', 'IRT', 'RUB', 'TRY', 'EUR', 'GBP', 'AED', 'CNY', 'JPY', 'BRL', 'UAH', 'IDR', 'VND', 'EGP'],
       subResellerEnabled: false,
       ownerLimitsForm: { ownerUserId: 1, maxClients: 0, dailySpendCap: 0, monthlySpendCap: 0 },
@@ -704,6 +727,24 @@
               { amount: 1000, label: '1,000 ' + cur },
             ];
         }
+      },
+      recentAvgDailySpend() {
+        const rows = Array.isArray(this.ledgerRows) ? this.ledgerRows : [];
+        const cutoff = Date.now() - 7 * 86400 * 1000;
+        let spent = 0;
+        for (const r of rows) {
+          const ts = new Date(r.createdAt || 0).getTime();
+          if (ts >= cutoff && Number(r.amount) < 0) {
+            spent += Math.abs(Number(r.amount));
+          }
+        }
+        return spent > 0 ? Math.round(spent / 7) : 0;
+      },
+      estimatedDaysLeft() {
+        const avg = this.recentAvgDailySpend;
+        const avail = Number((this.dashboard.wallet && this.dashboard.wallet.availableBalance) || 0);
+        if (avg <= 0 || avail <= 0) return null;
+        return Math.max(0, Math.floor(avail / avg));
       }
     },
     methods: {
@@ -834,6 +875,25 @@
         if (res && res.success) {
           this.previewResult = res.obj;
         }
+      },
+      applyQuickVolume(gb) {
+        this.previewForm.volumeGib = Number(gb) || 10;
+        if (this.previewForm.groupIdsText && this.previewForm.groupIdsText.trim()) {
+          this.runPreview();
+        } else {
+          this.$message.info('Volume set to ' + this.previewForm.volumeGib + ' GB — enter Group ID(s) to preview cost.');
+        }
+      },
+      addSalePreset() {
+        const gib = Number(this.previewForm.volumeGib) || 10;
+        const name = window.prompt('Preset name (e.g. Gold 30GB):', gib + 'GB Plan');
+        if (!name || !name.trim()) return;
+        this.salePresets.push({ name: name.trim(), gib });
+        try { localStorage.setItem('vpnui_sale_presets', JSON.stringify(this.salePresets)); } catch (e) {}
+      },
+      removeSalePreset(idx) {
+        this.salePresets.splice(idx, 1);
+        try { localStorage.setItem('vpnui_sale_presets', JSON.stringify(this.salePresets)); } catch (e) {}
       },
       async submitTopupRequest() {
         const res = await HttpUtil.post('/panel/api/wallet/topup-requests', this.topupReq);
