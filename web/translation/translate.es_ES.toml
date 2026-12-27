@@ -2557,6 +2557,7 @@ theBuiltInWindowsSSTPClientRejectsSelf = "El cliente SSTP de Windows integrado r
 theNativeWindowsIOSAndroidIKEv2ClientsReject = "Los clientes IKEv2 nativos de Windows/iOS/Android rechazan los certificados autofirmados a menos que importe la CA generada a las raíces confiables del dispositivo. Prefiera un certificado firmado por una CA vinculado a un nombre de host para usuarios reales. ¿Generar un certificado de servidor CA + autofirmado de todos modos?"
 
 [pages.activity]
+configureThresholds = "Configure GB / Days Thresholds"
 resellerAdminActivity = "Admin / Reseller Activity"
 noHiddenChange = "This entry is not hidden"
 restoreHiddenChange = "Restore to history"

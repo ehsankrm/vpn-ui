@@ -2556,6 +2556,7 @@ theBuiltInWindowsSSTPClientRejectsSelf = "Вбудований клієнт Wind
 theNativeWindowsIOSAndroidIKEv2ClientsReject = "Власні клієнти IKEv2 для Windows/iOS/Android відхиляють самопідписані сертифікати, якщо ви не імпортуєте згенерований ЦС у довірені корені пристрою. Віддавайте перевагу сертифікату, підписаному ЦС, прив’язаному до імені хоста для реальних користувачів. Згенерувати самопідписаний сертифікат CA + сервера?"
 
 [pages.activity]
+configureThresholds = "Configure GB / Days Thresholds"
 resellerAdminActivity = "Admin / Reseller Activity"
 noHiddenChange = "This entry is not hidden"
 restoreHiddenChange = "Restore to history"

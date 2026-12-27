@@ -2556,6 +2556,7 @@ theBuiltInWindowsSSTPClientRejectsSelf = "CA をマシンの信頼されたル�
 theNativeWindowsIOSAndroidIKEv2ClientsReject = "ネイティブ Windows/iOS/Android IKEv2 クライアントは、生成された CA をデバイスの信頼されたルートにインポートしない限り、自己署名証明書を拒否します。実際のユーザーのホスト名にバインドされた CA 署名証明書を優先します。とにかく自己署名 CA + サーバー証明書を生成しますか?"
 
 [pages.activity]
+configureThresholds = "Configure GB / Days Thresholds"
 resellerAdminActivity = "Admin / Reseller Activity"
 noHiddenChange = "This entry is not hidden"
 restoreHiddenChange = "Restore to history"

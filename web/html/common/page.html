@@ -185,10 +185,44 @@
         </div>
         <div style="display:flex;align-items:center;gap:8px;">
           {{ if and .me .perms.panelOwner }}
-          <a class="ant-btn ant-btn-sm" href="{{ .base_path }}panel/activity/changes" style="display:inline-flex;align-items:center;gap:6px;">
-            <a-icon type="audit" aria-hidden="true"></a-icon>
-            <span>{{ i18n "pages.activity.resellerAdminActivity" }}</span>
-          </a>
+          <a-dropdown :trigger="['click']" overlay-class-name="panel-activity-dropdown">
+            <a-button class="panel-activity-trigger" size="small" icon="audit">{{ i18n "pages.activity.resellerAdminActivity" }}</a-button>
+            <a-menu slot="overlay">
+              <a-menu-item key="ar-logins"><a href="{{ .base_path }}panel/activity/logins">{{ i18n "pages.activity.logins" }}</a></a-menu-item>
+              <a-menu-item key="ar-expired"><a href="{{ .base_path }}panel/activity/expired">{{ i18n "pages.activity.expired" }}</a></a-menu-item>
+              <a-menu-item key="ar-payments"><a href="{{ .base_path }}panel/activity/payments">{{ i18n "pages.activity.payments" }}</a></a-menu-item>
+              <a-menu-item key="ar-lowQuota"><a href="{{ .base_path }}panel/activity/lowQuota">{{ i18n "pages.activity.lowQuota" }}</a></a-menu-item>
+              <a-menu-item key="ar-lowValidity"><a href="{{ .base_path }}panel/activity/lowValidity">{{ i18n "pages.activity.lowValidity" }}</a></a-menu-item>
+              <a-menu-item key="ar-renewals"><a href="{{ .base_path }}panel/activity/renewals">{{ i18n "pages.activity.renewals" }}</a></a-menu-item>
+              <a-menu-item key="ar-clientConnections"><a href="{{ .base_path }}panel/activity/clientConnections">{{ i18n "pages.activity.clientConnections" }}</a></a-menu-item>
+              <a-menu-item key="ar-trash"><a href="{{ .base_path }}panel/activity/trash">{{ i18n "pages.activity.trash" }}</a></a-menu-item>
+              <a-menu-item key="ar-changes"><a href="{{ .base_path }}panel/activity/changes">{{ i18n "pages.activity.changes" }}</a></a-menu-item>
+              <a-menu-divider></a-menu-divider>
+              <a-menu-item key="ar-thresholds" onclick="window.promptAdminActivityThresholds && window.promptAdminActivityThresholds()">
+                <span>{{ i18n "pages.activity.configureThresholds" }}</span>
+              </a-menu-item>
+            </a-menu>
+          </a-dropdown>
+          <script>
+            window.promptAdminActivityThresholds = async function() {
+              try {
+                const cur = await HttpUtil.get('/panel/api/activity/thresholds?userId=0');
+                const defGb = (cur && cur.obj && cur.obj.lowQuotaGB) || 1;
+                const defDays = (cur && cur.obj && cur.obj.lowValidityDays) || 1;
+                const rawGb = window.prompt('Low quota threshold (GB, 0.1 - 10000):', String(defGb));
+                if (rawGb === null) return;
+                const rawDays = window.prompt('Expiring within (days, 1 - 365):', String(defDays));
+                if (rawDays === null) return;
+                const lowQuotaGB = parseFloat(rawGb);
+                const lowValidityDays = parseInt(rawDays, 10);
+                if (!Number.isFinite(lowQuotaGB) || lowQuotaGB < 0.1 || lowQuotaGB > 10000 || !Number.isFinite(lowValidityDays) || lowValidityDays < 1 || lowValidityDays > 365) {
+                  if (window.antd && antd.message) antd.message.error('Invalid threshold values');
+                  return;
+                }
+                await HttpUtil.post('/panel/api/activity/thresholds', { userId: 0, lowQuotaGB, lowValidityDays });
+              } catch (e) {}
+            };
+          </script>
           {{ end }}
           {{ if .me }}<panel-activity></panel-activity>{{ end }}
         </div>

@@ -1,11 +1,15 @@
 package service
 
 import (
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type ClientThresholdRow struct {
@@ -16,16 +20,97 @@ type ClientThresholdRow struct {
 	ExpiryTime int64  `json:"expiryTime,omitempty"`
 }
 
-const lowQuotaRemainingSQL = "t.total-COALESCE(t.up,0)-COALESCE(t.down,0)"
+const (
+	lowQuotaRemainingSQL         = "t.total-COALESCE(t.up,0)-COALESCE(t.down,0)"
+	defaultLowQuotaThresholdGB   = 1.0
+	defaultLowValidityDays       = 1
+	activityLowQuotaKeyPrefix    = "activityLowQuotaGB:"
+	activityLowValidityKeyPrefix = "activityLowValidityDays:"
+)
+
+func readThresholdSetting(key string) (string, bool) {
+	db := database.GetDB()
+	if db == nil {
+		return "", false
+	}
+	var s model.Setting
+	if err := db.Where("key = ?", key).First(&s).Error; err != nil {
+		return "", false
+	}
+	val := strings.TrimSpace(s.Value)
+	return val, val != ""
+}
+
+// GetActivityThresholds returns the effective low-quota (GiB) and low-validity (days)
+// thresholds for userID, falling back to global (userID=0) and then to 1 GiB / 1 day.
+func GetActivityThresholds(userID int) (lowQuotaGB float64, lowValidityDays int) {
+	lowQuotaGB = defaultLowQuotaThresholdGB
+	lowValidityDays = defaultLowValidityDays
+	for _, k := range []string{fmt.Sprintf("%s%d", activityLowQuotaKeyPrefix, userID), activityLowQuotaKeyPrefix + "0"} {
+		if raw, ok := readThresholdSetting(k); ok {
+			if v, err := strconv.ParseFloat(raw, 64); err == nil && v >= 0.1 && v <= 10000 {
+				lowQuotaGB = v
+				break
+			}
+		}
+	}
+	for _, k := range []string{fmt.Sprintf("%s%d", activityLowValidityKeyPrefix, userID), activityLowValidityKeyPrefix + "0"} {
+		if raw, ok := readThresholdSetting(k); ok {
+			if v, err := strconv.Atoi(raw); err == nil && v >= 1 && v <= 365 {
+				lowValidityDays = v
+				break
+			}
+		}
+	}
+	return lowQuotaGB, lowValidityDays
+}
+
+// SetActivityThresholds persists lowQuotaGB (0.1..10000) and lowValidityDays (1..365)
+// for userID (0 = global default for admins/resellers).
+func SetActivityThresholds(userID int, lowQuotaGB float64, lowValidityDays int) error {
+	if userID < 0 {
+		return fmt.Errorf("invalid user id")
+	}
+	if lowQuotaGB < 0.1 || lowQuotaGB > 10000 {
+		return fmt.Errorf("lowQuotaGB must be between 0.1 and 10000")
+	}
+	if lowValidityDays < 1 || lowValidityDays > 365 {
+		return fmt.Errorf("lowValidityDays must be between 1 and 365")
+	}
+	db := database.GetDB()
+	rows := []model.Setting{
+		{Key: fmt.Sprintf("%s%d", activityLowQuotaKeyPrefix, userID), Value: strconv.FormatFloat(lowQuotaGB, 'f', -1, 64)},
+		{Key: fmt.Sprintf("%s%d", activityLowValidityKeyPrefix, userID), Value: strconv.Itoa(lowValidityDays)},
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		for _, r := range rows {
+			if err := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "key"}},
+				DoUpdates: clause.AssignmentColumns([]string{"value"}),
+			}).Create(&r).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
 
 func lowQuotaClients(user *model.User) *gorm.DB {
-	return scopeThresholdClients(lowQuotaQuery(time.Now()), user)
+	gb, _ := GetActivityThresholds(user.Id)
+	return scopeThresholdClients(lowQuotaQueryBytes(time.Now(), int64(gb*(1<<30))), user)
 }
 
 func lowQuotaQuery(now time.Time) *gorm.DB {
+	return lowQuotaQueryBytes(now, 1<<30)
+}
+
+func lowQuotaQueryBytes(now time.Time, thresholdBytes int64) *gorm.DB {
+	if thresholdBytes <= 0 {
+		thresholdBytes = 1 << 30
+	}
 	return database.GetDB().Table("accounts a").
 		Joins("JOIN client_traffics t ON LOWER(TRIM(t.email))=LOWER(TRIM(a.email))").
-		Where("a.enable AND NOT a.representative_blocked AND t.total>0 AND "+lowQuotaRemainingSQL+">0 AND "+lowQuotaRemainingSQL+"<?", 1<<30).
+		Where("a.enable AND NOT a.representative_blocked AND t.total>0 AND "+lowQuotaRemainingSQL+">0 AND "+lowQuotaRemainingSQL+"<?", thresholdBytes).
 		Where("(t.expiry_time<=0 OR t.expiry_time>?)", now.UnixMilli())
 }
 
@@ -36,14 +121,22 @@ func scopeThresholdClients(query *gorm.DB, user *model.User) *gorm.DB {
 }
 
 func lowValidityClients(user *model.User, now time.Time) *gorm.DB {
-	return scopeThresholdClients(lowValidityQuery(now), user)
+	_, days := GetActivityThresholds(user.Id)
+	return scopeThresholdClients(lowValidityQueryDuration(now, time.Duration(days)*24*time.Hour), user)
 }
 
 func lowValidityQuery(now time.Time) *gorm.DB {
+	return lowValidityQueryDuration(now, 24*time.Hour)
+}
+
+func lowValidityQueryDuration(now time.Time, within time.Duration) *gorm.DB {
+	if within <= 0 {
+		within = 24 * time.Hour
+	}
 	return database.GetDB().Table("accounts a").
 		Joins("LEFT JOIN client_traffics t ON LOWER(TRIM(t.email))=LOWER(TRIM(a.email))").
 		Where("a.enable AND NOT a.representative_blocked").
-		Where(thresholdExpirySQL+">? AND "+thresholdExpirySQL+"<=?", now.UnixMilli(), now.Add(24*time.Hour).UnixMilli()).
+		Where(thresholdExpirySQL+">? AND "+thresholdExpirySQL+"<=?", now.UnixMilli(), now.Add(within).UnixMilli()).
 		Where("(COALESCE(t.total,a.total_gb)<=0 OR COALESCE(t.total,a.total_gb)>COALESCE(t.up,0)+COALESCE(t.down,0))")
 }
 
@@ -84,9 +177,10 @@ func clientThresholdRows(user *model.User, now time.Time, validity bool, before 
 	if !user.Can(model.PermAccessInbounds) {
 		return nil, nil
 	}
-	query := lowQuotaQuery(now).Select("a.id,a.email,a.comment," + lowQuotaRemainingSQL + " AS remaining")
+	gb, days := GetActivityThresholds(user.Id)
+	query := lowQuotaQueryBytes(now, int64(gb*(1<<30))).Select("a.id,a.email,a.comment," + lowQuotaRemainingSQL + " AS remaining")
 	if validity {
-		query = lowValidityQuery(now).Select("a.id,a.email,a.comment," + thresholdExpirySQL + " AS expiry_time")
+		query = lowValidityQueryDuration(now, time.Duration(days)*24*time.Hour).Select("a.id,a.email,a.comment," + thresholdExpirySQL + " AS expiry_time")
 	}
 	query = scopeThresholdClients(query, user).Order("a.id DESC")
 	if before > 0 {

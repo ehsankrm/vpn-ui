@@ -186,6 +186,42 @@ func registerActivityRoutes(api *gin.RouterGroup) {
 		}
 		jsonMsg(c, "", activityService.DismissNotice(user, input.Kind, input.Through))
 	})
+	g.GET("/thresholds", func(c *gin.Context) {
+		user := session.GetLoginUser(c)
+		targetID := user.Id
+		if raw := strings.TrimSpace(c.Query("userId")); raw != "" && user.IsPanelOwner {
+			if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+				targetID = n
+			}
+		}
+		gb, days := service.GetActivityThresholds(targetID)
+		jsonObj(c, gin.H{"userId": targetID, "lowQuotaGB": gb, "lowValidityDays": days}, nil)
+	})
+	g.POST("/thresholds", func(c *gin.Context) {
+		user := session.GetLoginUser(c)
+		var input struct {
+			UserID          *int    `json:"userId"`
+			LowQuotaGB      float64 `json:"lowQuotaGB"`
+			LowValidityDays int     `json:"lowValidityDays"`
+		}
+		if !bindActivity(c, &input) {
+			return
+		}
+		targetID := user.Id
+		if input.UserID != nil && *input.UserID != user.Id {
+			if !user.IsPanelOwner {
+				deny(c, http.StatusForbidden, "pages.admins.ownerOnly", landingPath(c))
+				return
+			}
+			targetID = *input.UserID
+		}
+		if err := service.SetActivityThresholds(targetID, input.LowQuotaGB, input.LowValidityDays); err != nil {
+			jsonMsg(c, err.Error(), err)
+			return
+		}
+		gb, days := service.GetActivityThresholds(targetID)
+		jsonObj(c, gin.H{"userId": targetID, "lowQuotaGB": gb, "lowValidityDays": days}, nil)
+	})
 	registerClientThreshold(g.Group("/lowQuota", requirePerm(model.PermAccessInbounds)), false)
 	registerClientThreshold(g.Group("/lowValidity", requirePerm(model.PermAccessInbounds)), true)
 	registerPaymentReminderRoutes(g.Group("/payments", requirePerm(model.PermAccessInbounds)))
