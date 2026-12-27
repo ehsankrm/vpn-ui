@@ -110,6 +110,9 @@
       links: rawLinks,
       lang: document.documentElement.lang,
       viewportWidth: (typeof window !== 'undefined' ? window.innerWidth : 1024),
+      qrModalVisible: false,
+      qrModalTitle: '',
+      qrModalValue: '',
     },
     async mounted() {
       const tpl = document.getElementById('subscription-data');
@@ -130,9 +133,19 @@
       } catch (e) { /* ignore */ }
       this._onResize = () => { this.viewportWidth = window.innerWidth; };
       window.addEventListener('resize', this._onResize);
+      this._onQrClick = (event) => {
+        const btn = event.target && event.target.closest ? event.target.closest('[data-qr-value]') : null;
+        if (!btn) return;
+        const val = btn.getAttribute('data-qr-value') || '';
+        if (!val) return;
+        const title = btn.getAttribute('data-qr-title') || 'QR Code';
+        this.showQrModal(val, title);
+      };
+      this.$el.addEventListener('click', this._onQrClick);
     },
     beforeDestroy() {
       if (this._onResize) window.removeEventListener('resize', this._onResize);
+      if (this._onQrClick && this.$el) this.$el.removeEventListener('click', this._onQrClick);
     },
     computed: {
       isMobile() {
@@ -144,12 +157,34 @@
         const trafficOk = !this.app.totalByte || (this.app.uploadByte + this.app.downloadByte) < this.app.totalByte;
         return this.app.enabled && expiryOk && trafficOk;
       },
+      usagePercent() {
+        if (!this.app.totalByte || this.app.totalByte <= 0) return 0;
+        const pct = Math.round(((this.app.uploadByte + this.app.downloadByte) / this.app.totalByte) * 100);
+        return Math.max(0, Math.min(100, pct));
+      },
     },
     methods: {
       setSubscriptionLanguage(lang) {
         const page = new URL(window.location.href);
         page.searchParams.set('lang', lang);
         window.location.assign(page.href);
+      },
+      showQrModal(value, title) {
+        this.qrModalValue = value;
+        this.qrModalTitle = title || 'QR Code';
+        this.qrModalVisible = true;
+        this.$nextTick(() => {
+          const canvas = document.getElementById('qrcode-modal');
+          if (!canvas) return;
+          try {
+            new QRious({ element: canvas, value, size: 220 });
+          } catch (e) {
+            console.warn(e);
+          }
+        });
+      },
+      closeQrModal() {
+        this.qrModalVisible = false;
       },
       renderLink,
       copy,
