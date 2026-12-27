@@ -432,7 +432,7 @@
           <div v-else style="font-size:12px;color:#9db0ca;">No plans (tiers) created yet.</div>
         </div>
 
-        <div class="bo-tile wl-card">
+        <div v-if="!isPanelOwner" class="bo-tile wl-card">
           <h3 style="margin:0 0 12px;font-size:15px;font-weight:700;">{{ i18n "pages.wallet.topupRequestTitle" }}</h3>
           <a-form layout="vertical">
             <a-form-item label="{{ i18n "pages.wallet.amount" }}">
