@@ -489,7 +489,7 @@
             <h4>2. Custom Price per GiB (Admin / Reseller / Sub-Reseller)</h4>
             <div class="wl-field">
               <label class="wl-label">Target User (Admin / Reseller / Sub-Reseller)</label>
-              <a-select v-model="customPriceForm.ownerUserId" show-search option-filter-prop="children" style="width:100%;">
+              <a-select v-model="customPriceForm.ownerUserId" @change="loadCustomPriceRows" show-search option-filter-prop="children" placeholder="Select User" style="width:100%;">
                 <a-select-option v-for="u in ownerOptions" :key="'cp-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
               </a-select>
             </div>
@@ -503,7 +503,27 @@
               <label class="wl-label">Custom Price per GiB ([[ globalCurrency ]])</label>
               <a-input-number v-model="customPriceForm.pricePerGib" :min="0" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
             </div>
-            <a-button type="primary" block @click="saveCustomTierPrice">{{ i18n "pages.wallet.save" }}</a-button>
+            <a-button type="primary" block :loading="customPriceSaving" @click="saveCustomTierPrice">{{ i18n "pages.wallet.save" }}</a-button>
+            <div v-if="customPriceSavedMsg" style="margin-top:8px;padding:6px 10px;border-radius:8px;background:rgba(58,211,186,0.14);border:1px solid rgba(58,211,186,0.45);color:#3ad3ba;font-size:12px;font-weight:600;text-align:center;">
+              <a-icon type="check-circle" style="margin-inline-end:4px;"></a-icon>[[ customPriceSavedMsg ]]
+            </div>
+            <div style="margin-top:10px;padding:9px 10px;border-radius:10px;border:1px solid rgba(148,163,184,0.22);background:rgba(15,23,42,0.35);">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:11.5px;font-weight:700;color:#cbd5e1;">
+                <span>نرخ‌های اختصاصی / Saved Rates</span>
+                <span style="padding:1px 7px;border-radius:999px;background:rgba(58,211,186,0.15);color:#3ad3ba;font-size:11px;">[[ customPriceRows.length ]]</span>
+              </div>
+              <div v-if="customPriceLoadingList" style="font-size:11.5px;color:#9db0ca;text-align:center;padding:6px 0;">در حال بارگذاری...</div>
+              <div v-else-if="!customPriceForm.ownerUserId" style="font-size:11.5px;color:#9db0ca;text-align:center;padding:6px 0;">ابتدا یک کاربر را انتخاب کنید.</div>
+              <div v-else-if="customPriceRows.length === 0" style="font-size:11.5px;color:#9db0ca;text-align:center;padding:6px 0;">هیچ نرخ اختصاصی ثبت نشده (قیمت پیش‌فرض پلن اعمال می‌شود).</div>
+              <div v-else style="display:flex;flex-direction:column;gap:5px;max-height:150px;overflow-y:auto;">
+                <div v-for="row in customPriceRows" :key="'cpr-' + row.id" @click="selectCustomPriceRow(row)"
+                  style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:7px;background:rgba(30,41,59,0.55);border:1px solid rgba(148,163,184,0.15);cursor:pointer;font-size:12px;"
+                  title="Click to edit">
+                  <span style="font-weight:600;color:#eef3f9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">[[ tierNameById(row.tierId) ]]</span>
+                  <span style="flex:none;color:#3ad3ba;font-weight:700;direction:ltr;">[[ fmtNum(row.pricePerGib) ]] [[ globalCurrency ]] / GiB</span>
+                </div>
+              </div>
+            </div>
           </div>
 
 <div class="wl-subcard">
@@ -1013,6 +1033,10 @@
       subResellerEnabled: false,
       ownerLimitsForm: { ownerUserId: undefined, maxClients: 0, dailySpendCap: 0, monthlySpendCap: 0 },
       customPriceForm: { ownerUserId: undefined, tierId: undefined, pricePerGib: 0 },
+      customPriceSaving: false,
+      customPriceSavedMsg: '',
+      customPriceLoadingList: false,
+      customPriceRows: [],
       adminTopup: { ownerUserId: undefined, amount: 0, durationValue: 30, durationUnit: 'day', durationDays: 30, mode: 'active' },
       subResellers: [],
       trashedSubResellers: [],
@@ -1193,6 +1217,7 @@
             const firstId = this.ownerOptions.length > 0 ? this.ownerOptions[0].id : undefined;
             if (!this.ownerLimitsForm.ownerUserId) this.ownerLimitsForm.ownerUserId = firstId;
             if (!this.customPriceForm.ownerUserId) this.customPriceForm.ownerUserId = firstId;
+            if (this.customPriceForm.ownerUserId) this.loadCustomPriceRows();
             if (!this.adminTopup.ownerUserId) this.adminTopup.ownerUserId = firstId;
             if (!this.policyForm.ownerId) this.policyForm.ownerId = firstId;
             if (!this.subForm.parentUserId) this.subForm.parentUserId = firstId;
@@ -1530,7 +1555,44 @@
           this.loadAll();
         }
       },
+      tierNameById(tierId) {
+        const tiers = (this.dashboard && Array.isArray(this.dashboard.tiers)) ? this.dashboard.tiers : [];
+        const match = tiers.find(t => t.id === tierId);
+        return match ? match.name : ('Tier #' + tierId);
+      },
+      async loadCustomPriceRows() {
+        this.customPriceSavedMsg = '';
+        const uid = this.customPriceForm && this.customPriceForm.ownerUserId;
+        if (!uid) {
+          this.customPriceRows = [];
+          return;
+        }
+        this.customPriceLoadingList = true;
+        try {
+          const res = await HttpUtil.get('/panel/api/wallet/owner-tier-prices?ownerUserId=' + encodeURIComponent(uid));
+          if (res && res.success && Array.isArray(res.obj)) {
+            this.customPriceRows = res.obj;
+          } else {
+            this.customPriceRows = [];
+          }
+        } catch (e) {
+          this.customPriceRows = [];
+        } finally {
+          this.customPriceLoadingList = false;
+        }
+      },
+      selectCustomPriceRow(row) {
+        if (!row) return;
+        this.customPriceForm.tierId = row.tierId;
+        this.customPriceForm.pricePerGib = Number(row.pricePerGib) || 0;
+        this.customPriceSavedMsg = '';
+      },
       onCustomPriceTierChange(tierId) {
+        const existing = (this.customPriceRows || []).find(r => r.tierId === tierId);
+        if (existing) {
+          this.customPriceForm.pricePerGib = Number(existing.pricePerGib) || 0;
+          return;
+        }
         const tiers = (this.dashboard && Array.isArray(this.dashboard.tiers)) ? this.dashboard.tiers : [];
         const match = tiers.find(t => t.id === tierId);
         if (match) {
@@ -1539,15 +1601,36 @@
       },
       async saveCustomTierPrice() {
         const f = this.customPriceForm;
-        if (!f.ownerUserId || !f.tierId) return;
-        const res = await HttpUtil.post('/panel/api/wallet/owner-tier-prices', {
-          ownerUserId: Number(f.ownerUserId),
-          tierId: Number(f.tierId),
-          pricePerGib: Number(f.pricePerGib) || 0,
-        });
-        if (res && res.success) {
-          this.$message.success('Custom price saved');
-          this.loadAll();
+        if (!f.ownerUserId) {
+          this.$message.warning('ابتدا یک کاربر انتخاب کنید.');
+          return;
+        }
+        if (!f.tierId) {
+          this.$message.warning('ابتدا یک پلن انتخاب کنید.');
+          return;
+        }
+        this.customPriceSaving = true;
+        this.customPriceSavedMsg = '';
+        try {
+          const price = Number(f.pricePerGib) || 0;
+          const res = await HttpUtil.post('/panel/api/wallet/owner-tier-prices', {
+            ownerUserId: Number(f.ownerUserId),
+            tierId: Number(f.tierId),
+            pricePerGib: price,
+          });
+          if (res && res.success) {
+            const msg = 'ذخیره شد: ' + this.tierNameById(f.tierId) + ' — ' + this.fmtNum(price) + ' ' + this.globalCurrency;
+            this.customPriceSavedMsg = msg;
+            this.$message.success(msg);
+            await this.loadCustomPriceRows();
+            this.loadAll();
+          } else {
+            this.$message.error((res && res.msg) || 'ذخیره ناموفق بود.');
+          }
+        } catch (e) {
+          this.$message.error('خطا در ذخیره نرخ اختصاصی.');
+        } finally {
+          this.customPriceSaving = false;
         }
       },
       addAdminTopupPreset(amount) {
