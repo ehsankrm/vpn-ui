@@ -571,27 +571,9 @@
           </div>
         </div>
 
-        <div dir="ltr" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;align-items:start;">
-<div class="wl-subcard">
-            <h4>4. {{ i18n "pages.wallet.pendingRequests" }}</h4>
-            <div v-if="!pendingRequests.length" style="font-size:12px;opacity:.65;padding:8px 0;">No pending top-up requests.</div>
-            <div v-for="r in pendingRequests" :key="r.id" style="border:1px solid #2c3950;border-radius:10px;padding:10px;margin-bottom:6px;font-size:12px;">
-              <div>Owner #[[ r.ownerUserId ]] — <b>[[ fmtShort(r.amount) ]]</b> ([[ r.durationDays ]]d)</div>
-              <div v-if="r.trackingCode" style="opacity:.8;">Tracking: [[ r.trackingCode ]]</div>
-              <div v-if="r.note" style="margin-top:4px;white-space:pre-wrap;color:#cbd5e1;background:rgba(15,23,42,0.55);border-radius:6px;padding:6px 8px;">[[ r.note ]]</div>
-              <div v-if="r.receiptData" style="margin-top:6px;">
-                <a :href="r.receiptData" :download="r.receiptName || ('receipt-' + r.id)" style="color:#3ad3ba;font-weight:600;">📎 [[ r.receiptName || 'View / Download Receipt' ]]</a>
-              </div>
-              <div style="display:flex;gap:6px;margin-top:6px;">
-                <a-button size="small" type="primary" @click="approveReq(r.id, 'active')">{{ i18n "pages.wallet.approveActive" }}</a-button>
-                <a-button size="small" @click="approveReq(r.id, 'queued')">{{ i18n "pages.wallet.approveQueued" }}</a-button>
-                <a-button size="small" type="danger" @click="rejectReq(r.id)">{{ i18n "pages.wallet.reject" }}</a-button>
-              </div>
-            </div>
-          </div>
-
-<div class="wl-subcard">
-            <h4>5. Owner Wallet Limits</h4>
+        <div dir="ltr" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;align-items:stretch;">
+<div class="wl-subcard" style="height:100%;">
+            <h4>4. Owner Wallet Limits</h4>
             <div class="wl-field">
               <label class="wl-label">Account / Owner</label>
               <a-select v-model="ownerLimitsForm.ownerUserId" show-search option-filter-prop="children" style="width:100%;">
@@ -612,7 +594,27 @@
                 <a-input-number v-model="ownerLimitsForm.monthlySpendCap" :min="0" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
               </div>
             </div>
-            <a-button type="primary" block @click="saveOwnerLimits">{{ i18n "pages.wallet.save" }}</a-button>
+            <a-button type="primary" block style="margin-top:auto;" @click="saveOwnerLimits">{{ i18n "pages.wallet.save" }}</a-button>
+          </div>
+
+<div class="wl-subcard" style="height:100%;">
+            <h4>5. {{ i18n "pages.wallet.pendingRequests" }} <span v-if="pendingRequests.length" style="font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px;background:rgba(58,211,186,0.16);color:#3ad3ba;margin-inline-start:6px;">[[ pendingRequests.length ]]</span></h4>
+            <div style="flex:1;max-height:225px;overflow-y:auto;padding-right:4px;border:1px solid rgba(44,57,80,0.55);border-radius:10px;padding:8px;background:rgba(15,23,42,0.35);">
+              <div v-if="!pendingRequests.length" style="font-size:12px;opacity:.65;padding:8px 0;text-align:center;">No pending top-up requests.</div>
+              <div v-for="r in pendingRequests" :key="r.id" style="border:1px solid #2c3950;border-radius:10px;padding:10px;margin-bottom:6px;font-size:12px;background:rgba(10,18,34,0.45);">
+                <div>Owner #[[ r.ownerUserId ]] — <b>[[ fmtShort(r.amount) ]]</b> ([[ r.durationDays ]]d)</div>
+                <div v-if="r.trackingCode" style="opacity:.8;">Tracking: [[ r.trackingCode ]]</div>
+                <div v-if="r.note" style="margin-top:4px;white-space:pre-wrap;color:#cbd5e1;background:rgba(15,23,42,0.55);border-radius:6px;padding:6px 8px;">[[ r.note ]]</div>
+                <div v-if="r.receiptData" style="margin-top:6px;">
+                  <a :href="r.receiptData" :download="r.receiptName || ('receipt-' + r.id)" style="color:#3ad3ba;font-weight:600;">📎 [[ r.receiptName || 'View / Download Receipt' ]]</a>
+                </div>
+                <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
+                  <a-button size="small" type="primary" @click="approveReq(r.id, 'active')">{{ i18n "pages.wallet.approveActive" }}</a-button>
+                  <a-button size="small" @click="approveReq(r.id, 'queued')">{{ i18n "pages.wallet.approveQueued" }}</a-button>
+                  <a-button size="small" type="danger" @click="rejectReq(r.id)">{{ i18n "pages.wallet.reject" }}</a-button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
