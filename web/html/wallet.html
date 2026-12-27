@@ -685,33 +685,129 @@
           <h2 style="margin:0;font-size:16px;font-weight:700;">{{ i18n "pages.subReseller.title" }}</h2>
           <a-button size="small" icon="reload" @click="loadSubResellers"></a-button>
         </div>
-        <div class="wl-section-grid">
-          <div>
-            <h4>{{ i18n "pages.subReseller.createSubReseller" }}</h4>
-            <a-input-number v-model="subForm.childUserId" :min="1" placeholder="{{ i18n "pages.subReseller.phChildUserId" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
-            <a-input v-model="subForm.groupIdsText" placeholder="{{ i18n "pages.subReseller.phGroupIds" }}" style="margin-bottom:6px;"></a-input>
-            <div style="display:flex;gap:6px;margin-bottom:6px;">
-              <a-input-number v-model="subForm.maxDownloadKbps" :min="0" placeholder="{{ i18n "pages.subReseller.phDownKbps" }}" style="width:50%;"></a-input-number>
-              <a-input-number v-model="subForm.maxUploadKbps" :min="0" placeholder="{{ i18n "pages.subReseller.phUpKbps" }}" style="width:50%;"></a-input-number>
+        <div class="wl-section-grid" style="grid-template-columns:repeat(auto-fit,minmax(270px,1fr));margin-bottom:14px;">
+          <!-- 1. Delegation Policy (Super Admin ONLY — first/right card in RTL) -->
+          <div v-if="isPanelOwner" class="wl-subcard">
+            <h4>1. {{ i18n "pages.subReseller.policyTitle" }}</h4>
+            <div class="wl-field">
+              <label class="wl-label">Reseller / نماینده</label>
+              <a-select v-model="policyForm.ownerId" show-search option-filter-prop="children" placeholder="Select reseller..." style="width:100%;">
+                <a-select-option v-for="u in ownerOptions" :key="'pol-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
+              </a-select>
+            </div>
+            <div class="wl-field">
+              <a-checkbox v-model="policyForm.canCreateResellers">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div class="wl-field">
+                <label class="wl-label">{{ i18n "pages.subReseller.maxSubResellers" }} (0 = ∞)</label>
+                <a-input-number v-model="policyForm.maxSubResellers" :min="0" style="width:100%;"></a-input-number>
+              </div>
+              <div class="wl-field">
+                <label class="wl-label">{{ i18n "pages.subReseller.maxResellerDepth" }} (0 = ∞)</label>
+                <a-input-number v-model="policyForm.maxResellerDepth" :min="0" style="width:100%;"></a-input-number>
+              </div>
+            </div>
+            <a-button type="primary" block @click="saveResellerPolicy">{{ i18n "pages.wallet.save" }}</a-button>
+          </div>
+
+          <!-- 2. Create Sub-Reseller -->
+          <div class="wl-subcard">
+            <h4><span v-if="isPanelOwner">2. </span>{{ i18n "pages.subReseller.createSubReseller" }}</h4>
+            <div v-if="isPanelOwner" class="wl-field">
+              <label class="wl-label">Parent Reseller / نماینده والد</label>
+              <a-select v-model="subForm.parentUserId" show-search option-filter-prop="children" placeholder="Select parent reseller..." style="width:100%;">
+                <a-select-option v-for="u in ownerOptions" :key="'srp-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
+              </a-select>
+            </div>
+            <div class="wl-field">
+              <label class="wl-label">Sub-Reseller User / کاربر زیرنماینده</label>
+              <a-select v-model="subForm.childUserId" show-search option-filter-prop="children" placeholder="Select user..." style="width:100%;">
+                <a-select-option v-for="u in ownerOptions" :key="'src-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
+              </a-select>
+            </div>
+            <div class="wl-field">
+              <label class="wl-label">Allowed Groups / گروه‌های مجاز</label>
+              <div v-if="walletGroups && walletGroups.length > 0" style="max-height:110px;overflow-y:auto;border:1px solid #2c3950;border-radius:8px;padding:6px 8px;">
+                <a-checkbox-group v-model="subForm.groupIds" style="display:flex;flex-direction:column;gap:6px;width:100%;">
+                  <a-checkbox v-for="g in walletGroups" :key="'sr-g-' + g.id" :value="g.id" style="margin:0;width:100%;">[[ g.name ]] (#[[ g.id ]])</a-checkbox>
+                </a-checkbox-group>
+              </div>
+              <a-input v-else v-model="subForm.groupIdsText" placeholder="1, 2"></a-input>
+            </div>
+            <div class="wl-field">
+              <label class="wl-label">{{ i18n "pages.wallet.maxClients" }} (0 = Unlimited)</label>
+              <a-input-number v-model="subForm.maxClients" :min="0" style="width:100%;"></a-input-number>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div class="wl-field">
+                <label class="wl-label">Download Limit (0 = ∞)</label>
+                <div style="display:flex;gap:4px;">
+                  <a-input-number v-model="subForm.maxDownloadValue" :min="0" style="flex:1;"></a-input-number>
+                  <a-select v-model="subForm.downUnit" style="width:76px;">
+                    <a-select-option value="kbps">Kbps</a-select-option>
+                    <a-select-option value="mbps">Mbps</a-select-option>
+                    <a-select-option value="gbps">Gbps</a-select-option>
+                    <a-select-option value="kbs">KB/s</a-select-option>
+                    <a-select-option value="mbs">MB/s</a-select-option>
+                  </a-select>
+                </div>
+              </div>
+              <div class="wl-field">
+                <label class="wl-label">Upload Limit (0 = ∞)</label>
+                <div style="display:flex;gap:4px;">
+                  <a-input-number v-model="subForm.maxUploadValue" :min="0" style="flex:1;"></a-input-number>
+                  <a-select v-model="subForm.upUnit" style="width:76px;">
+                    <a-select-option value="kbps">Kbps</a-select-option>
+                    <a-select-option value="mbps">Mbps</a-select-option>
+                    <a-select-option value="gbps">Gbps</a-select-option>
+                    <a-select-option value="kbs">KB/s</a-select-option>
+                    <a-select-option value="mbs">MB/s</a-select-option>
+                  </a-select>
+                </div>
+              </div>
+            </div>
+            <div class="wl-field">
+              <label class="wl-label">Initial Credit (optional, [[ globalCurrency ]])</label>
+              <a-input-number v-model="subForm.initialAmount" :min="0" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
+              <div v-if="subForm.initialAmount > 0" style="font-size:11.5px;color:#3ad3ba;margin-top:2px;">[[ fmtShort(subForm.initialAmount) ]]</div>
             </div>
             <a-button type="primary" block @click="createSubReseller">{{ i18n "pages.wallet.save" }}</a-button>
           </div>
-          <div>
-            <h4>{{ i18n "pages.subReseller.transferCredit" }}</h4>
-            <a-input-number v-model="transferForm.childId" :min="1" placeholder="{{ i18n "pages.subReseller.phChildUserId" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
-            <a-input-number v-model="transferForm.amount" :min="1" placeholder="{{ i18n "pages.wallet.amount" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
-            <a-input-number v-model="transferForm.durationDays" :min="0" placeholder="{{ i18n "pages.wallet.durationDays" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
-            <a-button type="primary" block @click="transferSubCredit">{{ i18n "pages.subReseller.transferCredit" }}</a-button>
-          </div>
-          <div v-if="isPanelOwner">
-            <h4>{{ i18n "pages.subReseller.policyTitle" }}</h4>
-            <a-input-number v-model="policyForm.ownerId" :min="1" placeholder="{{ i18n "pages.subReseller.phOwnerUserId" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
-            <div style="margin-bottom:6px;"><a-checkbox v-model="policyForm.canCreateResellers">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox></div>
-            <div style="display:flex;gap:6px;margin-bottom:6px;">
-              <a-input-number v-model="policyForm.maxSubResellers" :min="0" placeholder="{{ i18n "pages.subReseller.maxSubResellers" }}" style="width:50%;"></a-input-number>
-              <a-input-number v-model="policyForm.maxResellerDepth" :min="0" placeholder="{{ i18n "pages.subReseller.maxResellerDepth" }}" style="width:50%;"></a-input-number>
+
+          <!-- 3. Transfer Credit -->
+          <div class="wl-subcard">
+            <h4><span v-if="isPanelOwner">3. </span>{{ i18n "pages.subReseller.transferCredit" }}</h4>
+            <div v-if="isPanelOwner" class="wl-field">
+              <label class="wl-label">From Reseller / از نماینده</label>
+              <a-select v-model="transferForm.parentUserId" show-search option-filter-prop="children" placeholder="Select source reseller..." style="width:100%;">
+                <a-select-option v-for="u in ownerOptions" :key="'trp-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
+              </a-select>
             </div>
-            <a-button type="primary" block @click="saveResellerPolicy">{{ i18n "pages.wallet.save" }}</a-button>
+            <div class="wl-field">
+              <label class="wl-label">To Sub-Reseller / به زیرنماینده</label>
+              <a-select v-model="transferForm.childId" show-search option-filter-prop="children" placeholder="Select sub-reseller..." style="width:100%;">
+                <a-select-option v-for="u in ownerOptions" :key="'trc-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
+              </a-select>
+            </div>
+            <div class="wl-field">
+              <label class="wl-label">{{ i18n "pages.wallet.amount" }} ([[ globalCurrency ]])</label>
+              <a-input-number v-model="transferForm.amount" :min="0" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
+              <div style="font-size:11.5px;color:#3ad3ba;margin-top:2px;">[[ fmtShort(transferForm.amount) ]]</div>
+            </div>
+            <div class="wl-field">
+              <label class="wl-label">Duration (0 = Unlimited)</label>
+              <div style="display:flex;gap:6px;">
+                <a-input-number v-model="transferForm.durationValue" :min="0" style="flex:1;"></a-input-number>
+                <a-select v-model="transferForm.durationUnit" style="width:104px;">
+                  <a-select-option value="day">Day / روز</a-select-option>
+                  <a-select-option value="month">Month / ماه</a-select-option>
+                  <a-select-option value="year">Year / سال</a-select-option>
+                </a-select>
+              </div>
+              <div style="font-size:11px;color:#9db0ca;margin-top:2px;">= [[ transferComputedDays ]] days (0 = Unlimited)</div>
+            </div>
+            <a-button type="primary" block @click="transferSubCredit">{{ i18n "pages.subReseller.transferCredit" }}</a-button>
           </div>
         </div>
         <a-tabs default-active-key="tree">
@@ -878,9 +974,9 @@
       trashedSubResellers: [],
       subAuditRows: [],
       trashRefundMap: {},
-      subForm: { childUserId: 2, groupIdsText: '', maxDownloadKbps: 0, maxUploadKbps: 0 },
-      transferForm: { childId: 2, amount: 100000, durationDays: 30 },
-      policyForm: { ownerId: 2, canCreateResellers: true, maxSubResellers: 5, maxResellerDepth: 2 },
+      subForm: { parentUserId: undefined, childUserId: undefined, groupIds: [], groupIdsText: '', maxClients: 0, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', initialAmount: 0 },
+      transferForm: { parentUserId: undefined, childId: undefined, amount: 0, durationValue: 30, durationUnit: 'day', durationDays: 30 },
+      policyForm: { ownerId: undefined, canCreateResellers: true, maxSubResellers: 5, maxResellerDepth: 2 },
       subColumns: [
         { title: 'User ID', dataIndex: 'ownerUserId', width: 90 },
         { title: 'Parent', dataIndex: 'parentUserId', width: 90 },
@@ -982,6 +1078,13 @@
         if (this.adminTopup.durationUnit === 'month') return val * 30;
         if (this.adminTopup.durationUnit === 'year') return val * 365;
         return val;
+      },
+      transferComputedDays() {
+        const val = Math.max(0, Math.round(Number(this.transferForm.durationValue) || 0));
+        if (val <= 0) return 0;
+        if (this.transferForm.durationUnit === 'month') return val * 30;
+        if (this.transferForm.durationUnit === 'year') return val * 365;
+        return val;
       }
     },
     methods: {
@@ -1047,6 +1150,9 @@
             if (!this.ownerLimitsForm.ownerUserId) this.ownerLimitsForm.ownerUserId = firstId;
             if (!this.customPriceForm.ownerUserId) this.customPriceForm.ownerUserId = firstId;
             if (!this.adminTopup.ownerUserId) this.adminTopup.ownerUserId = firstId;
+            if (!this.policyForm.ownerId) this.policyForm.ownerId = firstId;
+            if (!this.subForm.parentUserId) this.subForm.parentUserId = firstId;
+            if (!this.transferForm.parentUserId) this.transferForm.parentUserId = firstId;
           }
           if (curRes && curRes.success && curRes.obj) {
             this.globalCurrency = curRes.obj.currency || 'IRT';
@@ -1080,24 +1186,77 @@
         if (r3 && r3.success && Array.isArray(r3.obj)) this.subAuditRows = r3.obj;
       },
       async createSubReseller() {
-        const ids = (this.subForm.groupIdsText || '').split(',').map(x => parseInt(x.trim(), 10)).filter(n => n > 0);
-        const res = await HttpUtil.post('/panel/api/wallet/sub-resellers', {
-          childUserId: this.subForm.childUserId,
+        if (!this.subForm.childUserId) {
+          this.$message.warning('Select a sub-reseller user first.');
+          return;
+        }
+        if (this.isPanelOwner && !this.subForm.parentUserId) {
+          this.$message.warning('Select a parent reseller first.');
+          return;
+        }
+        const ids = (Array.isArray(this.subForm.groupIds) && this.subForm.groupIds.length > 0)
+          ? this.subForm.groupIds.map(n => parseInt(n, 10)).filter(n => n > 0)
+          : (this.subForm.groupIdsText || '').split(',').map(x => parseInt(x.trim(), 10)).filter(n => n > 0);
+        const payload = {
+          childUserId: Number(this.subForm.childUserId),
           allowedGroupIds: ids,
-          maxDownloadKbps: this.subForm.maxDownloadKbps,
-          maxUploadKbps: this.subForm.maxUploadKbps
-        });
-        if (res && res.success) { this.$message.success('Created'); this.loadSubResellers(); }
+          maxClients: Number(this.subForm.maxClients) || 0,
+          maxDownloadKbps: this.speedToKbps(this.subForm.maxDownloadValue, this.subForm.downUnit),
+          maxUploadKbps: this.speedToKbps(this.subForm.maxUploadValue, this.subForm.upUnit),
+        };
+        if (this.isPanelOwner && this.subForm.parentUserId) {
+          payload.parentUserId = Number(this.subForm.parentUserId);
+        }
+        const res = await HttpUtil.post('/panel/api/wallet/sub-resellers', payload);
+        if (res && res.success) {
+          const initAmt = Number(this.subForm.initialAmount) || 0;
+          if (initAmt > 0) {
+            const trPayload = { amount: initAmt, durationDays: 0 };
+            if (this.isPanelOwner && this.subForm.parentUserId) {
+              trPayload.parentUserId = Number(this.subForm.parentUserId);
+            }
+            const tr = await HttpUtil.post('/panel/api/wallet/sub-resellers/' + Number(this.subForm.childUserId) + '/transfer', trPayload);
+            if (!tr || !tr.success) {
+              this.$message.error((tr && tr.msg) || 'اعتبار نماینده مورد نظر کم است (Insufficient reseller balance)');
+              this.loadAll();
+              return;
+            }
+          }
+          this.$message.success('Created');
+          this.subForm.groupIds = [];
+          this.subForm.initialAmount = 0;
+          this.loadAll();
+        }
       },
       async transferSubCredit() {
-        const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/' + this.transferForm.childId + '/transfer', {
-          amount: this.transferForm.amount,
-          durationDays: this.transferForm.durationDays
-        });
-        if (res && res.success) { this.$message.success('Transferred'); this.loadAll(); }
+        if (!this.transferForm.childId) {
+          this.$message.warning('Select a sub-reseller first.');
+          return;
+        }
+        if ((Number(this.transferForm.amount) || 0) <= 0) {
+          this.$message.warning('Amount must be greater than 0.');
+          return;
+        }
+        const payload = {
+          amount: Number(this.transferForm.amount) || 0,
+          durationDays: this.transferComputedDays,
+        };
+        if (this.isPanelOwner && this.transferForm.parentUserId) {
+          payload.parentUserId = Number(this.transferForm.parentUserId);
+        }
+        const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/' + Number(this.transferForm.childId) + '/transfer', payload);
+        if (res && res.success) {
+          this.$message.success('Transferred');
+          this.transferForm.amount = 0;
+          this.loadAll();
+        }
       },
       async saveResellerPolicy() {
-        const res = await HttpUtil.post('/panel/api/wallet/resellers/' + this.policyForm.ownerId + '/policy', this.policyForm);
+        if (!this.policyForm.ownerId) {
+          this.$message.warning('Select a reseller first.');
+          return;
+        }
+        const res = await HttpUtil.post('/panel/api/wallet/resellers/' + Number(this.policyForm.ownerId) + '/policy', this.policyForm);
         if (res && res.success) { this.$message.success('Saved'); this.loadSubResellers(); }
       },
       async trashSubReseller(childId) {

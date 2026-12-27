@@ -181,6 +181,7 @@ func createSubResellerHandler(c *gin.Context) {
 }
 
 type transferCreditForm struct {
+	ParentUserID   int    `json:"parentUserId" form:"parentUserId"`
 	Amount         int64  `json:"amount" form:"amount"`
 	DurationDays   int    `json:"durationDays" form:"durationDays"`
 	IdempotencyKey string `json:"idempotencyKey" form:"idempotencyKey"`
@@ -207,8 +208,12 @@ func transferSubResellerCreditHandler(c *gin.Context) {
 		f.IdempotencyKey = fmt.Sprintf("transfer:%d:%d:%d", childID, f.Amount, time.Now().UnixNano())
 	}
 	caller := session.GetLoginUser(c)
+	parentID := caller.Id
+	if f.ParentUserID > 0 && isWalletSuperAdmin(caller) {
+		parentID = f.ParentUserID
+	}
 	err = database.TransferWalletCredit(db, database.TransferWalletCreditInput{
-		ParentUserID:   caller.Id,
+		ParentUserID:   parentID,
 		ChildUserID:    childID,
 		Amount:         f.Amount,
 		DurationDays:   f.DurationDays,
@@ -219,6 +224,10 @@ func transferSubResellerCreditHandler(c *gin.Context) {
 	})
 	if errors.Is(err, database.ErrSubResellerAccessDenied) {
 		c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: I18nWeb(c, "pages.admins.ownerOnly")})
+		return
+	}
+	if errors.Is(err, database.ErrInsufficientWalletFunds) {
+		jsonMsg(c, "", errors.New("اعتبار نماینده مورد نظر کم است (Insufficient reseller balance)"))
 		return
 	}
 	jsonMsg(c, "", err)
