@@ -405,7 +405,7 @@
                   <span :style="{ width:'9px', height:'9px', borderRadius:'50%', background: tier.colorHex || '#3ad3ba', display:'inline-block', flex:'none' }"></span>
                   <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">[[ tier.name ]]</span>
                 </div>
-                <div style="font-size:11px;color:#9db0ca;">[[ fmtShort(tier.pricePerGiB) ]] / GB</div>
+                <div style="font-size:11px;color:#9db0ca;">[[ fmtShort(tier.pricePerGib) ]] / GB</div>
               </div>
               <a-input-number :value="previewTierVolumes[tier.id] || 0" @change="val => setTierCalcVolume(tier.id, val)"
                 :min="0" :precision="0" style="width:100%;" size="small" placeholder="GB"></a-input-number>
@@ -437,7 +437,7 @@
           <a-form layout="vertical">
             <a-form-item>
               <span slot="label" class="wl-label">{{ i18n "pages.wallet.amount" }} ([[ globalCurrency ]])</span>
-              <a-input-number v-model="topupReq.amount" :min="1" style="width:100%;"></a-input-number>
+              <a-input-number v-model="topupReq.amount" :min="1" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
               <div style="font-size:11.5px;color:#3ad3ba;margin-top:3px;">[[ fmtShort(topupReq.amount) ]]</div>
             </a-form-item>
             <a-form-item label="{{ i18n "pages.wallet.durationDays" }}">
@@ -484,11 +484,11 @@
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
               <div class="wl-field">
                 <label class="wl-label">Daily Spend Cap ([[ globalCurrency ]])</label>
-                <a-input-number v-model="ownerLimitsForm.dailySpendCap" :min="0" style="width:100%;"></a-input-number>
+                <a-input-number v-model="ownerLimitsForm.dailySpendCap" :min="0" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
               </div>
               <div class="wl-field">
                 <label class="wl-label">Monthly Spend Cap ([[ globalCurrency ]])</label>
-                <a-input-number v-model="ownerLimitsForm.monthlySpendCap" :min="0" style="width:100%;"></a-input-number>
+                <a-input-number v-model="ownerLimitsForm.monthlySpendCap" :min="0" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
               </div>
             </div>
             <a-button type="primary" block @click="saveOwnerLimits">{{ i18n "pages.wallet.save" }}</a-button>
@@ -504,13 +504,13 @@
             </div>
             <div class="wl-field">
               <label class="wl-label">Plan / Tier</label>
-              <a-select v-model="customPriceForm.tierId" placeholder="Select Plan / Tier" style="width:100%;">
+              <a-select v-model="customPriceForm.tierId" @change="onCustomPriceTierChange" placeholder="Select Plan / Tier" style="width:100%;">
                 <a-select-option v-for="t in dashboard.tiers" :key="'cp-t-' + t.id" :value="t.id">[[ t.name ]] ([[ fmtNum(t.pricePerGib) ]] [[ t.currency ]])</a-select-option>
               </a-select>
             </div>
             <div class="wl-field">
               <label class="wl-label">Custom Price per GiB ([[ globalCurrency ]])</label>
-              <a-input-number v-model="customPriceForm.pricePerGib" :min="0" style="width:100%;"></a-input-number>
+              <a-input-number v-model="customPriceForm.pricePerGib" :min="0" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
             </div>
             <a-button type="primary" block @click="saveCustomTierPrice">{{ i18n "pages.wallet.save" }}</a-button>
           </div>
@@ -542,9 +542,13 @@
                 </a-select>
               </div>
             </div>
+            <div v-if="newTier.badgeKey === 'custom'" class="wl-field">
+              <label class="wl-label">Custom Badge Name / نام نشان دلخواه</label>
+              <a-input v-model="newTier.customBadgeName" placeholder="مثلاً: الماس / Diamond"></a-input>
+            </div>
             <div class="wl-field">
               <label class="wl-label">{{ i18n "pages.wallet.pricePerGib" }} ([[ newTier.currency ]])</label>
-              <a-input-number v-model="newTier.pricePerGib" :min="0" style="width:100%;"></a-input-number>
+              <a-input-number v-model="newTier.pricePerGib" :min="0" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
               <div class="wl-field">
@@ -606,7 +610,7 @@
             </div>
             <div class="wl-field">
               <label class="wl-label">{{ i18n "pages.wallet.amount" }} ([[ globalCurrency ]])</label>
-              <a-input-number v-model="adminTopup.amount" :min="1" style="width:100%;"></a-input-number>
+              <a-input-number v-model="adminTopup.amount" :min="1" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
               <div style="font-size:11.5px;color:#3ad3ba;margin-top:3px;">[[ fmtShort(adminTopup.amount) ]]</div>
             </div>
             <div class="wl-field">
@@ -755,9 +759,13 @@
               </a-form-item>
             </a-col>
           </a-row>
+          <a-form-item v-if="editTier.badgeKey === 'custom'">
+            <span slot="label" class="wl-label">Custom Badge Name / نام نشان دلخواه</span>
+            <a-input v-model="editTier.customBadgeName" placeholder="مثلاً: الماس / Diamond"></a-input>
+          </a-form-item>
           <a-form-item>
             <span slot="label" class="wl-label">{{ i18n "pages.wallet.pricePerGib" }} ([[ editTier.currency || globalCurrency ]])</span>
-            <a-input-number v-model="editTier.pricePerGib" :min="0" style="width:100%;"></a-input-number>
+            <a-input-number v-model="editTier.pricePerGib" :min="0" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
           </a-form-item>
           <a-row :gutter="8">
             <a-col :span="12">
@@ -841,8 +849,8 @@
       previewResult: null,
       topupReq: { amount: 1000000, durationDays: 30, trackingCode: '', note: '', receiptName: '', receiptData: '' },
       pendingRequests: [],
-      newTier: { name: '', badgeKey: 'gold', colorHex: '#d48806', currency: 'IRT', pricePerGib: 20000, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', maxClients: 0, groupIds: [] },
-      editTier: { visible: false, saving: false, id: 0, name: '', badgeKey: 'gold', colorHex: '#d48806', currency: 'IRT', pricePerGib: 0, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', maxClients: 0, groupIds: [] },
+      newTier: { name: '', badgeKey: 'gold', customBadgeName: '', colorHex: '#d48806', currency: 'IRT', pricePerGib: 20000, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', maxClients: 0, groupIds: [] },
+      editTier: { visible: false, saving: false, id: 0, name: '', badgeKey: 'gold', customBadgeName: '', colorHex: '#d48806', currency: 'IRT', pricePerGib: 0, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', maxClients: 0, groupIds: [] },
       walletGroups: [],
       ownerOptions: [],
       globalCurrency: 'IRT',
@@ -955,21 +963,31 @@
     },
     methods: {
       fmtNum(v) {
-        return Number(v || 0).toLocaleString();
+        const n = Math.trunc(Number(v || 0));
+        const sign = n < 0 ? '-' : '';
+        return sign + String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+      },
+      numFormatter(value) {
+        if (value === '' || value === null || value === undefined) return '';
+        const s = String(value).replace(/[^\d-]/g, '');
+        return s.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+      },
+      numParser(value) {
+        return String(value || '').replace(/\./g, '').replace(/[^\d-]/g, '');
       },
       fmtShort(v) {
-        const n = Number(v || 0);
+        const formatted = this.fmtNum(v);
         const cur = (this.globalCurrency || (this.dashboard.wallet && this.dashboard.wallet.currency) || 'IRT').toUpperCase();
         if (cur === 'IRT') {
-          return n.toLocaleString() + ' تومان';
+          return formatted + ' تومان';
         }
         const sym = { USD: '$', EUR: '€', GBP: '£', RUB: '₽', TRY: '₺', AED: 'د.إ' }[cur];
         if (sym) {
           return (cur === 'USD' || cur === 'EUR' || cur === 'GBP')
-            ? sym + n.toLocaleString()
-            : n.toLocaleString() + ' ' + sym;
+            ? sym + formatted
+            : formatted + ' ' + sym;
         }
-        return n.toLocaleString() + ' ' + cur;
+        return formatted + ' ' + cur;
       },
       fmtBytes(b) {
         const n = Number(b || 0);
@@ -1084,7 +1102,7 @@
       },
       tierCalcSubtotal(tier) {
         const vol = Number(this.previewTierVolumes[tier.id]) || 0;
-        const price = Number(tier.pricePerGiB) || 0;
+        const price = Number(tier.pricePerGib) || 0;
         return Math.round(vol * price);
       },
       resetTierCalc() {
@@ -1169,7 +1187,11 @@
         }
       },
       async createTier() {
+        const resolvedBadge = this.newTier.badgeKey === 'custom'
+          ? (String(this.newTier.customBadgeName || '').trim() || 'custom')
+          : this.newTier.badgeKey;
         const payload = Object.assign({}, this.newTier, {
+          badgeKey: resolvedBadge,
           maxDownloadKbps: this.speedToKbps(this.newTier.maxDownloadValue, this.newTier.downUnit),
           maxUploadKbps: this.speedToKbps(this.newTier.maxUploadValue, this.newTier.upUnit),
           syncGroups: true,
@@ -1178,6 +1200,7 @@
         if (res && res.success) {
           this.$message.success('Tier created');
           this.newTier.groupIds = [];
+          this.newTier.customBadgeName = '';
           this.loadAll();
         }
       },
@@ -1186,12 +1209,16 @@
         const upKbps = Number(tier.maxUploadKbps) || 0;
         const downMbps = downKbps > 0 && downKbps % 1000 === 0;
         const upMbps = upKbps > 0 && upKbps % 1000 === 0;
+        const presetBadges = ['gold', 'silver', 'bronze', 'eco'];
+        const rawBadge = String(tier.badgeKey || 'custom').trim();
+        const isPreset = presetBadges.includes(rawBadge.toLowerCase());
         this.editTier = {
           visible: true,
           saving: false,
           id: tier.id,
           name: tier.name || '',
-          badgeKey: tier.badgeKey || 'custom',
+          badgeKey: isPreset ? rawBadge.toLowerCase() : 'custom',
+          customBadgeName: isPreset || rawBadge.toLowerCase() === 'custom' ? '' : rawBadge,
           colorHex: tier.colorHex || '#3ad3ba',
           currency: tier.currency || 'IRT',
           pricePerGib: Number(tier.pricePerGib) || 0,
@@ -1207,7 +1234,11 @@
         if (!this.editTier.id) return;
         this.editTier.saving = true;
         try {
+          const resolvedBadge = this.editTier.badgeKey === 'custom'
+            ? (String(this.editTier.customBadgeName || '').trim() || 'custom')
+            : this.editTier.badgeKey;
           const payload = Object.assign({}, this.editTier, {
+            badgeKey: resolvedBadge,
             maxDownloadKbps: this.speedToKbps(this.editTier.maxDownloadValue, this.editTier.downUnit),
             maxUploadKbps: this.speedToKbps(this.editTier.maxUploadValue, this.editTier.upUnit),
             syncGroups: true,
@@ -1271,6 +1302,13 @@
         if (res && res.success) {
           this.$message.success('Owner wallet limits saved');
           this.loadAll();
+        }
+      },
+      onCustomPriceTierChange(tierId) {
+        const tiers = (this.dashboard && Array.isArray(this.dashboard.tiers)) ? this.dashboard.tiers : [];
+        const match = tiers.find(t => t.id === tierId);
+        if (match) {
+          this.customPriceForm.pricePerGib = Number(match.pricePerGib) || 0;
         }
       },
       async saveCustomTierPrice() {
