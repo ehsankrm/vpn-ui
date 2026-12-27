@@ -178,6 +178,8 @@ type WalletTopupRequest struct {
 	DurationDays int        `gorm:"not null;default:0" json:"durationDays"`
 	TrackingCode string     `gorm:"size:128" json:"trackingCode"`
 	Note         string     `gorm:"size:512" json:"note"`
+	ReceiptName  string     `gorm:"size:255" json:"receiptName,omitempty"`
+	ReceiptData  string     `gorm:"type:text" json:"receiptData,omitempty"`
 	State        string     `gorm:"size:24;not null;default:'pending';index" json:"state"` // pending|approved|rejected
 	ApprovedMode string     `gorm:"size:16" json:"approvedMode,omitempty"`                // active|queued
 	BatchID      int        `json:"batchId,omitempty"`

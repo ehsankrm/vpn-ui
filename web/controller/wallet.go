@@ -462,6 +462,29 @@ type topupRequestForm struct {
 	DurationDays int    `json:"durationDays" form:"durationDays"`
 	TrackingCode string `json:"trackingCode" form:"trackingCode"`
 	Note         string `json:"note" form:"note"`
+	ReceiptName  string `json:"receiptName" form:"receiptName"`
+	ReceiptData  string `json:"receiptData" form:"receiptData"`
+}
+
+func isAllowedReceiptDataURL(data string) bool {
+	if data == "" {
+		return true
+	}
+	if len(data) > 2*1024*1024+1024 { // ~2 MB max encoded
+		return false
+	}
+	for _, prefix := range []string{
+		"data:image/png;base64,",
+		"data:image/jpeg;base64,",
+		"data:image/jpg;base64,",
+		"data:image/webp;base64,",
+		"data:application/pdf;base64,",
+	} {
+		if strings.HasPrefix(data, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func createWalletTopupRequestHandler(c *gin.Context) {
@@ -475,9 +498,32 @@ func createWalletTopupRequestHandler(c *gin.Context) {
 		jsonObj(c, nil, err)
 		return
 	}
+	if !isAllowedReceiptDataURL(f.ReceiptData) {
+		jsonObj(c, nil, errors.New("invalid receipt file: allowed PNG/JPEG/WEBP/PDF up to 1.5 MB"))
+		return
+	}
 	caller := session.GetLoginUser(c)
 	req, err := database.CreateTopupRequest(db, caller.Id, f.Amount, f.DurationDays, f.TrackingCode, f.Note)
-	jsonObj(c, req, err)
+	if err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	if f.ReceiptData != "" {
+		name := strings.TrimSpace(f.ReceiptName)
+		if name == "" {
+			name = "receipt"
+		}
+		if len(name) > 200 {
+			name = name[:200]
+		}
+		_ = db.Model(req).Updates(map[string]any{
+			"receipt_name": name,
+			"receipt_data": f.ReceiptData,
+		}).Error
+		req.ReceiptName = name
+		req.ReceiptData = f.ReceiptData
+	}
+	jsonObj(c, req, nil)
 }
 
 func listWalletTopupRequestsHandler(c *gin.Context) {

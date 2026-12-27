@@ -444,6 +444,16 @@
             <a-form-item label="{{ i18n "pages.wallet.trackingCode" }}">
               <a-input v-model="topupReq.trackingCode"></a-input>
             </a-form-item>
+            <a-form-item label="Message / توضیحات">
+              <a-textarea v-model="topupReq.note" :rows="3" :maxlength="500" placeholder="Optional message for panel owner..."></a-textarea>
+            </a-form-item>
+            <a-form-item label="Payment Receipt / فایل رسید (PNG, JPG, WEBP, PDF - max 1.5 MB)">
+              <input type="file" accept="image/png,image/jpeg,image/webp,application/pdf" @change="onReceiptFileChange" style="font-size:12px;width:100%;" />
+              <div v-if="topupReq.receiptName" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;font-size:11.5px;color:#3ad3ba;">
+                <span>📎 [[ topupReq.receiptName ]]</span>
+                <a-button size="small" type="link" @click="clearReceiptFile" style="padding:0;height:auto;">Remove</a-button>
+              </div>
+            </a-form-item>
             <a-button type="primary" block @click="submitTopupRequest">{{ i18n "pages.wallet.submitRequest" }}</a-button>
           </a-form>
         </div>
@@ -616,7 +626,11 @@
             <div v-if="!pendingRequests.length" style="font-size:12px;opacity:.65;padding:8px 0;">No pending top-up requests.</div>
             <div v-for="r in pendingRequests" :key="r.id" style="border:1px solid #2c3950;border-radius:10px;padding:10px;margin-bottom:6px;font-size:12px;">
               <div>Owner #[[ r.ownerUserId ]] — <b>[[ fmtShort(r.amount) ]]</b> ([[ r.durationDays ]]d)</div>
-              <div style="opacity:.7;">[[ r.trackingCode ]]</div>
+              <div v-if="r.trackingCode" style="opacity:.8;">Tracking: [[ r.trackingCode ]]</div>
+              <div v-if="r.note" style="margin-top:4px;white-space:pre-wrap;color:#cbd5e1;background:rgba(15,23,42,0.55);border-radius:6px;padding:6px 8px;">[[ r.note ]]</div>
+              <div v-if="r.receiptData" style="margin-top:6px;">
+                <a :href="r.receiptData" :download="r.receiptName || ('receipt-' + r.id)" style="color:#3ad3ba;font-weight:600;">📎 [[ r.receiptName || 'View / Download Receipt' ]]</a>
+              </div>
               <div style="display:flex;gap:6px;margin-top:6px;">
                 <a-button size="small" type="primary" @click="approveReq(r.id, 'active')">{{ i18n "pages.wallet.approveActive" }}</a-button>
                 <a-button size="small" @click="approveReq(r.id, 'queued')">{{ i18n "pages.wallet.approveQueued" }}</a-button>
@@ -821,7 +835,7 @@
       previewForm: { groupIds: [], groupIdsText: '', volumeGib: 10 },
       previewTierVolumes: {},
       previewResult: null,
-      topupReq: { amount: 1000000, durationDays: 30, trackingCode: '', note: '' },
+      topupReq: { amount: 1000000, durationDays: 30, trackingCode: '', note: '', receiptName: '', receiptData: '' },
       pendingRequests: [],
       newTier: { name: '', badgeKey: 'gold', colorHex: '#d48806', currency: 'IRT', pricePerGib: 20000, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', maxClients: 0, groupIds: [] },
       editTier: { visible: false, saving: false, id: 0, name: '', badgeKey: 'gold', colorHex: '#d48806', currency: 'IRT', pricePerGib: 0, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', maxClients: 0, groupIds: [] },
@@ -1097,10 +1111,39 @@
         this.salePresets.splice(idx, 1);
         try { localStorage.setItem('vpnui_sale_presets', JSON.stringify(this.salePresets)); } catch (e) {}
       },
+      onReceiptFileChange(e) {
+        const file = e && e.target && e.target.files ? e.target.files[0] : null;
+        if (!file) return;
+        const allowed = ['image/png', 'image/jpeg', 'image/webp', 'application/pdf'];
+        if (!allowed.includes(file.type)) {
+          this.$message.error('Allowed formats: PNG, JPG, WEBP, PDF');
+          e.target.value = '';
+          return;
+        }
+        if (file.size > 1536 * 1024) {
+          this.$message.error('Receipt file must be 1.5 MB or smaller');
+          e.target.value = '';
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          this.topupReq.receiptName = file.name;
+          this.topupReq.receiptData = String(reader.result || '');
+        };
+        reader.readAsDataURL(file);
+      },
+      clearReceiptFile() {
+        this.topupReq.receiptName = '';
+        this.topupReq.receiptData = '';
+      },
       async submitTopupRequest() {
         const res = await HttpUtil.post('/panel/api/wallet/topup-requests', this.topupReq);
         if (res && res.success) {
           this.$message.success('Submitted');
+          this.topupReq.trackingCode = '';
+          this.topupReq.note = '';
+          this.topupReq.receiptName = '';
+          this.topupReq.receiptData = '';
           this.loadAll();
         }
       },
