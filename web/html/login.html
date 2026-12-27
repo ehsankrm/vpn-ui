@@ -69,40 +69,174 @@ body { background:var(--bg); }
 #app.login-app .lgt-main {
   position:relative; z-index:1; flex:1 1 auto;
   display:flex; align-items:center; justify-content:center;
-  padding:40px 20px;
+  padding:56px 20px 40px;
 }
-#app.login-app .lgt-stage { position:relative; width:100%; max-width:412px; }
+#app.login-app .lgt-stage { position:relative; width:100%; max-width:860px; }
 
-/* The legibility guarantee is two independent things, in this order.
-   ONE: the card is solid --surface with a defined border, exactly the
-   plate every other panel surface uses. Nothing behind it shows through,
-   so the contrast of every string on this screen is identical to the
-   rest of the product, at every frame, whatever the animation is doing.
-   TWO (in script, see quiet()): the canvas simply does not paint in a
-   wide halo around the card, so the form also has room to breathe.
-   Two was deliberately NOT done as a translucent plate over the canvas:
-   an extra composited layer lands a level off the page colour and shows
-   up as a faint banded outline on a dark ground. Not painting is exact. */
+/* Embossed 3D seamless oval/pill card — single continuous surface, no split seam */
 #app.login-app .lgt-card {
   position:relative; z-index:1;
-  background:var(--surface); border:1px solid var(--border-strong);
-  border-radius:var(--radius-xl); box-shadow:var(--shadow-lg);
-  padding:24px;
+  background:linear-gradient(155deg, #f8fbff 0%, #eaf0f7 100%);
+  border:1.5px solid rgba(0, 135, 113, .28);
+  border-radius:36px;
+  box-shadow:
+    0 30px 70px -22px rgba(15, 23, 42, .26),
+    inset 0 2px 0 rgba(255, 255, 255, .92),
+    inset 0 -8px 20px rgba(15, 23, 42, .06),
+    0 0 42px -12px rgba(0, 135, 113, .16);
+  padding:28px 24px;
+  overflow:visible;
 }
-@media (min-width:420px) { #app.login-app .lgt-card { padding:32px; } }
+body.dark #app.login-app .lgt-card {
+  background:linear-gradient(155deg, rgba(20, 35, 59, .96) 0%, rgba(9, 17, 31, .98) 100%);
+  border:1.5px solid rgba(58, 211, 186, .28);
+  box-shadow:
+    0 36px 84px -22px rgba(0, 0, 0, .82),
+    0 0 0 1px rgba(255, 255, 255, .05),
+    inset 0 2px 0 rgba(255, 255, 255, .16),
+    inset 0 -10px 26px rgba(0, 0, 0, .42),
+    0 0 58px -12px rgba(0, 135, 113, .36);
+}
+@media (min-width:780px) {
+  #app.login-app .lgt-card {
+    border-radius:999px;
+    padding:42px 68px;
+  }
+}
+
+#app.login-app .lgt-split {
+  display:grid;
+  grid-template-columns:minmax(0, 1fr);
+  gap:24px;
+  align-items:center;
+}
+@media (min-width:780px) {
+  #app.login-app .lgt-split {
+    grid-template-columns:minmax(0, 1.02fr) 1px minmax(0, 1fr);
+    gap:0 40px;
+  }
+}
+#app.login-app .lgt-divider {
+  display:none;
+  width:1px;
+  height:230px;
+  background:linear-gradient(180deg, transparent 0%, rgba(58, 211, 186, .30) 50%, transparent 100%);
+}
+@media (min-width:780px) {
+  #app.login-app .lgt-divider { display:block; }
+}
+
+/* Embossed brand column (minimal hexagon A + ALPHA PANEL) */
+#app.login-app .lgt-brand-col {
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  text-align:center;
+  gap:14px;
+  padding:8px 0;
+}
+#app.login-app .lgt-wordmark {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:14px;
+  direction:ltr;
+  unicode-bidi:isolate;
+}
+#app.login-app .lgt-hex-logo {
+  width:56px;
+  height:56px;
+  flex:0 0 auto;
+  filter:
+    drop-shadow(0 6px 12px rgba(0, 0, 0, .38))
+    drop-shadow(0 0 16px rgba(58, 211, 186, .38));
+}
+#app.login-app .lgt-wordmark-text {
+  display:inline-flex;
+  align-items:baseline;
+  gap:8px;
+  font-size:28px;
+  font-weight:800;
+  letter-spacing:.06em;
+  line-height:1;
+}
+#app.login-app .lgt-wm-alpha {
+  color:#0f172a;
+  text-shadow:
+    0 1px 0 rgba(255, 255, 255, .9),
+    0 4px 10px rgba(15, 23, 42, .16);
+}
+body.dark #app.login-app .lgt-wm-alpha {
+  color:#f8fbff;
+  text-shadow:
+    0 2px 0 rgba(0, 0, 0, .65),
+    0 7px 18px rgba(0, 0, 0, .58),
+    0 -1px 0 rgba(255, 255, 255, .38);
+}
+#app.login-app .lgt-wm-panel {
+  color:#008771;
+  font-weight:700;
+  text-shadow:0 2px 10px rgba(0, 135, 113, .24);
+}
+body.dark #app.login-app .lgt-wm-panel {
+  color:#3ad3ba;
+  text-shadow:
+    0 2px 0 rgba(0, 42, 36, .75),
+    0 0 20px rgba(58, 211, 186, .42),
+    0 6px 14px rgba(0, 0, 0, .48);
+}
+#app.login-app .lgt-brand-sub {
+  font-size:12.5px;
+  color:var(--text-2);
+  opacity:.86;
+}
+#app.login-app .lgt-chips {
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:center;
+  gap:7px;
+  margin-top:2px;
+}
+#app.login-app .lgt-chip {
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  padding:4px 10px;
+  border-radius:999px;
+  font-size:11px;
+  font-weight:600;
+  color:var(--text-2);
+  background:rgba(0, 135, 113, .10);
+  border:1px solid rgba(58, 211, 186, .24);
+}
+body.dark #app.login-app .lgt-chip {
+  color:#cbd5e1;
+  background:rgba(7, 16, 31, .68);
+  border:1px solid rgba(58, 211, 186, .22);
+  box-shadow:inset 0 1px 0 rgba(255, 255, 255, .05);
+}
+#app.login-app .lgt-chip-dot {
+  width:6px;
+  height:6px;
+  border-radius:50%;
+  background:#3ad3ba;
+  box-shadow:0 0 6px rgba(58, 211, 186, .8);
+}
 
 #app.login-app .lgt-rise { animation:lgt-rise .4s cubic-bezier(.22,1,.36,1) both; }
 @keyframes lgt-rise { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
 
-/* ===== card head ===== */
-#app.login-app .lgt-head { display:flex; align-items:center; justify-content:space-between; gap:16px; }
-#app.login-app .lgt-brand {
-  font-size:var(--fs-lg); font-weight:var(--fw-bold); letter-spacing:.14em; color:var(--accent);
-  white-space:nowrap; direction:ltr; unicode-bidi:isolate;
+/* ===== floating settings control ===== */
+#app.login-app .lgt-pop-wrap {
+  position:fixed;
+  top:18px;
+  inset-inline-end:20px;
+  z-index:20;
 }
 #app.login-app .lgt-gear {
-  width:34px; height:34px; flex:0 0 auto; border-radius:var(--radius-pill);
-  border:1px solid var(--border); background:var(--surface-2); color:var(--text-2);
+  height:36px; padding:0 12px; gap:6px; flex:0 0 auto; border-radius:var(--radius-pill);
+  border:1px solid rgba(58, 211, 186, .26); background:var(--surface); color:var(--text-2);
+  box-shadow:0 8px 20px -10px rgba(0,0,0,.45);
   display:flex; align-items:center; justify-content:center; cursor:pointer;
   transition:background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
 }
@@ -110,9 +244,8 @@ body { background:var(--bg); }
 #app.login-app .lgt-gear[aria-expanded="true"] { background:var(--accent-weak); border-color:var(--accent); color:var(--accent); }
 
 /* ===== settings popover ===== */
-#app.login-app .lgt-pop-wrap { position:relative; }
 #app.login-app .lgt-pop {
-  position:absolute; z-index:6; top:calc(100% + 8px); inset-inline-end:0; width:252px;
+  position:absolute; z-index:21; top:calc(100% + 8px); inset-inline-end:0; width:252px;
   background:var(--surface); border:1px solid var(--border-strong); border-radius:var(--radius-lg);
   box-shadow:var(--shadow-lg); padding:16px;
   display:flex; flex-direction:column; gap:16px;
@@ -121,8 +254,6 @@ body { background:var(--bg); }
   font-size:var(--fs-xs); font-weight:var(--fw-bold); text-transform:uppercase; letter-spacing:.05em; color:var(--text-3);
 }
 #app.login-app .lgt-pop-group { display:flex; flex-direction:column; gap:8px; }
-/* the theme rows come from the shared a-theme-switch-login component, so
-   they arrive as ant markup rather than as this file's own controls */
 #app.login-app .lgt-pop-group .ant-space-item > span { font-size:var(--fs-sm); color:var(--text-2); }
 
 #app.login-app .lgt-select {
@@ -135,48 +266,50 @@ body { background:var(--bg); }
 /* ===== notices ===== */
 #app.login-app .lgt-alert {
   display:flex; align-items:flex-start; gap:10px;
-  margin-top:16px; padding:10px 12px; border-radius:var(--radius-md);
-  font-size:var(--fs-sm); line-height:1.45;
+  margin-top:12px; padding:10px 14px; border-radius:999px;
+  font-size:var(--fs-sm); line-height:1.4;
   background:var(--error-weak); color:var(--error);
-  border-inline-start:2px solid var(--error);
+  border:1px solid rgba(239, 68, 68, .35);
 }
-#app.login-app .lgt-alert .lgt-icon { margin-top:1px; }
+#app.login-app .lgt-alert .lgt-icon { margin-top:2px; }
 
 /* ===== greeting ===== */
-#app.login-app .lgt-greet { margin-top:24px; display:flex; flex-direction:column; gap:4px; }
+#app.login-app .lgt-form-col { min-width:0; width:100%; }
+#app.login-app .lgt-greet { display:flex; flex-direction:column; gap:3px; }
 #app.login-app .lgt-eyebrow {
-  font-size:var(--fs-sm); font-weight:var(--fw-semibold); color:var(--text-3);
+  font-size:11px; font-weight:var(--fw-semibold); color:var(--accent);
   text-transform:uppercase; letter-spacing:.08em;
 }
-#app.login-app .lgt-title { font-size:var(--fs-xl); font-weight:var(--fw-bold); letter-spacing:-.01em; text-wrap:balance; }
+#app.login-app .lgt-title { font-size:22px; font-weight:800; letter-spacing:-.01em; text-wrap:balance; }
 
-/* The fetch that gates the form is one round trip and usually lands
-   before the first paint is even visible, but reserving its height keeps
-   the card (and therefore the canvas quiet zone, which is measured from
-   the card) from resizing under the user when it does land. */
 #app.login-app .lgt-loading {
-  min-height:264px; display:flex; align-items:center; justify-content:center;
+  min-height:240px; display:flex; align-items:center; justify-content:center;
 }
 
-/* ===== form ===== */
-#app.login-app .lgt-form { margin-top:24px; display:flex; flex-direction:column; gap:16px; }
-#app.login-app .lgt-field { display:flex; flex-direction:column; gap:8px; }
-#app.login-app .lgt-label { font-size:var(--fs-sm); font-weight:var(--fw-semibold); color:var(--text-2); }
+/* ===== bespoke capsule pill form ===== */
+#app.login-app .lgt-form { margin-top:18px; display:flex; flex-direction:column; gap:13px; }
+#app.login-app .lgt-field { display:flex; flex-direction:column; gap:6px; }
+#app.login-app .lgt-label { font-size:12px; font-weight:var(--fw-semibold); color:var(--text-2); padding-inline-start:12px; }
 #app.login-app .lgt-control {
   display:flex; align-items:center; gap:10px;
-  background:var(--surface-2); border:1px solid var(--border); border-radius:var(--radius-md);
-  padding-inline:12px;
+  background:var(--surface-2); border:1.25px solid var(--border);
+  border-radius:999px;
+  padding-inline:14px;
+  box-shadow:inset 0 2px 5px rgba(0, 0, 0, .14);
   transition:border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+body.dark #app.login-app .lgt-control {
+  background:rgba(6, 13, 25, .82);
+  border-color:rgba(148, 163, 184, .18);
+  box-shadow:inset 0 2px 7px rgba(0, 0, 0, .55), 0 1px 0 rgba(255, 255, 255, .05);
 }
 #app.login-app .lgt-control > .lgt-icon { color:var(--text-3); }
 #app.login-app .lgt-control:focus-within {
-  background:var(--surface); border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-weak);
+  border-color:#3ad3ba;
+  box-shadow:0 0 0 3px rgba(58, 211, 186, .18), 0 0 20px rgba(58, 211, 186, .22), inset 0 2px 5px rgba(0, 0, 0, .35);
 }
-#app.login-app .lgt-control:focus-within > .lgt-icon { color:var(--accent); }
+#app.login-app .lgt-control:focus-within > .lgt-icon { color:#3ad3ba; }
 #app.login-app .lgt-control.is-invalid { border-color:var(--error); }
-/* A rejected field that regains focus stays in the error colour. Without
-   these two, the :focus-within rules above win on source order and repaint
-   a still-invalid field with the accent ring, which reads as approval. */
 #app.login-app .lgt-control.is-invalid:focus-within {
   border-color:var(--error); box-shadow:0 0 0 3px var(--error-weak);
 }
@@ -188,32 +321,109 @@ body { background:var(--bg); }
 }
 #app.login-app .lgt-control input::placeholder { color:var(--text-3); opacity:1; }
 #app.login-app .lgt-reveal {
-  width:30px; height:30px; flex:0 0 auto; margin-inline-end:-4px;
-  border:0; border-radius:var(--radius-sm); background:transparent; color:var(--text-3);
+  width:30px; height:30px; flex:0 0 auto; margin-inline-end:-6px;
+  border:0; border-radius:999px; background:transparent; color:var(--text-3);
   display:flex; align-items:center; justify-content:center; cursor:pointer;
   transition:color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
 }
-#app.login-app .lgt-reveal:hover { color:var(--accent); background:var(--accent-weak); }
+#app.login-app .lgt-reveal:hover { color:#3ad3ba; background:rgba(58, 211, 186, .12); }
 
-/* the code is a machine string: it stays LTR and monospaced in every locale */
-#app.login-app .lgt-code input {
-  font-family:var(--font-mono); font-size:var(--fs-md); letter-spacing:.34em;
-  direction:ltr; unicode-bidi:isolate; text-align:start;
+/* 6-dot circular OTP display backed by real accessible input */
+#app.login-app .lgt-otp-wrap {
+  position:relative;
+  display:grid;
+  grid-template-columns:repeat(6, minmax(0, 1fr));
+  gap:8px;
+  direction:ltr;
+  cursor:text;
 }
-#app.login-app .lgt-hint { font-size:var(--fs-xs); color:var(--text-3); line-height:1.45; }
+#app.login-app .lgt-otp-input {
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  opacity:0;
+  cursor:text;
+  border:0;
+  background:transparent;
+}
+#app.login-app .lgt-otp-slot {
+  height:40px;
+  border-radius:999px;
+  border:1.25px solid rgba(148, 163, 184, .22);
+  background:rgba(6, 13, 25, .72);
+  box-shadow:inset 0 2px 6px rgba(0, 0, 0, .5);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  font-family:var(--font-mono);
+  font-size:15px;
+  font-weight:700;
+  color:var(--text);
+  transition:border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+}
+:root:not(.dark) #app.login-app .lgt-otp-slot {
+  background:var(--surface-2);
+  border-color:var(--border);
+  box-shadow:inset 0 1px 4px rgba(0, 0, 0, .08);
+}
+#app.login-app .lgt-otp-slot.is-filled {
+  border-color:rgba(58, 211, 186, .55);
+  color:#3ad3ba;
+}
+#app.login-app .lgt-otp-wrap:focus-within .lgt-otp-slot.is-active {
+  border-color:#3ad3ba;
+  box-shadow:0 0 0 3px rgba(58, 211, 186, .18), 0 0 14px rgba(58, 211, 186, .25);
+}
+#app.login-app .lgt-otp-dot {
+  width:6px;
+  height:6px;
+  border-radius:50%;
+  background:rgba(148, 163, 184, .35);
+}
+#app.login-app .lgt-hint { font-size:11px; color:var(--text-3); line-height:1.4; padding-inline-start:12px; }
 
-/* ===== submit ===== */
+/* ===== full-pill submit button with circular arrow badge ===== */
 #app.login-app .lgt-submit {
-  position:relative; width:100%; height:44px; margin-top:4px;
-  border:1px solid transparent; border-radius:var(--radius-md);
-  background:var(--accent-strong); color:var(--on-accent);
-  font-size:var(--fs-base); font-weight:var(--fw-semibold); letter-spacing:.01em; cursor:pointer;
+  position:relative; width:100%; height:44px; margin-top:4px; padding-inline:18px 8px;
+  border:1px solid rgba(58, 211, 186, .35); border-radius:999px;
+  background:linear-gradient(90deg, #008771 0%, #19b89c 100%); color:#fff;
+  font-size:14.5px; font-weight:700; letter-spacing:.01em; cursor:pointer;
+  box-shadow:0 10px 24px -8px rgba(0, 135, 113, .62), inset 0 1px 0 rgba(255, 255, 255, .28);
   display:flex; align-items:center; justify-content:center; gap:10px;
-  transition:filter var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
+  transition:filter var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
 }
-#app.login-app .lgt-submit:hover { filter:brightness(1.06); }
+#app.login-app .lgt-submit:hover {
+  filter:brightness(1.06);
+  box-shadow:0 14px 28px -8px rgba(58, 211, 186, .52), inset 0 1px 0 rgba(255, 255, 255, .32);
+}
 #app.login-app .lgt-submit:active { transform:translateY(1px); }
 #app.login-app .lgt-submit[aria-busy="true"] { cursor:progress; filter:none; }
+#app.login-app .lgt-submit-arrow {
+  position:absolute;
+  inset-inline-end:7px;
+  width:30px;
+  height:30px;
+  border-radius:50%;
+  background:rgba(255, 255, 255, .94);
+  color:#007360;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  font-size:15px;
+  font-weight:800;
+  line-height:1;
+}
+#app.login-app .lgt-tls-foot {
+  margin-top:12px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  font-size:11px;
+  color:var(--text-3);
+  direction:ltr;
+}
 #app.login-app .lgt-spin {
   width:16px; height:16px; flex:0 0 auto; border-radius:50%;
   border:2px solid currentColor; border-top-color:transparent; opacity:.9;
@@ -221,9 +431,11 @@ body { background:var(--bg); }
 }
 @keyframes lgt-spin { to { transform:rotate(360deg); } }
 
-@media (max-width:400px) {
-  #app.login-app .lgt-main { padding:24px 12px; }
-  #app.login-app .lgt-title { font-size:var(--fs-lg); }
+@media (max-width:480px) {
+  #app.login-app .lgt-main { padding:64px 12px 24px; }
+  #app.login-app .lgt-card { padding:24px 18px; border-radius:26px; }
+  #app.login-app .lgt-wordmark-text { font-size:23px; }
+  #app.login-app .lgt-hex-logo { width:44px; height:44px; }
 }
 
 /* Reduced motion. The CSS half only covers transitions; the animation
@@ -271,116 +483,151 @@ body { background:var(--bg); }
     <canvas ref="flowCanvas"></canvas>
   </div>
 
+  <div class="lgt-pop-wrap">
+    <button type="button" class="lgt-gear" ref="gear" @click.stop="settingsOpen = !settingsOpen"
+      :aria-expanded="settingsOpen ? 'true' : 'false'" aria-controls="lgt-pop"
+      aria-label='{{ i18n "menu.settings" }}' title='{{ i18n "menu.settings" }}'>
+      <svg class="lgt-icon lgt-icon-18" aria-hidden="true"><use href="#lgt-i-sliders"></use></svg>
+      <span style="font-size:12px;font-weight:600;">{{ i18n "menu.settings" }}</span>
+    </button>
+    <div class="lgt-pop" id="lgt-pop" v-show="settingsOpen" @click.stop>
+      <div class="lgt-pop-group">
+        <p class="lgt-pop-title">{{ i18n "menu.settings" }}</p>
+        <a-theme-switch-login></a-theme-switch-login>
+      </div>
+      <div class="lgt-pop-group">
+        <label class="lgt-pop-title" for="lgt-lang">{{ i18n "pages.settings.language" }}</label>
+        <select class="lgt-select" id="lgt-lang" v-model="lang" @change="LanguageManager.setLanguage(lang)">
+          <option v-for="l in LanguageManager.supportedLanguages" :key="l.value" :value="l.value"
+            v-text="l.name + ' (' + l.value + ')'"></option>
+        </select>
+      </div>
+    </div>
+  </div>
+
   <main class="lgt-main">
     <div class="lgt-stage" id="login">
       <div class="lgt-card lgt-rise" ref="card">
+        <div class="lgt-split">
 
-        <div class="lgt-head">
-          <p class="lgt-brand" v-pre>[{{ or .brand_name "ALPHA PANEL" }}]</p>
-          <div class="lgt-pop-wrap">
-            <button type="button" class="lgt-gear" ref="gear" @click.stop="settingsOpen = !settingsOpen"
-              :aria-expanded="settingsOpen ? 'true' : 'false'" aria-controls="lgt-pop"
-              aria-label='{{ i18n "menu.settings" }}' title='{{ i18n "menu.settings" }}'>
-              <svg class="lgt-icon lgt-icon-18" aria-hidden="true"><use href="#lgt-i-sliders"></use></svg>
-            </button>
-            <div class="lgt-pop" id="lgt-pop" v-show="settingsOpen" @click.stop>
-              <div class="lgt-pop-group">
-                <p class="lgt-pop-title">{{ i18n "menu.settings" }}</p>
-                <a-theme-switch-login></a-theme-switch-login>
-              </div>
-              <div class="lgt-pop-group">
-                <label class="lgt-pop-title" for="lgt-lang">{{ i18n "pages.settings.language" }}</label>
-                <select class="lgt-select" id="lgt-lang" v-model="lang" @change="LanguageManager.setLanguage(lang)">
-                  <option v-for="l in LanguageManager.supportedLanguages" :key="l.value" :value="l.value"
-                    v-text="l.name + ' (' + l.value + ')'"></option>
-                </select>
-              </div>
+          <!-- Left column: Embossed minimal hexagon A + ALPHA PANEL wordmark -->
+          <div class="lgt-brand-col" v-pre>
+            <div class="lgt-wordmark">
+              <svg class="lgt-hex-logo" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <defs>
+                  <linearGradient id="alphaHexGrad" x1="10" y1="6" x2="54" y2="58" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#5ff0d8"/>
+                    <stop offset="55%" stop-color="#3ad3ba"/>
+                    <stop offset="100%" stop-color="#008771"/>
+                  </linearGradient>
+                </defs>
+                <path d="M32 5 L55 18.2 V45.8 L32 59 L9 45.8 V18.2 Z" stroke="url(#alphaHexGrad)" stroke-width="5.5" stroke-linejoin="round" fill="rgba(58,211,186,0.08)"/>
+                <path d="M32 16 L46 44 H39.4 L32 28.5 L24.6 44 H18 Z" fill="url(#alphaHexGrad)"/>
+                <path d="M24 37.5 H40 L37.8 42 H26.2 Z" fill="url(#alphaHexGrad)"/>
+              </svg>
+              <span class="lgt-wordmark-text">
+                <span class="lgt-wm-alpha">ALPHA</span>
+                <span class="lgt-wm-panel">PANEL</span>
+              </span>
+            </div>
+            <p class="lgt-brand-sub">Secure Server &amp; Reseller Control Portal</p>
+            <div class="lgt-chips">
+              <span class="lgt-chip"><span class="lgt-chip-dot"></span>Multi-Protocol</span>
+              <span class="lgt-chip"><span class="lgt-chip-dot"></span>Tiered Wallet</span>
+              <span class="lgt-chip"><span class="lgt-chip-dot"></span>TLS Encrypted</span>
             </div>
           </div>
-        </div>
 
-        <template v-if="!loadingStates.fetched">
-          <div class="lgt-loading">
-            <a-spin size="large"></a-spin>
-          </div>
-        </template>
-        <template v-else>
+          <div class="lgt-divider" aria-hidden="true"></div>
 
-          <div class="lgt-greet">
-            <p class="lgt-eyebrow">{{ i18n "pages.login.hello" }}</p>
-            <h1 class="lgt-title">{{ i18n "pages.login.title" }}</h1>
-          </div>
-
-          {{/*
-            The server already answers in the caller's locale, so the
-            alert echoes its message rather than picking a string here:
-            "empty username", "invalid form data" and "wrong credentials"
-            are three different answers and only the server knows which.
-            HttpUtil also toasts it; the toast fades, this does not, and
-            it is what pairs with the red field borders.
-          */}}
-          <div class="lgt-alert" role="alert" v-if="loginError">
-            <svg class="lgt-icon lgt-icon-14" aria-hidden="true"><use href="#lgt-i-alert"></use></svg>
-            <span v-text="loginError"></span>
-          </div>
-
-          <form class="lgt-form" @submit.prevent="login" novalidate>
-
-            <div class="lgt-field">
-              <label class="lgt-label" for="lgt-user">{{ i18n "username" }}</label>
-              <div class="lgt-control" :class="{ 'is-invalid': loginError }">
-                <svg class="lgt-icon" aria-hidden="true"><use href="#lgt-i-user"></use></svg>
-                <input id="lgt-user" ref="username" name="username" type="text" autocomplete="username"
-                  v-model.trim="user.username" :aria-invalid="loginError ? 'true' : 'false'" required>
+          <!-- Right column: Login form -->
+          <div class="lgt-form-col">
+            <template v-if="!loadingStates.fetched">
+              <div class="lgt-loading">
+                <a-spin size="large"></a-spin>
               </div>
-            </div>
+            </template>
+            <template v-else>
 
-            <div class="lgt-field">
-              <label class="lgt-label" for="lgt-pass">{{ i18n "password" }}</label>
-              <div class="lgt-control" :class="{ 'is-invalid': loginError }">
-                <svg class="lgt-icon" aria-hidden="true"><use href="#lgt-i-lock"></use></svg>
-                <input id="lgt-pass" name="password" :type="passwordVisible ? 'text' : 'password'"
-                  autocomplete="current-password" v-model.trim="user.password"
-                  :aria-invalid="loginError ? 'true' : 'false'" required>
-                <button type="button" class="lgt-reveal" @click="passwordVisible = !passwordVisible"
-                  :aria-pressed="passwordVisible ? 'true' : 'false'"
-                  :aria-label="passwordVisible ? t.hidePassword : t.showPassword"
-                  :title="passwordVisible ? t.hidePassword : t.showPassword">
-                  <svg class="lgt-icon" aria-hidden="true">
-                    <use :href="passwordVisible ? '#lgt-i-eye-off' : '#lgt-i-eye'"></use>
-                  </svg>
+              <div class="lgt-greet">
+                <p class="lgt-eyebrow">{{ i18n "pages.login.hello" }}</p>
+                <h1 class="lgt-title">{{ i18n "pages.login.title" }}</h1>
+              </div>
+
+              <div class="lgt-alert" role="alert" v-if="loginError">
+                <svg class="lgt-icon lgt-icon-14" aria-hidden="true"><use href="#lgt-i-alert"></use></svg>
+                <span v-text="loginError"></span>
+              </div>
+
+              <form class="lgt-form" @submit.prevent="login" novalidate>
+
+                <div class="lgt-field">
+                  <label class="lgt-label" for="lgt-user">{{ i18n "username" }}</label>
+                  <div class="lgt-control" :class="{ 'is-invalid': loginError }">
+                    <svg class="lgt-icon" aria-hidden="true"><use href="#lgt-i-user"></use></svg>
+                    <input id="lgt-user" ref="username" name="username" type="text" autocomplete="username"
+                      v-model.trim="user.username" :aria-invalid="loginError ? 'true' : 'false'" required>
+                  </div>
+                </div>
+
+                <div class="lgt-field">
+                  <label class="lgt-label" for="lgt-pass">{{ i18n "password" }}</label>
+                  <div class="lgt-control" :class="{ 'is-invalid': loginError }">
+                    <svg class="lgt-icon" aria-hidden="true"><use href="#lgt-i-lock"></use></svg>
+                    <input id="lgt-pass" name="password" :type="passwordVisible ? 'text' : 'password'"
+                      autocomplete="current-password" v-model.trim="user.password"
+                      :aria-invalid="loginError ? 'true' : 'false'" required>
+                    <button type="button" class="lgt-reveal" @click="passwordVisible = !passwordVisible"
+                      :aria-pressed="passwordVisible ? 'true' : 'false'"
+                      :aria-label="passwordVisible ? t.hidePassword : t.showPassword"
+                      :title="passwordVisible ? t.hidePassword : t.showPassword">
+                      <svg class="lgt-icon" aria-hidden="true">
+                        <use :href="passwordVisible ? '#lgt-i-eye-off' : '#lgt-i-eye'"></use>
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+
+                <div style="text-align:end;margin-top:-4px;" v-if="!twoFactorEnable">
+                  <button type="button" @click="twoFactorEnable = true"
+                    style="background:none;border:0;padding:0;font-size:11.5px;color:#3ad3ba;cursor:pointer;text-decoration:underline;">
+                    {{ i18n "twoFactorCode" }}
+                  </button>
+                </div>
+
+                <div class="lgt-field lgt-code" v-if="twoFactorEnable">
+                  <label class="lgt-label" for="lgt-code">{{ i18n "twoFactorCode" }}</label>
+                  <div class="lgt-otp-wrap" @click="$el.querySelector('#lgt-code') && $el.querySelector('#lgt-code').focus()">
+                    <input id="lgt-code" class="lgt-otp-input" name="twoFactorCode" type="text" autocomplete="one-time-code"
+                      inputmode="numeric" pattern="[0-9]*" maxlength="6"
+                      aria-describedby="lgt-code-hint" v-model.trim="user.twoFactorCode"
+                      :aria-invalid="loginError ? 'true' : 'false'">
+                    <div v-for="i in 6" :key="i" class="lgt-otp-slot"
+                      :class="{ 'is-filled': (user.twoFactorCode || '').length >= i, 'is-active': (user.twoFactorCode || '').length === (i - 1) }">
+                      <span v-if="(user.twoFactorCode || '').length >= i">[[ (user.twoFactorCode || '').charAt(i - 1) ]]</span>
+                      <span v-else class="lgt-otp-dot"></span>
+                    </div>
+                  </div>
+                  <p class="lgt-hint" id="lgt-code-hint">{{ i18n "pages.login.toasts.twoFactorRequired" }}</p>
+                </div>
+
+                <button type="submit" class="lgt-submit" :disabled="loadingStates.spinning"
+                  :aria-busy="loadingStates.spinning ? 'true' : 'false'">
+                  <span class="lgt-spin" v-if="loadingStates.spinning" aria-hidden="true"></span>
+                  <span>{{ i18n "login" }}</span>
+                  <span class="lgt-submit-arrow" v-if="!loadingStates.spinning" aria-hidden="true">→</span>
                 </button>
+
+              </form>
+
+              <div class="lgt-tls-foot" v-pre>
+                <svg class="lgt-icon lgt-icon-14" aria-hidden="true" style="color:#3ad3ba;"><use href="#lgt-i-lock"></use></svg>
+                <span>Encrypted TLS Session · ALPHA PANEL</span>
               </div>
-            </div>
+            </template>
+          </div>
 
-            <div style="text-align:end;margin-top:-6px;" v-if="!twoFactorEnable">
-              <button type="button" @click="twoFactorEnable = true"
-                style="background:none;border:0;padding:0;font-size:12px;color:var(--lgt-accent,#3ad3ba);cursor:pointer;text-decoration:underline;">
-                {{ i18n "twoFactorCode" }}
-              </button>
-            </div>
-
-            <div class="lgt-field lgt-code" v-if="twoFactorEnable">
-              <label class="lgt-label" for="lgt-code">{{ i18n "twoFactorCode" }}</label>
-              <div class="lgt-control" :class="{ 'is-invalid': loginError }">
-                <svg class="lgt-icon" aria-hidden="true"><use href="#lgt-i-key"></use></svg>
-                <input id="lgt-code" name="twoFactorCode" type="text" autocomplete="one-time-code"
-                  inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="000000"
-                  aria-describedby="lgt-code-hint" v-model.trim="user.twoFactorCode"
-                  :aria-invalid="loginError ? 'true' : 'false'">
-              </div>
-              <p class="lgt-hint" id="lgt-code-hint">{{ i18n "pages.login.toasts.twoFactorRequired" }}</p>
-            </div>
-
-            <button type="submit" class="lgt-submit" :disabled="loadingStates.spinning"
-              :aria-busy="loadingStates.spinning ? 'true' : 'false'">
-              <span class="lgt-spin" v-if="loadingStates.spinning" aria-hidden="true"></span>
-              <span>{{ i18n "login" }}</span>
-            </button>
-
-          </form>
-        </template>
-
+        </div>
       </div>
     </div>
   </main>
