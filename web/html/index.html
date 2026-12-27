@@ -2911,7 +2911,7 @@
       // derived here from its status rather than fetched, which is also why the
       // Core Settings page does not grow start/stop cards for them.
       vpnCoreStatuses() {
-        const order = ['xray', 'l2tp', 'ipsec', 'pptp', 'openvpn', 'openconnect', 'sstp', 'ikev2', 'wgc', 'awg', 'gre', 'mtproto', 'ssh', 'radius'];
+        const order = ['xray', 'l2tp', 'ipsec', 'softether', 'pptp', 'openvpn', 'openconnect', 'sstp', 'ikev2', 'wgc', 'awg', 'gre', 'mtproto', 'ssh', 'radius'];
         const byName = {};
         (this.coreStatuses || []).forEach(c => { byName[c.name] = c; });
         const rows = order.map(n => byName[n] || { name: n, state: 'unknown' });
@@ -2931,7 +2931,7 @@
         return rows;
       },
       coreLabel(name) {
-        return { xray: 'Xray', anytls: 'AnyTLS', tuic: 'TUIC', naive: 'NaiveProxy', l2tp: 'L2TP', ipsec: 'IPsec', pptp: 'PPTP', openvpn: 'OpenVPN', openconnect: 'OpenConnect (cisco)', sstp: 'SSTP', ikev2: 'IKEv2', wgc: 'WireGuard (C)', awg: 'AmneziaWG', gre: 'GRE', mtproto: 'MTProto Proxy', ssh: 'SSH', radius: 'RADIUS' }[name] || name;
+        return { xray: 'Xray', anytls: 'AnyTLS', tuic: 'TUIC', naive: 'NaiveProxy', l2tp: 'L2TP', ipsec: 'IPsec', softether: 'SoftEther VPN', pptp: 'PPTP', openvpn: 'OpenVPN', openconnect: 'OpenConnect (cisco)', sstp: 'SSTP', ikev2: 'IKEv2', wgc: 'WireGuard (C)', awg: 'AmneziaWG', gre: 'GRE', mtproto: 'MTProto Proxy', ssh: 'SSH', radius: 'RADIUS' }[name] || name;
       },
       coreStateColor(state) {
         return { running: '#52c41a', idle: '#1890ff', stopped: '#faad14', not_installed: '#8c8c8c', error: '#f5222d' }[state] || '#8c8c8c';
