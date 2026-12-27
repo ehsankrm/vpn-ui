@@ -340,12 +340,13 @@
         </div>
 
         <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:10px 12px;margin-bottom:12px;border:1px solid #2c3950;border-radius:10px;">
-          <div style="display:flex;align-items:center;gap:8px;">
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
             <span style="font-size:12px;opacity:.85;">Global Currency:</span>
             <a-select v-model="globalCurrency" style="width:110px;">
               <a-select-option v-for="cur in supportedCurrencies" :key="'gcur-' + cur" :value="cur">[[ cur ]]</a-select-option>
             </a-select>
             <a-button size="small" type="primary" @click="saveGlobalCurrency">{{ i18n "pages.wallet.save" }}</a-button>
+            <span style="font-size:11px;color:#ffa031;">⚠ Label only — does NOT convert existing numeric prices/balances.</span>
           </div>
           <div style="display:flex;align-items:center;gap:8px;margin-inline-start:auto;">
             <span style="font-size:12px;opacity:.85;">Sub-Reseller Creation:</span>
@@ -356,7 +357,9 @@
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-bottom:14px;">
           <div style="border:1px solid #2c3950;border-radius:10px;padding:10px;">
             <h4 style="margin:0 0 8px;">Owner Wallet Limits</h4>
-            <a-input-number v-model="ownerLimitsForm.ownerUserId" :min="1" placeholder="Owner User ID" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <a-select v-model="ownerLimitsForm.ownerUserId" show-search option-filter-prop="children" placeholder="Select User" style="width:100%;margin-bottom:6px;">
+              <a-select-option v-for="u in ownerOptions" :key="'ol-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
+            </a-select>
             <a-input-number v-model="ownerLimitsForm.maxClients" :min="0" placeholder="Max Clients (0=∞)" style="width:100%;margin-bottom:6px;"></a-input-number>
             <div style="display:flex;gap:6px;margin-bottom:8px;">
               <a-input-number v-model="ownerLimitsForm.dailySpendCap" :min="0" placeholder="Daily Cap" style="width:50%;"></a-input-number>
@@ -366,7 +369,9 @@
           </div>
           <div style="border:1px solid #2c3950;border-radius:10px;padding:10px;">
             <h4 style="margin:0 0 8px;">Custom Price per GiB (Admin / Reseller / Sub-Reseller)</h4>
-            <a-input-number v-model="customPriceForm.ownerUserId" :min="1" placeholder="Target User ID" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <a-select v-model="customPriceForm.ownerUserId" show-search option-filter-prop="children" placeholder="Select User" style="width:100%;margin-bottom:6px;">
+              <a-select-option v-for="u in ownerOptions" :key="'cp-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
+            </a-select>
             <a-select v-model="customPriceForm.tierId" placeholder="Select Plan / Tier" style="width:100%;margin-bottom:6px;">
               <a-select-option v-for="t in dashboard.tiers" :key="'cp-t-' + t.id" :value="t.id">[[ t.name ]] ([[ fmtNum(t.pricePerGib) ]] [[ t.currency ]])</a-select-option>
             </a-select>
@@ -416,7 +421,9 @@
               <a-button size="small" @click="adminTopup.amount = 1000000">1M</a-button>
               <a-button size="small" @click="adminTopup.amount = 5000000">5M</a-button>
             </div>
-            <a-input-number v-model="adminTopup.ownerUserId" :min="1" placeholder="{{ i18n "pages.wallet.ownerUserId" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <a-select v-model="adminTopup.ownerUserId" show-search option-filter-prop="children" placeholder="Select User" style="width:100%;margin-bottom:6px;">
+              <a-select-option v-for="u in ownerOptions" :key="'at-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
+            </a-select>
             <a-input-number v-model="adminTopup.amount" :min="1" placeholder="{{ i18n "pages.wallet.amount" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
             <a-input-number v-model="adminTopup.durationDays" :min="0" placeholder="{{ i18n "pages.wallet.durationDays" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
             <a-select v-model="adminTopup.mode" style="width:100%;margin-bottom:8px;">
@@ -625,6 +632,7 @@
       newTier: { name: '', badgeKey: 'gold', colorHex: '#d48806', currency: 'IRT', pricePerGib: 20000, maxDownloadKbps: 0, maxUploadKbps: 0, maxClients: 0, groupIds: [] },
       editTier: { visible: false, saving: false, id: 0, name: '', badgeKey: 'gold', colorHex: '#d48806', currency: 'IRT', pricePerGib: 0, maxDownloadKbps: 0, maxUploadKbps: 0, maxClients: 0, groupIds: [] },
       walletGroups: [],
+      ownerOptions: [],
       globalCurrency: 'IRT',
       supportedCurrencies: ['USD', 'IRT', 'RUB', 'TRY', 'EUR', 'GBP', 'AED', 'CNY', 'JPY', 'BRL', 'UAH', 'IDR', 'VND', 'EGP'],
       subResellerEnabled: false,
@@ -703,6 +711,10 @@
           const reqRes = await HttpUtil.get('/panel/api/wallet/topup-requests');
           if (reqRes && reqRes.success && Array.isArray(reqRes.obj)) {
             this.pendingRequests = reqRes.obj.filter(x => x.state === 'pending');
+          }
+          const ownersRes = await HttpUtil.get('/panel/api/wallet/owners');
+          if (ownersRes && ownersRes.success && Array.isArray(ownersRes.obj)) {
+            this.ownerOptions = ownersRes.obj;
           }
           if (this.isPanelOwner) {
             const [grpRes, curRes, srSetRes] = await Promise.all([
@@ -847,11 +859,18 @@
         });
       },
       async saveGlobalCurrency() {
-        const res = await HttpUtil.post('/panel/api/wallet/currency', { currency: this.globalCurrency });
-        if (res && res.success) {
-          this.$message.success('Global currency updated: ' + this.globalCurrency);
-          this.loadAll();
-        }
+        const target = this.globalCurrency;
+        this.$confirm({
+          title: 'Change global currency to ' + target + '?',
+          content: 'This updates the currency label across all plans and wallets. Existing numeric prices and balances will NOT be converted.',
+          onOk: async () => {
+            const res = await HttpUtil.post('/panel/api/wallet/currency', { currency: target });
+            if (res && res.success) {
+              this.$message.success('Global currency updated: ' + target);
+              this.loadAll();
+            }
+          },
+        });
       },
       async saveSubResellerToggle(enabled) {
         const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/settings', { enabled: !!enabled });

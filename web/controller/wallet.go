@@ -33,6 +33,7 @@ func registerWalletRoutes(api *gin.RouterGroup) {
 	viewer.POST("/topup-requests", createWalletTopupRequestHandler)
 	viewer.POST("/preview-hold", previewWalletHoldHandler)
 	viewer.GET("/currency", getWalletCurrencyHandler)
+	viewer.GET("/owners", listWalletOwnersHandler)
 	viewer.GET("/owner-tier-prices", listOwnerTierPricesHandler)
 	viewer.POST("/owner-tier-prices", setOwnerTierPriceHandler)
 
@@ -801,4 +802,50 @@ func setOwnerTierPriceHandler(c *gin.Context) {
 	}
 	jsonObj(c, row, err)
 }
+
+func listWalletOwnersHandler(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	caller := session.GetLoginUser(c)
+	type ownerOption struct {
+		ID           int    `json:"id"`
+		Username     string `json:"username"`
+		IsReseller   bool   `json:"isReseller"`
+		IsSuperAdmin bool   `json:"isSuperAdmin"`
+	}
+	var allowedIDs []int
+	if !isWalletSuperAdmin(caller) {
+		allowedIDs = append(allowedIDs, caller.Id)
+		var childWallets []model.OwnerWallet
+		_ = db.Select("owner_user_id").Where("parent_user_id = ?", caller.Id).Find(&childWallets).Error
+		for _, w := range childWallets {
+			if w.OwnerUserID > 0 {
+				allowedIDs = append(allowedIDs, w.OwnerUserID)
+			}
+		}
+	}
+	q := db.Model(&model.User{}).Select("id, username, is_reseller, is_super_admin").Order("id ASC")
+	if len(allowedIDs) > 0 {
+		q = q.Where("id IN ?", allowedIDs)
+	}
+	var users []model.User
+	if err := q.Find(&users).Error; err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	out := make([]ownerOption, 0, len(users))
+	for _, u := range users {
+		out = append(out, ownerOption{
+			ID:           u.Id,
+			Username:     u.Username,
+			IsReseller:   u.IsReseller,
+			IsSuperAdmin: u.IsSuperAdmin,
+		})
+	}
+	jsonObj(c, out, nil)
+}
+
 
