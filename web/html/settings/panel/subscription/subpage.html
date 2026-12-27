@@ -629,10 +629,10 @@
         <!-- 1. White-label top header -->
         <header class="sub-topbar">
             <div class="sub-brand-wrap">
-                <span class="sub-brand-icon" aria-hidden="true">P</span>
+                <span class="sub-brand-icon" aria-hidden="true">A</span>
                 <div style="min-width:0;">
                     <div class="sub-brand-title">
-                        <span v-pre>{{ if and .portal .portal.OwnerBrand }}{{ .portal.OwnerBrand }}{{ else }}{{ or .brand_name "VPN-UI" }}{{ end }}</span>
+                        <span v-pre>{{ if and .portal .portal.OwnerBrand }}{{ .portal.OwnerBrand }}{{ else }}{{ or .brand_name "ALPHA PANEL" }}{{ end }}</span>
                         <a-tag :color="isActive ? 'green' : 'red'" style="margin:0;">[[ isActive ? '{{ i18n "subscription.active" }}' : '{{ i18n "subscription.inactive" }}' ]]</a-tag>
                     </div>
                     <div class="sub-brand-sub">{{ i18n "subscription.title" }} · <bdi dir="ltr">{{ .sId }}</bdi></div>

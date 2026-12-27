@@ -161,11 +161,11 @@ type SettingService struct{}
 // retain their stable technical values when an operator changes their brand.
 func (s *SettingService) GetBrandName() string {
 	if database.GetDB() == nil {
-		return "VPN-UI"
+		return "ALPHA PANEL"
 	}
 	name, err := s.getString("brandName")
 	if err != nil || strings.TrimSpace(name) == "" {
-		return "VPN-UI"
+		return "ALPHA PANEL"
 	}
 	return strings.TrimSpace(name)
 }
