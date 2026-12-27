@@ -1273,7 +1273,7 @@
         if (this.saveBtnDisable) return;
         this.loading(true);
         try {
-          const brandChanged = (this.allSetting.brandName.trim() || 'VPN-UI') !== PANEL_BRAND;
+          const brandChanged = (this.allSetting.brandName.trim() || 'ALPHA PANEL') !== PANEL_BRAND;
           const changed = this.settingKeys.filter(key => this.allSetting[key] !== this.oldAllSetting[key]);
           const payload = Object.fromEntries(changed.map(key => [key, this.allSetting[key]]));
           const msg = await HttpUtil.post("/panel/setting/update?returnSettings=1", payload);
