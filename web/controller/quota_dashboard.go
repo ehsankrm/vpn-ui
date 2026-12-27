@@ -31,6 +31,7 @@ var allowedQuotaLedgerCategories = map[string]bool{
 func registerQuotaDashboardRoutes(api *gin.RouterGroup) {
 	g := api.Group("/quota/dashboard", requireQuotaDashboardCaller())
 	g.GET("", getQuotaDashboard)
+	g.POST("/create", requirePanelOwner(), createManualQuota)
 	g.GET("/:id/details", getQuotaDashboardDetails)
 	g.GET("/:id/ledger", listQuotaDashboardLedger)
 	g.POST("/:id/allocations/:allocationId/auto-renew", configureQuotaAllocationAutoRenew)
@@ -425,3 +426,140 @@ func configureQuotaAllocationAutoRenew(c *gin.Context) {
 	}
 	jsonObj(c, gin.H{"updated": err == nil}, err)
 }
+
+func createManualQuota(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	caller := session.GetLoginUser(c)
+	var req struct {
+		OwnerUserID          int     `json:"ownerUserId"`
+		Name                 string  `json:"name"`
+		CreditGiB            float64 `json:"creditGiB"`
+		MaxClients           int     `json:"maxClients"`
+		DefaultAllocationGiB float64 `json:"defaultAllocationGiB"`
+		GroupIDs             []int   `json:"groupIds"`
+		DailyLimitGiB        float64 `json:"dailyLimitGiB"`
+		MonthlyLimitGiB      float64 `json:"monthlyLimitGiB"`
+		YearlyLimitGiB       float64 `json:"yearlyLimitGiB"`
+		SpeedUpMbps          float64 `json:"speedUpMbps"`
+		SpeedDownMbps        float64 `json:"speedDownMbps"`
+		ExpiresAt            int64   `json:"expiresAt"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		jsonObj(c, nil, errors.New("quota name is required"))
+		return
+	}
+	if req.OwnerUserID <= 0 {
+		jsonObj(c, nil, errors.New("ownerUserId is required"))
+		return
+	}
+	if req.CreditGiB < 0 || req.DefaultAllocationGiB < 0 || req.DailyLimitGiB < 0 || req.MonthlyLimitGiB < 0 || req.YearlyLimitGiB < 0 || req.SpeedUpMbps < 0 || req.SpeedDownMbps < 0 {
+		jsonObj(c, nil, errors.New("quota numeric limits must be non-negative"))
+		return
+	}
+	var owner model.User
+	if err := db.Select("id").Where("id = ?", req.OwnerUserID).First(&owner).Error; err != nil {
+		jsonObj(c, nil, errors.New("selected owner user not found"))
+		return
+	}
+
+	const gib = float64(1 << 30)
+	creditBytes := int64(req.CreditGiB * gib)
+	defaultAllocBytes := int64(req.DefaultAllocationGiB * gib)
+	dailyBytes := int64(req.DailyLimitGiB * gib)
+	monthlyBytes := int64(req.MonthlyLimitGiB * gib)
+	yearlyBytes := int64(req.YearlyLimitGiB * gib)
+	speedUpBps := int64((req.SpeedUpMbps * 1000000) / 8)
+	speedDownBps := int64((req.SpeedDownMbps * 1000000) / 8)
+	now := time.Now().Unix()
+
+	primaryGroupID := 0
+	seenGroups := map[int]bool{}
+	cleanGroups := make([]int, 0, len(req.GroupIDs))
+	for _, gid := range req.GroupIDs {
+		if gid <= 0 || seenGroups[gid] {
+			continue
+		}
+		seenGroups[gid] = true
+		cleanGroups = append(cleanGroups, gid)
+	}
+	if len(cleanGroups) > 0 {
+		primaryGroupID = cleanGroups[0]
+	}
+
+	var created model.Quota
+	err := db.Transaction(func(tx *gorm.DB) error {
+		created = model.Quota{
+			OwnerUserID:                  owner.Id,
+			Name:                         name,
+			GroupID:                      primaryGroupID,
+			DefaultAllocationBytes:       defaultAllocBytes,
+			MaxClients:                   req.MaxClients,
+			DailyLimitBytes:              dailyBytes,
+			MonthlyLimitBytes:            monthlyBytes,
+			YearlyLimitBytes:             yearlyBytes,
+			SpeedLimitUpBytesPerSecond:   speedUpBps,
+			SpeedLimitDownBytesPerSecond: speedDownBps,
+			State:                        "active",
+			CreatedBy:                    caller.Id,
+			CreatedAt:                    now,
+			UpdatedAt:                    now,
+		}
+		if err := tx.Create(&created).Error; err != nil {
+			return err
+		}
+		for _, gid := range cleanGroups {
+			if err := tx.Create(&model.QuotaGroupScope{
+				QuotaID:   created.Id,
+				GroupID:   gid,
+				CreatedAt: now,
+			}).Error; err != nil {
+				return err
+			}
+		}
+		if creditBytes > 0 {
+			lotKey := fmt.Sprintf("manual-grant-%d-%d", created.Id, time.Now().UnixNano())
+			lot := model.QuotaCreditLot{
+				LotKey:          lotKey,
+				QuotaID:         created.Id,
+				OwnerUserID:     owner.Id,
+				GrantedByUserID: caller.Id,
+				GrantedBytes:    creditBytes,
+				AvailableBytes:  creditBytes,
+				ExpiresAt:       req.ExpiresAt,
+				State:           "available",
+				CreatedAt:       now,
+			}
+			if err := tx.Create(&lot).Error; err != nil {
+				return err
+			}
+			if err := tx.Create(&model.QuotaLedgerEntry{
+				IdempotencyKey: fmt.Sprintf("manual-lot-grant:%d:%d", created.Id, lot.Id),
+				OwnerUserID:    owner.Id,
+				QuotaID:        created.Id,
+				CreditLotID:    lot.Id,
+				EntryType:      "lot_grant",
+				DeltaBytes:     creditBytes,
+				MetadataJSON:   fmt.Sprintf(`{"source":"manual_ui","createdBy":%d}`, caller.Id),
+				CreatedAt:      now,
+			}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	jsonObj(c, gin.H{"quotaId": created.Id, "name": created.Name}, nil)
+}
+

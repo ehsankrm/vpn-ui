@@ -2738,6 +2738,7 @@ inactive = "尚未達到門檻"
 
 [quotaDash]
 stageGMigrate = "Migrate Stage G"
+createQuota = "Create Quota"
 title = "Financial Quota Dashboard (Ledger-Backed)"
 allOwners = "All Admins / Resellers"
 balanced = "Balanced"

@@ -2739,6 +2739,7 @@ inactive = "Umbral aún sin alcanzar"
 
 [quotaDash]
 stageGMigrate = "Migrate Stage G"
+createQuota = "Create Quota"
 title = "Financial Quota Dashboard (Ledger-Backed)"
 allOwners = "All Admins / Resellers"
 balanced = "Balanced"

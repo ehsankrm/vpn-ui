@@ -49,6 +49,21 @@ jobs:
         with:
           path: backend/bin/${{ matrix.arch }}
           key: ${{ steps.backend-cache.outputs.cache-primary-key }}
+      - name: Cache offline SoftEther 5.2.5192 bundle
+        id: softether-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: backend/bin/${{ matrix.arch }}/softether-bundle.tgz
+          key: softether-5.2.5192-${{ matrix.arch }}-${{ hashFiles('build/backend/softether-bundle.sh') }}-v1
+      - name: Build offline SoftEther 5.2.5192 bundle
+        if: steps.softether-cache.outputs.cache-hit != 'true'
+        run: bash build/backend/softether-bundle.sh ${{ matrix.arch }}
+      - name: Save offline SoftEther 5.2.5192 bundle
+        if: steps.softether-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: backend/bin/${{ matrix.arch }}/softether-bundle.tgz
+          key: ${{ steps.softether-cache.outputs.cache-primary-key }}
       - name: Identify pinned Xray source
         id: xray-source
         run: echo "commit=$(git -C third_party/Xray-core rev-parse HEAD)" >> "$GITHUB_OUTPUT"

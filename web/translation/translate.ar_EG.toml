@@ -2739,6 +2739,7 @@ inactive = "لم يُبلَغ حد الاستهلاك"
 
 [quotaDash]
 stageGMigrate = "Migrate Stage G"
+createQuota = "Create Quota"
 title = "Financial Quota Dashboard (Ledger-Backed)"
 allOwners = "All Admins / Resellers"
 balanced = "Balanced"

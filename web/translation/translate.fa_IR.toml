@@ -2751,6 +2751,7 @@ inactive = "مصرف هنوز به آستانه نرسیده است"
 
 [quotaDash]
 stageGMigrate = "مهاجرت Stage G"
+createQuota = "ایجاد سهمیه جدید"
 title = "داشبورد سهمیه مالی (مبتنی بر دفتر کل)"
 allOwners = "همه مدیران / نمایندگان"
 balanced = "متعادل"

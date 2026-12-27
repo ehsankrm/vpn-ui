@@ -160,7 +160,8 @@
                 <template slot="extra">
                   <div :style="{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }">
                     {{if .perms.superAdmin}}
-                    <a-button size="small" type="primary" icon="sync" :loading="quotaDash.migrating" @click="runStageGMigration()">{{ i18n "quotaDash.stageGMigrate" }}</a-button>
+                    <a-button size="small" type="primary" icon="plus" @click="openCreateQuota()">{{ i18n "quotaDash.createQuota" }}</a-button>
+                    <a-button size="small" icon="sync" :loading="quotaDash.migrating" @click="runStageGMigration()">{{ i18n "quotaDash.stageGMigrate" }}</a-button>
                     <a-select v-model="quotaDash.ownerFilter" allow-clear placeholder='{{ i18n "quotaDash.allOwners" }}' style="width: 200px" @change="loadQuotaDashboard()">
                       <a-select-option v-for="o in quotaDash.owners" :key="o.ownerUserId" :value="o.ownerUserId">
                         [[ o.ownerUsername ]] ([[ o.quotaCount ]])
@@ -501,6 +502,78 @@
           </a-radio>
         </a-radio-group>
       </a-modal>
+
+      <a-modal id="quota-create-modal"
+        title='{{ i18n "quotaDash.createQuota" }}'
+        :visible="quotaCreate.visible"
+        :confirm-loading="quotaCreate.saving"
+        ok-text='{{ i18n "create" }}'
+        cancel-text='{{ i18n "cancel" }}'
+        :class="themeSwitcher.currentTheme"
+        :mask-closable="false"
+        @ok="submitCreateQuota"
+        @cancel="quotaCreate.visible = false">
+        <a-form layout="vertical">
+          <a-form-item label='{{ i18n "quotaDash.owner" }}' required>
+            <a-select v-model="quotaCreate.ownerUserId" placeholder='{{ i18n "quotaDash.owner" }}' style="width:100%">
+              <a-select-option v-for="r in resellers" :key="'qc-owner-' + r.id" :value="r.id">
+                [[ r.username ]] (#[[ r.id ]])
+              </a-select-option>
+            </a-select>
+          </a-form-item>
+          <a-form-item label='{{ i18n "name" }}' required>
+            <a-input v-model="quotaCreate.name" placeholder="Gold Reseller Quota"></a-input>
+          </a-form-item>
+          <a-row :gutter="12">
+            <a-col :span="12">
+              <a-form-item label='{{ i18n "quotaDash.initialCredit" }} (GiB)'>
+                <a-input-number v-model="quotaCreate.creditGiB" :min="0" :step="10" style="width:100%"></a-input-number>
+              </a-form-item>
+            </a-col>
+            <a-col :span="12">
+              <a-form-item label='{{ i18n "quotaDash.clients" }} (Max, 0=∞)'>
+                <a-input-number v-model="quotaCreate.maxClients" :min="0" :step="1" style="width:100%"></a-input-number>
+              </a-form-item>
+            </a-col>
+          </a-row>
+          <a-form-item label='{{ i18n "quotaDash.groups" }}'>
+            <a-select v-model="quotaCreate.groupIds" mode="multiple" allow-clear style="width:100%">
+              <a-select-option v-for="g in allGroups" :key="'qc-grp-' + g.id" :value="g.id">
+                [[ g.name ]] (#[[ g.id ]])
+              </a-select-option>
+            </a-select>
+          </a-form-item>
+          <a-row :gutter="12">
+            <a-col :span="8">
+              <a-form-item label='Daily (GiB)'>
+                <a-input-number v-model="quotaCreate.dailyLimitGiB" :min="0" style="width:100%"></a-input-number>
+              </a-form-item>
+            </a-col>
+            <a-col :span="8">
+              <a-form-item label='Monthly (GiB)'>
+                <a-input-number v-model="quotaCreate.monthlyLimitGiB" :min="0" style="width:100%"></a-input-number>
+              </a-form-item>
+            </a-col>
+            <a-col :span="8">
+              <a-form-item label='Yearly (GiB)'>
+                <a-input-number v-model="quotaCreate.yearlyLimitGiB" :min="0" style="width:100%"></a-input-number>
+              </a-form-item>
+            </a-col>
+          </a-row>
+          <a-row :gutter="12">
+            <a-col :span="12">
+              <a-form-item label='Upload (Mbps)'>
+                <a-input-number v-model="quotaCreate.speedUpMbps" :min="0" style="width:100%"></a-input-number>
+              </a-form-item>
+            </a-col>
+            <a-col :span="12">
+              <a-form-item label='Download (Mbps)'>
+                <a-input-number v-model="quotaCreate.speedDownMbps" :min="0" style="width:100%"></a-input-number>
+              </a-form-item>
+            </a-col>
+          </a-row>
+        </a-form>
+      </a-modal>
 {{template "page/shell_end" . }}
 
 {{template "page/body_scripts" .}}
@@ -532,6 +605,12 @@
       // mode defaults to the non-destructive 'keep'.
       del: { visible: false, confirmLoading: false, id: 0, username: '', clientCount: 0, mode: 'keep' },
       quotaDash: { loading: false, migrating: false, ownerFilter: undefined, quotas: [], owners: [] },
+      quotaCreate: {
+        visible: false, saving: false, ownerUserId: undefined, name: '',
+        creditGiB: 100, maxClients: 0, groupIds: [],
+        dailyLimitGiB: 0, monthlyLimitGiB: 0, yearlyLimitGiB: 0,
+        speedUpMbps: 0, speedDownMbps: 0,
+      },
       quotaLedger: { visible: false, loading: false, quotaId: 0, quotaName: '', category: 'all', rows: [], more: false, nextBefore: 0 },
       quotaDetails: { visible: false, loading: false, quotaName: '', data: null },
       allocationRenewal: { visible: false, saving: false, quotaId: 0, allocationId: 0, quotaName: '', accountEmail: '', enabled: false, limit: 0, quotaGiB: 0, durationDays: 0, inheritPackage: true },
@@ -615,6 +694,43 @@
             }
           },
         });
+      },
+      openCreateQuota() {
+        this.quotaCreate.ownerUserId = (this.resellers && this.resellers.length) ? this.resellers[0].id : undefined;
+        this.quotaCreate.name = '';
+        this.quotaCreate.creditGiB = 100;
+        this.quotaCreate.maxClients = 0;
+        this.quotaCreate.groupIds = [];
+        this.quotaCreate.dailyLimitGiB = 0;
+        this.quotaCreate.monthlyLimitGiB = 0;
+        this.quotaCreate.yearlyLimitGiB = 0;
+        this.quotaCreate.speedUpMbps = 0;
+        this.quotaCreate.speedDownMbps = 0;
+        this.quotaCreate.visible = true;
+      },
+      async submitCreateQuota() {
+        if (!this.quotaCreate.ownerUserId || !String(this.quotaCreate.name || '').trim()) {
+          this.$message.warning('{{ i18n "quotaDash.createQuota" }}');
+          return;
+        }
+        this.quotaCreate.saving = true;
+        const msg = await HttpUtil.post('/panel/api/quota/dashboard/create', {
+          ownerUserId: Number(this.quotaCreate.ownerUserId),
+          name: String(this.quotaCreate.name).trim(),
+          creditGiB: Number(this.quotaCreate.creditGiB) || 0,
+          maxClients: Number(this.quotaCreate.maxClients) || 0,
+          groupIds: Array.isArray(this.quotaCreate.groupIds) ? this.quotaCreate.groupIds.map(Number) : [],
+          dailyLimitGiB: Number(this.quotaCreate.dailyLimitGiB) || 0,
+          monthlyLimitGiB: Number(this.quotaCreate.monthlyLimitGiB) || 0,
+          yearlyLimitGiB: Number(this.quotaCreate.yearlyLimitGiB) || 0,
+          speedUpMbps: Number(this.quotaCreate.speedUpMbps) || 0,
+          speedDownMbps: Number(this.quotaCreate.speedDownMbps) || 0,
+        });
+        this.quotaCreate.saving = false;
+        if (msg && msg.success) {
+          this.quotaCreate.visible = false;
+          await this.loadQuotaDashboard();
+        }
       },
       openQuotaLedger(q) {
         this.quotaLedger.quotaId = q.quotaId;
