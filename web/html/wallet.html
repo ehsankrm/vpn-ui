@@ -276,6 +276,7 @@
             <span v-if="!tier.groups || !tier.groups.length" style="font-size:11.5px;opacity:.6;">{{ i18n "pages.wallet.noGroupsLinked" }}</span>
             <a-tag v-for="g in tier.groups" :key="g.id" color="blue">[[ g.name ]] (#[[ g.id ]])</a-tag>
             <a-button v-if="isPanelOwner" size="small" icon="edit" @click.stop="openEditTier(tier)">{{ i18n "edit" }}</a-button>
+            <a-button v-if="isPanelOwner" size="small" type="danger" icon="delete" @click.stop="deleteTier(tier)">{{ i18n "delete" }}</a-button>
           </div>
         </div>
       </div>
@@ -336,6 +337,42 @@
         <div class="wl-header" style="margin-bottom:12px;">
           <h2 style="margin:0;font-size:16px;font-weight:700;">{{ i18n "pages.wallet.superAdminPanel" }}</h2>
           <span class="wl-tag wl-tag-teal">{{ i18n "pages.wallet.ownerOnlyBadge" }}</span>
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:10px 12px;margin-bottom:12px;border:1px solid #2c3950;border-radius:10px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-size:12px;opacity:.85;">Global Currency:</span>
+            <a-select v-model="globalCurrency" style="width:110px;">
+              <a-select-option v-for="cur in supportedCurrencies" :key="'gcur-' + cur" :value="cur">[[ cur ]]</a-select-option>
+            </a-select>
+            <a-button size="small" type="primary" @click="saveGlobalCurrency">{{ i18n "pages.wallet.save" }}</a-button>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;margin-inline-start:auto;">
+            <span style="font-size:12px;opacity:.85;">Sub-Reseller Creation:</span>
+            <a-switch v-model="subResellerEnabled" @change="saveSubResellerToggle"></a-switch>
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-bottom:14px;">
+          <div style="border:1px solid #2c3950;border-radius:10px;padding:10px;">
+            <h4 style="margin:0 0 8px;">Owner Wallet Limits</h4>
+            <a-input-number v-model="ownerLimitsForm.ownerUserId" :min="1" placeholder="Owner User ID" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <a-input-number v-model="ownerLimitsForm.maxClients" :min="0" placeholder="Max Clients (0=∞)" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <div style="display:flex;gap:6px;margin-bottom:8px;">
+              <a-input-number v-model="ownerLimitsForm.dailySpendCap" :min="0" placeholder="Daily Cap" style="width:50%;"></a-input-number>
+              <a-input-number v-model="ownerLimitsForm.monthlySpendCap" :min="0" placeholder="Monthly Cap" style="width:50%;"></a-input-number>
+            </div>
+            <a-button type="primary" block @click="saveOwnerLimits">{{ i18n "pages.wallet.save" }}</a-button>
+          </div>
+          <div style="border:1px solid #2c3950;border-radius:10px;padding:10px;">
+            <h4 style="margin:0 0 8px;">Custom Price per GiB (Admin / Reseller / Sub-Reseller)</h4>
+            <a-input-number v-model="customPriceForm.ownerUserId" :min="1" placeholder="Target User ID" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <a-select v-model="customPriceForm.tierId" placeholder="Select Plan / Tier" style="width:100%;margin-bottom:6px;">
+              <a-select-option v-for="t in dashboard.tiers" :key="'cp-t-' + t.id" :value="t.id">[[ t.name ]] ([[ fmtNum(t.pricePerGib) ]] [[ t.currency ]])</a-select-option>
+            </a-select>
+            <a-input-number v-model="customPriceForm.pricePerGib" :min="0" placeholder="Custom Price / GiB" style="width:100%;margin-bottom:8px;"></a-input-number>
+            <a-button type="primary" block @click="saveCustomTierPrice">{{ i18n "pages.wallet.save" }}</a-button>
+          </div>
         </div>
 
         <div class="wl-section-grid">
@@ -588,6 +625,11 @@
       newTier: { name: '', badgeKey: 'gold', colorHex: '#d48806', currency: 'IRT', pricePerGib: 20000, maxDownloadKbps: 0, maxUploadKbps: 0, maxClients: 0, groupIds: [] },
       editTier: { visible: false, saving: false, id: 0, name: '', badgeKey: 'gold', colorHex: '#d48806', currency: 'IRT', pricePerGib: 0, maxDownloadKbps: 0, maxUploadKbps: 0, maxClients: 0, groupIds: [] },
       walletGroups: [],
+      globalCurrency: 'IRT',
+      supportedCurrencies: ['USD', 'IRT', 'RUB', 'TRY', 'EUR', 'GBP', 'AED', 'CNY', 'JPY', 'BRL', 'UAH', 'IDR', 'VND', 'EGP'],
+      subResellerEnabled: false,
+      ownerLimitsForm: { ownerUserId: 1, maxClients: 0, dailySpendCap: 0, monthlySpendCap: 0 },
+      customPriceForm: { ownerUserId: 1, tierId: undefined, pricePerGib: 0 },
       adminTopup: { ownerUserId: 1, amount: 1000000, durationDays: 30, mode: 'active' },
       subResellers: [],
       trashedSubResellers: [],
@@ -663,9 +705,20 @@
             this.pendingRequests = reqRes.obj.filter(x => x.state === 'pending');
           }
           if (this.isPanelOwner) {
-            const grpRes = await HttpUtil.get('/panel/api/wallet/groups');
+            const [grpRes, curRes, srSetRes] = await Promise.all([
+              HttpUtil.get('/panel/api/wallet/groups'),
+              HttpUtil.get('/panel/api/wallet/currency'),
+              HttpUtil.get('/panel/api/wallet/sub-resellers/settings'),
+            ]);
             if (grpRes && grpRes.success && Array.isArray(grpRes.obj)) {
               this.walletGroups = grpRes.obj;
+            }
+            if (curRes && curRes.success && curRes.obj) {
+              this.globalCurrency = curRes.obj.currency || 'IRT';
+              if (Array.isArray(curRes.obj.supported)) this.supportedCurrencies = curRes.obj.supported;
+            }
+            if (srSetRes && srSetRes.success && srSetRes.obj) {
+              this.subResellerEnabled = !!srSetRes.obj.enabled;
             }
           }
         } finally {
@@ -777,6 +830,59 @@
           }
         } finally {
           this.editTier.saving = false;
+        }
+      },
+      async deleteTier(tier) {
+        this.$confirm({
+          title: 'Delete plan/tier: ' + tier.name + '?',
+          okType: 'danger',
+          onOk: async () => {
+            const res = await axios.delete('/panel/api/wallet/tiers/' + tier.id);
+            const msg = res && res.data ? res.data : res;
+            if (msg && msg.success) {
+              this.$message.success('Tier deleted');
+              this.loadAll();
+            }
+          },
+        });
+      },
+      async saveGlobalCurrency() {
+        const res = await HttpUtil.post('/panel/api/wallet/currency', { currency: this.globalCurrency });
+        if (res && res.success) {
+          this.$message.success('Global currency updated: ' + this.globalCurrency);
+          this.loadAll();
+        }
+      },
+      async saveSubResellerToggle(enabled) {
+        const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/settings', { enabled: !!enabled });
+        if (res && res.success) {
+          this.$message.success(enabled ? 'Sub-reseller creation enabled' : 'Sub-reseller creation disabled');
+        }
+      },
+      async saveOwnerLimits() {
+        const f = this.ownerLimitsForm;
+        if (!f.ownerUserId) return;
+        const res = await HttpUtil.post('/panel/api/wallet/owners/' + f.ownerUserId + '/limits', {
+          maxClients: Number(f.maxClients) || 0,
+          dailySpendCap: Number(f.dailySpendCap) || 0,
+          monthlySpendCap: Number(f.monthlySpendCap) || 0,
+        });
+        if (res && res.success) {
+          this.$message.success('Owner wallet limits saved');
+          this.loadAll();
+        }
+      },
+      async saveCustomTierPrice() {
+        const f = this.customPriceForm;
+        if (!f.ownerUserId || !f.tierId) return;
+        const res = await HttpUtil.post('/panel/api/wallet/owner-tier-prices', {
+          ownerUserId: Number(f.ownerUserId),
+          tierId: Number(f.tierId),
+          pricePerGib: Number(f.pricePerGib) || 0,
+        });
+        if (res && res.success) {
+          this.$message.success('Custom price saved');
+          this.loadAll();
         }
       },
       async submitAdminTopup() {

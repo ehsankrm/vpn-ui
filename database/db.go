@@ -114,6 +114,7 @@ func initModels() error {
 		&model.QuotaNotification{},
 		// v1.1.6 Tiered Group Wallet Billing models (additive, backward compatible).
 		&model.GroupTier{},
+		&model.OwnerTierPrice{},
 		&model.OwnerWallet{},
 		&model.WalletCreditBatch{},
 		&model.WalletLedger{},

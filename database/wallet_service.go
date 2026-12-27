@@ -510,6 +510,10 @@ func checkSpendCapsTx(tx *gorm.DB, w *model.OwnerWallet, additionalHold int64, n
 }
 
 func resolveTiersFromGroupIDsTx(tx *gorm.DB, groupIDs []int) (tiers []model.GroupTier, priceMap map[int]int64, maxPrice int64, primaryTierID int, effDown int64, effUp int64, err error) {
+	return resolveTiersFromGroupIDsForOwnerTx(tx, 0, groupIDs)
+}
+
+func resolveTiersFromGroupIDsForOwnerTx(tx *gorm.DB, ownerUserID int, groupIDs []int) (tiers []model.GroupTier, priceMap map[int]int64, maxPrice int64, primaryTierID int, effDown int64, effUp int64, err error) {
 	if len(groupIDs) == 0 {
 		return nil, map[int]int64{}, 0, 0, 0, 0, ErrWalletInvalidInput
 	}
@@ -535,13 +539,26 @@ func resolveTiersFromGroupIDsTx(tx *gorm.DB, groupIDs []int) (tiers []model.Grou
 	if len(tiers) != len(tierIDs) {
 		return nil, nil, 0, 0, 0, 0, ErrWalletTierNotFound
 	}
+	overrides := map[int]int64{}
+	if ownerUserID > 0 && tx.Migrator().HasTable(&model.OwnerTierPrice{}) {
+		var rows []model.OwnerTierPrice
+		if oErr := tx.Where("owner_user_id = ? AND tier_id IN ?", ownerUserID, tierIDs).Find(&rows).Error; oErr == nil {
+			for _, r := range rows {
+				overrides[r.TierID] = r.PricePerGiB
+			}
+		}
+	}
 	for _, t := range tiers {
 		if !t.Enabled {
 			return nil, nil, 0, 0, 0, 0, ErrWalletTierDisabled
 		}
-		priceMap[t.ID] = t.PricePerGiB
-		if t.PricePerGiB >= maxPrice {
-			maxPrice = t.PricePerGiB
+		effPrice := t.PricePerGiB
+		if customPrice, has := overrides[t.ID]; has && customPrice >= 0 {
+			effPrice = customPrice
+		}
+		priceMap[t.ID] = effPrice
+		if effPrice >= maxPrice {
+			maxPrice = effPrice
 			primaryTierID = t.ID
 		}
 		if t.MaxDownloadKbps > 0 && (effDown == 0 || t.MaxDownloadKbps < effDown) {
@@ -615,7 +632,7 @@ func HoldForAccount(db *gorm.DB, in HoldForAccountInput) (*model.WalletAccountHo
 			return tx.Where("account_id = ?", in.AccountID).First(&hold).Error
 		}
 
-		tiers, priceMap, maxPrice, primaryTierID, effDown, effUp, err := resolveTiersFromGroupIDsTx(tx, in.GroupIDs)
+		tiers, priceMap, maxPrice, primaryTierID, effDown, effUp, err := resolveTiersFromGroupIDsForOwnerTx(tx, in.OwnerUserID, in.GroupIDs)
 		if err != nil {
 			return err
 		}
@@ -903,7 +920,7 @@ func UpdateAccountHoldGroups(db *gorm.DB, accountID int, newGroupIDs []int, acto
 		if hold.State != model.WalletHoldStateActive {
 			return ErrWalletHoldReleased
 		}
-		tiers, newPriceMap, newMax, newPrimary, effDown, effUp, err := resolveTiersFromGroupIDsTx(tx, newGroupIDs)
+		tiers, newPriceMap, newMax, newPrimary, effDown, effUp, err := resolveTiersFromGroupIDsForOwnerTx(tx, hold.OwnerUserID, newGroupIDs)
 		if err != nil {
 			return err
 		}

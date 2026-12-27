@@ -32,9 +32,13 @@ func registerWalletRoutes(api *gin.RouterGroup) {
 	viewer.GET("/topup-requests", listWalletTopupRequestsHandler)
 	viewer.POST("/topup-requests", createWalletTopupRequestHandler)
 	viewer.POST("/preview-hold", previewWalletHoldHandler)
+	viewer.GET("/currency", getWalletCurrencyHandler)
+	viewer.GET("/owner-tier-prices", listOwnerTierPricesHandler)
+	viewer.POST("/owner-tier-prices", setOwnerTierPriceHandler)
 
 	// Super Admin / Panel Owner ONLY routes (explicit HTTP 403 Forbidden on negative tests).
 	admin := w.Group("", requireWalletSuperAdmin())
+	admin.POST("/currency", setWalletCurrencyHandler)
 	admin.POST("/tiers", createWalletTierHandler)
 	admin.PUT("/tiers/:id", updateWalletTierHandler)
 	admin.DELETE("/tiers/:id", deleteWalletTierHandler)
@@ -609,3 +613,192 @@ func previewWalletHoldHandler(c *gin.Context) {
 		"tiersJson":         string(rawTierSnap),
 	}, nil)
 }
+
+var supportedWalletCurrencies = []string{
+	"USD", "IRT", "RUB", "TRY", "EUR", "GBP", "AED", "CNY", "JPY", "BRL", "UAH", "IDR", "VND", "EGP",
+}
+
+func defaultCurrencyForLang(lang string) string {
+	switch strings.ToLower(strings.TrimSpace(lang)) {
+	case "fa-ir", "fa_ir", "fa":
+		return "IRT"
+	case "ru-ru", "ru_ru", "ru":
+		return "RUB"
+	case "tr-tr", "tr_tr", "tr":
+		return "TRY"
+	case "ar-eg", "ar_eg", "ar":
+		return "EGP"
+	case "ja-jp", "ja_jp", "ja":
+		return "JPY"
+	case "pt-br", "pt_br", "pt":
+		return "BRL"
+	case "uk-ua", "uk_ua", "uk":
+		return "UAH"
+	case "id-id", "id_id", "id":
+		return "IDR"
+	case "vi-vn", "vi_vn", "vi":
+		return "VND"
+	case "zh-cn", "zh_cn", "zh-tw", "zh_tw", "zh":
+		return "CNY"
+	case "es-es", "es_es", "es":
+		return "EUR"
+	default:
+		return "USD"
+	}
+}
+
+func isSupportedCurrency(cur string) bool {
+	for _, s := range supportedWalletCurrencies {
+		if s == cur {
+			return true
+		}
+	}
+	return false
+}
+
+func getWalletCurrencyHandler(c *gin.Context) {
+	db := database.GetDB()
+	cur := defaultCurrencyForLang(c.GetString("lang"))
+	if db != nil {
+		var s model.Setting
+		if err := db.Where("key = ?", "panelWalletCurrency").First(&s).Error; err == nil {
+			cand := strings.ToUpper(strings.TrimSpace(s.Value))
+			if isSupportedCurrency(cand) {
+				cur = cand
+			}
+		}
+	}
+	jsonObj(c, gin.H{
+		"currency":       cur,
+		"supported":      supportedWalletCurrencies,
+		"defaultForLang": defaultCurrencyForLang(c.GetString("lang")),
+	}, nil)
+}
+
+func setWalletCurrencyHandler(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	var req struct {
+		Currency string `json:"currency" form:"currency"`
+	}
+	if err := c.ShouldBind(&req); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	cur := strings.ToUpper(strings.TrimSpace(req.Currency))
+	if !isSupportedCurrency(cur) {
+		jsonObj(c, nil, errors.New("unsupported currency"))
+		return
+	}
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var s model.Setting
+		if findErr := tx.Where("key = ?", "panelWalletCurrency").First(&s).Error; findErr == nil {
+			if err := tx.Model(&model.Setting{}).Where("id = ?", s.Id).Update("value", cur).Error; err != nil {
+				return err
+			}
+		} else {
+			if err := tx.Create(&model.Setting{Key: "panelWalletCurrency", Value: cur}).Error; err != nil {
+				return err
+			}
+		}
+		// Keep all plans and wallets aligned to one global panel currency to avoid confusion.
+		if err := tx.Model(&model.GroupTier{}).Where("1 = 1").Update("currency", cur).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.OwnerWallet{}).Where("1 = 1").Update("currency", cur).Error; err != nil {
+			return err
+		}
+		return nil
+	})
+	jsonObj(c, gin.H{"currency": cur}, err)
+}
+
+func canManageOwnerTierPrice(db *gorm.DB, caller *model.User, targetOwnerID int) bool {
+	if caller == nil || targetOwnerID <= 0 {
+		return false
+	}
+	if isWalletSuperAdmin(caller) {
+		return true
+	}
+	if db == nil {
+		return false
+	}
+	var w model.OwnerWallet
+	if err := db.Select("parent_user_id").Where("owner_user_id = ?", targetOwnerID).First(&w).Error; err != nil {
+		return false
+	}
+	return w.ParentUserID == caller.Id
+}
+
+func listOwnerTierPricesHandler(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	caller := session.GetLoginUser(c)
+	ownerID, _ := strconv.Atoi(strings.TrimSpace(c.Query("ownerUserId")))
+	if ownerID <= 0 {
+		ownerID = caller.Id
+	}
+	if ownerID != caller.Id && !canManageOwnerTierPrice(db, caller, ownerID) {
+		c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: "forbidden"})
+		return
+	}
+	var rows []model.OwnerTierPrice
+	if err := db.Where("owner_user_id = ?", ownerID).Order("tier_id ASC").Find(&rows).Error; err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	jsonObj(c, rows, nil)
+}
+
+func setOwnerTierPriceHandler(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	caller := session.GetLoginUser(c)
+	var req struct {
+		OwnerUserID int   `json:"ownerUserId" form:"ownerUserId"`
+		TierID      int   `json:"tierId" form:"tierId"`
+		PricePerGiB int64 `json:"pricePerGib" form:"pricePerGib"`
+	}
+	if err := c.ShouldBind(&req); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	if req.OwnerUserID <= 0 || req.TierID <= 0 || req.PricePerGiB < 0 {
+		jsonObj(c, nil, database.ErrWalletInvalidInput)
+		return
+	}
+	if !canManageOwnerTierPrice(db, caller, req.OwnerUserID) {
+		c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: "only panel owner or direct parent reseller can set custom tier pricing"})
+		return
+	}
+	var row model.OwnerTierPrice
+	err := db.Where("owner_user_id = ? AND tier_id = ?", req.OwnerUserID, req.TierID).First(&row).Error
+	if err == nil {
+		err = db.Model(&model.OwnerTierPrice{}).Where("id = ?", row.ID).Updates(map[string]any{
+			"price_per_gib":  req.PricePerGiB,
+			"set_by_user_id": caller.Id,
+			"updated_at":     time.Now(),
+		}).Error
+		row.PricePerGiB = req.PricePerGiB
+	} else if errors.Is(err, gorm.ErrRecordNotFound) {
+		row = model.OwnerTierPrice{
+			OwnerUserID: req.OwnerUserID,
+			TierID:      req.TierID,
+			PricePerGiB: req.PricePerGiB,
+			SetByUserID: caller.Id,
+			UpdatedAt:   time.Now(),
+		}
+		err = db.Create(&row).Error
+	}
+	jsonObj(c, row, err)
+}
+

@@ -62,6 +62,21 @@ func (GroupTier) TableName() string {
 	return "group_tiers"
 }
 
+// OwnerTierPrice stores an optional per-owner (admin, reseller, or sub-reseller)
+// price-per-GiB override for a GroupTier. When absent, GroupTier.PricePerGiB applies.
+type OwnerTierPrice struct {
+	ID          int       `gorm:"primaryKey;autoIncrement" json:"id"`
+	OwnerUserID int       `gorm:"not null;uniqueIndex:ux_owner_tier_price,priority:1;index" json:"ownerUserId"`
+	TierID      int       `gorm:"not null;uniqueIndex:ux_owner_tier_price,priority:2;index" json:"tierId"`
+	PricePerGiB int64     `gorm:"column:price_per_gib;not null;default:0" json:"pricePerGib"`
+	SetByUserID int       `gorm:"not null;default:0" json:"setByUserId"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+func (OwnerTierPrice) TableName() string {
+	return "owner_tier_prices"
+}
+
 // OwnerWallet stores integer wallet balances, spend/client caps, and sub-reseller tree policy per Admin/Reseller.
 type OwnerWallet struct {
 	ID                  int       `gorm:"primaryKey;autoIncrement" json:"id"`

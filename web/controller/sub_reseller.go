@@ -13,6 +13,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"github.com/mhsanaei/3x-ui/v2/web/entity"
 	"github.com/mhsanaei/3x-ui/v2/web/session"
+	"gorm.io/gorm"
 )
 
 func registerSubResellerRoutes(w *gin.RouterGroup) {
@@ -21,6 +22,8 @@ func registerSubResellerRoutes(w *gin.RouterGroup) {
 
 	// Viewer routes with strict parent/branch isolation inside handlers.
 	v := w.Group("/sub-resellers", requireWalletViewer())
+	v.GET("/settings", getSubResellerSettingsHandler)
+	v.POST("/settings", requireWalletSuperAdmin(), setSubResellerSettingsHandler)
 	v.GET("", listSubResellersHandler)
 	v.POST("", createSubResellerHandler)
 	v.POST("/:childId/transfer", transferSubResellerCreditHandler)
@@ -97,10 +100,57 @@ type createSubResellerForm struct {
 	ParentUserID    int   `json:"parentUserId" form:"parentUserId"`
 }
 
+func isSubResellerFeatureEnabled(db *gorm.DB) bool {
+	if db == nil {
+		return false
+	}
+	var s model.Setting
+	if err := db.Where("key = ?", "subResellerEnabled").First(&s).Error; err != nil {
+		return false // OFF by default
+	}
+	v := strings.ToLower(strings.TrimSpace(s.Value))
+	return v == "true" || v == "1" || v == "yes"
+}
+
+func getSubResellerSettingsHandler(c *gin.Context) {
+	jsonObj(c, gin.H{"enabled": isSubResellerFeatureEnabled(database.GetDB())}, nil)
+}
+
+func setSubResellerSettingsHandler(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	var req struct {
+		Enabled bool `json:"enabled" form:"enabled"`
+	}
+	if err := c.ShouldBind(&req); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	val := "false"
+	if req.Enabled {
+		val = "true"
+	}
+	var s model.Setting
+	var err error
+	if findErr := db.Where("key = ?", "subResellerEnabled").First(&s).Error; findErr == nil {
+		err = db.Model(&model.Setting{}).Where("id = ?", s.Id).Update("value", val).Error
+	} else {
+		err = db.Create(&model.Setting{Key: "subResellerEnabled", Value: val}).Error
+	}
+	jsonObj(c, gin.H{"enabled": req.Enabled}, err)
+}
+
 func createSubResellerHandler(c *gin.Context) {
 	db := database.GetDB()
 	if db == nil {
 		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	if !isSubResellerFeatureEnabled(db) {
+		c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: "ساخت زیرنماینده در تنظیمات پنل غیرفعال است (Sub-reseller creation is disabled in settings)"})
 		return
 	}
 	var f createSubResellerForm
