@@ -188,6 +188,64 @@
     };
   }
 
+  function fileExt(filename) {
+    const name = String(filename || '').trim();
+    const dot = name.lastIndexOf('.');
+    if (dot === -1 || dot === name.length - 1) return 'FILE';
+    return name.slice(dot + 1).toUpperCase().slice(0, 6);
+  }
+
+  function formatBytes(bytes) {
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n <= 0) return '0 B';
+    if (n < 1024) return Math.round(n) + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / (1024 * 1024)).toFixed(2) + ' MB';
+  }
+
+  function classifyConfigFile(filename, label, url) {
+    const s = (filename + ' ' + label + ' ' + url).toLowerCase();
+    if (s.includes('.ovpn') || s.includes('openvpn')) return 'openvpn';
+    if (s.includes('amnezia') || s.includes('-awg-') || s.includes('_awg_') || /\bawg\b/.test(s)) return 'amneziawg';
+    if (s.includes('wireguard') || s.includes('-wg-') || s.includes('_wg_') || /\bwg\b/.test(s)) return 'wireguard';
+    if (s.includes('-gre-') || s.includes('_gre_') || /\bgre\b/.test(s)) return 'gre';
+    if (s.includes('ikev2') || s.includes('.mobileconfig') || s.includes('.crt')) return 'ikev2';
+    return 'other';
+  }
+
+  const fileProtoMeta = {
+    wireguard: {
+      title: 'WireGuard',
+      bg: 'linear-gradient(135deg,#991b1b,#ef4444)',
+      svg: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9"/><path d="M12 7a5 5 0 1 0 5 5"/><circle cx="12" cy="12" r="1.5" fill="#fff"/></svg>',
+    },
+    amneziawg: {
+      title: 'AmneziaWG',
+      bg: 'linear-gradient(135deg,#7c3aed,#a78bfa)',
+      svg: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 5-3.4 8.2-8 9-4.6-.8-8-4-8-9V7l8-4z"/><path d="M9 12h6M12 9v6"/></svg>',
+    },
+    openvpn: {
+      title: 'OpenVPN',
+      bg: 'linear-gradient(135deg,#ea580c,#fb923c)',
+      svg: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="10" r="4"/><path d="M12 14v7M9 21h6"/></svg>',
+    },
+    gre: {
+      title: 'GRE Tunnel',
+      bg: 'linear-gradient(135deg,#0f766e,#2dd4bf)',
+      svg: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4"/></svg>',
+    },
+    ikev2: {
+      title: 'IKEv2',
+      bg: 'linear-gradient(135deg,#059669,#34d399)',
+      svg: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 5-3.4 8.2-8 9-4.6-.8-8-4-8-9V7l8-4z"/><path d="M12 8v4l2.5 2"/></svg>',
+    },
+    other: {
+      title: 'Config Files',
+      bg: 'linear-gradient(135deg,#334155,#64748b)',
+      svg: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></svg>',
+    },
+  };
+
   const app = new Vue({
     delimiters: ['[[', ']]'],
     el: '#app',
@@ -200,6 +258,10 @@
       qrModalVisible: false,
       qrModalTitle: '',
       qrModalValue: '',
+      filesModalVisible: false,
+      filesModalTitle: '',
+      filesModalItems: [],
+      configFilesByProto: { wireguard: [], amneziawg: [], openvpn: [], gre: [], ikev2: [], other: [] },
     },
     async mounted() {
       const tpl = document.getElementById('subscription-data');
@@ -230,22 +292,91 @@
           { match: 'openvpn', bg: 'linear-gradient(135deg,#ea580c,#fb923c)', svg: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="10" r="4"/><path d="M12 14v7M9 21h6"/></svg>' },
           { match: 'softether', bg: 'linear-gradient(135deg,#16a34a,#4ade80)', svg: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18"/></svg>' },
         ];
-        this.$el.querySelectorAll('.sub-native-card > h3').forEach(h => {
-          if (h.querySelector('.sub-proto-badge')) return;
-          const txt = (h.textContent || '').toLowerCase();
-          const hit = nativeIcons.find(i => txt.includes(i.match));
-          if (!hit) return;
-          h.style.display = 'flex';
-          h.style.alignItems = 'center';
-          h.style.gap = '9px';
+        const buckets = { wireguard: [], amneziawg: [], openvpn: [], gre: [], ikev2: [], other: [] };
+        const extractLink = (a) => {
+          const url = a.getAttribute('href') || '';
+          const filename = a.getAttribute('download') || a.getAttribute('title') || (url.split('/').pop() || 'config');
+          const label = (a.textContent || '').replace(/^↓\s*/, '').trim() || filename;
+          return { url, filename, label, sizeText: '' };
+        };
+        this.$el.querySelectorAll('a.sub-config-btn').forEach(a => {
+          const item = extractLink(a);
+          if (!item.url) return;
+          const bucket = classifyConfigFile(item.filename, item.label, item.url);
+          buckets[bucket].push(item);
+        });
+        this.configFilesByProto = buckets;
+
+        const dlLabel = (tpl && tpl.getAttribute('data-download-label')) || 'Download';
+
+        this.$el.querySelectorAll('.sub-native-card').forEach(card => {
+          const h = card.querySelector(':scope > h3');
+          if (h && !h.querySelector('.sub-proto-badge')) {
+            const txt = (h.textContent || '').toLowerCase();
+            const hit = nativeIcons.find(i => txt.includes(i.match));
+            if (hit) {
+              h.style.display = 'flex';
+              h.style.alignItems = 'center';
+              h.style.gap = '9px';
+              const badge = document.createElement('span');
+              badge.className = 'sub-proto-badge';
+              badge.style.background = hit.bg;
+              badge.style.color = '#fff';
+              badge.style.width = '30px';
+              badge.style.height = '30px';
+              badge.innerHTML = hit.svg;
+              h.insertBefore(badge, h.firstChild);
+            }
+          }
+          const links = Array.from(card.querySelectorAll('a.sub-config-btn')).map(extractLink).filter(x => x.url);
+          if (links.length > 0 && !card.querySelector('.sub-smart-dl-bar')) {
+            const bar = document.createElement('div');
+            bar.className = 'sub-actions sub-smart-dl-bar';
+            bar.style.marginTop = '8px';
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'sub-btn sub-btn-primary';
+            btn.style.flex = '1';
+            btn.textContent = '↓ ' + dlLabel + (links.length > 1 ? ' (' + links.length + ')' : '');
+            const title = (h ? h.textContent : 'Config Files').trim();
+            btn.addEventListener('click', () => this.handleProtocolDownload(title, links));
+            bar.appendChild(btn);
+            card.appendChild(bar);
+          }
+        });
+
+        this.$el.querySelectorAll('.sub-file-downloads .sub-config-grid').forEach(grid => {
+          if (grid.previousElementSibling && grid.previousElementSibling.classList.contains('sub-config-group-bar')) return;
+          const links = Array.from(grid.querySelectorAll('a.sub-config-btn')).map(extractLink).filter(x => x.url);
+          if (links.length === 0) return;
+          const protoKey = classifyConfigFile(links[0].filename, links[0].label, links[0].url);
+          const meta = fileProtoMeta[protoKey] || fileProtoMeta.other;
+          const bar = document.createElement('div');
+          bar.className = 'sub-config-group-bar';
+          const left = document.createElement('div');
+          left.className = 'sub-config-group-id';
           const badge = document.createElement('span');
           badge.className = 'sub-proto-badge';
-          badge.style.background = hit.bg;
+          badge.style.background = meta.bg;
           badge.style.color = '#fff';
-          badge.style.width = '30px';
-          badge.style.height = '30px';
-          badge.innerHTML = hit.svg;
-          h.insertBefore(badge, h.firstChild);
+          badge.style.width = '28px';
+          badge.style.height = '28px';
+          badge.innerHTML = meta.svg;
+          const name = document.createElement('span');
+          name.className = 'sub-config-group-title';
+          name.textContent = meta.title;
+          left.appendChild(badge);
+          left.appendChild(name);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'sub-btn sub-btn-primary';
+          btn.style.minHeight = '30px';
+          btn.style.fontSize = '11.5px';
+          btn.textContent = '↓ ' + dlLabel + (links.length > 1 ? ' (' + links.length + ')' : '');
+          btn.addEventListener('click', () => this.handleProtocolDownload(meta.title, links));
+          bar.appendChild(left);
+          bar.appendChild(btn);
+          grid.parentNode.insertBefore(bar, grid);
         });
       } catch (e) { /* ignore */ }
       this._onResize = () => { this.viewportWidth = window.innerWidth; };
@@ -303,6 +434,69 @@
       closeQrModal() {
         this.qrModalVisible = false;
       },
+      filesForLink(link) {
+        const raw = (link || '').toLowerCase();
+        if (!raw.startsWith('wireguard://')) return [];
+        const wgFiles = (this.configFilesByProto && this.configFilesByProto.wireguard) || [];
+        if (wgFiles.length <= 1) return wgFiles;
+        const fragIdx = link.indexOf('#');
+        const remark = fragIdx >= 0 ? decodeURIComponent(link.slice(fragIdx + 1)).trim().toLowerCase() : '';
+        if (remark) {
+          const matched = wgFiles.filter(f => (f.label || '').toLowerCase().includes(remark) || (f.filename || '').toLowerCase().includes(remark));
+          if (matched.length > 0) return matched;
+        }
+        return wgFiles;
+      },
+      triggerDirectDownload(file) {
+        if (!file || !file.url) return;
+        const a = document.createElement('a');
+        a.href = file.url;
+        if (file.filename) a.setAttribute('download', file.filename);
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      },
+      handleProtocolDownload(title, files) {
+        if (!files || files.length === 0) return;
+        if (files.length === 1) {
+          this.triggerDirectDownload(files[0]);
+          return;
+        }
+        this.filesModalTitle = title || 'Config Files';
+        this.filesModalItems = files.map(f => ({
+          url: f.url,
+          filename: f.filename,
+          label: f.label,
+          sizeText: f.sizeText || '...',
+          _src: f,
+        }));
+        this.filesModalVisible = true;
+        this.filesModalItems.forEach(item => {
+          if (item._src && item._src.sizeText) return;
+          const resolveSize = (sizeBytes) => {
+            const formatted = (Number.isFinite(sizeBytes) && sizeBytes > 0) ? formatBytes(sizeBytes) : '—';
+            if (item._src) item._src.sizeText = formatted;
+            this.$set(item, 'sizeText', formatted);
+          };
+          fetch(item.url, { method: 'HEAD', credentials: 'same-origin' })
+            .then(res => {
+              const len = parseInt(res.headers.get('content-length') || '0', 10);
+              if (res.ok && len > 0) {
+                resolveSize(len);
+                return;
+              }
+              return fetch(item.url, { method: 'GET', credentials: 'same-origin' })
+                .then(r => (r.ok ? r.blob() : null))
+                .then(blob => resolveSize(blob ? blob.size : 0));
+            })
+            .catch(() => resolveSize(0));
+        });
+      },
+      closeFilesModal() {
+        this.filesModalVisible = false;
+      },
+      fileExt,
       renderLink,
       copy,
       open,
