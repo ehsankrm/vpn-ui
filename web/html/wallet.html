@@ -722,9 +722,20 @@
             </div>
             <div class="wl-field">
               <label class="wl-label">Sub-Reseller User / کاربر زیرنماینده</label>
-              <a-select v-model="subForm.childUserId" show-search option-filter-prop="children" placeholder="Select user..." style="width:100%;">
+              <a-select v-model="subForm.childUserId" show-search option-filter-prop="children" placeholder="Select user or create new..." style="width:100%;">
+                <a-select-option value="__new__">➕ Create Sub-Reseller / ساخت کاربر جدید</a-select-option>
                 <a-select-option v-for="u in ownerOptions" :key="'src-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
               </a-select>
+            </div>
+            <div v-if="subForm.childUserId === '__new__'" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px;border-radius:8px;border:1px dashed rgba(58,211,186,0.45);background:rgba(0,135,113,0.08);">
+              <div class="wl-field" style="margin-bottom:0;">
+                <label class="wl-label">Username / نام کاربری</label>
+                <a-input v-model="subForm.newUsername" placeholder="sub_ali"></a-input>
+              </div>
+              <div class="wl-field" style="margin-bottom:0;">
+                <label class="wl-label">Password / رمز عبور</label>
+                <a-input-password v-model="subForm.newPassword" placeholder="Min 4 chars"></a-input-password>
+              </div>
             </div>
             <div class="wl-field">
               <label class="wl-label">Allowed Groups / گروه‌های مجاز</label>
@@ -1084,7 +1095,7 @@
       trashedSubResellers: [],
       subAuditRows: [],
       trashRefundMap: {},
-      subForm: { parentUserId: undefined, childUserId: undefined, groupIds: [], groupIdsText: '', maxClients: 0, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', initialAmount: 0 },
+      subForm: { parentUserId: undefined, childUserId: undefined, newUsername: '', newPassword: '', groupIds: [], groupIdsText: '', maxClients: 0, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', initialAmount: 0 },
       transferForm: { parentUserId: undefined, childId: undefined, amount: 0, durationValue: 30, durationUnit: 'day', durationDays: 30 },
       policyForm: { ownerId: undefined, canCreateResellers: true, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', allowedGroupIds: [] },
       policySaving: false,
@@ -1299,9 +1310,20 @@
         if (r3 && r3.success && Array.isArray(r3.obj)) this.subAuditRows = r3.obj;
       },
       async createSubReseller() {
+        const isNew = this.subForm.childUserId === '__new__';
         if (!this.subForm.childUserId) {
-          this.$message.warning('Select a sub-reseller user first.');
+          this.$message.warning('Select a sub-reseller user or create a new one.');
           return;
+        }
+        if (isNew) {
+          if (!this.subForm.newUsername || !this.subForm.newUsername.trim()) {
+            this.$message.warning('نام کاربری زیرنماینده را وارد کنید (Enter username).');
+            return;
+          }
+          if (!this.subForm.newPassword || this.subForm.newPassword.length < 4) {
+            this.$message.warning('رمز عبور باید حداقل ۴ کاراکتر باشد (Password min 4 chars).');
+            return;
+          }
         }
         if (this.isPanelOwner && !this.subForm.parentUserId) {
           this.$message.warning('Select a parent reseller first.');
@@ -1311,7 +1333,9 @@
           ? this.subForm.groupIds.map(n => parseInt(n, 10)).filter(n => n > 0)
           : (this.subForm.groupIdsText || '').split(',').map(x => parseInt(x.trim(), 10)).filter(n => n > 0);
         const payload = {
-          childUserId: Number(this.subForm.childUserId),
+          childUserId: isNew ? 0 : Number(this.subForm.childUserId),
+          newUsername: isNew ? this.subForm.newUsername.trim() : '',
+          newPassword: isNew ? this.subForm.newPassword : '',
           allowedGroupIds: ids,
           maxClients: Number(this.subForm.maxClients) || 0,
           maxDownloadKbps: this.speedToKbps(this.subForm.maxDownloadValue, this.subForm.downUnit),
@@ -1322,23 +1346,29 @@
         }
         const res = await HttpUtil.post('/panel/api/wallet/sub-resellers', payload);
         if (res && res.success) {
+          const targetChildId = (res.obj && res.obj.ownerUserId) ? Number(res.obj.ownerUserId) : Number(this.subForm.childUserId);
           const initAmt = Number(this.subForm.initialAmount) || 0;
-          if (initAmt > 0) {
+          if (initAmt > 0 && targetChildId > 0) {
             const trPayload = { amount: initAmt, durationDays: 0 };
             if (this.isPanelOwner && this.subForm.parentUserId) {
               trPayload.parentUserId = Number(this.subForm.parentUserId);
             }
-            const tr = await HttpUtil.post('/panel/api/wallet/sub-resellers/' + Number(this.subForm.childUserId) + '/transfer', trPayload);
+            const tr = await HttpUtil.post('/panel/api/wallet/sub-resellers/' + targetChildId + '/transfer', trPayload);
             if (!tr || !tr.success) {
               this.$message.error((tr && tr.msg) || 'اعتبار نماینده مورد نظر کم است (Insufficient reseller balance)');
               this.loadAll();
               return;
             }
           }
-          this.$message.success('Created');
+          this.$message.success(isNew ? 'زیرنماینده جدید ساخته شد / Sub-reseller created' : 'Created');
+          this.subForm.childUserId = undefined;
+          this.subForm.newUsername = '';
+          this.subForm.newPassword = '';
           this.subForm.groupIds = [];
           this.subForm.initialAmount = 0;
           this.loadAll();
+        } else if (res && res.msg) {
+          this.$message.error(res.msg);
         }
       },
       async transferSubCredit() {

@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"github.com/mhsanaei/3x-ui/v2/util/crypto"
 	"github.com/mhsanaei/3x-ui/v2/web/entity"
 	"github.com/mhsanaei/3x-ui/v2/web/session"
 	"gorm.io/gorm"
@@ -92,12 +93,14 @@ func listSubResellersHandler(c *gin.Context) {
 }
 
 type createSubResellerForm struct {
-	ChildUserID     int   `json:"childUserId" form:"childUserId"`
-	AllowedGroupIDs []int `json:"allowedGroupIds" form:"allowedGroupIds"`
-	MaxDownloadKbps int64 `json:"maxDownloadKbps" form:"maxDownloadKbps"`
-	MaxUploadKbps   int64 `json:"maxUploadKbps" form:"maxUploadKbps"`
-	MaxClients      int   `json:"maxClients" form:"maxClients"`
-	ParentUserID    int   `json:"parentUserId" form:"parentUserId"`
+	ChildUserID     int    `json:"childUserId" form:"childUserId"`
+	NewUsername     string `json:"newUsername" form:"newUsername"`
+	NewPassword     string `json:"newPassword" form:"newPassword"`
+	AllowedGroupIDs []int  `json:"allowedGroupIds" form:"allowedGroupIds"`
+	MaxDownloadKbps int64  `json:"maxDownloadKbps" form:"maxDownloadKbps"`
+	MaxUploadKbps   int64  `json:"maxUploadKbps" form:"maxUploadKbps"`
+	MaxClients      int    `json:"maxClients" form:"maxClients"`
+	ParentUserID    int    `json:"parentUserId" form:"parentUserId"`
 }
 
 func isSubResellerFeatureEnabled(db *gorm.DB) bool {
@@ -163,6 +166,41 @@ func createSubResellerHandler(c *gin.Context) {
 	if f.ParentUserID > 0 && isWalletSuperAdmin(caller) {
 		parentID = f.ParentUserID
 	}
+	createdUserID := 0
+	if f.ChildUserID <= 0 && strings.TrimSpace(f.NewUsername) != "" {
+		newUsername := strings.TrimSpace(f.NewUsername)
+		if len(f.NewPassword) < 4 {
+			jsonObj(c, nil, errors.New("رمز عبور باید حداقل ۴ کاراکتر باشد (Password must be at least 4 characters)"))
+			return
+		}
+		var dupCount int64
+		if err := db.Model(&model.User{}).Where("LOWER(username) = LOWER(?)", newUsername).Count(&dupCount).Error; err != nil {
+			jsonObj(c, nil, err)
+			return
+		}
+		if dupCount > 0 {
+			jsonObj(c, nil, errors.New("این نام کاربری قبلاً ثبت شده است (Username already exists)"))
+			return
+		}
+		pwHash, err := crypto.HashPasswordAsBcrypt(f.NewPassword)
+		if err != nil {
+			jsonObj(c, nil, err)
+			return
+		}
+		newUser := model.User{
+			Username:     newUsername,
+			Password:     pwHash,
+			Enable:       true,
+			IsReseller:   true,
+			IsSuperAdmin: false,
+		}
+		if err := db.Create(&newUser).Error; err != nil {
+			jsonObj(c, nil, err)
+			return
+		}
+		f.ChildUserID = newUser.Id
+		createdUserID = newUser.Id
+	}
 	child, err := database.CreateSubReseller(db, database.CreateSubResellerInput{
 		ParentUserID:    parentID,
 		ChildUserID:     f.ChildUserID,
@@ -173,9 +211,14 @@ func createSubResellerHandler(c *gin.Context) {
 		ActorUserID:     caller.Id,
 		ActorIsOwner:    isWalletSuperAdmin(caller),
 	})
-	if errors.Is(err, database.ErrSubResellerAccessDenied) {
-		c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: err.Error()})
-		return
+	if err != nil {
+		if createdUserID > 0 {
+			_ = db.Delete(&model.User{}, createdUserID).Error
+		}
+		if errors.Is(err, database.ErrSubResellerAccessDenied) {
+			c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: err.Error()})
+			return
+		}
 	}
 	jsonObj(c, child, err)
 }
