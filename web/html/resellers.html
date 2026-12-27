@@ -23,7 +23,7 @@
                 <a-empty v-if="!resellerModal.roles.length" description='{{ i18n "pages.roles.empty" }}'></a-empty>
                 <a-list :data-source="resellerModal.roles">
                   <a-list-item slot="renderItem" slot-scope="role">
-                    <span>[[ role.name ]]</span>
+                    <span style="color:var(--text,#eef3f9);font-weight:600;">[[ role.name ]]</span>
                     <a-button slot="actions" @click="pgRole.show(role)">{{ i18n "edit" }}</a-button>
                     <a-popconfirm slot="actions" title='{{ i18n "pages.roles.deleteConfirm" }}' @confirm="deleteRole(role)">
                       <a-button type="danger">{{ i18n "delete" }}</a-button>

@@ -108,7 +108,7 @@
       </div>
       <div class="panel-activity-app" v-for="(item, index) in apps" :key="index">
         <label>{{ i18n "pages.activity.platform" }}
-          <select class="ant-input" v-model="item.platform"><option value="android">Android</option><option value="ios">iOS</option></select>
+          <select class="ant-input" v-model="item.platform"><option value="android">Android</option><option value="ios">iOS</option><option value="windows">Windows</option><option value="macos">macOS</option></select>
         </label>
         <label>{{ i18n "pages.activity.appName" }}
           <input class="ant-input" v-model.trim="item.name" maxlength="100" required />

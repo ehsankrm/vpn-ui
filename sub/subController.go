@@ -198,13 +198,17 @@ func (a *SUBController) subs(c *gin.Context) {
 			if err != nil {
 				logger.Warning("Could not load subscription apps:", err)
 			}
-			var androidApps, iosApps []service.SubscriptionApp
+			var androidApps, iosApps, windowsApps, macosApps []service.SubscriptionApp
 			for _, app := range apps {
 				switch app.Platform {
 				case "android":
 					androidApps = append(androidApps, app)
 				case "ios":
 					iosApps = append(iosApps, app)
+				case "windows":
+					windowsApps = append(windowsApps, app)
+				case "macos":
+					macosApps = append(macosApps, app)
 				}
 			}
 			portal := BuildSubPortalData(
@@ -244,6 +248,8 @@ func (a *SUBController) subs(c *gin.Context) {
 				"fairUsePolicies": subscription.scope.fairUsePolicies(),
 				"androidApps":     androidApps,
 				"iosApps":         iosApps,
+				"windowsApps":     windowsApps,
+				"macosApps":       macosApps,
 				"portal":          portal,
 			})
 			return

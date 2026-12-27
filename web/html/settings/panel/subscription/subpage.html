@@ -1273,10 +1273,10 @@
         {{ end }}
 
         <!-- 7. App Downloads -->
-        {{ if or .androidApps .iosApps }}
+        {{ if or .androidApps .iosApps .windowsApps .macosApps }}
         <section class="sub-bento-card">
             <a-divider style="margin-top:0;">{{ i18n "pages.activity.apps" }}</a-divider>
-            <div class="sub-apps">
+            <div class="sub-apps" style="flex-wrap:wrap;">
                 {{ if .androidApps }}
                 <details class="sub-app-menu">
                     <summary><a-icon type="android" aria-hidden="true"></a-icon>Android</summary>
@@ -1287,6 +1287,18 @@
                 <details class="sub-app-menu">
                     <summary><a-icon type="apple" aria-hidden="true"></a-icon>iOS</summary>
                     {{ template "subscription/app-links" .iosApps }}
+                </details>
+                {{ end }}
+                {{ if .windowsApps }}
+                <details class="sub-app-menu">
+                    <summary><a-icon type="windows" aria-hidden="true"></a-icon>Windows</summary>
+                    {{ template "subscription/app-links" .windowsApps }}
+                </details>
+                {{ end }}
+                {{ if .macosApps }}
+                <details class="sub-app-menu">
+                    <summary><a-icon type="desktop" aria-hidden="true"></a-icon>macOS</summary>
+                    {{ template "subscription/app-links" .macosApps }}
                 </details>
                 {{ end }}
             </div>
