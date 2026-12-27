@@ -3854,11 +3854,21 @@ func checkUnallocatedMigratedClientEnable(email string, entry map[string]any) er
 		return nil
 	}
 	var acc model.Account
-	if err := db.Select("id, enable").Where("LOWER(TRIM(email)) = ?", key).First(&acc).Error; err != nil {
+	if err := db.Select("id, enable, owner_admin_id").Where("LOWER(TRIM(email)) = ?", key).First(&acc).Error; err != nil {
 		return nil
 	}
 	if acc.Enable {
 		return nil
+	}
+	// Clients owned by the main admin (panel owner / super admin) never require reseller quota allocation.
+	if acc.OwnerAdminID == 0 {
+		return nil
+	}
+	var owner model.User
+	if err := db.Select("id, is_super_admin, is_panel_owner").Where("id = ?", acc.OwnerAdminID).First(&owner).Error; err == nil {
+		if owner.IsSuperAdmin || owner.IsPanelOwner {
+			return nil
+		}
 	}
 	var allocCount int64
 	if err := db.Model(&model.QuotaAllocation{}).
