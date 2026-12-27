@@ -230,8 +230,8 @@
         </div>
       </div>
 
-      <!-- KPI Bento Cards -->
-      <div class="wl-grid-kpi">
+      <!-- KPI Bento Cards (hidden for unlimited panel owner) -->
+      <div v-if="!isPanelOwner" class="wl-grid-kpi">
         <div class="bo-tile wl-card">
           <div class="wl-kpi-label">
             <span>{{ i18n "pages.wallet.availableBalance" }}</span>
@@ -422,12 +422,12 @@
                 <span style="color:#9db0ca;">Total Cost:</span>
                 <b style="color:#ffa031;">[[ fmtShort(tierCalcTotalCost) ]]</b>
               </div>
-              <div style="display:flex;justify-content:space-between;">
+              <div v-if="!isPanelOwner" style="display:flex;justify-content:space-between;">
                 <span style="color:#9db0ca;">{{ i18n "pages.wallet.previewBalanceAfter" }}:</span>
                 <b :style="{ color: tierCalcCanAfford ? '#3ad3ba' : '#f5222d' }">[[ fmtShort(tierCalcBalanceAfter) ]]</b>
               </div>
             </div>
-            <a-alert v-if="!tierCalcCanAfford" type="error" show-icon message="{{ i18n "pages.wallet.previewFailClosed" }}" style="margin-top:4px;"></a-alert>
+            <a-alert v-if="!isPanelOwner && !tierCalcCanAfford" type="error" show-icon message="{{ i18n "pages.wallet.previewFailClosed" }}" style="margin-top:4px;"></a-alert>
           </div>
           <div v-else style="font-size:12px;color:#9db0ca;">No plans (tiers) created yet.</div>
         </div>
