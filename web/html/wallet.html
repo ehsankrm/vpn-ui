@@ -367,7 +367,7 @@
             </div>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
-            <a-button v-for="gb in [10, 30, 50, 100]" :key="'qr-' + gb" size="small" @click="applyQuickVolume(gb)">+[[ gb ]] GB</a-button>
+            <a-button v-for="gb in [10, 30, 50, 100, 500, 1000, 2000, 5000, 10000]" :key="'qr-' + gb" size="small" @click="applyQuickVolume(gb)">+[[ gb.toLocaleString() ]] GB</a-button>
             <a-button v-for="(sp, idx) in salePresets" :key="'sp-' + idx" size="small" type="primary" ghost @click="applyQuickVolume(sp.gib)">
               [[ sp.name ]] ([[ sp.gib ]] GB)
               <span @click.stop="removeSalePreset(idx)" style="margin-inline-start:4px;opacity:.7;">×</span>
