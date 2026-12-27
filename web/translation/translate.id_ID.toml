@@ -1854,6 +1854,8 @@ brandAdvertisement = "📢 About us and our services"
 "chooseInbound" = "Pilih Inbound"
 
 [pages.admins]
+convertToReseller = "Convert to Reseller"
+convertMode = "Reseller Type"
 "roles" = "Peran administrator"
 "roleName" = "Nama peran"
 "customPermissions" = "Izin khusus"

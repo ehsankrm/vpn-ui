@@ -1854,6 +1854,8 @@ brandAdvertisement = "📢 About us and our services"
 "chooseInbound" = "Escolha um Inbound"
 
 [pages.admins]
+convertToReseller = "Convert to Reseller"
+convertMode = "Reseller Type"
 "roles" = "Funções de administradores"
 "roleName" = "Nome da função"
 "customPermissions" = "Permissões personalizadas"

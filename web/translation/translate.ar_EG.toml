@@ -1855,6 +1855,8 @@ brandAdvertisement = "📢 About us and our services"
 "chooseInbound" = "اختار الإدخال"
 
 [pages.admins]
+convertToReseller = "Convert to Reseller"
+convertMode = "Reseller Type"
 "roles" = "أدوار المسؤولين"
 "roleName" = "اسم الدور"
 "customPermissions" = "أذونات مخصصة"

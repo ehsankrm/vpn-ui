@@ -1854,6 +1854,8 @@ brandAdvertisement = "📢 About us and our services"
 "chooseInbound" = "Виберіть Вхідний"
 
 [pages.admins]
+convertToReseller = "Convert to Reseller"
+convertMode = "Reseller Type"
 "roles" = "Ролі адміністраторів"
 "roleName" = "Назва ролі"
 "customPermissions" = "Індивідуальні дозволи"

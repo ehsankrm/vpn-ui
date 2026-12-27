@@ -75,6 +75,10 @@
                           <a-icon type="swap"></a-icon>
                           <span>{{ i18n "pages.admins.reassign" }}</span>
                         </a-menu-item>
+                        <a-menu-item v-if="isPanelOwner && !admin.isPanelOwner && !admin.isSuperAdmin && admin.id !== currentAdminId" @click="openConvertReseller(admin)">
+                          <a-icon type="user-switch"></a-icon>
+                          <span>{{ i18n "pages.admins.convertToReseller" }}</span>
+                        </a-menu-item>
                         <a-menu-item :disabled="admin.id === currentAdminId || admin.isPanelOwner" @click="delAdmin(admin)">
                           <span :style="{ color: admin.id === currentAdminId ? undefined : 'var(--error)' }">
                             <a-icon type="delete"></a-icon>
@@ -99,6 +103,72 @@
               <a-modal id="admin-role-modal" v-model="roleModal.visible" title="{{ i18n "pages.admins.roles" }}" @ok="saveRole" :confirm-loading="roleModal.loading" :mask-closable="false">
                 <a-form-item label='{{ i18n "pages.admins.roleName" }}'><a-input v-model.trim="roleModal.name" :max-length="100"></a-input></a-form-item>
                 <a-form-item label='{{ i18n "pages.admins.permissions" }}'><a-checkbox-group v-model="roleModal.permissions" style="width:100%"><a-row><a-col :span="24" v-for="slug in allPermissions" :key="slug"><a-checkbox :value="slug">[[ permLabel(slug) ]]</a-checkbox></a-col></a-row></a-checkbox-group></a-form-item>
+              </a-modal>
+              <a-modal id="convert-reseller-modal"
+                v-model="convertModal.visible"
+                :title="convertModal.title"
+                :confirm-loading="convertModal.loading"
+                :mask-closable="false"
+                @ok="submitConvertReseller">
+                <a-form layout="vertical">
+                  <a-form-item label='{{ i18n "pages.admins.convertMode" }}'>
+                    <a-radio-group v-model="convertModal.mode" button-style="solid">
+                      <a-radio-button value="quota">GB Quota</a-radio-button>
+                      <a-radio-button value="wallet">Wallet (IRT / USD)</a-radio-button>
+                    </a-radio-group>
+                  </a-form-item>
+                  <template v-if="convertModal.mode === 'quota'">
+                    <a-row :gutter="8">
+                      <a-col :span="12">
+                        <a-form-item label='{{ i18n "quotaDash.initialCredit" }} (GiB)'>
+                          <a-input-number v-model="convertModal.creditGiB" :min="0" :step="10" style="width:100%"></a-input-number>
+                        </a-form-item>
+                      </a-col>
+                      <a-col :span="12">
+                        <a-form-item label='{{ i18n "pages.wallet.maxClients" }}'>
+                          <a-input-number v-model="convertModal.maxClients" :min="0" style="width:100%"></a-input-number>
+                        </a-form-item>
+                      </a-col>
+                    </a-row>
+                    <a-form-item label='{{ i18n "pages.groups.title" }}'>
+                      <div style="max-height:130px;overflow-y:auto;border:1px solid var(--border,#2c3950);border-radius:8px;padding:8px;">
+                        <a-checkbox-group v-model="convertModal.groupIds" style="display:flex;flex-wrap:wrap;gap:8px;">
+                          <a-checkbox v-for="g in allGroups" :key="'cv-g-' + g.id" :value="g.id">[[ g.name ]] (#[[ g.id ]])</a-checkbox>
+                        </a-checkbox-group>
+                      </div>
+                    </a-form-item>
+                  </template>
+                  <template v-else>
+                    <a-row :gutter="8">
+                      <a-col :span="8">
+                        <a-form-item label='Currency'>
+                          <a-select v-model="convertModal.currency" style="width:100%">
+                            <a-select-option value="IRT">IRT</a-select-option>
+                            <a-select-option value="USD">USD</a-select-option>
+                          </a-select>
+                        </a-form-item>
+                      </a-col>
+                      <a-col :span="8">
+                        <a-form-item label='{{ i18n "pages.wallet.amount" }}'>
+                          <a-input-number v-model="convertModal.walletAmount" :min="0" style="width:100%"></a-input-number>
+                        </a-form-item>
+                      </a-col>
+                      <a-col :span="8">
+                        <a-form-item label='{{ i18n "pages.wallet.maxClients" }}'>
+                          <a-input-number v-model="convertModal.maxClients" :min="0" style="width:100%"></a-input-number>
+                        </a-form-item>
+                      </a-col>
+                    </a-row>
+                  </template>
+                  <a-form-item label='{{ i18n "pages.admins.permissions" }}'>
+                    <div style="display:flex;flex-direction:column;gap:6px;">
+                      <a-checkbox v-model="convertModal.allowOverview">{{ i18n "menu.dashboard" }}</a-checkbox>
+                      <a-checkbox v-model="convertModal.allowOverviewManage">{{ i18n "menu.dashboard" }} (Manage)</a-checkbox>
+                      <a-checkbox v-model="convertModal.allowFreezeClient">{{ i18n "pages.admins.freezeClient" }}</a-checkbox>
+                      <a-checkbox v-model="convertModal.allowClientActivity">{{ i18n "pages.activity.clientConnections" }}</a-checkbox>
+                    </div>
+                  </a-form-item>
+                </a-form>
               </a-modal>
             </a-col>
           </a-row>
@@ -136,6 +206,13 @@
       roles: [],
       isPanelOwner: {{ if .perms.panelOwner }}true{{ else }}false{{ end }},
       roleModal: {visible:false,loading:false,id:0,name:'',permissions:[]},
+      convertModal: {
+        visible: false, loading: false, id: 0, title: '',
+        mode: 'quota', creditGiB: 100, maxClients: 0, groupIds: [],
+        currency: 'IRT', walletAmount: 0,
+        allowOverview: false, allowOverviewManage: false,
+        allowFreezeClient: false, allowClientActivity: false,
+      },
       roleColumns:[
         {title:'{{ i18n "pages.admins.roleName" }}',dataIndex:'name'},
         {title:'{{ i18n "pages.admins.permissions" }}',scopedSlots:{customRender:'rolePermissions'}},
@@ -169,6 +246,53 @@
           const msg=await HttpUtil.post(role.id ? '/panel/admins/roles/update/'+role.id : '/panel/admins/roles/add',{name:role.name,permissions:role.permissions.length ? role.permissions : ['']});
           if (msg && msg.success) {role.visible=false;await Promise.all([this.loadRoles(),this.loadAdmins()]);}
         } finally {role.loading=false;}
+      },
+      openConvertReseller(admin) {
+        this.convertModal = {
+          visible: true,
+          loading: false,
+          id: admin.id,
+          title: '{{ i18n "pages.admins.convertToReseller" }}: ' + admin.username,
+          mode: 'quota',
+          creditGiB: 100,
+          maxClients: 0,
+          groupIds: [],
+          currency: 'IRT',
+          walletAmount: 0,
+          allowOverview: false,
+          allowOverviewManage: false,
+          allowFreezeClient: false,
+          allowClientActivity: false,
+        };
+      },
+      async submitConvertReseller() {
+        const cm = this.convertModal;
+        if (!cm.id || cm.loading) return;
+        cm.loading = true;
+        try {
+          const res = await axios.post('/panel/admins/convert-to-reseller/' + cm.id, {
+            mode: cm.mode,
+            creditGiB: Number(cm.creditGiB) || 0,
+            maxClients: Number(cm.maxClients) || 0,
+            groupIds: Array.isArray(cm.groupIds) ? cm.groupIds.map(Number) : [],
+            currency: cm.currency || 'IRT',
+            walletAmount: Number(cm.walletAmount) || 0,
+            allowOverview: !!cm.allowOverview,
+            allowOverviewManage: !!cm.allowOverviewManage,
+            allowFreezeClient: !!cm.allowFreezeClient,
+            allowClientActivity: !!cm.allowClientActivity,
+          });
+          const msg = res && res.data ? res.data : res;
+          if (msg && msg.success) {
+            cm.visible = false;
+            this.$message.success('Converted to reseller');
+            await this.loadAdmins(true);
+          } else if (msg && msg.msg) {
+            this.$message.error(msg.msg);
+          }
+        } finally {
+          cm.loading = false;
+        }
       },
       deleteRole(role) {
         this.$confirm({title:'{{ i18n "pages.admins.roleDeleteConfirm" }}',content:role.name,okText:'{{ i18n "delete" }}',cancelText:'{{ i18n "cancel" }}',onOk:async()=>{

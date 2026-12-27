@@ -210,6 +210,20 @@
                       <div>{{ i18n "quotaDash.speedUpDown" }}: <b>[[ fmtMbps(q.speedLimitUpBytesPerSecond) ]]</b> / <b>[[ fmtMbps(q.speedLimitDownBytesPerSecond) ]]</b> <span class="bo-muted">([[ fmtBytes(q.speedLimitUpBytesPerSecond) ]]/s / [[ fmtBytes(q.speedLimitDownBytesPerSecond) ]]/s)</span></div>
                       <div>{{ i18n "quotaDash.autoRenew" }}: <b>[[ q.autoRenewEnabled ? ('{{ i18n "quotaDash.on" }} (' + q.autoRenewCount + '/' + (q.autoRenewLimit || '∞') + ')') : '{{ i18n "quotaDash.off" }}' ]]</b></div>
                       <div class="bo-muted">{{ i18n "quotaDash.start" }}: [[ fmtUnix(q.startsAt) ]] | {{ i18n "quotaDash.expires" }}: [[ fmtUnix(q.expiresAt) ]]</div>
+                      <div style="margin-top:8px;" v-if="q.initialCreditBytes > 0">
+                        <div style="display:flex;justify-content:space-between;font-size:11px;" class="bo-muted">
+                          <span>{{ i18n "quotaDash.consumed" }}</span>
+                          <span>[[ Math.min(100, Math.round((q.consumedBytes / q.initialCreditBytes) * 100)) ]]%</span>
+                        </div>
+                        <a-progress :percent="Math.min(100, Math.round((q.consumedBytes / q.initialCreditBytes) * 100))" :show-info="false" size="small" :stroke-color="(q.consumedBytes / q.initialCreditBytes) >= 0.85 ? '#ffa031' : '#3ad3ba'"></a-progress>
+                      </div>
+                      <div style="margin-top:4px;" v-if="q.maxClients > 0">
+                        <div style="display:flex;justify-content:space-between;font-size:11px;" class="bo-muted">
+                          <span>{{ i18n "quotaDash.clients" }}</span>
+                          <span>[[ q.clientCount ]] / [[ q.maxClients ]]</span>
+                        </div>
+                        <a-progress :percent="Math.min(100, Math.round((q.clientCount / q.maxClients) * 100))" :show-info="false" size="small" :stroke-color="(q.clientCount / q.maxClients) >= 0.85 ? '#ffa031' : '#529fff'"></a-progress>
+                      </div>
                     </div>
                     <div :style="{ marginTop: '10px', display: 'flex', justifyContent: 'flex-end', gap: '8px' }">
                       <a-button size="small" icon="eye" @click="openQuotaDetails(q)">{{ i18n "quotaDash.details" }}</a-button>

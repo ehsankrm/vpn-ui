@@ -1854,6 +1854,8 @@ brandAdvertisement = "📢 About us and our services"
 "chooseInbound" = "インバウンドを選択"
 
 [pages.admins]
+convertToReseller = "Convert to Reseller"
+convertMode = "Reseller Type"
 "roles" = "管理者ロール"
 "roleName" = "ロール名"
 "customPermissions" = "個別の権限"

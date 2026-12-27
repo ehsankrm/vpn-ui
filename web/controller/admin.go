@@ -1,12 +1,18 @@
 package controller
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
+	"time"
 
+	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"github.com/mhsanaei/3x-ui/v2/web/service"
 	"github.com/mhsanaei/3x-ui/v2/web/session"
+	"gorm.io/gorm"
 
 	"github.com/gin-gonic/gin"
 )
@@ -95,6 +101,7 @@ func (a *AdminController) initRouter(g *gin.RouterGroup) {
 	g.POST("/update/:id", a.update)
 	g.POST("/del/:id", a.del)
 	g.POST("/reassign/:from/:to", a.reassign)
+	g.POST("/convert-to-reseller/:id", requirePanelOwner(), a.convertToReseller)
 }
 
 func (a *AdminController) list(c *gin.Context) {
@@ -281,3 +288,193 @@ func adminRoleResult(c *gin.Context, err error) {
 	}
 	jsonMsg(c, "", err)
 }
+
+func (a *AdminController) convertToReseller(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonMsg(c, "", errors.New("database unavailable"))
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		jsonMsg(c, "", service.ErrAdminNotFound)
+		return
+	}
+	var req struct {
+		Mode                string  `json:"mode"` // "quota" | "wallet"
+		AllowOverview       bool    `json:"allowOverview"`
+		AllowOverviewManage bool    `json:"allowOverviewManage"`
+		AllowFreezeClient   bool    `json:"allowFreezeClient"`
+		AllowClientActivity bool    `json:"allowClientActivity"`
+		DaysPerGB           int     `json:"daysPerGb"`
+		MinCreateGB         int     `json:"minCreateGb"`
+		MinAddGB            int     `json:"minAddGb"`
+		MaxClients          int     `json:"maxClients"`
+		CreditGiB           float64 `json:"creditGiB"`
+		GroupIDs            []int   `json:"groupIds"`
+		Currency            string  `json:"currency"` // "IRT" | "USD"
+		WalletAmount        int64   `json:"walletAmount"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonMsg(c, "", err)
+		return
+	}
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	if mode != "quota" && mode != "wallet" {
+		jsonMsg(c, "", errors.New("mode must be 'quota' or 'wallet'"))
+		return
+	}
+	if req.CreditGiB < 0 || req.WalletAmount < 0 || req.MaxClients < 0 {
+		jsonMsg(c, "", errors.New("numeric values must be non-negative"))
+		return
+	}
+	caller := session.GetLoginUser(c)
+	now := time.Now().Unix()
+
+	err = db.Transaction(func(tx *gorm.DB) error {
+		var u model.User
+		if err := tx.First(&u, id).Error; err != nil {
+			return err
+		}
+		if u.IsPanelOwner || u.IsSuperAdmin {
+			return service.ErrProtectedAdmin
+		}
+		if u.IsReseller {
+			return errors.New("user is already a reseller")
+		}
+		// Convert user role cleanly: strip admin role mask and mark as reseller.
+		updates := map[string]any{
+			"is_reseller":           true,
+			"is_super_admin":        false,
+			"admin_role_id":         nil,
+			"permissions":           0,
+			"allow_freeze_client":   req.AllowFreezeClient,
+			"allow_client_activity": req.AllowClientActivity,
+		}
+		if err := tx.Model(&model.User{}).Where("id = ?", u.Id).Updates(updates).Error; err != nil {
+			return err
+		}
+
+		allowanceBytes := int64(0)
+		if mode == "quota" {
+			allowanceBytes = int64(req.CreditGiB * float64(1<<30))
+		}
+		prof := model.ResellerProfile{
+			UserId:              u.Id,
+			AllowanceBytes:      allowanceBytes,
+			SpentBytes:          0,
+			Unlimited:           false,
+			DaysPerGB:           req.DaysPerGB,
+			MinCreateGB:         req.MinCreateGB,
+			MinAddGB:            req.MinAddGB,
+			AllowOverview:       req.AllowOverview,
+			AllowOverviewManage: req.AllowOverviewManage,
+			CreatedBy:           caller.Id,
+		}
+		if err := tx.Create(&prof).Error; err != nil {
+			return err
+		}
+
+		// Sync group grants on user_groups if provided.
+		seen := map[int]bool{}
+		cleanGroups := make([]int, 0, len(req.GroupIDs))
+		for _, gid := range req.GroupIDs {
+			if gid <= 0 || seen[gid] {
+				continue
+			}
+			seen[gid] = true
+			cleanGroups = append(cleanGroups, gid)
+		}
+
+		if mode == "quota" {
+			primaryGroupID := 0
+			if len(cleanGroups) > 0 {
+				primaryGroupID = cleanGroups[0]
+			}
+			q := model.Quota{
+				OwnerUserID: u.Id,
+				Name:        fmt.Sprintf("reseller-%s-initial", u.Username),
+				GroupID:     primaryGroupID,
+				MaxClients:  req.MaxClients,
+				State:       "active",
+				CreatedBy:   caller.Id,
+				CreatedAt:   now,
+				UpdatedAt:   now,
+			}
+			if err := tx.Create(&q).Error; err != nil {
+				return err
+			}
+			for _, gid := range cleanGroups {
+				if err := tx.Create(&model.QuotaGroupScope{
+					QuotaID:   q.Id,
+					GroupID:   gid,
+					CreatedAt: now,
+				}).Error; err != nil {
+					return err
+				}
+			}
+			if allowanceBytes > 0 {
+				lot := model.QuotaCreditLot{
+					LotKey:          fmt.Sprintf("convert-admin-%d-%d", u.Id, time.Now().UnixNano()),
+					QuotaID:         q.Id,
+					OwnerUserID:     u.Id,
+					GrantedByUserID: caller.Id,
+					GrantedBytes:    allowanceBytes,
+					AvailableBytes:  allowanceBytes,
+					State:           "available",
+					CreatedAt:       now,
+				}
+				if err := tx.Create(&lot).Error; err != nil {
+					return err
+				}
+				if err := tx.Create(&model.QuotaLedgerEntry{
+					IdempotencyKey: fmt.Sprintf("convert-admin-grant:%d:%d", u.Id, lot.Id),
+					OwnerUserID:    u.Id,
+					QuotaID:        q.Id,
+					CreditLotID:    lot.Id,
+					EntryType:      "lot_grant",
+					DeltaBytes:     allowanceBytes,
+					MetadataJSON:   fmt.Sprintf(`{"source":"admin_to_reseller","by":%d}`, caller.Id),
+					CreatedAt:      now,
+				}).Error; err != nil {
+					return err
+				}
+			}
+		} else {
+			cur := strings.ToUpper(strings.TrimSpace(req.Currency))
+			if cur != "USD" {
+				cur = "IRT"
+			}
+			w := model.OwnerWallet{
+				OwnerUserID:      u.Id,
+				Currency:         cur,
+				AvailableBalance: req.WalletAmount,
+				MaxClients:       req.MaxClients,
+			}
+			if err := tx.Create(&w).Error; err != nil {
+				return err
+			}
+			if req.WalletAmount > 0 {
+				if err := tx.Create(&model.WalletLedger{
+					IdempotencyKey: fmt.Sprintf("convert-admin-wallet:%d:%d", u.Id, time.Now().UnixNano()),
+					OwnerUserID:    u.Id,
+					EventType:      model.WalletLedgerTopup,
+					Amount:         req.WalletAmount,
+					BalanceAfter:   req.WalletAmount,
+					HeldAfter:      0,
+					ActorUserID:    caller.Id,
+					Note:           "Initial balance on admin-to-reseller conversion",
+				}).Error; err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		adminRoleResult(c, err)
+		return
+	}
+	jsonObj(c, gin.H{"converted": true, "userId": id, "mode": mode}, nil)
+}
+

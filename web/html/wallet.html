@@ -275,6 +275,7 @@
             <span style="font-size:11.5px;opacity:.75;margin-inline-end:6px;">{{ i18n "pages.wallet.linkedGroups" }}:</span>
             <span v-if="!tier.groups || !tier.groups.length" style="font-size:11.5px;opacity:.6;">{{ i18n "pages.wallet.noGroupsLinked" }}</span>
             <a-tag v-for="g in tier.groups" :key="g.id" color="blue">[[ g.name ]] (#[[ g.id ]])</a-tag>
+            <a-button v-if="isPanelOwner" size="small" icon="edit" @click.stop="openEditTier(tier)">{{ i18n "edit" }}</a-button>
           </div>
         </div>
       </div>
@@ -349,12 +350,24 @@
               <a-select-option value="eco">Eco</a-select-option>
               <a-select-option value="custom">Custom</a-select-option>
             </a-select>
-            <a-input-number v-model="newTier.pricePerGib" :min="0" placeholder="{{ i18n "pages.wallet.pricePerGib" }}" style="width:100%;margin-bottom:6px;"></a-input-number>
+            <div style="display:flex;gap:6px;margin-bottom:6px;">
+              <a-input-number v-model="newTier.pricePerGib" :min="0" placeholder="{{ i18n "pages.wallet.pricePerGib" }}" style="width:65%;"></a-input-number>
+              <a-select v-model="newTier.currency" style="width:35%;">
+                <a-select-option value="IRT">IRT</a-select-option>
+                <a-select-option value="USD">USD</a-select-option>
+              </a-select>
+            </div>
             <div style="display:flex;gap:6px;margin-bottom:6px;">
               <a-input-number v-model="newTier.maxDownloadKbps" :min="0" placeholder="Down kbps" style="width:50%;"></a-input-number>
               <a-input-number v-model="newTier.maxUploadKbps" :min="0" placeholder="Up kbps" style="width:50%;"></a-input-number>
             </div>
             <a-input-number v-model="newTier.maxClients" :min="0" placeholder="{{ i18n "pages.wallet.maxClients" }}" style="width:100%;margin-bottom:8px;"></a-input-number>
+            <div style="margin-bottom:8px;max-height:110px;overflow-y:auto;border:1px solid #2c3950;border-radius:8px;padding:6px 8px;">
+              <div style="font-size:11.5px;opacity:.75;margin-bottom:4px;">{{ i18n "pages.wallet.linkedGroups" }}:</div>
+              <a-checkbox-group v-model="newTier.groupIds" style="display:flex;flex-wrap:wrap;gap:6px;">
+                <a-checkbox v-for="g in walletGroups" :key="'nt-g-' + g.id" :value="g.id">[[ g.name ]] (#[[ g.id ]])</a-checkbox>
+              </a-checkbox-group>
+            </div>
             <a-button type="primary" block @click="createTier">{{ i18n "pages.wallet.save" }}</a-button>
           </div>
 
@@ -469,6 +482,70 @@
         </a-tabs>
       </div>
 </div>
+      <a-modal id="wallet-edit-tier-modal"
+        title='{{ i18n "pages.wallet.tierName" }}'
+        :visible="editTier.visible"
+        :confirm-loading="editTier.saving"
+        ok-text='{{ i18n "pages.wallet.save" }}'
+        cancel-text='{{ i18n "cancel" }}'
+        :class="themeSwitcher.currentTheme"
+        :mask-closable="false"
+        @ok="saveEditTier"
+        @cancel="editTier.visible = false">
+        <a-form layout="vertical">
+          <a-form-item label='{{ i18n "pages.wallet.tierName" }}'>
+            <a-input v-model="editTier.name"></a-input>
+          </a-form-item>
+          <a-row :gutter="8">
+            <a-col :span="12">
+              <a-form-item label='Badge'>
+                <a-select v-model="editTier.badgeKey" style="width:100%;">
+                  <a-select-option value="gold">Gold</a-select-option>
+                  <a-select-option value="silver">Silver</a-select-option>
+                  <a-select-option value="bronze">Bronze</a-select-option>
+                  <a-select-option value="eco">Eco</a-select-option>
+                  <a-select-option value="custom">Custom</a-select-option>
+                </a-select>
+              </a-form-item>
+            </a-col>
+            <a-col :span="12">
+              <a-form-item label='Currency'>
+                <a-select v-model="editTier.currency" style="width:100%;">
+                  <a-select-option value="IRT">IRT</a-select-option>
+                  <a-select-option value="USD">USD</a-select-option>
+                </a-select>
+              </a-form-item>
+            </a-col>
+          </a-row>
+          <a-form-item label='{{ i18n "pages.wallet.pricePerGib" }}'>
+            <a-input-number v-model="editTier.pricePerGib" :min="0" style="width:100%;"></a-input-number>
+          </a-form-item>
+          <a-row :gutter="8">
+            <a-col :span="8">
+              <a-form-item label='Down kbps'>
+                <a-input-number v-model="editTier.maxDownloadKbps" :min="0" style="width:100%;"></a-input-number>
+              </a-form-item>
+            </a-col>
+            <a-col :span="8">
+              <a-form-item label='Up kbps'>
+                <a-input-number v-model="editTier.maxUploadKbps" :min="0" style="width:100%;"></a-input-number>
+              </a-form-item>
+            </a-col>
+            <a-col :span="8">
+              <a-form-item label='{{ i18n "pages.wallet.maxClients" }}'>
+                <a-input-number v-model="editTier.maxClients" :min="0" style="width:100%;"></a-input-number>
+              </a-form-item>
+            </a-col>
+          </a-row>
+          <a-form-item label='{{ i18n "pages.wallet.linkedGroups" }}'>
+            <div style="max-height:150px;overflow-y:auto;border:1px solid #2c3950;border-radius:8px;padding:8px;">
+              <a-checkbox-group v-model="editTier.groupIds" style="display:flex;flex-wrap:wrap;gap:8px;">
+                <a-checkbox v-for="g in walletGroups" :key="'et-g-' + g.id" :value="g.id">[[ g.name ]] (#[[ g.id ]])</a-checkbox>
+              </a-checkbox-group>
+            </div>
+          </a-form-item>
+        </a-form>
+      </a-modal>
 {{ template "page/shell_end" . }}
 
 {{ template "page/body_scripts" .}}
@@ -508,7 +585,9 @@
       previewResult: null,
       topupReq: { amount: 1000000, durationDays: 30, trackingCode: '', note: '' },
       pendingRequests: [],
-      newTier: { name: '', badgeKey: 'gold', colorHex: '#d48806', pricePerGib: 20000, maxDownloadKbps: 0, maxUploadKbps: 0, maxClients: 0 },
+      newTier: { name: '', badgeKey: 'gold', colorHex: '#d48806', currency: 'IRT', pricePerGib: 20000, maxDownloadKbps: 0, maxUploadKbps: 0, maxClients: 0, groupIds: [] },
+      editTier: { visible: false, saving: false, id: 0, name: '', badgeKey: 'gold', colorHex: '#d48806', currency: 'IRT', pricePerGib: 0, maxDownloadKbps: 0, maxUploadKbps: 0, maxClients: 0, groupIds: [] },
+      walletGroups: [],
       adminTopup: { ownerUserId: 1, amount: 1000000, durationDays: 30, mode: 'active' },
       subResellers: [],
       trashedSubResellers: [],
@@ -583,6 +662,12 @@
           if (reqRes && reqRes.success && Array.isArray(reqRes.obj)) {
             this.pendingRequests = reqRes.obj.filter(x => x.state === 'pending');
           }
+          if (this.isPanelOwner) {
+            const grpRes = await HttpUtil.get('/panel/api/wallet/groups');
+            if (grpRes && grpRes.success && Array.isArray(grpRes.obj)) {
+              this.walletGroups = grpRes.obj;
+            }
+          }
         } finally {
           this.loading = false;
         }
@@ -655,10 +740,43 @@
         }
       },
       async createTier() {
-        const res = await HttpUtil.post('/panel/api/wallet/tiers', this.newTier);
+        const res = await HttpUtil.post('/panel/api/wallet/tiers', Object.assign({}, this.newTier, { syncGroups: true }));
         if (res && res.success) {
           this.$message.success('Tier created');
+          this.newTier.groupIds = [];
           this.loadAll();
+        }
+      },
+      openEditTier(tier) {
+        this.editTier = {
+          visible: true,
+          saving: false,
+          id: tier.id,
+          name: tier.name || '',
+          badgeKey: tier.badgeKey || 'custom',
+          colorHex: tier.colorHex || '#3ad3ba',
+          currency: tier.currency || 'IRT',
+          pricePerGib: Number(tier.pricePerGib) || 0,
+          maxDownloadKbps: Number(tier.maxDownloadKbps) || 0,
+          maxUploadKbps: Number(tier.maxUploadKbps) || 0,
+          maxClients: Number(tier.maxClients) || 0,
+          groupIds: Array.isArray(tier.groups) ? tier.groups.map(g => g.id) : [],
+        };
+      },
+      async saveEditTier() {
+        if (!this.editTier.id) return;
+        this.editTier.saving = true;
+        try {
+          const payload = Object.assign({}, this.editTier, { syncGroups: true });
+          const res = await axios.put('/panel/api/wallet/tiers/' + this.editTier.id, payload);
+          const msg = res && res.data ? res.data : res;
+          if (msg && msg.success) {
+            this.$message.success('Tier updated');
+            this.editTier.visible = false;
+            this.loadAll();
+          }
+        } finally {
+          this.editTier.saving = false;
         }
       },
       async submitAdminTopup() {

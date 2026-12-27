@@ -1646,6 +1646,8 @@ brandAdvertisement = "📢 معرفی و خدمات ما"
 "chooseInbound" = "یک ورودی انتخاب کنید"
 
 [pages.admins]
+convertToReseller = "تبدیل به نماینده"
+convertMode = "نوع نمایندگی"
 "roles" = "نقش‌های ادمین"
 "roleName" = "نام نقش"
 "customPermissions" = "مجوزهای اختصاصی"

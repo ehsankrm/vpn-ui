@@ -1855,6 +1855,8 @@ brandAdvertisement = "📢 About us and our services"
 "chooseInbound" = "Выберите входящее подключение"
 
 [pages.admins]
+convertToReseller = "Convert to Reseller"
+convertMode = "Reseller Type"
 "roles" = "Роли администраторов"
 "roleName" = "Название роли"
 "customPermissions" = "Индивидуальные разрешения"

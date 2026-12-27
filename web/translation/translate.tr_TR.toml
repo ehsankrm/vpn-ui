@@ -1854,6 +1854,8 @@ brandAdvertisement = "📢 About us and our services"
 "chooseInbound" = "Bir Gelen Seçin"
 
 [pages.admins]
+convertToReseller = "Convert to Reseller"
+convertMode = "Reseller Type"
 "roles" = "Yönetici rolleri"
 "roleName" = "Rol adı"
 "customPermissions" = "Özel izinler"

@@ -1855,6 +1855,8 @@ brandAdvertisement = "📢 About us and our services"
 "chooseInbound" = "选择一个入站"
 
 [pages.admins]
+convertToReseller = "Convert to Reseller"
+convertMode = "Reseller Type"
 "roles" = "管理员角色"
 "roleName" = "角色名称"
 "customPermissions" = "自定义权限"

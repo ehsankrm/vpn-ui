@@ -1855,6 +1855,8 @@ brandAdvertisement = "📢 About us and our services"
 "chooseInbound" = "Chọn một Inbound"
 
 [pages.admins]
+convertToReseller = "Convert to Reseller"
+convertMode = "Reseller Type"
 "roles" = "Vai trò quản trị viên"
 "roleName" = "Tên vai trò"
 "customPermissions" = "Quyền tùy chỉnh"

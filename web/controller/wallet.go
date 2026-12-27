@@ -14,6 +14,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"github.com/mhsanaei/3x-ui/v2/web/entity"
 	"github.com/mhsanaei/3x-ui/v2/web/session"
+	"gorm.io/gorm"
 )
 
 // registerWalletRoutes registers all v1.1.6 Tiered Group Wallet Billing routes.
@@ -37,6 +38,7 @@ func registerWalletRoutes(api *gin.RouterGroup) {
 	admin.POST("/tiers", createWalletTierHandler)
 	admin.PUT("/tiers/:id", updateWalletTierHandler)
 	admin.DELETE("/tiers/:id", deleteWalletTierHandler)
+	admin.GET("/groups", listWalletGroupsHandler)
 	admin.POST("/groups/:groupId/tier", assignGroupTierHandler)
 	admin.POST("/topup", topupWalletBatchHandler)
 	admin.POST("/batches/:id/cancel", cancelQueuedBatchHandler)
@@ -172,6 +174,38 @@ type walletTierForm struct {
 	MaxDownloadKbps int64  `json:"maxDownloadKbps" form:"maxDownloadKbps"`
 	MaxUploadKbps   int64  `json:"maxUploadKbps" form:"maxUploadKbps"`
 	MaxClients      int    `json:"maxClients" form:"maxClients"`
+	GroupIDs        []int  `json:"groupIds" form:"groupIds"`
+	SyncGroups      bool   `json:"syncGroups" form:"syncGroups"`
+}
+
+func syncTierGroups(db *gorm.DB, tierID int, groupIDs []int) error {
+	if tierID <= 0 {
+		return nil
+	}
+	want := make(map[int]bool, len(groupIDs))
+	for _, gid := range groupIDs {
+		if gid > 0 {
+			want[gid] = true
+		}
+	}
+	var current []model.ClientGroup
+	if err := db.Select("id, tier_id").Where("tier_id = ?", tierID).Find(&current).Error; err != nil {
+		return err
+	}
+	for _, g := range current {
+		if !want[g.ID] {
+			if err := database.AssignGroupToTier(db, g.ID, nil); err != nil {
+				return err
+			}
+		}
+	}
+	tid := tierID
+	for gid := range want {
+		if err := database.AssignGroupToTier(db, gid, &tid); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func createWalletTierHandler(c *gin.Context) {
@@ -202,6 +236,9 @@ func createWalletTierHandler(c *gin.Context) {
 		MaxClients:      f.MaxClients,
 	}
 	err := database.CreateGroupTier(db, tier)
+	if err == nil && (len(f.GroupIDs) > 0 || f.SyncGroups) {
+		err = syncTierGroups(db, tier.ID, f.GroupIDs)
+	}
 	jsonObj(c, tier, err)
 }
 
@@ -236,7 +273,24 @@ func updateWalletTierHandler(c *gin.Context) {
 		patch["enabled"] = *f.Enabled
 	}
 	updated, err := database.UpdateGroupTier(db, id, patch)
+	if err == nil && (len(f.GroupIDs) > 0 || f.SyncGroups) {
+		err = syncTierGroups(db, id, f.GroupIDs)
+	}
 	jsonObj(c, updated, err)
+}
+
+func listWalletGroupsHandler(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	var groups []model.ClientGroup
+	if err := db.Select("id, name, tier_id").Order("id ASC").Find(&groups).Error; err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	jsonObj(c, groups, nil)
 }
 
 func deleteWalletTierHandler(c *gin.Context) {
