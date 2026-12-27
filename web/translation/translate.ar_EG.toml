@@ -2557,6 +2557,7 @@ theBuiltInWindowsSSTPClientRejectsSelf = "يرفض عميل Windows SSTP الم�
 theNativeWindowsIOSAndroidIKEv2ClientsReject = "يرفض عملاء Windows/iOS/Android IKEv2 الأصليون الشهادات الموقعة ذاتيًا ما لم تقم باستيراد المرجع المصدق (CA) الذي تم إنشاؤه إلى الجذور الموثوقة للجهاز. تفضل شهادة موقعة من CA مرتبطة باسم مضيف للمستخدمين الحقيقيين. هل تريد إنشاء شهادة خادم CA + موقعة ذاتيًا على أي حال؟"
 
 [pages.activity]
+resellerAdminActivity = "Admin / Reseller Activity"
 noHiddenChange = "This entry is not hidden"
 restoreHiddenChange = "Restore to history"
 sessionHistory = "سجل الاتصال"
@@ -2736,6 +2737,7 @@ active = "السرعة المخفّضة مفعلة"
 inactive = "لم يُبلَغ حد الاستهلاك"
 
 [quotaDash]
+stageGMigrate = "Migrate Stage G"
 title = "Financial Quota Dashboard (Ledger-Backed)"
 allOwners = "All Admins / Resellers"
 balanced = "Balanced"

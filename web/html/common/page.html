@@ -183,7 +183,15 @@
           {{ if .me }}<button hidden type="button" class="ant-btn panel-lock-button" id="panel-lock-now" title='{{ i18n "trustedDevice.lock" }}' aria-label='{{ i18n "trustedDevice.lock" }}'><a-icon type="lock" aria-hidden="true"></a-icon></button>{{ end }}
           <h1 class="bo-topbar-title" v-text="pageTitle"></h1>
         </div>
-        {{ if .me }}<panel-activity></panel-activity>{{ end }}
+        <div style="display:flex;align-items:center;gap:8px;">
+          {{ if and .me .perms.panelOwner }}
+          <a class="ant-btn ant-btn-sm" href="{{ .base_path }}panel/activity/changes" style="display:inline-flex;align-items:center;gap:6px;">
+            <a-icon type="audit" aria-hidden="true"></a-icon>
+            <span>{{ i18n "pages.activity.resellerAdminActivity" }}</span>
+          </a>
+          {{ end }}
+          {{ if .me }}<panel-activity></panel-activity>{{ end }}
+        </div>
       </div>
     </header>
     <main class="bo-content">

@@ -160,6 +160,7 @@
                 <template slot="extra">
                   <div :style="{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }">
                     {{if .perms.superAdmin}}
+                    <a-button size="small" type="primary" icon="sync" :loading="quotaDash.migrating" @click="runStageGMigration()">{{ i18n "quotaDash.stageGMigrate" }}</a-button>
                     <a-select v-model="quotaDash.ownerFilter" allow-clear placeholder='{{ i18n "quotaDash.allOwners" }}' style="width: 200px" @change="loadQuotaDashboard()">
                       <a-select-option v-for="o in quotaDash.owners" :key="o.ownerUserId" :value="o.ownerUserId">
                         [[ o.ownerUsername ]] ([[ o.quotaCount ]])
@@ -530,7 +531,7 @@
       // Cascade-or-keep choice for deleting a reseller that still owns accounts;
       // mode defaults to the non-destructive 'keep'.
       del: { visible: false, confirmLoading: false, id: 0, username: '', clientCount: 0, mode: 'keep' },
-      quotaDash: { loading: false, ownerFilter: undefined, quotas: [], owners: [] },
+      quotaDash: { loading: false, migrating: false, ownerFilter: undefined, quotas: [], owners: [] },
       quotaLedger: { visible: false, loading: false, quotaId: 0, quotaName: '', category: 'all', rows: [], more: false, nextBefore: 0 },
       quotaDetails: { visible: false, loading: false, quotaName: '', data: null },
       allocationRenewal: { visible: false, saving: false, quotaId: 0, allocationId: 0, quotaName: '', accountEmail: '', enabled: false, limit: 0, quotaGiB: 0, durationDays: 0, inheritPackage: true },
@@ -588,6 +589,32 @@
           this.quotaDash.quotas = msg.obj.quotas || [];
           this.quotaDash.owners = msg.obj.owners || [];
         }
+      },
+      async runStageGMigration() {
+        this.quotaDash.migrating = true;
+        const preview = await HttpUtil.post('/panel/api/quota/migration/stage-g', { dryRun: true });
+        this.quotaDash.migrating = false;
+        if (!preview || !preview.success || !preview.obj) return;
+        const res = preview.obj;
+        const migrated = res.migratedQuotas ?? 0;
+        const skipped = Array.isArray(res.skipped) ? res.skipped.length : 0;
+        this.$confirm({
+          title: '{{ i18n "quotaDash.stageGMigrate" }}',
+          content: `Dry-run: ${migrated} quota(s) ready, ${skipped} skipped. Apply now?`,
+          class: themeSwitcher.currentTheme,
+          onOk: async () => {
+            this.quotaDash.migrating = true;
+            const applied = await HttpUtil.post('/panel/api/quota/migration/stage-g', {
+              dryRun: false,
+              confirmApply: true,
+              operationKey: 'ui-stage-g-' + Date.now(),
+            });
+            this.quotaDash.migrating = false;
+            if (applied && applied.success) {
+              await this.loadQuotaDashboard();
+            }
+          },
+        });
       },
       openQuotaLedger(q) {
         this.quotaLedger.quotaId = q.quotaId;

@@ -142,10 +142,8 @@
 {{ template "page/head_end" .}}
 
 {{ template "page/body_start" .}}
-<a-layout id="app" v-cloak :class="themeSwitcher.currentTheme + ' wallet-page'">
-  <a-sidebar></a-sidebar>
-  <a-layout id="content-layout">
-    <a-layout-content class="wl-wrap">
+{{ template "page/shell_start" . }}
+<div class="wl-wrap">
       <div class="wl-header">
         <div>
           <h1 class="wl-title">{{ i18n "pages.wallet.title" }}</h1>
@@ -470,17 +468,20 @@
           </a-tab-pane>
         </a-tabs>
       </div>
-    </a-layout-content>
-  </a-layout>
-</a-layout>
+</div>
+{{ template "page/shell_end" . }}
 
 {{ template "page/body_scripts" .}}
+{{ template "component/aSidebar" .}}
+{{ template "component/aThemeSwitch" .}}
 <script>
   const app = new Vue({
     delimiters: ['[[', ']]'],
     el: '#app',
     data: {
       themeSwitcher,
+      pageTitle: '{{ i18n "pages.wallet.title" }}',
+      pageClass: 'wallet-page',
       isPanelOwner: {{ if .is_panel_owner }}true{{ else }}false{{ end }},
       loading: false,
       dashboard: {

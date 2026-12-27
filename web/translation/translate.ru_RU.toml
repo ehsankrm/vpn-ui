@@ -2557,6 +2557,7 @@ theBuiltInWindowsSSTPClientRejectsSelf = "Встроенный клиент Wind
 theNativeWindowsIOSAndroidIKEv2ClientsReject = "Собственные клиенты IKEv2 для Windows/iOS/Android отклоняют самозаверяющие сертификаты, если вы не импортируете сгенерированный центр сертификации в доверенные корни устройства. Предпочитайте сертификат, подписанный центром сертификации, привязанный к имени хоста для реальных пользователей. Все равно создать самозаверяющий сертификат сервера CA +?"
 
 [pages.activity]
+resellerAdminActivity = "Admin / Reseller Activity"
 noHiddenChange = "This entry is not hidden"
 restoreHiddenChange = "Restore to history"
 sessionHistory = "История подключений"
@@ -2736,6 +2737,7 @@ active = "Скорость снижена"
 inactive = "Порог ещё не достигнут"
 
 [quotaDash]
+stageGMigrate = "Migrate Stage G"
 title = "Financial Quota Dashboard (Ledger-Backed)"
 allOwners = "All Admins / Resellers"
 balanced = "Balanced"

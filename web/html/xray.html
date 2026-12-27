@@ -1185,9 +1185,12 @@ if (window.nodeXrayId) axios.interceptors.request.use(config => {
       async deleteOutbound(index) {
         const outbounds = this.templateSettings.outbounds;
         const gone = outbounds[index];
-        if (gone && this.balancersData.some(b => b.strategy === 'gateway' &&
-            [b.primaryTag, ...b.selector, ...(b.gatewaySettings?.emergencyTags || [])].includes(gone.tag))) {
-          this.$message.warning('{{ i18n "pages.xray.balancer.gatewayInUse" }}');
+        const blockingGateways = gone ? this.balancersData.filter(b => b.strategy === 'gateway' &&
+            [b.primaryTag, ...(b.selector || []), ...(b.gatewaySettings?.emergencyTags || [])].includes(gone.tag)) : [];
+        if (blockingGateways.length) {
+          const tags = blockingGateways.map(b => b.tag).filter(Boolean).join(', ');
+          const msg = '{{ i18n "pages.xray.balancer.gatewayInUse" }}';
+          this.$message.warning(tags ? `${msg} (${tags})` : msg);
           return;
         }
         outbounds.splice(index, 1);

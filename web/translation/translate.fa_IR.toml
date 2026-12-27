@@ -2571,6 +2571,7 @@ theBuiltInWindowsSSTPClientRejectsSelf = "سرویس گیرنده Windows SSTP �
 theNativeWindowsIOSAndroidIKEv2ClientsReject = "کلاینت‌های اصلی Windows/iOS/Android IKEv2 گواهی‌های خودامضا را رد می‌کنند مگر اینکه CA تولید شده را به ریشه‌های مورد اعتماد دستگاه وارد کنید. برای کاربران واقعی یک گواهی امضا شده با CA که به نام میزبان متصل شده است را ترجیح دهید. به هر حال یک گواهی CA + سرور با امضای خود ایجاد کنید؟"
 
 [pages.activity]
+resellerAdminActivity = "فعالیت نماینده/ادمین"
 noHiddenChange = "این لاگ پنهان نیست"
 restoreHiddenChange = "بازگرداندن به تاریخچه"
 sessionHistory = "سابقهٔ اتصال"
@@ -2748,6 +2749,7 @@ active = "سرعت کاهش‌یافته فعال است"
 inactive = "مصرف هنوز به آستانه نرسیده است"
 
 [quotaDash]
+stageGMigrate = "مهاجرت Stage G"
 title = "داشبورد سهمیه مالی (مبتنی بر دفتر کل)"
 allOwners = "همه مدیران / نمایندگان"
 balanced = "متعادل"
