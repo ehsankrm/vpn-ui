@@ -848,11 +848,13 @@
       ledgerFilter: 'all',
       ledgerRows: [],
       ledgerColumns: [
-        { title: 'ID', dataIndex: 'id', width: 70 },
-        { title: 'Event', dataIndex: 'eventType', width: 170 },
-        { title: 'Amount', dataIndex: 'amount', width: 120 },
-        { title: 'Balance After', dataIndex: 'balanceAfter', width: 120 },
-        { title: 'Held After', dataIndex: 'heldAfter', width: 110 },
+        { title: 'ID', dataIndex: 'id', width: 65 },
+        { title: 'Event', dataIndex: 'eventType', width: 160 },
+        { title: 'Client', dataIndex: 'clientName', width: 150, customRender: v => v || '—' },
+        { title: 'Admin / Actor', dataIndex: 'actorName', width: 140, customRender: v => v || '—' },
+        { title: 'Amount', dataIndex: 'amount', width: 120, customRender: v => String(Math.trunc(Number(v || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, '.') },
+        { title: 'Balance After', dataIndex: 'balanceAfter', width: 125, customRender: v => String(Math.trunc(Number(v || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, '.') },
+        { title: 'Held After', dataIndex: 'heldAfter', width: 115, customRender: v => String(Math.trunc(Number(v || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, '.') },
         { title: 'Time', dataIndex: 'createdAt', width: 170 }
       ],
       previewForm: { groupIds: [], groupIdsText: '', volumeGib: 10 },

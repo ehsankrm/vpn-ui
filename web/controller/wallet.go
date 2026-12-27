@@ -134,7 +134,64 @@ func listWalletLedgerHandler(c *gin.Context) {
 		jsonObj(c, nil, err)
 		return
 	}
-	jsonObj(c, gin.H{"rows": rows, "total": total, "page": f.Page, "pageSize": f.PageSize}, nil)
+	accountIDs := make([]int, 0, len(rows))
+	actorIDs := make([]int, 0, len(rows))
+	seenAcc := map[int]bool{}
+	seenAct := map[int]bool{}
+	for _, r := range rows {
+		if r.AccountID > 0 && !seenAcc[r.AccountID] {
+			seenAcc[r.AccountID] = true
+			accountIDs = append(accountIDs, r.AccountID)
+		}
+		if r.ActorUserID > 0 && !seenAct[r.ActorUserID] {
+			seenAct[r.ActorUserID] = true
+			actorIDs = append(actorIDs, r.ActorUserID)
+		}
+	}
+	clientNames := map[int]string{}
+	if len(accountIDs) > 0 {
+		var accs []struct {
+			Id    int
+			Email string
+		}
+		_ = db.Model(&model.Account{}).Select("id, email").Where("id IN ?", accountIDs).Find(&accs).Error
+		for _, a := range accs {
+			clientNames[a.Id] = a.Email
+		}
+	}
+	actorNames := map[int]string{}
+	if len(actorIDs) > 0 {
+		var users []struct {
+			Id       int
+			Username string
+		}
+		_ = db.Model(&model.User{}).Select("id, username").Where("id IN ?", actorIDs).Find(&users).Error
+		for _, u := range users {
+			actorNames[u.Id] = u.Username
+		}
+	}
+	type ledgerRowView struct {
+		model.WalletLedger
+		ClientName string `json:"clientName"`
+		ActorName  string `json:"actorName"`
+	}
+	out := make([]ledgerRowView, 0, len(rows))
+	for _, r := range rows {
+		cn := clientNames[r.AccountID]
+		if cn == "" && r.AccountID > 0 {
+			cn = fmt.Sprintf("#%d", r.AccountID)
+		}
+		an := actorNames[r.ActorUserID]
+		if an == "" && r.ActorUserID > 0 {
+			an = fmt.Sprintf("#%d", r.ActorUserID)
+		}
+		out = append(out, ledgerRowView{
+			WalletLedger: r,
+			ClientName:   cn,
+			ActorName:    an,
+		})
+	}
+	jsonObj(c, gin.H{"rows": out, "total": total, "page": f.Page, "pageSize": f.PageSize}, nil)
 }
 
 func exportWalletLedgerCSVHandler(c *gin.Context) {
