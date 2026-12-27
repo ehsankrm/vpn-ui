@@ -97,6 +97,7 @@
           <dd class="bo-spec-val num" :class="allCoresHealthy ? 'bo-ok' : 'bo-warn'">[[ healthSummary ]]</dd>
         </div>
         {{ end }}
+        {{ if .perms.viewServerResources }}
         <div class="bo-spec-row" v-if="status.cpuModel">
           <span class="bo-spec-ico bo-spec-ico--cpu"><svg class="bo-icon bo-icon-14" aria-hidden="true"><use href="#bo-i-cpu"></use></svg></span>
           <dt class="bo-spec-key">{{ i18n "pages.index.cpu" }}</dt>
@@ -107,6 +108,7 @@
           <dt class="bo-spec-key">{{ i18n "pages.core.cores" }}</dt>
           <dd class="bo-spec-val num">[[ CPUFormatter.cpuCoreFormat(status.cpuCores) ]]<span v-if="status.cpuSpeedMhz"> at [[ CPUFormatter.cpuSpeedFormat(status.cpuSpeedMhz) ]]</span></dd>
         </div>
+        {{ end }}
         <!-- Fitted memory, not the live usage the tile below graphs. The DDR
              generation and clock come from SMBIOS and are simply absent on most
              hypervisors, so this row shrinks to a bare capacity rather than
@@ -221,6 +223,7 @@
 
     <!-- ===== vitals ===== -->
     <article class="bo-tile bo-t-vit" aria-label='{{ i18n "pages.index.systemStatus" }}'>
+      {{ if .perms.viewServerResources }}
       <div class="bo-tile-head"><h3 class="bo-tile-title">{{ i18n "pages.index.systemStatus" }}</h3></div>
       <div class="bo-vit-list">
 
@@ -262,6 +265,7 @@
 
       </div>
       <div class="bo-divider"></div>
+      {{ end }}
       <div class="bo-tile-head bo-tile-head--sub"><h3 class="bo-tile-title">{{ i18n "pages.index.connectionCount" }}</h3></div>
       <div class="bo-conn-body">
         <div class="bo-conn-stat bo-conn-stat--tcp">
@@ -441,11 +445,13 @@
     <article class="bo-tile bo-t-vpnui" aria-label="{{ or .brand_name "ALPHA PANEL" }}">
       <div class="bo-tile-head">
         <h3 class="bo-tile-title" v-pre>{{ or .brand_name "ALPHA PANEL" }}</h3>
+        {{ if .perms.panelOwner }}
         <button type="button" class="bo-icon-btn bo-icon-btn--accent"
           :disabled="panelUpdate.checking" @click="checkForUpdate(true)">
           <svg class="bo-icon bo-icon-14" aria-hidden="true"><use href="#bo-i-refresh"></use></svg>
           {{ i18n "pages.index.checkUpdate" }}
         </button>
+        {{ end }}
       </div>
       <div class="bo-vpnui-body">
         <div>
@@ -499,7 +505,7 @@
              notes first, so the operator reads what is about to replace the
              running binary before agreeing to it. -->
         <div class="bo-btn-row">
-          {{ if .perms.manageOverview }}
+          {{ if .perms.panelOwner }}
           <button type="button" class="bo-btn bo-btn--primary"
             v-if="panelUpdate.available && !panelUpdate.updating"
             @click="openUpdateModal">{{ i18n "pages.index.updateNow" }}</button>
@@ -513,7 +519,7 @@
                labels, and the sentence that says so does not fit on a tile button.
                The file input is hidden and driven by that dialog so the tile keeps
                its own styling. -->
-          {{ if .perms.manageOverview }}
+          {{ if .perms.panelOwner }}
           <button type="button" class="bo-btn bo-btn--ghost bo-btn--icon"
             v-if="!panelUpdate.updating" @click="manualModal.visible = true">
             <svg class="bo-icon bo-icon-14" aria-hidden="true"><use href="#bo-i-download"></use></svg>

@@ -171,7 +171,8 @@ func templatePerms(c *gin.Context) map[string]bool {
 		perms[d.Slug] = user.Can(d.Bit)
 	}
 	perms["accessInboundManagement"] = user.Can(model.PermAccessInbounds) && !isRepresentative(user)
-	perms["checkUpdates"] = !isRepresentative(user)
+	perms["checkUpdates"] = user.IsPanelOwner
+	perms["viewServerResources"] = service.CanViewServerResources(user)
 	perms["superAdmin"] = user.IsSuperAdmin
 	perms["panelOwner"] = user.IsPanelOwner
 	perms["manageAdmins"] = user.CanManageAdmins()

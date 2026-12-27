@@ -119,6 +119,7 @@ type User struct {
 	RenewalNoticesDisabled       bool  `json:"-" gorm:"not null;default:false"`
 	AllowClientActivity          bool  `json:"-" gorm:"not null;default:false"`
 	AllowFreezeClient            bool  `json:"-" gorm:"not null;default:false"`
+	AllowServerResources         bool  `json:"-" gorm:"not null;default:false"`
 
 	// Per-account TOTP. Replaces the panel-global twoFactorEnable/twoFactorToken
 	// settings pair, which leaked the shared secret to every logged-in user

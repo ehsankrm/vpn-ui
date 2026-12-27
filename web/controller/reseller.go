@@ -52,7 +52,8 @@ type resellerForm struct {
 	// act. No effect unless AllowOverview is on.
 	AllowOverviewManage bool  `json:"allowOverviewManage" form:"allowOverviewManage"`
 	AllowFreezeClient   *bool `json:"allowFreezeClient" form:"allowFreezeClient"`
-	AllowClientActivity *bool `json:"allowClientActivity" form:"allowClientActivity"`
+	AllowClientActivity  *bool `json:"allowClientActivity" form:"allowClientActivity"`
+	AllowServerResources *bool `json:"allowServerResources" form:"allowServerResources"`
 
 	// InboundIds arrives as repeated `inboundIds` keys (Qs arrayFormat:'repeat').
 	// A blank entry is how the UI sends "none": an omitted field would bind as nil
@@ -113,6 +114,7 @@ func (f *resellerForm) spec() service.ResellerSpec {
 		AllowOverviewManage:  f.AllowOverviewManage,
 		AllowFreezeClient:    f.AllowFreezeClient,
 		AllowClientActivity:  f.AllowClientActivity,
+		AllowServerResources: f.AllowServerResources,
 		InboundIds:           f.inboundIds(),
 		GroupIDs:             f.groupIDs(),
 	}
