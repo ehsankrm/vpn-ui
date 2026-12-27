@@ -934,13 +934,16 @@ func listWalletOwnersHandler(c *gin.Context) {
 	}
 	var allowedIDs []int
 	if !isWalletSuperAdmin(caller) {
-		allowedIDs = append(allowedIDs, caller.Id)
 		var childWallets []model.OwnerWallet
 		_ = db.Select("owner_user_id").Where("parent_user_id = ?", caller.Id).Find(&childWallets).Error
 		for _, w := range childWallets {
-			if w.OwnerUserID > 0 {
+			if w.OwnerUserID > 0 && w.OwnerUserID != caller.Id {
 				allowedIDs = append(allowedIDs, w.OwnerUserID)
 			}
+		}
+		if len(allowedIDs) == 0 {
+			jsonObj(c, []ownerOption{}, nil)
+			return
 		}
 	}
 	q := db.Model(&model.User{}).Select("id, username, is_reseller, is_super_admin").Where("is_super_admin = ?", false).Order("id ASC")
