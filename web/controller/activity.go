@@ -200,11 +200,12 @@ func registerActivityRoutes(api *gin.RouterGroup) {
 	g.POST("/thresholds", func(c *gin.Context) {
 		user := session.GetLoginUser(c)
 		var input struct {
-			UserID          *int    `json:"userId"`
-			LowQuotaGB      float64 `json:"lowQuotaGB"`
-			LowValidityDays int     `json:"lowValidityDays"`
+			UserID          *int    `json:"userId" form:"userId"`
+			LowQuotaGB      float64 `json:"lowQuotaGB" form:"lowQuotaGB"`
+			LowValidityDays int     `json:"lowValidityDays" form:"lowValidityDays"`
 		}
-		if !bindActivity(c, &input) {
+		if err := c.ShouldBind(&input); err != nil {
+			jsonMsg(c, I18nWeb(c, "somethingWentWrong"), errors.New("invalid activity request"))
 			return
 		}
 		targetID := user.Id

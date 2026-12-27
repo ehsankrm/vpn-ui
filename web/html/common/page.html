@@ -209,27 +209,101 @@
           </a-dropdown>
         </div>
       </div>
+      <div id="admin-thresholds-modal" hidden style="position:fixed;inset:0;z-index:1100;display:none;align-items:center;justify-content:center;background:rgba(4,10,22,0.68);backdrop-filter:blur(2px);padding:16px;">
+        <div role="dialog" aria-modal="true" aria-labelledby="admin-thresholds-title" style="width:100%;max-width:360px;background:var(--surface,#151f31);border:1px solid var(--border,#2c3950);border-radius:14px;padding:18px;box-shadow:0 18px 48px rgba(0,0,0,0.45);color:var(--text,#eef3f9);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--border,#2c3950);">
+            <strong id="admin-thresholds-title" style="font-size:14.5px;">{{ i18n "pages.activity.configureThresholds" }}</strong>
+            <button type="button" id="admin-thresholds-close" aria-label="Close" style="background:transparent;border:none;color:var(--text-2,#9db0ca);font-size:18px;line-height:1;cursor:pointer;padding:2px 6px;">×</button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--text-2,#9db0ca);">
+              <span>Low Quota Threshold (GB) / حداقل حجم باقیمانده</span>
+              <input id="admin-thresholds-gb" type="number" min="0.1" max="10000" step="0.1" style="width:100%;height:34px;padding:0 10px;border-radius:8px;border:1px solid var(--border,#2c3950);background:var(--surface-2,#0d1526);color:var(--text,#eef3f9);font-size:13px;">
+            </label>
+            <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--text-2,#9db0ca);">
+              <span>Expiring Within (Days) / روز باقیمانده تا انقضا</span>
+              <input id="admin-thresholds-days" type="number" min="1" max="365" step="1" style="width:100%;height:34px;padding:0 10px;border-radius:8px;border:1px solid var(--border,#2c3950);background:var(--surface-2,#0d1526);color:var(--text,#eef3f9);font-size:13px;">
+            </label>
+            <div id="admin-thresholds-err" hidden style="font-size:12px;color:#fb7185;background:rgba(244,63,94,0.12);border:1px solid rgba(244,63,94,0.35);border-radius:8px;padding:6px 9px;"></div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+              <button type="button" id="admin-thresholds-cancel" class="ant-btn" style="border-radius:8px;">{{ i18n "close" }}</button>
+              <button type="button" id="admin-thresholds-save" class="ant-btn ant-btn-primary" style="border-radius:8px;">{{ i18n "save" }}</button>
+            </div>
+          </div>
+        </div>
+      </div>
       <script>
-        window.promptAdminActivityThresholds = async function() {
-          try {
-            const cur = await HttpUtil.get('/panel/api/activity/thresholds?userId=0');
-            const defGb = (cur && cur.obj && cur.obj.lowQuotaGB) || 1;
-            const defDays = (cur && cur.obj && cur.obj.lowValidityDays) || 1;
-            const rawGb = window.prompt('Low quota threshold (GB, 0.1 - 10000):', String(defGb));
-            if (rawGb === null) return;
-            const rawDays = window.prompt('Expiring within (days, 1 - 365):', String(defDays));
-            if (rawDays === null) return;
-            const lowQuotaGB = parseFloat(rawGb);
-            const lowValidityDays = parseInt(rawDays, 10);
-            if (!Number.isFinite(lowQuotaGB) || lowQuotaGB < 0.1 || lowQuotaGB > 10000 || !Number.isFinite(lowValidityDays) || lowValidityDays < 1 || lowValidityDays > 365) {
-              if (window.antd && antd.message) antd.message.error('Invalid threshold values');
-              return;
+        (function() {
+          const modal = document.getElementById('admin-thresholds-modal');
+          const gbInput = document.getElementById('admin-thresholds-gb');
+          const daysInput = document.getElementById('admin-thresholds-days');
+          const errBox = document.getElementById('admin-thresholds-err');
+          const saveBtn = document.getElementById('admin-thresholds-save');
+          const closeBtn = document.getElementById('admin-thresholds-close');
+          const cancelBtn = document.getElementById('admin-thresholds-cancel');
+          const closeModal = () => {
+            if (!modal) return;
+            modal.hidden = true;
+            modal.style.display = 'none';
+            if (errBox) { errBox.hidden = true; errBox.textContent = ''; }
+          };
+          const showErr = (msg) => {
+            if (errBox) { errBox.textContent = msg; errBox.hidden = false; }
+          };
+          if (modal) {
+            modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+          }
+          if (closeBtn) closeBtn.addEventListener('click', closeModal);
+          if (cancelBtn) cancelBtn.addEventListener('click', closeModal);
+          document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && modal && !modal.hidden) closeModal(); });
+          if (saveBtn) {
+            saveBtn.addEventListener('click', async () => {
+              if (errBox) { errBox.hidden = true; errBox.textContent = ''; }
+              const lowQuotaGB = parseFloat(gbInput ? gbInput.value : '');
+              const lowValidityDays = parseInt(daysInput ? daysInput.value : '', 10);
+              if (!Number.isFinite(lowQuotaGB) || lowQuotaGB < 0.1 || lowQuotaGB > 10000 || !Number.isFinite(lowValidityDays) || lowValidityDays < 1 || lowValidityDays > 365) {
+                showErr('Invalid values (GB: 0.1–10000, Days: 1–365)');
+                return;
+              }
+              saveBtn.disabled = true;
+              try {
+                const resp = await fetch('{{ .base_path }}panel/api/activity/thresholds', {
+                  method: 'POST',
+                  credentials: 'same-origin',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ userId: 0, lowQuotaGB, lowValidityDays }),
+                });
+                const data = await resp.json().catch(() => null);
+                if (!resp.ok || !data || !data.success) {
+                  showErr((data && data.msg) || 'Save failed');
+                  return;
+                }
+                const pill = document.getElementById('admin-activity-thresholds-pill');
+                if (pill) pill.textContent = '< ' + lowQuotaGB + ' GB · ≤ ' + lowValidityDays + 'd';
+                if (window.antd && antd.message) antd.message.success('ذخیره شد / Thresholds saved');
+                closeModal();
+              } catch (e) {
+                showErr('Network error while saving thresholds');
+              } finally {
+                saveBtn.disabled = false;
+              }
+            });
+          }
+          window.promptAdminActivityThresholds = async function() {
+            if (!modal) return;
+            if (errBox) { errBox.hidden = true; errBox.textContent = ''; }
+            modal.hidden = false;
+            modal.style.display = 'flex';
+            try {
+              const cur = await HttpUtil.get('/panel/api/activity/thresholds?userId=0');
+              if (gbInput) gbInput.value = String((cur && cur.obj && cur.obj.lowQuotaGB) || 1);
+              if (daysInput) daysInput.value = String((cur && cur.obj && cur.obj.lowValidityDays) || 1);
+            } catch (e) {
+              if (gbInput && !gbInput.value) gbInput.value = '1';
+              if (daysInput && !daysInput.value) daysInput.value = '1';
             }
-            await HttpUtil.post('/panel/api/activity/thresholds', { userId: 0, lowQuotaGB, lowValidityDays });
-            const pill = document.getElementById('admin-activity-thresholds-pill');
-            if (pill) pill.textContent = '< ' + lowQuotaGB + ' GB · ≤ ' + lowValidityDays + 'd';
-          } catch (e) {}
-        };
+          };
+        })();
       </script>
       {{ end }}
     </header>
