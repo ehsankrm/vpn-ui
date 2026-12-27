@@ -186,29 +186,26 @@
         {{ if .me }}<panel-activity></panel-activity>{{ end }}
       </div>
       {{ if and .me .perms.panelOwner }}
-      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:6px 16px;border-top:1px solid var(--border,rgba(44,57,80,0.45));background:rgba(10,18,34,0.18);">
-        <div style="display:flex;align-items:center;gap:8px;">
-          <a-dropdown :trigger="['click']" overlay-class-name="panel-activity-dropdown">
-            <a-button class="panel-activity-trigger" size="small" icon="audit">{{ i18n "pages.activity.resellerAdminActivity" }}</a-button>
-            <a-menu slot="overlay">
-              <a-menu-item key="ar-logins"><a href="{{ .base_path }}panel/activity/logins">{{ i18n "pages.activity.logins" }}</a></a-menu-item>
-              <a-menu-item key="ar-expired"><a href="{{ .base_path }}panel/activity/expired">{{ i18n "pages.activity.expired" }}</a></a-menu-item>
-              <a-menu-item key="ar-payments"><a href="{{ .base_path }}panel/activity/payments">{{ i18n "pages.activity.payments" }}</a></a-menu-item>
-              <a-menu-item key="ar-lowQuota"><a href="{{ .base_path }}panel/activity/lowQuota">{{ i18n "pages.activity.lowQuota" }}</a></a-menu-item>
-              <a-menu-item key="ar-lowValidity"><a href="{{ .base_path }}panel/activity/lowValidity">{{ i18n "pages.activity.lowValidity" }}</a></a-menu-item>
-              <a-menu-item key="ar-renewals"><a href="{{ .base_path }}panel/activity/renewals">{{ i18n "pages.activity.renewals" }}</a></a-menu-item>
-              <a-menu-item key="ar-clientConnections"><a href="{{ .base_path }}panel/activity/clientConnections">{{ i18n "pages.activity.clientConnections" }}</a></a-menu-item>
-              <a-menu-item key="ar-trash"><a href="{{ .base_path }}panel/activity/trash">{{ i18n "pages.activity.trash" }}</a></a-menu-item>
-              <a-menu-item key="ar-changes"><a href="{{ .base_path }}panel/activity/changes">{{ i18n "pages.activity.changes" }}</a></a-menu-item>
-              <a-menu-divider></a-menu-divider>
-              <a-menu-item key="ar-thresholds" onclick="window.promptAdminActivityThresholds && window.promptAdminActivityThresholds()">
-                <span>{{ i18n "pages.activity.configureThresholds" }}</span>
-              </a-menu-item>
-            </a-menu>
-          </a-dropdown>
-          <span id="admin-activity-thresholds-pill" style="font-size:11.5px;color:var(--text-2,#9db0ca);"></span>
-        </div>
-        <a href="{{ .base_path }}panel/activity/lowQuota" style="font-size:11.5px;color:var(--accent,#3ad3ba);">{{ i18n "pages.activity.lowQuota" }}</a>
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;padding:6px 16px;border-top:1px solid var(--border,rgba(44,57,80,0.45));background:rgba(10,18,34,0.18);">
+        <span id="admin-activity-thresholds-pill" style="font-size:11.5px;color:var(--text-2,#9db0ca);"></span>
+        <a-dropdown :trigger="['click']" overlay-class-name="panel-activity-dropdown">
+          <a-button class="panel-activity-trigger" size="small" icon="audit">{{ i18n "pages.activity.resellerAdminActivity" }}</a-button>
+          <a-menu slot="overlay">
+            <a-menu-item key="ar-logins"><a href="{{ .base_path }}panel/activity/logins">{{ i18n "pages.activity.logins" }}</a></a-menu-item>
+            <a-menu-item key="ar-expired"><a href="{{ .base_path }}panel/activity/expired">{{ i18n "pages.activity.expired" }}</a></a-menu-item>
+            <a-menu-item key="ar-payments"><a href="{{ .base_path }}panel/activity/payments">{{ i18n "pages.activity.payments" }}</a></a-menu-item>
+            <a-menu-item key="ar-lowQuota"><a href="{{ .base_path }}panel/activity/lowQuota">{{ i18n "pages.activity.lowQuota" }}</a></a-menu-item>
+            <a-menu-item key="ar-lowValidity"><a href="{{ .base_path }}panel/activity/lowValidity">{{ i18n "pages.activity.lowValidity" }}</a></a-menu-item>
+            <a-menu-item key="ar-renewals"><a href="{{ .base_path }}panel/activity/renewals">{{ i18n "pages.activity.renewals" }}</a></a-menu-item>
+            <a-menu-item key="ar-clientConnections"><a href="{{ .base_path }}panel/activity/clientConnections">{{ i18n "pages.activity.clientConnections" }}</a></a-menu-item>
+            <a-menu-item key="ar-trash"><a href="{{ .base_path }}panel/activity/trash">{{ i18n "pages.activity.trash" }}</a></a-menu-item>
+            <a-menu-item key="ar-changes"><a href="{{ .base_path }}panel/activity/changes">{{ i18n "pages.activity.changes" }}</a></a-menu-item>
+            <a-menu-divider></a-menu-divider>
+            <a-menu-item key="ar-thresholds" onclick="window.promptAdminActivityThresholds && window.promptAdminActivityThresholds()">
+              <span>{{ i18n "pages.activity.configureThresholds" }}</span>
+            </a-menu-item>
+          </a-menu>
+        </a-dropdown>
       </div>
       <script>
         window.promptAdminActivityThresholds = async function() {
