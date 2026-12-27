@@ -1279,6 +1279,10 @@ func (a *InboundController) saveAccountClient(c *gin.Context) {
 		if !checkActivityTarget(c, email) {
 			return
 		}
+		if err := checkUnallocatedMigratedClientEnable(email, entry); err != nil {
+			jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+			return
+		}
 	} else if len(membershipIds) > 0 {
 		if err := service.ValidateGroupClientCredentials(membershipIds, 0, data.Settings); err != nil {
 			jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
@@ -1613,6 +1617,13 @@ func (a *InboundController) updateInboundClient(c *gin.Context) {
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
+	}
+	if entry, entryErr := singlePostedClientEntry(inbound.Settings); entryErr == nil {
+		email, _ := entry["email"].(string)
+		if err := checkUnallocatedMigratedClientEnable(email, entry); err != nil {
+			jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+			return
+		}
 	}
 	// A bot selling a specific number of days must not silently grant a different
 	// duration when a representative's days-per-GB policy rewrites the edit. This
@@ -3822,3 +3833,45 @@ func (a *InboundController) renameUnservedAccount(c *gin.Context) {
 func ReconcileClientMemberships(ids []int) {
 	(&InboundController{}).reconcileForInbounds(ids, len(ids) > 0)
 }
+
+// checkUnallocatedMigratedClientEnable rejects enabling a disabled migrated
+// account whose Stage G quota_allocations row has AssignedBytes <= 0 unless
+// the caller allocates a positive totalGB in the same request.
+func checkUnallocatedMigratedClientEnable(email string, entry map[string]any) error {
+	en, ok := entry["enable"].(bool)
+	if !ok || !en {
+		return nil
+	}
+	if rawTotal, has := entry["totalGB"].(float64); has && rawTotal > 0 {
+		return nil
+	}
+	key := strings.ToLower(strings.TrimSpace(email))
+	if key == "" {
+		return nil
+	}
+	db := database.GetDB()
+	if db == nil || !db.Migrator().HasTable(&model.Account{}) || !db.Migrator().HasTable(&model.QuotaAllocation{}) {
+		return nil
+	}
+	var acc model.Account
+	if err := db.Select("id, enable").Where("LOWER(TRIM(email)) = ?", key).First(&acc).Error; err != nil {
+		return nil
+	}
+	if acc.Enable {
+		return nil
+	}
+	var allocCount int64
+	if err := db.Model(&model.QuotaAllocation{}).
+		Where("account_id = ? AND assigned_bytes <= 0", acc.Id).
+		Count(&allocCount).Error; err != nil || allocCount == 0 {
+		return nil
+	}
+	var posCount int64
+	if err := db.Model(&model.QuotaAllocation{}).
+		Where("account_id = ? AND assigned_bytes > 0", acc.Id).
+		Count(&posCount).Error; err == nil && posCount > 0 {
+		return nil
+	}
+	return fmt.Errorf("برای فعال‌سازی این کلاینت ابتدا باید اعتبار/سهمیه تخصیص دهید (Credit/quota allocation is required before enabling this client)")
+}
+
