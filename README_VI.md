@@ -1,8 +1,8 @@
-# VPN-UI v1.1.2 — Bản phát hành ổn định đầu tiên
+# ALPHA PANEL v1.1.2 — Bản phát hành ổn định đầu tiên
 
 [English](README.md) | [فارسی](README_FA.md) | [العربية](README_AR.md) | [Español](README_ES.md) | [Bahasa Indonesia](README_ID.md) | [日本語](README_JA.md) | [Português (Brasil)](README_PT_BR.md) | [Русский](README_RU.md) | [Türkçe](README_TR.md) | [Українська](README_UK.md) | [Tiếng Việt](README_VI.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH_TW.md)
 
-VPN-UI là bảng quản lý VPN đa giao thức. **v1.1.2 là bản phát hành ổn định đầu tiên của nhánh phân nhánh này.** Nguồn, trình cài đặt và bản cập nhật đến từ [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui), dựa trên [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) và [3X-UI](https://github.com/MHSanaei/3x-ui).
+ALPHA PANEL là bảng quản lý VPN đa giao thức. **v1.1.2 là bản phát hành ổn định đầu tiên của nhánh phân nhánh này.** Nguồn, trình cài đặt và bản cập nhật đến từ [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui), dựa trên [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) và [3X-UI](https://github.com/MHSanaei/3x-ui).
 
 ## Mười ba ngôn ngữ
 
@@ -152,7 +152,7 @@ Quy trình phát hành xác thực cả kiến ​​trúc gốc, hành vi cấp
 
 ## Bot bán hàng Telegram
 
-Có thể cài bot Telegram tùy chọn để bán và quản lý dịch vụ VPN-UI cùng ví trên Ubuntu hoặc Debian. Cài mới tạo cơ sở dữ liệu cục bộ và không nhập dữ liệu Cloudflare. [Hướng dẫn bot](telegram-bot/README-SALES-BOT.md).
+Có thể cài bot Telegram tùy chọn để bán và quản lý dịch vụ ALPHA PANEL cùng ví trên Ubuntu hoặc Debian. Cài mới tạo cơ sở dữ liệu cục bộ và không nhập dữ liệu Cloudflare. [Hướng dẫn bot](telegram-bot/README-SALES-BOT.md).
 
 Bot bán hàng riêng dùng tiếng Ba Tư, hỗ trợ nhiều bảng điều khiển, danh mục, gia hạn cộng dồn và chuyển dịch vụ tùy chọn. [API](docs/REPRESENTATIVE-BOT-API.fa.md), [hướng dẫn chuyển](docs/BOT-LOCATION-MIGRATION.fa.md).
 

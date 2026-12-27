@@ -1,4 +1,4 @@
-# VPN-UI — Multi-protocol VPN management panel
+# ALPHA PANEL — Multi-protocol VPN management panel
 
 <details>
 <summary>🌐 Choose language</summary>
@@ -22,7 +22,7 @@
 **Installation:** [Choose an installation method](docs/INSTALLATION.md) · [All documentation](docs/INDEX.md)
 
 
-VPN-UI is a multi-protocol VPN management panel. **v1.1.3 is the current release of this fork.** Source, installers and updates come from [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui), based on [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) and [3X-UI](https://github.com/MHSanaei/3x-ui).
+ALPHA PANEL is a multi-protocol VPN management panel. **v1.1.3 is the current release of this fork.** Source, installers and updates come from [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui), based on [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) and [3X-UI](https://github.com/MHSanaei/3x-ui).
 
 ## Thirteen languages
 
@@ -172,7 +172,7 @@ The release workflow validates both native architectures, focused accounting and
 
 ## Telegram sales bot
 
-An optional Telegram sales bot for VPN-UI can be installed on an Ubuntu/Debian server. It includes service management and a wallet. A fresh install creates a new local database; it does not import an existing Cloudflare bot. See [bot instructions](telegram-bot/README-SALES-BOT.md).
+An optional Telegram sales bot for ALPHA PANEL can be installed on an Ubuntu/Debian server. It includes service management and a wallet. A fresh install creates a new local database; it does not import an existing Cloudflare bot. See [bot instructions](telegram-bot/README-SALES-BOT.md).
 
 The separate sales bot uses Persian and supports multiple panels, categories, additive renewal and optional migration. See [bot integration API](docs/REPRESENTATIVE-BOT-API.fa.md) and [migration guide](docs/BOT-LOCATION-MIGRATION.fa.md).
 

@@ -1,12 +1,12 @@
 # Telegram sales bot: installation and administration
 
-This guide covers the **standalone VPN-UI sales bot**, not the panel's built-in management bot. The sales bot's current interface is Persian. [راهنمای فارسی](README-SALES-BOT-FA.md) · [API integration](../docs/REPRESENTATIVE-BOT-API.fa.md) · [Panel migration](../docs/BOT-LOCATION-MIGRATION.fa.md)
+This guide covers the **standalone ALPHA PANEL sales bot**, not the panel's built-in management bot. The sales bot's current interface is Persian. [راهنمای فارسی](README-SALES-BOT-FA.md) · [API integration](../docs/REPRESENTATIVE-BOT-API.fa.md) · [Panel migration](../docs/BOT-LOCATION-MIGRATION.fa.md)
 
 ## 1. Requirements
 
 Use Ubuntu or Debian with systemd, root or sudo, x86-64 or ARM64, and network access to Telegram and the panel. The installer downloads prerequisites and a dedicated Node.js runtime. Obtain a BotFather token and the **numeric Telegram ID** of the main bot administrator, not an `@username`. That administrator must open the bot in a private chat and send `/start`.
 
-Have a VPN-UI administrator or representative account with access to the necessary groups, the full panel URL including port and base path, and each panel's subscription base URL. Importing traffic during migration requires a main administrator account on the destination panel. The current sales bot cannot automatically log in to an account with two-factor authentication enabled. HTTP and HTTPS are supported; HTTPS protects credentials in transit.
+Have a ALPHA PANEL administrator or representative account with access to the necessary groups, the full panel URL including port and base path, and each panel's subscription base URL. Importing traffic during migration requires a main administrator account on the destination panel. The current sales bot cannot automatically log in to an account with two-factor authentication enabled. HTTP and HTTPS are supported; HTTPS protects credentials in transit.
 
 Fresh installation creates an empty local database; it does not import existing Cloudflare services, orders or wallets. If a previous database or configuration exists, fresh installation stops rather than replacing it. Protect the bot token, panel credentials, subscription links and backups.
 

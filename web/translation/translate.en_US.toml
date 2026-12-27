@@ -220,7 +220,7 @@
 "stateIdle" = "Idle (no inbounds)"
 "stateNotInstalled" = "Not installed"
 "stateError" = "Error"
-builtinRuntime = "Built into VPN-UI"
+builtinRuntime = "Built into ALPHA PANEL"
 kernelRuntime = "OS kernel"
 
 [pages.core.toasts]
@@ -1531,7 +1531,7 @@ advertisementUnavailable = "Service information is currently unavailable."
 "report" = "🕰 Scheduled Reports: {{ .RunTime }}\r\n"
 "datetime" = "⏰ Date&Time: {{ .DateTime }}\r\n"
 "hostname" = "💻 Host: {{ .Hostname }}\r\n"
-"version" = "🚀 VPN-UI Version: {{ .Version }}\r\n"
+"version" = "🚀 ALPHA PANEL Version: {{ .Version }}\r\n"
 "xrayVersion" = "📡 Xray Version: {{ .XrayVersion }}\r\n"
 "ipv6" = "🌐 IPv6: {{ .IPv6 }}\r\n"
 "ipv4" = "🌐 IPv4: {{ .IPv4 }}\r\n"

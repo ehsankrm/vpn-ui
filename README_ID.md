@@ -1,8 +1,8 @@
-# VPN-UI v1.1.2 — Rilis stabil pertama
+# ALPHA PANEL v1.1.2 — Rilis stabil pertama
 
 [English](README.md) | [فارسی](README_FA.md) | [العربية](README_AR.md) | [Español](README_ES.md) | [Bahasa Indonesia](README_ID.md) | [日本語](README_JA.md) | [Português (Brasil)](README_PT_BR.md) | [Русский](README_RU.md) | [Türkçe](README_TR.md) | [Українська](README_UK.md) | [Tiếng Việt](README_VI.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH_TW.md)
 
-VPN-UI adalah panel manajemen VPN multi-protokol. **v1.1.2 adalah rilis stabil pertama dari fork ini.** Sumber, penginstal, dan pembaruan berasal dari [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui), berdasarkan [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) dan [3X-UI](https://github.com/MHSanaei/3x-ui).
+ALPHA PANEL adalah panel manajemen VPN multi-protokol. **v1.1.2 adalah rilis stabil pertama dari fork ini.** Sumber, penginstal, dan pembaruan berasal dari [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui), berdasarkan [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) dan [3X-UI](https://github.com/MHSanaei/3x-ui).
 
 ## Tiga belas bahasa
 
@@ -152,7 +152,7 @@ Alur kerja rilis memvalidasi arsitektur asli, akuntansi terfokus dan perilaku iz
 
 ## Bot penjualan Telegram
 
-Bot Telegram opsional untuk penjualan dan pengelolaan layanan VPN-UI dengan dompet tersedia untuk Ubuntu atau Debian. Instalasi baru membuat database lokal dan tidak mengimpor data Cloudflare. [Panduan bot](telegram-bot/README-SALES-BOT.md).
+Bot Telegram opsional untuk penjualan dan pengelolaan layanan ALPHA PANEL dengan dompet tersedia untuk Ubuntu atau Debian. Instalasi baru membuat database lokal dan tidak mengimpor data Cloudflare. [Panduan bot](telegram-bot/README-SALES-BOT.md).
 
 Bot penjualan terpisah menggunakan bahasa Persia dan mendukung beberapa panel, kategori, perpanjangan akumulatif, dan migrasi opsional. [API](docs/REPRESENTATIVE-BOT-API.fa.md) dan [migrasi](docs/BOT-LOCATION-MIGRATION.fa.md).
 

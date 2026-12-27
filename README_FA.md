@@ -1,6 +1,6 @@
 <div dir="rtl" align="right">
 
-# VPN-UI — پنل مدیریت چندپروتکلی VPN
+# ALPHA PANEL — پنل مدیریت چندپروتکلی VPN
 
 <details>
 <summary>🌐 انتخاب زبان</summary>
@@ -23,7 +23,7 @@
 
 **راهنمای نصب:** [انتخاب روش نصب](docs/INSTALLATION.fa.md) · [فهرست همه مستندات](docs/INDEX.md)
 
-VPN-UI یک پنل مدیریتی VPN چندپروتکلی است. نسخهٔ پایدار فعلی **v1.1.3** است. کد و فایل‌های انتشار در [مخزن GitHub](https://github.com/ehsankrm/vpn-ui) در دسترس هستند.
+ALPHA PANEL یک پنل مدیریتی VPN چندپروتکلی است. نسخهٔ پایدار فعلی **v1.1.3** است. کد و فایل‌های انتشار در [مخزن GitHub](https://github.com/ehsankrm/vpn-ui) در دسترس هستند.
 
 ## سیزده زبان
 
@@ -217,7 +217,7 @@ cd vpn-ui
 
 ## ربات فروش تلگرام
 
-ربات اختیاری فروش و مدیریت سرویس VPN-UI با کیف پول برای نصب روی سرور Ubuntu یا Debian آماده است. نصب تازه دیتابیس محلی جدید می‌سازد و اطلاعات ربات Cloudflare را منتقل نمی‌کند. [راهنمای ربات](telegram-bot/README-SALES-BOT-FA.md).
+ربات اختیاری فروش و مدیریت سرویس ALPHA PANEL با کیف پول برای نصب روی سرور Ubuntu یا Debian آماده است. نصب تازه دیتابیس محلی جدید می‌سازد و اطلاعات ربات Cloudflare را منتقل نمی‌کند. [راهنمای ربات](telegram-bot/README-SALES-BOT-FA.md).
 
 رابط ربات فروش مستقل فارسی است و از چند پنل، دسته‌بندی، تمدید افزایشی و انتقال اختیاری پشتیبانی می‌کند. [API ادمین و نماینده](docs/REPRESENTATIVE-BOT-API.fa.md) و [راهنمای انتقال](docs/BOT-LOCATION-MIGRATION.fa.md).
 

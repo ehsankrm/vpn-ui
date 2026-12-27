@@ -221,7 +221,7 @@
 "stateIdle" = "آماده؛ بدون ورودی"
 "stateNotInstalled" = "نصب‌نشده"
 "stateError" = "خطا"
-builtinRuntime = "تعبیه‌شده در VPN-UI"
+builtinRuntime = "تعبیه‌شده در ALPHA PANEL"
 kernelRuntime = "کرنل سیستم‌عامل"
 
 [pages.core.toasts]
@@ -1519,7 +1519,7 @@ advertisementUnavailable = "معرفی خدمات فعلاً در دسترس ن�
 "report" = "🕰 گزارشات‌زمان‌بندی‌شده: {{ .RunTime }}\r\n"
 "datetime" = "⏰ تاریخ‌وزمان: {{ .DateTime }}\r\n"
 "hostname" = "💻 نام‌میزبان: {{ .Hostname }}\r\n"
-"version" = "🚀 نسخه VPN-UI: {{ .Version }}\r\n"
+"version" = "🚀 نسخه ALPHA PANEL: {{ .Version }}\r\n"
 "xrayVersion" = "📡 نسخه‌هسته: {{ .XrayVersion }}\r\n"
 "ipv6" = "🌐 IPv6: {{ .IPv6 }}\r\n"
 "ipv4" = "🌐 IPv4: {{ .IPv4 }}\r\n"
