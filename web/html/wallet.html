@@ -597,9 +597,12 @@
           <div class="wl-subcard">
             <h4>4. {{ i18n "pages.wallet.topupOwner" }}</h4>
             <div class="wl-field">
-              <label class="wl-label">Quick Amount Presets</label>
-              <div class="wl-preset-row" style="margin-bottom:0;">
-                <a-button v-for="p in topupPresets" :key="'tp-' + p.amount" size="small" @click="adminTopup.amount = p.amount">[[ p.label ]]</a-button>
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+                <label class="wl-label" style="margin-bottom:0;">Quick Amount Presets (+)</label>
+                <a-button size="small" type="link" @click="adminTopup.amount = 0" style="padding:0;height:auto;font-size:11.5px;">Reset (0)</a-button>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                <a-button v-for="p in topupPresets" :key="'tp-' + p.amount" size="small" @click="addAdminTopupPreset(p.amount)" style="text-align:center;">+ [[ p.label ]]</a-button>
               </div>
             </div>
             <div class="wl-field">
@@ -610,12 +613,20 @@
             </div>
             <div class="wl-field">
               <label class="wl-label">{{ i18n "pages.wallet.amount" }} ([[ globalCurrency ]])</label>
-              <a-input-number v-model="adminTopup.amount" :min="1" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
+              <a-input-number v-model="adminTopup.amount" :min="0" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
               <div style="font-size:11.5px;color:#3ad3ba;margin-top:3px;">[[ fmtShort(adminTopup.amount) ]]</div>
             </div>
             <div class="wl-field">
-              <label class="wl-label">{{ i18n "pages.wallet.durationDays" }} (Days, 0 = Unlimited)</label>
-              <a-input-number v-model="adminTopup.durationDays" :min="0" style="width:100%;"></a-input-number>
+              <label class="wl-label">Duration (0 = Unlimited)</label>
+              <div style="display:flex;gap:6px;">
+                <a-input-number v-model="adminTopup.durationValue" :min="0" style="flex:1;"></a-input-number>
+                <a-select v-model="adminTopup.durationUnit" style="width:108px;">
+                  <a-select-option value="day">Day / روز</a-select-option>
+                  <a-select-option value="month">Month / ماه</a-select-option>
+                  <a-select-option value="year">Year / سال</a-select-option>
+                </a-select>
+              </div>
+              <div style="font-size:11px;color:#9db0ca;margin-top:2px;">= [[ adminTopupComputedDays ]] days (0 = Unlimited)</div>
             </div>
             <div class="wl-field">
               <label class="wl-label">Activation Mode</label>
@@ -860,7 +871,7 @@
       subResellerEnabled: false,
       ownerLimitsForm: { ownerUserId: undefined, maxClients: 0, dailySpendCap: 0, monthlySpendCap: 0 },
       customPriceForm: { ownerUserId: undefined, tierId: undefined, pricePerGib: 0 },
-      adminTopup: { ownerUserId: undefined, amount: 1000000, durationDays: 30, mode: 'active' },
+      adminTopup: { ownerUserId: undefined, amount: 0, durationValue: 30, durationUnit: 'day', durationDays: 30, mode: 'active' },
       subResellers: [],
       trashedSubResellers: [],
       subAuditRows: [],
@@ -903,9 +914,12 @@
         switch (cur) {
           case 'IRT':
             return [
-              { amount: 500000, label: '500,000 تومان' },
-              { amount: 1000000, label: '1,000,000 تومان' },
-              { amount: 5000000, label: '5,000,000 تومان' },
+              { amount: 200000, label: '200.000 تومان' },
+              { amount: 500000, label: '500.000 تومان' },
+              { amount: 1000000, label: '1.000.000 تومان' },
+              { amount: 2000000, label: '2.000.000 تومان' },
+              { amount: 5000000, label: '5.000.000 تومان' },
+              { amount: 10000000, label: '10.000.000 تومان' },
             ];
           case 'USD':
             return [{ amount: 10, label: '$10' }, { amount: 50, label: '$50' }, { amount: 100, label: '$100' }];
@@ -959,6 +973,13 @@
       },
       tierCalcCanAfford() {
         return this.tierCalcBalanceAfter >= 0;
+      },
+      adminTopupComputedDays() {
+        const val = Math.max(0, Math.round(Number(this.adminTopup.durationValue) || 0));
+        if (val <= 0) return 0;
+        if (this.adminTopup.durationUnit === 'month') return val * 30;
+        if (this.adminTopup.durationUnit === 'year') return val * 365;
+        return val;
       }
     },
     methods: {
@@ -1324,10 +1345,26 @@
           this.loadAll();
         }
       },
+      addAdminTopupPreset(amount) {
+        this.adminTopup.amount = (Number(this.adminTopup.amount) || 0) + (Number(amount) || 0);
+      },
       async submitAdminTopup() {
-        const res = await HttpUtil.post('/panel/api/wallet/topup', this.adminTopup);
+        if (!this.adminTopup.ownerUserId) {
+          this.$message.warning('Select a target user first.');
+          return;
+        }
+        if ((Number(this.adminTopup.amount) || 0) <= 0) {
+          this.$message.warning('Amount must be greater than 0.');
+          return;
+        }
+        const payload = Object.assign({}, this.adminTopup, {
+          amount: Number(this.adminTopup.amount) || 0,
+          durationDays: this.adminTopupComputedDays,
+        });
+        const res = await HttpUtil.post('/panel/api/wallet/topup', payload);
         if (res && res.success) {
           this.$message.success('Saved');
+          this.adminTopup.amount = 0;
           this.loadAll();
         }
       },
