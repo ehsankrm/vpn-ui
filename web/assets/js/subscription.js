@@ -53,7 +53,7 @@
 
   function drawQR(value) {
     try {
-      new QRious({ element: document.getElementById('qrcode'), value, size: 132 });
+      new QRious({ element: document.getElementById('qrcode'), value, size: 112 });
     } catch (e) {
       console.warn(e);
     }
@@ -273,11 +273,11 @@
       try {
         const elJson = document.getElementById('qrcode-subjson');
         if (elJson && this.app.subJsonUrl) {
-          new QRious({ element: elJson, value: this.app.subJsonUrl, size: 132 });
+          new QRious({ element: elJson, value: this.app.subJsonUrl, size: 112 });
         }
         const elClash = document.getElementById('qrcode-subclash');
         if (elClash && this.app.subClashUrl) {
-          new QRious({ element: elClash, value: this.app.subClashUrl, size: 132 });
+          new QRious({ element: elClash, value: this.app.subClashUrl, size: 112 });
         }
       } catch (e) { /* ignore */ }
       try {
