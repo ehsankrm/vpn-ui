@@ -660,6 +660,7 @@ func isSupportedCurrency(cur string) bool {
 func getWalletCurrencyHandler(c *gin.Context) {
 	db := database.GetDB()
 	cur := defaultCurrencyForLang(c.GetString("lang"))
+	var txCount int64
 	if db != nil {
 		var s model.Setting
 		if err := db.Where("key = ?", "panelWalletCurrency").First(&s).Error; err == nil {
@@ -668,11 +669,15 @@ func getWalletCurrencyHandler(c *gin.Context) {
 				cur = cand
 			}
 		}
+		if db.Migrator().HasTable(&model.WalletLedger{}) {
+			_ = db.Model(&model.WalletLedger{}).Count(&txCount).Error
+		}
 	}
 	jsonObj(c, gin.H{
-		"currency":       cur,
-		"supported":      supportedWalletCurrencies,
-		"defaultForLang": defaultCurrencyForLang(c.GetString("lang")),
+		"currency":        cur,
+		"supported":       supportedWalletCurrencies,
+		"defaultForLang":  defaultCurrencyForLang(c.GetString("lang")),
+		"hasTransactions": txCount > 0,
 	}, nil)
 }
 
@@ -683,7 +688,8 @@ func setWalletCurrencyHandler(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Currency string `json:"currency" form:"currency"`
+		Currency      string `json:"currency" form:"currency"`
+		ConfirmUnlock bool   `json:"confirmUnlock" form:"confirmUnlock"`
 	}
 	if err := c.ShouldBind(&req); err != nil {
 		jsonObj(c, nil, err)
@@ -693,6 +699,13 @@ func setWalletCurrencyHandler(c *gin.Context) {
 	if !isSupportedCurrency(cur) {
 		jsonObj(c, nil, errors.New("unsupported currency"))
 		return
+	}
+	if db.Migrator().HasTable(&model.WalletLedger{}) {
+		var txCount int64
+		if err := db.Model(&model.WalletLedger{}).Count(&txCount).Error; err == nil && txCount > 0 && !req.ConfirmUnlock {
+			jsonObj(c, nil, errors.New("currency is soft-locked after existing ledger transactions; confirm unlock explicitly"))
+			return
+		}
 	}
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var s model.Setting

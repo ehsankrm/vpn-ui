@@ -346,6 +346,7 @@
               <a-select-option v-for="cur in supportedCurrencies" :key="'gcur-' + cur" :value="cur">[[ cur ]]</a-select-option>
             </a-select>
             <a-button size="small" type="primary" @click="saveGlobalCurrency">{{ i18n "pages.wallet.save" }}</a-button>
+            <a-tag v-if="currencyLocked" color="orange" style="margin:0;">🔒 Soft-Locked</a-tag>
             <span style="font-size:11px;color:#ffa031;">⚠ Label only — does NOT convert existing numeric prices/balances.</span>
           </div>
           <div style="display:flex;align-items:center;gap:8px;margin-inline-start:auto;">
@@ -417,9 +418,7 @@
           <div>
             <h4>{{ i18n "pages.wallet.topupOwner" }}</h4>
             <div class="wl-preset-row">
-              <a-button size="small" @click="adminTopup.amount = 500000">500K</a-button>
-              <a-button size="small" @click="adminTopup.amount = 1000000">1M</a-button>
-              <a-button size="small" @click="adminTopup.amount = 5000000">5M</a-button>
+              <a-button v-for="p in topupPresets" :key="'tp-' + p.amount" size="small" @click="adminTopup.amount = p.amount">[[ p.label ]]</a-button>
             </div>
             <a-select v-model="adminTopup.ownerUserId" show-search option-filter-prop="children" placeholder="Select User" style="width:100%;margin-bottom:6px;">
               <a-select-option v-for="u in ownerOptions" :key="'at-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
@@ -634,6 +633,7 @@
       walletGroups: [],
       ownerOptions: [],
       globalCurrency: 'IRT',
+      currencyLocked: false,
       supportedCurrencies: ['USD', 'IRT', 'RUB', 'TRY', 'EUR', 'GBP', 'AED', 'CNY', 'JPY', 'BRL', 'UAH', 'IDR', 'VND', 'EGP'],
       subResellerEnabled: false,
       ownerLimitsForm: { ownerUserId: 1, maxClients: 0, dailySpendCap: 0, monthlySpendCap: 0 },
@@ -675,6 +675,35 @@
         const max = this.dashboard.wallet.maxClients || 0;
         if (max <= 0) return 0;
         return Math.min(100, Math.round((this.dashboard.activeClientsCount / max) * 100));
+      },
+      topupPresets() {
+        const cur = (this.globalCurrency || (this.dashboard.wallet && this.dashboard.wallet.currency) || 'IRT').toUpperCase();
+        switch (cur) {
+          case 'IRT':
+            return [
+              { amount: 500000, label: '500,000 تومان' },
+              { amount: 1000000, label: '1,000,000 تومان' },
+              { amount: 5000000, label: '5,000,000 تومان' },
+            ];
+          case 'USD':
+            return [{ amount: 10, label: '$10' }, { amount: 50, label: '$50' }, { amount: 100, label: '$100' }];
+          case 'EUR':
+            return [{ amount: 10, label: '€10' }, { amount: 50, label: '€50' }, { amount: 100, label: '€100' }];
+          case 'GBP':
+            return [{ amount: 10, label: '£10' }, { amount: 50, label: '£50' }, { amount: 100, label: '£100' }];
+          case 'RUB':
+            return [{ amount: 500, label: '500 ₽' }, { amount: 1000, label: '1,000 ₽' }, { amount: 5000, label: '5,000 ₽' }];
+          case 'TRY':
+            return [{ amount: 500, label: '500 ₺' }, { amount: 1000, label: '1,000 ₺' }, { amount: 5000, label: '5,000 ₺' }];
+          case 'AED':
+            return [{ amount: 50, label: '50 د.إ' }, { amount: 100, label: '100 د.إ' }, { amount: 500, label: '500 د.إ' }];
+          default:
+            return [
+              { amount: 100, label: '100 ' + cur },
+              { amount: 500, label: '500 ' + cur },
+              { amount: 1000, label: '1,000 ' + cur },
+            ];
+        }
       }
     },
     methods: {
@@ -683,9 +712,17 @@
       },
       fmtShort(v) {
         const n = Number(v || 0);
-        if (n >= 1000000) return (n / 1000000).toFixed(2) + ' M';
-        if (n >= 1000) return (n / 1000).toFixed(1) + ' K';
-        return String(n);
+        const cur = (this.globalCurrency || (this.dashboard.wallet && this.dashboard.wallet.currency) || 'IRT').toUpperCase();
+        if (cur === 'IRT') {
+          return n.toLocaleString() + ' تومان';
+        }
+        const sym = { USD: '$', EUR: '€', GBP: '£', RUB: '₽', TRY: '₺', AED: 'د.إ' }[cur];
+        if (sym) {
+          return (cur === 'USD' || cur === 'EUR' || cur === 'GBP')
+            ? sym + n.toLocaleString()
+            : n.toLocaleString() + ' ' + sym;
+        }
+        return n.toLocaleString() + ' ' + cur;
       },
       fmtBytes(b) {
         const n = Number(b || 0);
@@ -727,6 +764,7 @@
             }
             if (curRes && curRes.success && curRes.obj) {
               this.globalCurrency = curRes.obj.currency || 'IRT';
+              this.currencyLocked = !!curRes.obj.hasTransactions;
               if (Array.isArray(curRes.obj.supported)) this.supportedCurrencies = curRes.obj.supported;
             }
             if (srSetRes && srSetRes.success && srSetRes.obj) {
@@ -860,11 +898,14 @@
       },
       async saveGlobalCurrency() {
         const target = this.globalCurrency;
+        const locked = !!this.currencyLocked;
         this.$confirm({
-          title: 'Change global currency to ' + target + '?',
-          content: 'This updates the currency label across all plans and wallets. Existing numeric prices and balances will NOT be converted.',
+          title: (locked ? '⚠ Currency is Soft-Locked — ' : '') + 'Change global currency to ' + target + '?',
+          content: locked
+            ? 'Real wallet transactions already exist. Changing the currency only updates the label across all plans and wallets and does NOT convert existing numeric prices or balances. Confirm unlock?'
+            : 'This updates the currency label across all plans and wallets. Existing numeric prices and balances will NOT be converted.',
           onOk: async () => {
-            const res = await HttpUtil.post('/panel/api/wallet/currency', { currency: target });
+            const res = await HttpUtil.post('/panel/api/wallet/currency', { currency: target, confirmUnlock: locked });
             if (res && res.success) {
               this.$message.success('Global currency updated: ' + target);
               this.loadAll();
