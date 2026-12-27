@@ -182,13 +182,13 @@
         <div class="bo-tile wl-card">
           <div class="wl-kpi-label">
             <span>{{ i18n "pages.wallet.accountCapacity" }}</span>
-            <span class="wl-tag wl-tag-blue">[[ dashboard.activeClientsCount ]] / [[ dashboard.wallet.maxClients || '∞' ]]</span>
+            <span class="wl-tag wl-tag-blue" v-if="dashboard.wallet.maxClients > 0">[[ dashboard.activeClientsCount ]] / [[ dashboard.wallet.maxClients ]]</span>
           </div>
           <div class="wl-kpi-value" style="color:#529fff;">
             [[ dashboard.activeClientsCount ]]
-            <span style="font-size:14px;opacity:.7;">/ [[ dashboard.wallet.maxClients > 0 ? dashboard.wallet.maxClients : '{{ i18n "pages.wallet.unlimited" }}' ]]</span>
+            <span v-if="dashboard.wallet.maxClients > 0" style="font-size:14px;opacity:.7;">/ [[ dashboard.wallet.maxClients ]]</span>
           </div>
-          <div class="wl-bar-track">
+          <div class="wl-bar-track" v-if="dashboard.wallet.maxClients > 0">
             <div class="wl-bar-fill" :style="{ width: capacityPct + '%', background: capacityPct >= 85 ? '#ffa031' : '#529fff' }"></div>
           </div>
         </div>
@@ -256,12 +256,12 @@
               </div>
             </div>
             <div class="wl-tier-meta">
-              <span class="wl-tag wl-tag-blue">
+              <span class="wl-tag wl-tag-blue" v-if="tier.maxDownloadKbps > 0 || tier.maxUploadKbps > 0">
                 {{ i18n "pages.wallet.speedLimit" }}:
-                [[ tier.maxDownloadKbps > 0 || tier.maxUploadKbps > 0 ? (tier.maxDownloadKbps || '∞') + '/' + (tier.maxUploadKbps || '∞') + ' kbps' : '{{ i18n "pages.wallet.unlimited" }}' ]]
+                [[ (tier.maxDownloadKbps || '∞') + '/' + (tier.maxUploadKbps || '∞') + ' kbps' ]]
               </span>
-              <span class="wl-tag wl-tag-orange">
-                {{ i18n "pages.wallet.tierClients" }}: [[ tier.activeClients ]] / [[ tier.maxClients > 0 ? tier.maxClients : '∞' ]]
+              <span class="wl-tag wl-tag-orange" v-if="tier.maxClients > 0">
+                {{ i18n "pages.wallet.tierClients" }}: [[ tier.activeClients ]] / [[ tier.maxClients ]]
               </span>
               <span class="wl-tag wl-tag-teal">
                 {{ i18n "pages.wallet.maxPurchasable" }}: <b>[[ fmtNum(tier.maxPurchasableGib) ]] GiB</b>
