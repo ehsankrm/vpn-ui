@@ -409,8 +409,8 @@
           <span class="wl-tag wl-tag-teal">{{ i18n "pages.wallet.ownerOnlyBadge" }}</span>
         </div>
 
-        <div dir="ltr" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(265px,1fr));gap:14px;margin-bottom:14px;align-items:start;">
-<div class="wl-subcard">
+        <div dir="ltr" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(265px,1fr));gap:14px;margin-bottom:14px;align-items:stretch;">
+<div class="wl-subcard" style="height:100%;">
             <h4>1. {{ i18n "pages.wallet.createTier" }}</h4>
             <div class="wl-field">
               <label class="wl-label">{{ i18n "pages.wallet.tierName" }}</label>
@@ -482,10 +482,10 @@
                 </a-checkbox-group>
               </div>
             </div>
-            <a-button type="primary" block @click="createTier">{{ i18n "pages.wallet.save" }}</a-button>
+            <a-button type="primary" block style="margin-top:auto;" @click="createTier">{{ i18n "pages.wallet.save" }}</a-button>
           </div>
 
-<div class="wl-subcard">
+<div class="wl-subcard" style="height:100%;">
             <h4>2. Custom Price per GiB (Admin / Reseller / Sub-Reseller)</h4>
             <div class="wl-field">
               <label class="wl-label">Target User (Admin / Reseller / Sub-Reseller)</label>
@@ -507,15 +507,15 @@
             <div v-if="customPriceSavedMsg" style="margin-top:8px;padding:6px 10px;border-radius:8px;background:rgba(58,211,186,0.14);border:1px solid rgba(58,211,186,0.45);color:#3ad3ba;font-size:12px;font-weight:600;text-align:center;">
               <a-icon type="check-circle" style="margin-inline-end:4px;"></a-icon>[[ customPriceSavedMsg ]]
             </div>
-            <div style="margin-top:10px;padding:9px 10px;border-radius:10px;border:1px solid rgba(148,163,184,0.22);background:rgba(15,23,42,0.35);">
+            <div style="margin-top:10px;padding:9px 10px;border-radius:10px;border:1px solid rgba(148,163,184,0.22);background:rgba(15,23,42,0.35);flex:1;display:flex;flex-direction:column;min-height:110px;">
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:11.5px;font-weight:700;color:#cbd5e1;">
                 <span>نرخ‌های اختصاصی / Saved Rates</span>
                 <span style="padding:1px 7px;border-radius:999px;background:rgba(58,211,186,0.15);color:#3ad3ba;font-size:11px;">[[ customPriceRows.length ]]</span>
               </div>
-              <div v-if="customPriceLoadingList" style="font-size:11.5px;color:#9db0ca;text-align:center;padding:6px 0;">در حال بارگذاری...</div>
-              <div v-else-if="!customPriceForm.ownerUserId" style="font-size:11.5px;color:#9db0ca;text-align:center;padding:6px 0;">ابتدا یک کاربر را انتخاب کنید.</div>
-              <div v-else-if="customPriceRows.length === 0" style="font-size:11.5px;color:#9db0ca;text-align:center;padding:6px 0;">هیچ نرخ اختصاصی ثبت نشده (قیمت پیش‌فرض پلن اعمال می‌شود).</div>
-              <div v-else style="display:flex;flex-direction:column;gap:5px;max-height:150px;overflow-y:auto;">
+              <div v-if="customPriceLoadingList" style="font-size:11.5px;color:#9db0ca;text-align:center;padding:6px 0;margin:auto 0;">در حال بارگذاری...</div>
+              <div v-else-if="!customPriceForm.ownerUserId" style="font-size:11.5px;color:#9db0ca;text-align:center;padding:6px 0;margin:auto 0;">ابتدا یک کاربر را انتخاب کنید.</div>
+              <div v-else-if="customPriceRows.length === 0" style="font-size:11.5px;color:#9db0ca;text-align:center;padding:6px 0;margin:auto 0;">هیچ نرخ اختصاصی ثبت نشده (قیمت پیش‌فرض پلن اعمال می‌شود).</div>
+              <div v-else style="display:flex;flex-direction:column;gap:5px;max-height:220px;overflow-y:auto;">
                 <div v-for="row in customPriceRows" :key="'cpr-' + row.id" @click="selectCustomPriceRow(row)"
                   style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:7px;background:rgba(30,41,59,0.55);border:1px solid rgba(148,163,184,0.15);cursor:pointer;font-size:12px;"
                   title="Click to edit">
@@ -526,7 +526,7 @@
             </div>
           </div>
 
-<div class="wl-subcard">
+<div class="wl-subcard" style="height:100%;">
             <h4>3. {{ i18n "pages.wallet.topupOwner" }}</h4>
             <div class="wl-field">
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
@@ -567,7 +567,7 @@
                 <a-select-option value="queued">{{ i18n "pages.wallet.modeQueued" }}</a-select-option>
               </a-select>
             </div>
-            <a-button type="primary" block @click="submitAdminTopup">{{ i18n "pages.wallet.save" }}</a-button>
+            <a-button type="primary" block style="margin-top:auto;" @click="submitAdminTopup">{{ i18n "pages.wallet.save" }}</a-button>
           </div>
         </div>
 
