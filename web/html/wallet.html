@@ -402,170 +402,16 @@
         </template>
       </div>
 
-      <!-- Sale Presets + Quick Estimate Strip -->
-      <div class="bo-tile wl-card" style="margin-bottom:16px;">
-        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
-          <div>
-            <h3 style="margin:0;font-size:14.5px;font-weight:700;">Sale Presets &amp; Quick Renew Preview</h3>
-            <div style="font-size:11.5px;opacity:.75;margin-top:2px;" v-if="estimatedDaysLeft !== null">
-              Estimated credit runway: <b>~[[ estimatedDaysLeft ]] days</b>
-              <span v-if="recentAvgDailySpend > 0"> (avg [[ fmtShort(recentAvgDailySpend) ]]/day)</span>
-            </div>
-          </div>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
-            <a-button v-for="gb in [10, 30, 50, 100, 500, 1000, 2000, 5000, 10000]" :key="'qr-' + gb" size="small" @click="applyQuickVolume(gb)">+[[ gb.toLocaleString() ]] GB</a-button>
-            <a-button v-for="(sp, idx) in salePresets" :key="'sp-' + idx" size="small" type="primary" ghost @click="applyQuickVolume(sp.gib)">
-              [[ sp.name ]] ([[ sp.gib ]] GB)
-              <span @click.stop="removeSalePreset(idx)" style="margin-inline-start:4px;opacity:.7;">×</span>
-            </a-button>
-            <a-button size="small" icon="plus" @click="addSalePreset()">Save Preset</a-button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Usage Breakdown + Live Hold Preview + Top-Up Request -->
-      <div class="wl-section-grid">
-        <div class="bo-tile wl-card">
-          <h3 style="margin:0 0 12px;font-size:15px;font-weight:700;">{{ i18n "pages.wallet.usageBreakdown" }}</h3>
-          <div v-for="tier in dashboard.tiers" :key="'u-' + tier.id" style="margin-bottom:10px;">
-            <div style="display:flex;justify-content:space-between;font-size:12px;">
-              <span>[[ tier.name ]]</span>
-              <span><b>[[ (tier.consumedSharePct || 0).toFixed(1) ]]%</b> ([[ fmtBytes(tier.consumedBytesTotal || 0) ]])</span>
-            </div>
-            <div class="wl-bar-track">
-              <div class="wl-bar-fill" :style="{ width: Math.min(100, tier.consumedSharePct || 0) + '%', background: tier.colorHex || '#3ad3ba' }"></div>
-            </div>
-          </div>
-        </div>
-
-        <div class="bo-tile wl-card">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;">
-            <h3 style="margin:0;font-size:15px;font-weight:700;">{{ i18n "pages.wallet.livePreview" }}</h3>
-            <a-button size="small" @click="resetTierCalc">Reset</a-button>
-          </div>
-          <div v-if="dashboard.tiers && dashboard.tiers.length > 0" style="display:flex;flex-direction:column;gap:8px;">
-            <div v-for="tier in dashboard.tiers" :key="'calc-' + tier.id"
-              style="display:grid;grid-template-columns:minmax(0,1.2fr) 92px minmax(0,1fr);gap:8px;align-items:center;padding:8px 10px;border:1px solid #2c3950;border-radius:10px;background:rgba(10,18,34,0.45);">
-              <div style="min-width:0;">
-                <div style="display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;">
-                  <span :style="{ width:'9px', height:'9px', borderRadius:'50%', background: tier.colorHex || '#3ad3ba', display:'inline-block', flex:'none' }"></span>
-                  <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">[[ tier.name ]]</span>
-                </div>
-                <div style="font-size:11px;color:#9db0ca;">[[ fmtShort(tier.pricePerGib) ]] / GB</div>
-              </div>
-              <a-input-number :value="previewTierVolumes[tier.id] || 0" @change="val => setTierCalcVolume(tier.id, val)"
-                :min="0" :precision="0" style="width:100%;" size="small" placeholder="GB"></a-input-number>
-              <div style="text-align:end;font-size:12px;font-weight:700;color:#ffa031;">
-                [[ fmtShort(tierCalcSubtotal(tier)) ]]
-              </div>
-            </div>
-            <div style="margin-top:6px;padding:10px 12px;border:1px solid rgba(58,211,186,0.4);border-radius:10px;background:rgba(0,135,113,0.12);font-size:12.5px;display:flex;flex-direction:column;gap:4px;">
-              <div style="display:flex;justify-content:space-between;">
-                <span style="color:#9db0ca;">Total Volume:</span>
-                <b>[[ tierCalcTotalGb ]] GB</b>
-              </div>
-              <div style="display:flex;justify-content:space-between;">
-                <span style="color:#9db0ca;">Total Cost:</span>
-                <b style="color:#ffa031;">[[ fmtShort(tierCalcTotalCost) ]]</b>
-              </div>
-              <div v-if="!isPanelOwner" style="display:flex;justify-content:space-between;">
-                <span style="color:#9db0ca;">{{ i18n "pages.wallet.previewBalanceAfter" }}:</span>
-                <b :style="{ color: tierCalcCanAfford ? '#3ad3ba' : '#f5222d' }">[[ fmtShort(tierCalcBalanceAfter) ]]</b>
-              </div>
-            </div>
-            <a-alert v-if="!isPanelOwner && !tierCalcCanAfford" type="error" show-icon message="{{ i18n "pages.wallet.previewFailClosed" }}" style="margin-top:4px;"></a-alert>
-          </div>
-          <div v-else style="font-size:12px;color:#9db0ca;">No plans (tiers) created yet.</div>
-        </div>
-
-        <div v-if="!isPanelOwner" class="bo-tile wl-card">
-          <h3 style="margin:0 0 12px;font-size:15px;font-weight:700;">{{ i18n "pages.wallet.topupRequestTitle" }}</h3>
-          <a-form layout="vertical">
-            <a-form-item>
-              <span slot="label" class="wl-label">{{ i18n "pages.wallet.amount" }} ([[ globalCurrency ]])</span>
-              <a-input-number v-model="topupReq.amount" :min="1" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
-              <div style="font-size:11.5px;color:#3ad3ba;margin-top:3px;">[[ fmtShort(topupReq.amount) ]]</div>
-            </a-form-item>
-            <a-form-item label="{{ i18n "pages.wallet.durationDays" }}">
-              <a-input-number v-model="topupReq.durationDays" :min="0" style="width:100%;"></a-input-number>
-            </a-form-item>
-            <a-form-item label="{{ i18n "pages.wallet.trackingCode" }}">
-              <a-input v-model="topupReq.trackingCode"></a-input>
-            </a-form-item>
-            <a-form-item label="Message / توضیحات">
-              <a-textarea v-model="topupReq.note" :rows="3" :maxlength="500" placeholder="Optional message for panel owner..."></a-textarea>
-            </a-form-item>
-            <a-form-item label="Payment Receipt / فایل رسید (PNG, JPG, WEBP, PDF - max 1.5 MB)">
-              <input type="file" accept="image/png,image/jpeg,image/webp,application/pdf" @change="onReceiptFileChange" style="font-size:12px;width:100%;" />
-              <div v-if="topupReq.receiptName" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;font-size:11.5px;color:#3ad3ba;">
-                <span>📎 [[ topupReq.receiptName ]]</span>
-                <a-button size="small" type="link" @click="clearReceiptFile" style="padding:0;height:auto;">Remove</a-button>
-              </div>
-            </a-form-item>
-            <a-button type="primary" block @click="submitTopupRequest">{{ i18n "pages.wallet.submitRequest" }}</a-button>
-          </a-form>
-        </div>
-      </div>
-
-      <!-- Super Admin ONLY Controls -->
+      <!-- Super Admin ONLY Controls (L -> R: Row 1: Create Tier | Custom Price | Top-Up; Row 2: Pending Requests | Owner Limits) -->
       <div v-if="isPanelOwner" class="bo-tile wl-card" style="margin-bottom:16px;border-color:rgba(58,211,186,0.45);">
         <div class="wl-header" style="margin-bottom:12px;">
           <h2 style="margin:0;font-size:16px;font-weight:700;">{{ i18n "pages.wallet.superAdminPanel" }}</h2>
           <span class="wl-tag wl-tag-teal">{{ i18n "pages.wallet.ownerOnlyBadge" }}</span>
         </div>
 
-        <div class="wl-section-grid" style="margin-bottom:14px;">
-          <div class="wl-subcard">
-            <h4>1. Owner Wallet Limits</h4>
-            <div class="wl-field">
-              <label class="wl-label">Account / Owner</label>
-              <a-select v-model="ownerLimitsForm.ownerUserId" show-search option-filter-prop="children" style="width:100%;">
-                <a-select-option v-for="u in ownerOptions" :key="'ol-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
-              </a-select>
-            </div>
-            <div class="wl-field">
-              <label class="wl-label">Max Clients (0 = Unlimited)</label>
-              <a-input-number v-model="ownerLimitsForm.maxClients" :min="0" style="width:100%;"></a-input-number>
-            </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-              <div class="wl-field">
-                <label class="wl-label">Daily Spend Cap ([[ globalCurrency ]])</label>
-                <a-input-number v-model="ownerLimitsForm.dailySpendCap" :min="0" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
-              </div>
-              <div class="wl-field">
-                <label class="wl-label">Monthly Spend Cap ([[ globalCurrency ]])</label>
-                <a-input-number v-model="ownerLimitsForm.monthlySpendCap" :min="0" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
-              </div>
-            </div>
-            <a-button type="primary" block @click="saveOwnerLimits">{{ i18n "pages.wallet.save" }}</a-button>
-          </div>
-
-          <div class="wl-subcard">
-            <h4>2. Custom Price per GiB (Admin / Reseller / Sub-Reseller)</h4>
-            <div class="wl-field">
-              <label class="wl-label">Target User (Admin / Reseller / Sub-Reseller)</label>
-              <a-select v-model="customPriceForm.ownerUserId" show-search option-filter-prop="children" style="width:100%;">
-                <a-select-option v-for="u in ownerOptions" :key="'cp-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
-              </a-select>
-            </div>
-            <div class="wl-field">
-              <label class="wl-label">Plan / Tier</label>
-              <a-select v-model="customPriceForm.tierId" @change="onCustomPriceTierChange" placeholder="Select Plan / Tier" style="width:100%;">
-                <a-select-option v-for="t in dashboard.tiers" :key="'cp-t-' + t.id" :value="t.id">[[ t.name ]] ([[ fmtNum(t.pricePerGib) ]] [[ t.currency ]])</a-select-option>
-              </a-select>
-            </div>
-            <div class="wl-field">
-              <label class="wl-label">Custom Price per GiB ([[ globalCurrency ]])</label>
-              <a-input-number v-model="customPriceForm.pricePerGib" :min="0" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
-            </div>
-            <a-button type="primary" block @click="saveCustomTierPrice">{{ i18n "pages.wallet.save" }}</a-button>
-          </div>
-        </div>
-
-        <div class="wl-section-grid">
-          <!-- Create Tier -->
-          <div class="wl-subcard">
-            <h4>3. {{ i18n "pages.wallet.createTier" }}</h4>
+        <div dir="ltr" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(265px,1fr));gap:14px;margin-bottom:14px;align-items:start;">
+<div class="wl-subcard">
+            <h4>1. {{ i18n "pages.wallet.createTier" }}</h4>
             <div class="wl-field">
               <label class="wl-label">{{ i18n "pages.wallet.tierName" }}</label>
               <a-input v-model="newTier.name" placeholder="Gold / Silver / Bronze / Eco"></a-input>
@@ -639,9 +485,29 @@
             <a-button type="primary" block @click="createTier">{{ i18n "pages.wallet.save" }}</a-button>
           </div>
 
-          <!-- Top-Up / Queued Batch with Presets -->
-          <div class="wl-subcard">
-            <h4>4. {{ i18n "pages.wallet.topupOwner" }}</h4>
+<div class="wl-subcard">
+            <h4>2. Custom Price per GiB (Admin / Reseller / Sub-Reseller)</h4>
+            <div class="wl-field">
+              <label class="wl-label">Target User (Admin / Reseller / Sub-Reseller)</label>
+              <a-select v-model="customPriceForm.ownerUserId" show-search option-filter-prop="children" style="width:100%;">
+                <a-select-option v-for="u in ownerOptions" :key="'cp-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
+              </a-select>
+            </div>
+            <div class="wl-field">
+              <label class="wl-label">Plan / Tier</label>
+              <a-select v-model="customPriceForm.tierId" @change="onCustomPriceTierChange" placeholder="Select Plan / Tier" style="width:100%;">
+                <a-select-option v-for="t in dashboard.tiers" :key="'cp-t-' + t.id" :value="t.id">[[ t.name ]] ([[ fmtNum(t.pricePerGib) ]] [[ t.currency ]])</a-select-option>
+              </a-select>
+            </div>
+            <div class="wl-field">
+              <label class="wl-label">Custom Price per GiB ([[ globalCurrency ]])</label>
+              <a-input-number v-model="customPriceForm.pricePerGib" :min="0" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
+            </div>
+            <a-button type="primary" block @click="saveCustomTierPrice">{{ i18n "pages.wallet.save" }}</a-button>
+          </div>
+
+<div class="wl-subcard">
+            <h4>3. {{ i18n "pages.wallet.topupOwner" }}</h4>
             <div class="wl-field">
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
                 <label class="wl-label" style="margin-bottom:0;">Quick Amount Presets (+)</label>
@@ -683,10 +549,11 @@
             </div>
             <a-button type="primary" block @click="submitAdminTopup">{{ i18n "pages.wallet.save" }}</a-button>
           </div>
+        </div>
 
-          <!-- Pending Requests -->
-          <div class="wl-subcard">
-            <h4>5. {{ i18n "pages.wallet.pendingRequests" }}</h4>
+        <div dir="ltr" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;align-items:start;">
+<div class="wl-subcard">
+            <h4>4. {{ i18n "pages.wallet.pendingRequests" }}</h4>
             <div v-if="!pendingRequests.length" style="font-size:12px;opacity:.65;padding:8px 0;">No pending top-up requests.</div>
             <div v-for="r in pendingRequests" :key="r.id" style="border:1px solid #2c3950;border-radius:10px;padding:10px;margin-bottom:6px;font-size:12px;">
               <div>Owner #[[ r.ownerUserId ]] — <b>[[ fmtShort(r.amount) ]]</b> ([[ r.durationDays ]]d)</div>
@@ -701,6 +568,31 @@
                 <a-button size="small" type="danger" @click="rejectReq(r.id)">{{ i18n "pages.wallet.reject" }}</a-button>
               </div>
             </div>
+          </div>
+
+<div class="wl-subcard">
+            <h4>5. Owner Wallet Limits</h4>
+            <div class="wl-field">
+              <label class="wl-label">Account / Owner</label>
+              <a-select v-model="ownerLimitsForm.ownerUserId" show-search option-filter-prop="children" style="width:100%;">
+                <a-select-option v-for="u in ownerOptions" :key="'ol-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
+              </a-select>
+            </div>
+            <div class="wl-field">
+              <label class="wl-label">Max Clients (0 = Unlimited)</label>
+              <a-input-number v-model="ownerLimitsForm.maxClients" :min="0" style="width:100%;"></a-input-number>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div class="wl-field">
+                <label class="wl-label">Daily Spend Cap ([[ globalCurrency ]])</label>
+                <a-input-number v-model="ownerLimitsForm.dailySpendCap" :min="0" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
+              </div>
+              <div class="wl-field">
+                <label class="wl-label">Monthly Spend Cap ([[ globalCurrency ]])</label>
+                <a-input-number v-model="ownerLimitsForm.monthlySpendCap" :min="0" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
+              </div>
+            </div>
+            <a-button type="primary" block @click="saveOwnerLimits">{{ i18n "pages.wallet.save" }}</a-button>
           </div>
         </div>
       </div>
@@ -877,6 +769,112 @@
           </a-tab-pane>
         </a-tabs>
       </div>
+
+      <!-- Sale Presets + Quick Estimate Strip -->
+      <div class="bo-tile wl-card" style="margin-bottom:16px;">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
+          <div>
+            <h3 style="margin:0;font-size:14.5px;font-weight:700;">Sale Presets &amp; Quick Renew Preview</h3>
+            <div style="font-size:11.5px;opacity:.75;margin-top:2px;" v-if="estimatedDaysLeft !== null">
+              Estimated credit runway: <b>~[[ estimatedDaysLeft ]] days</b>
+              <span v-if="recentAvgDailySpend > 0"> (avg [[ fmtShort(recentAvgDailySpend) ]]/day)</span>
+            </div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+            <a-button v-for="gb in [10, 30, 50, 100, 500, 1000, 2000, 5000, 10000]" :key="'qr-' + gb" size="small" @click="applyQuickVolume(gb)">+[[ gb.toLocaleString() ]] GB</a-button>
+            <a-button v-for="(sp, idx) in salePresets" :key="'sp-' + idx" size="small" type="primary" ghost @click="applyQuickVolume(sp.gib)">
+              [[ sp.name ]] ([[ sp.gib ]] GB)
+              <span @click.stop="removeSalePreset(idx)" style="margin-inline-start:4px;opacity:.7;">×</span>
+            </a-button>
+            <a-button size="small" icon="plus" @click="addSalePreset()">Save Preset</a-button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Usage Breakdown + Live Hold Preview + Top-Up Request -->
+      <div class="wl-section-grid">
+        <div class="bo-tile wl-card">
+          <h3 style="margin:0 0 12px;font-size:15px;font-weight:700;">{{ i18n "pages.wallet.usageBreakdown" }}</h3>
+          <div v-for="tier in dashboard.tiers" :key="'u-' + tier.id" style="margin-bottom:10px;">
+            <div style="display:flex;justify-content:space-between;font-size:12px;">
+              <span>[[ tier.name ]]</span>
+              <span><b>[[ (tier.consumedSharePct || 0).toFixed(1) ]]%</b> ([[ fmtBytes(tier.consumedBytesTotal || 0) ]])</span>
+            </div>
+            <div class="wl-bar-track">
+              <div class="wl-bar-fill" :style="{ width: Math.min(100, tier.consumedSharePct || 0) + '%', background: tier.colorHex || '#3ad3ba' }"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bo-tile wl-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;">
+            <h3 style="margin:0;font-size:15px;font-weight:700;">{{ i18n "pages.wallet.livePreview" }}</h3>
+            <a-button size="small" @click="resetTierCalc">Reset</a-button>
+          </div>
+          <div v-if="dashboard.tiers && dashboard.tiers.length > 0" style="display:flex;flex-direction:column;gap:8px;">
+            <div v-for="tier in dashboard.tiers" :key="'calc-' + tier.id"
+              style="display:grid;grid-template-columns:minmax(0,1.2fr) 92px minmax(0,1fr);gap:8px;align-items:center;padding:8px 10px;border:1px solid #2c3950;border-radius:10px;background:rgba(10,18,34,0.45);">
+              <div style="min-width:0;">
+                <div style="display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;">
+                  <span :style="{ width:'9px', height:'9px', borderRadius:'50%', background: tier.colorHex || '#3ad3ba', display:'inline-block', flex:'none' }"></span>
+                  <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">[[ tier.name ]]</span>
+                </div>
+                <div style="font-size:11px;color:#9db0ca;">[[ fmtShort(tier.pricePerGib) ]] / GB</div>
+              </div>
+              <a-input-number :value="previewTierVolumes[tier.id] || 0" @change="val => setTierCalcVolume(tier.id, val)"
+                :min="0" :precision="0" style="width:100%;" size="small" placeholder="GB"></a-input-number>
+              <div style="text-align:end;font-size:12px;font-weight:700;color:#ffa031;">
+                [[ fmtShort(tierCalcSubtotal(tier)) ]]
+              </div>
+            </div>
+            <div style="margin-top:6px;padding:10px 12px;border:1px solid rgba(58,211,186,0.4);border-radius:10px;background:rgba(0,135,113,0.12);font-size:12.5px;display:flex;flex-direction:column;gap:4px;">
+              <div style="display:flex;justify-content:space-between;">
+                <span style="color:#9db0ca;">Total Volume:</span>
+                <b>[[ tierCalcTotalGb ]] GB</b>
+              </div>
+              <div style="display:flex;justify-content:space-between;">
+                <span style="color:#9db0ca;">Total Cost:</span>
+                <b style="color:#ffa031;">[[ fmtShort(tierCalcTotalCost) ]]</b>
+              </div>
+              <div v-if="!isPanelOwner" style="display:flex;justify-content:space-between;">
+                <span style="color:#9db0ca;">{{ i18n "pages.wallet.previewBalanceAfter" }}:</span>
+                <b :style="{ color: tierCalcCanAfford ? '#3ad3ba' : '#f5222d' }">[[ fmtShort(tierCalcBalanceAfter) ]]</b>
+              </div>
+            </div>
+            <a-alert v-if="!isPanelOwner && !tierCalcCanAfford" type="error" show-icon message="{{ i18n "pages.wallet.previewFailClosed" }}" style="margin-top:4px;"></a-alert>
+          </div>
+          <div v-else style="font-size:12px;color:#9db0ca;">No plans (tiers) created yet.</div>
+        </div>
+
+        <div v-if="!isPanelOwner" class="bo-tile wl-card">
+          <h3 style="margin:0 0 12px;font-size:15px;font-weight:700;">{{ i18n "pages.wallet.topupRequestTitle" }}</h3>
+          <a-form layout="vertical">
+            <a-form-item>
+              <span slot="label" class="wl-label">{{ i18n "pages.wallet.amount" }} ([[ globalCurrency ]])</span>
+              <a-input-number v-model="topupReq.amount" :min="1" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
+              <div style="font-size:11.5px;color:#3ad3ba;margin-top:3px;">[[ fmtShort(topupReq.amount) ]]</div>
+            </a-form-item>
+            <a-form-item label="{{ i18n "pages.wallet.durationDays" }}">
+              <a-input-number v-model="topupReq.durationDays" :min="0" style="width:100%;"></a-input-number>
+            </a-form-item>
+            <a-form-item label="{{ i18n "pages.wallet.trackingCode" }}">
+              <a-input v-model="topupReq.trackingCode"></a-input>
+            </a-form-item>
+            <a-form-item label="Message / توضیحات">
+              <a-textarea v-model="topupReq.note" :rows="3" :maxlength="500" placeholder="Optional message for panel owner..."></a-textarea>
+            </a-form-item>
+            <a-form-item label="Payment Receipt / فایل رسید (PNG, JPG, WEBP, PDF - max 1.5 MB)">
+              <input type="file" accept="image/png,image/jpeg,image/webp,application/pdf" @change="onReceiptFileChange" style="font-size:12px;width:100%;" />
+              <div v-if="topupReq.receiptName" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;font-size:11.5px;color:#3ad3ba;">
+                <span>📎 [[ topupReq.receiptName ]]</span>
+                <a-button size="small" type="link" @click="clearReceiptFile" style="padding:0;height:auto;">Remove</a-button>
+              </div>
+            </a-form-item>
+            <a-button type="primary" block @click="submitTopupRequest">{{ i18n "pages.wallet.submitRequest" }}</a-button>
+          </a-form>
+        </div>
+      </div>
+
 </div>
       <a-modal id="wallet-edit-tier-modal"
         title='{{ i18n "pages.wallet.tierName" }}'
