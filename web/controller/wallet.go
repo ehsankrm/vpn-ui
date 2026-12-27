@@ -886,7 +886,7 @@ func listWalletOwnersHandler(c *gin.Context) {
 			}
 		}
 	}
-	q := db.Model(&model.User{}).Select("id, username, is_reseller, is_super_admin").Order("id ASC")
+	q := db.Model(&model.User{}).Select("id, username, is_reseller, is_super_admin").Where("is_super_admin = ?", false).Order("id ASC")
 	if len(allowedIDs) > 0 {
 		q = q.Where("id IN ?", allowedIDs)
 	}

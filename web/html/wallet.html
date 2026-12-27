@@ -850,9 +850,9 @@
       salePresets: (function(){ try { return JSON.parse(localStorage.getItem('vpnui_sale_presets') || '[]'); } catch(e) { return []; } })(),
       supportedCurrencies: ['USD', 'IRT', 'RUB', 'TRY', 'EUR', 'GBP', 'AED', 'CNY', 'JPY', 'BRL', 'UAH', 'IDR', 'VND', 'EGP'],
       subResellerEnabled: false,
-      ownerLimitsForm: { ownerUserId: 1, maxClients: 0, dailySpendCap: 0, monthlySpendCap: 0 },
-      customPriceForm: { ownerUserId: 1, tierId: undefined, pricePerGib: 0 },
-      adminTopup: { ownerUserId: 1, amount: 1000000, durationDays: 30, mode: 'active' },
+      ownerLimitsForm: { ownerUserId: undefined, maxClients: 0, dailySpendCap: 0, monthlySpendCap: 0 },
+      customPriceForm: { ownerUserId: undefined, tierId: undefined, pricePerGib: 0 },
+      adminTopup: { ownerUserId: undefined, amount: 1000000, durationDays: 30, mode: 'active' },
       subResellers: [],
       trashedSubResellers: [],
       subAuditRows: [],
@@ -1001,7 +1001,11 @@
             HttpUtil.get('/panel/api/wallet/currency'),
           ]);
           if (ownersRes && ownersRes.success && Array.isArray(ownersRes.obj)) {
-            this.ownerOptions = ownersRes.obj;
+            this.ownerOptions = ownersRes.obj.filter(u => !u.isSuperAdmin);
+            const firstId = this.ownerOptions.length > 0 ? this.ownerOptions[0].id : undefined;
+            if (!this.ownerLimitsForm.ownerUserId) this.ownerLimitsForm.ownerUserId = firstId;
+            if (!this.customPriceForm.ownerUserId) this.customPriceForm.ownerUserId = firstId;
+            if (!this.adminTopup.ownerUserId) this.adminTopup.ownerUserId = firstId;
           }
           if (curRes && curRes.success && curRes.obj) {
             this.globalCurrency = curRes.obj.currency || 'IRT';
