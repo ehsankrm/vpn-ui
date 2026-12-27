@@ -62,18 +62,13 @@
         gap: 10px;
         min-width: 0;
     }
-    .sub-brand-icon {
-        width: 38px;
-        height: 38px;
-        border-radius: 11px;
-        background: linear-gradient(135deg, #008771, #3ad3ba);
-        color: #06211c;
-        font-weight: 800;
-        font-size: 16px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
+    .sub-brand-logo {
+        width: 40px;
+        height: 40px;
+        border-radius: 12px;
+        object-fit: cover;
         flex: none;
+        box-shadow: 0 4px 12px rgba(0, 135, 113, 0.35);
     }
     .sub-brand-title {
         display: flex;
@@ -269,28 +264,51 @@
         color: var(--sub-text);
     }
 
-    /* Descriptions styling to blend with Bento theme */
+    /* Descriptions transformed into horizontal Bento stat tiles */
     .subscription-page .ant-descriptions-bordered .ant-descriptions-view {
-        border-color: var(--sub-border-soft);
+        border: none;
+        border-radius: 0;
+        overflow: visible;
+    }
+    .subscription-page .ant-descriptions-bordered .ant-descriptions-view table {
+        width: 100%;
+        display: block;
+    }
+    .subscription-page .ant-descriptions-bordered .ant-descriptions-view tbody {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+        gap: 10px;
+    }
+    .subscription-page .ant-descriptions-bordered .ant-descriptions-row {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 6px;
+        background: var(--sub-card-alt);
+        border: 1px solid var(--sub-border);
         border-radius: 12px;
-        overflow: hidden;
+        padding: 10px 12px;
+        min-width: 0;
     }
     .subscription-page .ant-descriptions-bordered .ant-descriptions-item-label {
-        background: var(--sub-card-alt);
+        background: transparent;
         color: var(--sub-muted);
-        border-color: var(--sub-border-soft);
-        font-size: 12px;
-        width: 42%;
+        border: none;
+        padding: 0;
+        font-size: 11px;
+        font-weight: 500;
+        width: auto;
+        line-height: 1.3;
     }
     .subscription-page .ant-descriptions-bordered .ant-descriptions-item-content {
         background: transparent;
         color: var(--sub-text);
-        border-color: var(--sub-border-soft);
-        font-size: 13px;
-        font-weight: 600;
-    }
-    .subscription-page .ant-descriptions-bordered .ant-descriptions-row {
-        border-bottom-color: var(--sub-border-soft);
+        border: none;
+        padding: 0;
+        font-size: 14px;
+        font-weight: 700;
+        line-height: 1.35;
+        overflow-wrap: anywhere;
     }
 
     /* QR section */
@@ -369,6 +387,11 @@
             grid-template-columns: repeat(2, minmax(0, 1fr));
         }
     }
+    @media (min-width: 980px) {
+        .sub-proto-grid {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+    }
     .sub-proto-card {
         background: var(--sub-card-alt);
         border: 1px solid var(--sub-border);
@@ -378,6 +401,11 @@
         flex-direction: column;
         gap: 8px;
         min-width: 0;
+        transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+    .sub-proto-card:hover {
+        border-color: var(--sub-accent-hi);
+        transform: translateY(-1px);
     }
     .sub-proto-card .qr-box {
         display: flex;
@@ -393,11 +421,41 @@
         gap: 8px;
         min-width: 0;
     }
+    .sub-proto-id {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        min-width: 0;
+        flex: 1;
+    }
+    .sub-proto-badge {
+        width: 34px;
+        height: 34px;
+        border-radius: 10px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.02em;
+        flex: none;
+        box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
+    }
+    .sub-proto-title {
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--sub-text);
+        line-height: 1.25;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
     .sub-dot {
         width: 8px;
         height: 8px;
         border-radius: 50%;
         background: var(--sub-accent-hi);
+        box-shadow: 0 0 8px rgba(58, 211, 186, 0.75);
         display: inline-block;
         flex: none;
     }
@@ -629,7 +687,7 @@
         <!-- 1. White-label top header -->
         <header class="sub-topbar">
             <div class="sub-brand-wrap">
-                <span class="sub-brand-icon" aria-hidden="true">A</span>
+                <img src="{{ .base_path }}assets/img/logo.png?{{ .asset_ver }}" class="sub-brand-logo" alt="ALPHA PANEL">
                 <div style="min-width:0;">
                     <div class="sub-brand-title">
                         <span v-pre>{{ if and .portal .portal.OwnerBrand }}{{ .portal.OwnerBrand }}{{ else }}{{ or .brand_name "ALPHA PANEL" }}{{ end }}</span>
@@ -859,16 +917,23 @@
                 <article v-for="(link, idx) in links" :key="link" class="sub-proto-card">
                     <div class="qr-box">
                         <div class="sub-proto-head">
-                            <a-tag color="purple" style="margin:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;">
-                                <bdi dir="auto">[[ linkName(link, idx) ]]</bdi>
-                            </a-tag>
+                            <div class="sub-proto-id">
+                                <span class="sub-proto-badge" :style="{ background: linkProto(link).bg, color: linkProto(link).fg }">[[ linkProto(link).short ]]</span>
+                                <div style="min-width:0;flex:1;">
+                                    <div class="sub-proto-title">[[ linkProto(link).label ]]</div>
+                                    <a-tag color="purple" style="margin:2px 0 0;max-width:100%;overflow:hidden;text-overflow:ellipsis;font-size:11px;">
+                                        <bdi dir="auto">[[ linkName(link, idx) ]]</bdi>
+                                    </a-tag>
+                                </div>
+                            </div>
+                            <span class="sub-dot" title="Online"></span>
                         </div>
-                        <div @click="copy(link)" class="subscription-link-box" :title="'{{ i18n "copy" }}'">
+                        <div @click="copy(link)" class="subscription-link-box" :title="'{{ i18n "copy" }}'" style="max-height:54px;overflow:hidden;">
                             [[ link ]]
                         </div>
                         <div class="sub-actions">
-                            <button type="button" class="sub-btn sub-btn-primary" @click="copy(link)">{{ i18n "copy" }}</button>
-                            <button type="button" class="sub-btn" @click="showQrModal(link, linkName(link, idx))">QR</button>
+                            <button type="button" class="sub-btn sub-btn-primary" style="flex:1;" @click="copy(link)">{{ i18n "copy" }}</button>
+                            <button type="button" class="sub-btn" style="flex:1;" @click="showQrModal(link, linkName(link, idx))">QR</button>
                         </div>
                     </div>
                 </article>

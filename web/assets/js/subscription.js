@@ -101,6 +101,45 @@
     return 'Link ' + (idx + 1);
   }
 
+  function linkProto(link) {
+    const raw = (link || '').toLowerCase();
+    if (raw.startsWith('vless://')) {
+      const reality = raw.includes('security=reality');
+      return { key: 'vless', short: 'VL', label: reality ? 'VLESS Reality' : 'VLESS', bg: 'linear-gradient(135deg,#2563eb,#38bdf8)', fg: '#fff' };
+    }
+    if (raw.startsWith('vmess://')) {
+      return { key: 'vmess', short: 'VM', label: 'VMess', bg: 'linear-gradient(135deg,#db2777,#f472b6)', fg: '#fff' };
+    }
+    if (raw.startsWith('trojan://')) {
+      return { key: 'trojan', short: 'TR', label: 'Trojan', bg: 'linear-gradient(135deg,#dc2626,#fb7185)', fg: '#fff' };
+    }
+    if (raw.startsWith('ss://')) {
+      return { key: 'ss', short: 'SS', label: 'Shadowsocks', bg: 'linear-gradient(135deg,#d97706,#fbbf24)', fg: '#1a1203' };
+    }
+    if (raw.startsWith('hysteria2://') || raw.startsWith('hy2://')) {
+      return { key: 'hy2', short: 'H2', label: 'Hysteria2', bg: 'linear-gradient(135deg,#0891b2,#22d3ee)', fg: '#04232a' };
+    }
+    if (raw.startsWith('tuic://')) {
+      return { key: 'tuic', short: 'TU', label: 'TUIC', bg: 'linear-gradient(135deg,#059669,#34d399)', fg: '#042419' };
+    }
+    if (raw.startsWith('anytls://')) {
+      return { key: 'anytls', short: 'AT', label: 'AnyTLS', bg: 'linear-gradient(135deg,#16a34a,#4ade80)', fg: '#052410' };
+    }
+    if (raw.startsWith('naive+https://') || raw.startsWith('naive+quic://') || raw.startsWith('naive://')) {
+      return { key: 'naive', short: 'NV', label: 'Naive', bg: 'linear-gradient(135deg,#4f46e5,#818cf8)', fg: '#fff' };
+    }
+    if (raw.startsWith('tg://')) {
+      return { key: 'mtproto', short: 'TG', label: 'MTProto', bg: 'linear-gradient(135deg,#0284c7,#38bdf8)', fg: '#fff' };
+    }
+    if (raw.startsWith('wireguard://')) {
+      return { key: 'wg', short: 'WG', label: 'WireGuard', bg: 'linear-gradient(135deg,#991b1b,#ef4444)', fg: '#fff' };
+    }
+    if (raw.startsWith('ssh://')) {
+      return { key: 'ssh', short: 'SH', label: 'SSH', bg: 'linear-gradient(135deg,#0f766e,#2dd4bf)', fg: '#032420' };
+    }
+    return { key: 'link', short: 'LN', label: 'Proxy', bg: 'linear-gradient(135deg,#334155,#64748b)', fg: '#fff' };
+  }
+
   const app = new Vue({
     delimiters: ['[[', ']]'],
     el: '#app',
@@ -190,6 +229,7 @@
       copy,
       open,
       linkName,
+      linkProto,
       i18nLabel(key) {
         return '{{ i18n "' + key + '" }}';
       },
