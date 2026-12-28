@@ -106,6 +106,13 @@
           <dd class="bo-spec-val num" :class="allCoresHealthy ? 'bo-ok' : 'bo-warn'">[[ healthSummary ]]</dd>
         </div>
         {{ end }}
+        {{ if not .perms.panelOwner }}
+        <div class="bo-spec-row">
+          <span class="bo-spec-ico bo-spec-ico--panel"><svg class="bo-icon bo-icon-14" aria-hidden="true"><use href="#bo-i-info"></use></svg></span>
+          <dt class="bo-spec-key">{{ or .brand_name "ALPHA PANEL" }}</dt>
+          <dd class="bo-spec-val num">v{{ .cur_ver }}</dd>
+        </div>
+        {{ end }}
         {{ if .perms.viewServerResources }}
         <div class="bo-spec-row" v-if="status.cpuModel">
           <span class="bo-spec-ico bo-spec-ico--cpu"><svg class="bo-icon bo-icon-14" aria-hidden="true"><use href="#bo-i-cpu"></use></svg></span>
@@ -117,7 +124,6 @@
           <dt class="bo-spec-key">{{ i18n "pages.core.cores" }}</dt>
           <dd class="bo-spec-val num">[[ CPUFormatter.cpuCoreFormat(status.cpuCores) ]]<span v-if="status.cpuSpeedMhz"> at [[ CPUFormatter.cpuSpeedFormat(status.cpuSpeedMhz) ]]</span></dd>
         </div>
-        {{ end }}
         <!-- Fitted memory, not the live usage the tile below graphs. The DDR
              generation and clock come from SMBIOS and are simply absent on most
              hypervisors, so this row shrinks to a bare capacity rather than
@@ -140,6 +146,7 @@
           <dt class="bo-spec-key">{{ i18n "pages.index.virtualized" }}</dt>
           <dd class="bo-spec-val">[[ virtText ]]</dd>
         </div>
+        {{ end }}
       </dl>
     </article>
 
@@ -449,7 +456,7 @@
           <span class="v num">[[ quotaBalance.unlimited ? '{{ i18n "pages.resellers.unlimited" }}' : SizeFormatter.sizeFormat(quotaBalance.availableBytes || 0) ]]</span></div>
       </div>
     </article>
-    {{ else }}
+    {{ else if .perms.panelOwner }}
     <!-- ===== VPN-UI panel + updater ===== -->
     <article class="bo-tile bo-t-vpnui" aria-label="{{ or .brand_name "ALPHA PANEL" }}">
       <div class="bo-tile-head">
