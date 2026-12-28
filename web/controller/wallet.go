@@ -1083,6 +1083,13 @@ func listWalletOwnersHandler(c *gin.Context) {
 		}
 		powers := make([]ownerTierPower, 0, len(tiers))
 		for _, t := range tiers {
+			tCur := strings.ToUpper(strings.TrimSpace(t.Currency))
+			if tCur == "" {
+				tCur = panelCur
+			}
+			if tCur != panelCur {
+				continue
+			}
 			effPrice := t.PricePerGiB
 			if ov, ok := customPriceByOwnerTier[fmt.Sprintf("%d:%d", u.Id, t.ID)]; ok && ov > 0 {
 				effPrice = ov

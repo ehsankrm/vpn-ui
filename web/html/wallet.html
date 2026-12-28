@@ -235,7 +235,7 @@
         <div class="bo-tile wl-card">
           <div class="wl-kpi-label">
             <span>{{ i18n "pages.wallet.availableBalance" }}</span>
-            <span class="wl-tag wl-tag-teal">[[ dashboard.wallet.currency || 'IRT' ]]</span>
+            <span class="wl-tag wl-tag-teal">[[ currencyLabel(globalCurrency) ]]</span>
           </div>
           <div class="wl-kpi-value">[[ fmtNum(dashboard.wallet.availableBalance) ]]</div>
           <div class="wl-kpi-sub">[[ fmtShort(dashboard.wallet.availableBalance) ]]</div>
@@ -305,7 +305,7 @@
 
         <!-- Panel Owner: Centered ornate badge + plan name + price & unit -->
         <div v-if="isPanelOwner" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px;">
-          <div v-for="tier in dashboard.tiers" :key="'ow-t-' + tier.id"
+          <div v-for="tier in activeTiers" :key="'ow-t-' + tier.id"
             @click="toggleTier(tier.id)"
             style="cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:8px;padding:18px 12px;border:1px solid #2c3950;border-radius:14px;background:rgba(10,18,34,0.45);transition:border-color .15s ease;">
             <svg v-if="tier.badgeKey === 'gold'" width="48" height="48" viewBox="0 0 36 36" aria-hidden="true">
@@ -342,12 +342,12 @@
               </div>
             </div>
           </div>
-          <div v-if="!dashboard.tiers || !dashboard.tiers.length" style="font-size:12.5px;color:#9db0ca;text-align:center;padding:12px;">No plans (tiers) created yet.</div>
+          <div v-if="!activeTiers.length" style="font-size:12.5px;color:#9db0ca;text-align:center;padding:12px;">No plans (tiers) for [[ currencyLabel(globalCurrency) ]].</div>
         </div>
 
         <!-- Resellers / Admins: Full purchasing power accordion -->
         <template v-else>
-        <div v-for="tier in dashboard.tiers" :key="tier.id" class="wl-tier-row">
+        <div v-for="tier in activeTiers" :key="tier.id" class="wl-tier-row">
           <div class="wl-tier-head" @click="toggleTier(tier.id)">
             <div class="wl-tier-left">
               <!-- Ornate circular SVG badge by tier -->
@@ -496,7 +496,7 @@
             <div class="wl-field">
               <label class="wl-label">Plan / Tier</label>
               <a-select v-model="customPriceForm.tierId" @change="onCustomPriceTierChange" placeholder="Select Plan / Tier" style="width:100%;">
-                <a-select-option v-for="t in dashboard.tiers" :key="'cp-t-' + t.id" :value="t.id">[[ t.name ]] ([[ fmtNum(t.pricePerGib) ]] [[ t.currency ]])</a-select-option>
+                <a-select-option v-for="t in activeTiers" :key="'cp-t-' + t.id" :value="t.id">[[ t.name ]] ([[ fmtNum(t.pricePerGib) ]] [[ t.currency ]])</a-select-option>
               </a-select>
             </div>
             <div class="wl-field">
@@ -509,13 +509,13 @@
             <div style="margin-top:4px;padding:9px 10px;border-radius:10px;border:1px solid rgba(148,163,184,0.22);background:rgba(15,23,42,0.35);flex:1;display:flex;flex-direction:column;min-height:110px;">
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:11.5px;font-weight:700;color:#cbd5e1;">
                 <span>{{ i18n "pages.wallet.savedRates" }}</span>
-                <span style="padding:1px 7px;border-radius:999px;background:rgba(58,211,186,0.15);color:#3ad3ba;font-size:11px;">[[ customPriceRows.length ]]</span>
+                <span style="padding:1px 7px;border-radius:999px;background:rgba(58,211,186,0.15);color:#3ad3ba;font-size:11px;">[[ activeCustomPriceRows.length ]]</span>
               </div>
               <div v-if="customPriceLoadingList" style="font-size:11.5px;color:#9db0ca;text-align:center;padding:6px 0;margin:auto 0;">{{ i18n "pages.wallet.loading" }}</div>
               <div v-else-if="!customPriceForm.ownerUserId" style="font-size:11.5px;color:#9db0ca;text-align:center;padding:6px 0;margin:auto 0;">{{ i18n "pages.wallet.selectUserFirst" }}</div>
-              <div v-else-if="customPriceRows.length === 0" style="font-size:11.5px;color:#9db0ca;text-align:center;padding:6px 0;margin:auto 0;">{{ i18n "pages.wallet.noCustomRates" }}</div>
+              <div v-else-if="activeCustomPriceRows.length === 0" style="font-size:11.5px;color:#9db0ca;text-align:center;padding:6px 0;margin:auto 0;">{{ i18n "pages.wallet.noCustomRates" }}</div>
               <div v-else style="display:flex;flex-direction:column;gap:5px;max-height:220px;overflow-y:auto;">
-                <div v-for="row in customPriceRows" :key="'cpr-' + row.id" @click="selectCustomPriceRow(row)"
+                <div v-for="row in activeCustomPriceRows" :key="'cpr-' + row.id" @click="selectCustomPriceRow(row)"
                   style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:7px;background:rgba(30,41,59,0.55);border:1px solid rgba(148,163,184,0.15);cursor:pointer;font-size:12px;"
                   title="Click to edit">
                   <span style="font-weight:600;color:#eef3f9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">[[ tierNameById(row.tierId) ]]</span>
@@ -867,9 +867,10 @@
               <label class="wl-label">Initial Credit (optional)</label>
               <div style="display:flex;gap:6px;">
                 <a-input-number v-model="subForm.initialAmount" :min="0" :formatter="numFormatter" :parser="numParser" style="flex:1;"></a-input-number>
-                <a-select v-model="subForm.initialCurrency" style="width:94px;">
+                <a-select v-if="isPanelOwner" v-model="subForm.initialCurrency" style="width:94px;">
                   <a-select-option v-for="cur in supportedCurrencies" :key="'sr-cur-' + cur" :value="cur">[[ cur ]]</a-select-option>
                 </a-select>
+                <span v-else class="wl-tag wl-tag-teal" style="height:32px;padding:0 10px;flex:none;">[[ currencyLabel(globalCurrency) ]]</span>
               </div>
               <div v-if="subFormParentObj && subFormParentObj.maxTransferDays > 0" style="font-size:11px;color:#9db0ca;margin-top:2px;">
                 {{ i18n "pages.wallet.initialExpiryAutoPrefix" }} ([[ subFormParentObj.maxTransferDays ]] {{ i18n "pages.wallet.daysUnit" }}).
@@ -1015,7 +1016,7 @@
       <div class="wl-section-grid">
         <div class="bo-tile wl-card">
           <h3 style="margin:0 0 12px;font-size:15px;font-weight:700;">{{ i18n "pages.wallet.usageBreakdown" }}</h3>
-          <div v-for="tier in dashboard.tiers" :key="'u-' + tier.id" style="margin-bottom:10px;">
+          <div v-for="tier in activeTiers" :key="'u-' + tier.id" style="margin-bottom:10px;">
             <div style="display:flex;justify-content:space-between;font-size:12px;">
               <span>[[ tier.name ]]</span>
               <span><b>[[ (tier.consumedSharePct || 0).toFixed(1) ]]%</b> ([[ fmtBytes(tier.consumedBytesTotal || 0) ]])</span>
@@ -1031,12 +1032,12 @@
             <h3 style="margin:0;font-size:15px;font-weight:700;">{{ i18n "pages.wallet.livePreview" }}</h3>
             <a-button size="small" @click="resetTierCalc">Reset</a-button>
           </div>
-          <div v-if="dashboard.tiers && dashboard.tiers.length > 0" style="display:flex;flex-direction:column;gap:8px;">
-            <div v-for="tier in dashboard.tiers" :key="'calc-' + tier.id"
+          <div v-if="activeTiers.length > 0" style="display:flex;flex-direction:column;gap:8px;">
+            <div v-for="tier in activeTiers" :key="'calc-' + tier.id"
               @click="selectedCalcTierId = tier.id"
               :style="{ display:'grid', gridTemplateColumns:'minmax(0,1.2fr) 92px minmax(0,1fr)', gap:'8px', alignItems:'center', padding:'8px 10px', borderRadius:'10px', cursor:'pointer',
-                border: Number(selectedCalcTierId || (dashboard.tiers[0] && dashboard.tiers[0].id)) === Number(tier.id) ? '1.5px solid #3ad3ba' : '1px solid #2c3950',
-                background: Number(selectedCalcTierId || (dashboard.tiers[0] && dashboard.tiers[0].id)) === Number(tier.id) ? 'rgba(0,135,113,0.16)' : 'rgba(10,18,34,0.45)' }">
+                border: Number(selectedCalcTierId || (activeTiers[0] && activeTiers[0].id)) === Number(tier.id) ? '1.5px solid #3ad3ba' : '1px solid #2c3950',
+                background: Number(selectedCalcTierId || (activeTiers[0] && activeTiers[0].id)) === Number(tier.id) ? 'rgba(0,135,113,0.16)' : 'rgba(10,18,34,0.45)' }">
               <div style="min-width:0;">
                 <div style="display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;">
                   <span :style="{ width:'9px', height:'9px', borderRadius:'50%', background: tier.colorHex || '#3ad3ba', display:'inline-block', flex:'none' }"></span>
@@ -1076,9 +1077,10 @@
               <span slot="label" class="wl-label">{{ i18n "pages.wallet.amount" }}</span>
               <div style="display:flex;gap:6px;align-items:center;">
                 <a-input-number v-model="topupReq.amount" :min="1" :formatter="numFormatter" :parser="numParser" style="flex:1;"></a-input-number>
-                <a-select v-model="topupReq.currency" style="width:94px;">
+                <a-select v-if="isPanelOwner" v-model="topupReq.currency" style="width:94px;">
                   <a-select-option v-for="cur in supportedCurrencies" :key="'trq-cur-' + cur" :value="cur">[[ cur ]]</a-select-option>
                 </a-select>
+                <span v-else class="wl-tag wl-tag-teal" style="height:32px;padding:0 10px;flex:none;">[[ currencyLabel(globalCurrency) ]]</span>
               </div>
               <div style="font-size:11.5px;color:#3ad3ba;margin-top:3px;">[[ fmtShortWithCur(topupReq.amount, topupReq.currency || globalCurrency) ]]</div>
             </a-form-item>
@@ -1295,6 +1297,15 @@
       ]
     },
     computed: {
+      activeTiers() {
+        const all = (this.dashboard && Array.isArray(this.dashboard.tiers)) ? this.dashboard.tiers : [];
+        const cur = String(this.globalCurrency || 'IRT').toUpperCase();
+        return all.filter(t => String((t && t.currency) || cur).toUpperCase() === cur);
+      },
+      activeCustomPriceRows() {
+        const allowed = new Set(this.activeTiers.map(t => Number(t.id)));
+        return (this.customPriceRows || []).filter(r => allowed.has(Number(r.tierId)));
+      },
       adminTopupCurrency() {
         return (this.adminTopup && this.adminTopup.currency) || this.globalCurrency || 'IRT';
       },
@@ -1304,9 +1315,8 @@
         return (this.ownerOptions || []).find(u => Number(u.id) === pid) || null;
       },
       subFormCurrency() {
-        if (this.subForm && this.subForm.initialCurrency) return this.subForm.initialCurrency;
-        if (this.subFormParentObj && this.subFormParentObj.currency) return this.subFormParentObj.currency;
-        return this.globalCurrency || (this.dashboard.wallet && this.dashboard.wallet.currency) || 'IRT';
+        if (this.isPanelOwner && this.subForm && this.subForm.initialCurrency) return this.subForm.initialCurrency;
+        return this.globalCurrency || 'IRT';
       },
       subParentBalance() {
         if (!this.isPanelOwner) return Number((this.dashboard.wallet && this.dashboard.wallet.availableBalance) || 0);
@@ -1322,8 +1332,7 @@
         return (this.ownerOptions || []).find(u => Number(u.id) === pid) || null;
       },
       transferCurrency() {
-        if (!this.isPanelOwner) return (this.dashboard.wallet && this.dashboard.wallet.currency) || this.globalCurrency || 'IRT';
-        return (this.transferParentObj && this.transferParentObj.currency) || this.globalCurrency || 'IRT';
+        return this.globalCurrency || 'IRT';
       },
       transferParentBalance() {
         if (!this.isPanelOwner) return Number((this.dashboard.wallet && this.dashboard.wallet.availableBalance) || 0);
@@ -1467,11 +1476,10 @@
         return Math.max(0, Math.floor(avail / avg));
       },
       tierCalcTotalGb() {
-        const tiers = (this.dashboard && Array.isArray(this.dashboard.tiers)) ? this.dashboard.tiers : [];
-        return tiers.reduce((sum, t) => sum + (Number(this.previewTierVolumes[t.id]) || 0), 0);
+        return this.activeTiers.reduce((sum, t) => sum + (Number(this.previewTierVolumes[t.id]) || 0), 0);
       },
       tierCalcTotalCost() {
-        const tiers = (this.dashboard && Array.isArray(this.dashboard.tiers)) ? this.dashboard.tiers : [];
+        const tiers = this.activeTiers;
         return tiers.reduce((sum, t) => sum + this.tierCalcSubtotal(t), 0);
       },
       tierCalcBalanceAfter() {
@@ -1907,7 +1915,7 @@
       applyQuickVolume(gb) {
         const vol = Number(gb) || 10;
         this.previewForm.volumeGib = vol;
-        const tiers = (this.dashboard && Array.isArray(this.dashboard.tiers)) ? this.dashboard.tiers : [];
+        const tiers = this.activeTiers;
         if (tiers.length > 0) {
           const targetId = Number(this.selectedCalcTierId) > 0 && tiers.some(t => Number(t.id) === Number(this.selectedCalcTierId))
             ? Number(this.selectedCalcTierId)
@@ -2082,6 +2090,8 @@
                 this.adminTopup.currency = target;
                 this.subForm.initialCurrency = target;
                 this.topupReq.currency = target;
+                this.selectedCalcTierId = 0;
+                this.previewTierVolumes = {};
                 this.$message.success('Global currency updated: ' + target);
                 await this.loadAll();
               } else {
