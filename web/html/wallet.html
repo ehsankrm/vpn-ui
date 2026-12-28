@@ -1629,20 +1629,27 @@
       async loadAll() {
         this.loading = true;
         try {
-          const res = await HttpUtil.get('/panel/api/wallet/dashboard');
+          const calls = [
+            HttpUtil.get('/panel/api/wallet/dashboard'),
+            this.loadLedger(),
+            this.loadSubResellers(),
+            HttpUtil.get('/panel/api/wallet/topup-requests'),
+            HttpUtil.get('/panel/api/wallet/owners'),
+            HttpUtil.get('/panel/api/wallet/currency'),
+            HttpUtil.get('/panel/api/wallet/groups'),
+            this.isPanelOwner ? HttpUtil.get('/panel/api/wallet/sub-resellers/settings') : Promise.resolve(null),
+          ];
+          const [dashP, , , reqP, ownersP, curP, grpP, srSetP] = await Promise.allSettled(calls);
+
+          const res = dashP.status === 'fulfilled' ? dashP.value : null;
           if (res && res.success && res.obj) {
             this.dashboard = res.obj;
           }
-          await this.loadLedger();
-          await this.loadSubResellers();
-          const reqRes = await HttpUtil.get('/panel/api/wallet/topup-requests');
+          const reqRes = reqP.status === 'fulfilled' ? reqP.value : null;
           if (reqRes && reqRes.success && Array.isArray(reqRes.obj)) {
             this.pendingRequests = reqRes.obj.filter(x => x.state === 'pending');
           }
-          const [ownersRes, curRes] = await Promise.all([
-            HttpUtil.get('/panel/api/wallet/owners'),
-            HttpUtil.get('/panel/api/wallet/currency'),
-          ]);
+          const curRes = curP.status === 'fulfilled' ? curP.value : null;
           if (curRes && curRes.success && curRes.obj) {
             if (!this.currencyDirty) {
               this.globalCurrency = curRes.obj.currency || 'IRT';
@@ -1653,6 +1660,7 @@
             if (!this.adminTopup.currency) this.adminTopup.currency = this.globalCurrency;
             if (!this.topupReq.currency) this.topupReq.currency = (this.dashboard.wallet && this.dashboard.wallet.currency) || this.globalCurrency;
           }
+          const ownersRes = ownersP.status === 'fulfilled' ? ownersP.value : null;
           if (ownersRes && ownersRes.success && Array.isArray(ownersRes.obj)) {
             this.ownerOptions = ownersRes.obj.filter(u => !u.isSuperAdmin);
             const firstId = this.ownerOptions.length > 0 ? this.ownerOptions[0].id : undefined;
@@ -1669,16 +1677,17 @@
               this.subForm.initialCurrency = (pObj && pObj.currency) || this.globalCurrency || 'IRT';
             }
           }
-          const grpRes = await HttpUtil.get('/panel/api/wallet/groups');
+          const grpRes = grpP.status === 'fulfilled' ? grpP.value : null;
           if (grpRes && grpRes.success && Array.isArray(grpRes.obj)) {
             this.walletGroups = grpRes.obj;
           }
-          if (this.isPanelOwner) {
-            const srSetRes = await HttpUtil.get('/panel/api/wallet/sub-resellers/settings');
-            if (srSetRes && srSetRes.success && srSetRes.obj) {
-              this.subResellerEnabled = !!srSetRes.obj.enabled;
-            }
+          const srSetRes = srSetP.status === 'fulfilled' ? srSetP.value : null;
+          if (this.isPanelOwner && srSetRes && srSetRes.success && srSetRes.obj) {
+            this.subResellerEnabled = !!srSetRes.obj.enabled;
           }
+        } catch (err) {
+          console.error('loadAll error:', err);
+          this.$message.error((err && err.message) || 'Failed to load wallet data');
         } finally {
           this.loading = false;
         }
@@ -2087,7 +2096,11 @@
       async saveSubResellerToggle(enabled) {
         const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/settings', { enabled: !!enabled });
         if (res && res.success) {
+          this.subResellerEnabled = !!enabled;
           this.$message.success(enabled ? 'Sub-reseller creation enabled' : 'Sub-reseller creation disabled');
+        } else {
+          this.subResellerEnabled = !enabled;
+          this.$message.error((res && res.msg) || 'Failed to update setting');
         }
       },
       async saveOwnerLimits() {
