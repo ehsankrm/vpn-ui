@@ -1042,12 +1042,12 @@
                   <span :style="{ width:'9px', height:'9px', borderRadius:'50%', background: tier.colorHex || '#3ad3ba', display:'inline-block', flex:'none' }"></span>
                   <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">[[ tier.name ]]</span>
                 </div>
-                <div style="font-size:11px;color:#9db0ca;">[[ fmtShort(tier.pricePerGib) ]] / GB</div>
+                <div style="font-size:11px;color:#9db0ca;">[[ fmtShortWithCur(tier.pricePerGib, tier.currency || globalCurrency) ]] / GB</div>
               </div>
               <a-input-number :value="previewTierVolumes[tier.id] || 0" @focus="selectedCalcTierId = tier.id" @change="val => { selectedCalcTierId = tier.id; setTierCalcVolume(tier.id, val); }"
                 :min="0" :precision="0" style="width:100%;" size="small" placeholder="GB"></a-input-number>
               <div style="text-align:end;font-size:12px;font-weight:700;color:#ffa031;">
-                [[ fmtShort(tierCalcSubtotal(tier)) ]]
+                [[ fmtShortWithCur(tierCalcSubtotal(tier), tier.currency || globalCurrency) ]]
               </div>
             </div>
             <div style="margin-top:6px;padding:10px 12px;border:1px solid rgba(58,211,186,0.4);border-radius:10px;background:rgba(0,135,113,0.12);font-size:12.5px;display:flex;flex-direction:column;gap:4px;">
