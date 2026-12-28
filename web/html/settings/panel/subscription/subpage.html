@@ -82,11 +82,25 @@
         mix-blend-mode: screen; overflow: hidden;
     }
     .sub-brand-logo .alpha-logo-edge-shine::before {
-        content: ""; position: absolute; inset: -40%;
-        background: conic-gradient(from 0deg, rgba(0,229,160,0) 0deg, rgba(0,229,160,0) 240deg, rgba(52,211,153,0.45) 292deg, rgba(167,243,208,0.88) 330deg, rgba(255,255,255,0.98) 352deg, rgba(0,229,160,0) 360deg);
-        animation: alphaEdgeGleam 2.8s linear infinite;
+        content: ""; position: absolute; inset: 0;
+        background: linear-gradient(
+            115deg,
+            transparent 0%, transparent 36%,
+            rgba(167,243,208,0.85) 42%, rgba(255,255,255,0.95) 43.2%, rgba(52,211,153,0) 45%,
+            transparent 50%,
+            rgba(167,243,208,0.75) 52.5%, rgba(255,255,255,0.9) 53.7%, rgba(0,229,160,0) 56%,
+            transparent 100%
+        );
+        background-size: 260% 100%;
+        background-position: 140% 0;
+        animation: alphaEdgeGleam 3.6s ease-in-out infinite;
     }
-    @keyframes alphaEdgeGleam { to { transform: rotate(360deg); } }
+    @keyframes alphaEdgeGleam {
+        0% { background-position: 140% 0; opacity: .25; }
+        35% { opacity: 1; }
+        75% { background-position: -140% 0; opacity: .9; }
+        100% { background-position: -140% 0; opacity: 0; }
+    }
     @media (prefers-reduced-motion: reduce) {
         .sub-brand-logo .alpha-logo-edge-shine::before { animation: none; }
     }

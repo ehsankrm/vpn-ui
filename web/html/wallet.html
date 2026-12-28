@@ -859,6 +859,10 @@
                 </div>
               </div>
             </div>
+            <div v-if="subParentMaxDownKbps > 0 || subParentMaxUpKbps > 0" style="font-size:11px;margin-top:-2px;" :style="{ color: subSpeedError ? '#ff5f56' : '#9db0ca' }">
+              سقف سرعت مجاز والد: ↓ <b dir="ltr">[[ fmtKbps(subParentMaxDownKbps) ]]</b> / ↑ <b dir="ltr">[[ fmtKbps(subParentMaxUpKbps) ]]</b>
+              <span v-if="subSpeedError"> — [[ subSpeedError ]]</span>
+            </div>
             <div class="wl-field">
               <label class="wl-label">Initial Credit (optional)</label>
               <div style="display:flex;gap:6px;">
@@ -1361,6 +1365,27 @@
       transferParentMaxDays() {
         return this.transferParentObj ? (Number(this.transferParentObj.maxTransferDays) || 0) : 0;
       },
+      subParentMaxDownKbps() {
+        if (this.isPanelOwner) return this.subFormParentObj ? (Number(this.subFormParentObj.maxDownloadKbps) || 0) : 0;
+        return Number((this.dashboard.wallet && this.dashboard.wallet.maxDownloadKbps) || 0);
+      },
+      subParentMaxUpKbps() {
+        if (this.isPanelOwner) return this.subFormParentObj ? (Number(this.subFormParentObj.maxUploadKbps) || 0) : 0;
+        return Number((this.dashboard.wallet && this.dashboard.wallet.maxUploadKbps) || 0);
+      },
+      subSpeedError() {
+        const pd = this.subParentMaxDownKbps;
+        const pu = this.subParentMaxUpKbps;
+        const cd = this.speedToKbps(this.subForm.maxDownloadValue, this.subForm.downUnit);
+        const cu = this.speedToKbps(this.subForm.maxUploadValue, this.subForm.upUnit);
+        if (pd > 0 && (cd === 0 || cd > pd)) {
+          return 'سرعت دانلود زیرنماینده نمی‌تواند نامحدود یا بیشتر از سقف والد (' + this.fmtKbps(pd) + ') باشد.';
+        }
+        if (pu > 0 && (cu === 0 || cu > pu)) {
+          return 'سرعت آپلود زیرنماینده نمی‌تواند نامحدود یا بیشتر از سقف والد (' + this.fmtKbps(pu) + ') باشد.';
+        }
+        return '';
+      },
       subChildOptions() {
         if (this.isPanelOwner) {
           return Array.isArray(this.ownerOptions) ? this.ownerOptions : [];
@@ -1585,6 +1610,14 @@
         } else {
           this.subForm.groupIds = [];
         }
+        const pd = u ? (Number(u.maxDownloadKbps) || 0) : 0;
+        const pu = u ? (Number(u.maxUploadKbps) || 0) : 0;
+        const dMbps = pd > 0 && pd % 1000 === 0;
+        const uMbps = pu > 0 && pu % 1000 === 0;
+        this.subForm.maxDownloadValue = dMbps ? pd / 1000 : pd;
+        this.subForm.downUnit = (dMbps || pd === 0) ? 'mbps' : 'kbps';
+        this.subForm.maxUploadValue = uMbps ? pu / 1000 : pu;
+        this.subForm.upUnit = (uMbps || pu === 0) ? 'mbps' : 'kbps';
       },
       async loadAll() {
         this.loading = true;
@@ -1673,6 +1706,10 @@
         const initAmtCheck = Number(this.subForm.initialAmount) || 0;
         if (initAmtCheck > 0 && initAmtCheck > this.subParentBalance) {
           this.$message.error('اعتبار نماینده مورد نظر کم است (موجودی: ' + this.fmtShortWithCur(this.subParentBalance, this.subFormCurrency) + ')');
+          return;
+        }
+        if (this.subSpeedError) {
+          this.$message.error(this.subSpeedError);
           return;
         }
         const ids = (Array.isArray(this.subForm.groupIds) && this.subForm.groupIds.length > 0)

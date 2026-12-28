@@ -141,17 +141,24 @@
   mix-blend-mode:screen; overflow:hidden;
 }
 .alpha-logo-edge-shine::before {
-  content:""; position:absolute; inset:-40%;
-  background:conic-gradient(
-    from 0deg,
-    rgba(0,229,160,0) 0deg,
-    rgba(0,229,160,0) 240deg,
-    rgba(52,211,153,0.45) 292deg,
-    rgba(167,243,208,0.88) 330deg,
-    rgba(255,255,255,0.98) 352deg,
-    rgba(0,229,160,0) 360deg
+  content:""; position:absolute; inset:0;
+  background:linear-gradient(
+    115deg,
+    transparent 0%,
+    transparent 36%,
+    rgba(255,255,255,0.0) 40%,
+    rgba(167,243,208,0.85) 42%,
+    rgba(255,255,255,0.95) 43.2%,
+    rgba(52,211,153,0.0) 45%,
+    transparent 50%,
+    rgba(167,243,208,0.75) 52.5%,
+    rgba(255,255,255,0.9) 53.7%,
+    rgba(0,229,160,0.0) 56%,
+    transparent 100%
   );
-  animation:alphaEdgeGleam 2.8s linear infinite;
+  background-size:260% 100%;
+  background-position:140% 0;
+  animation:alphaEdgeGleam 3.6s ease-in-out infinite;
 }
 .alpha-brand-text {
   display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
@@ -160,7 +167,10 @@
   -webkit-background-clip:text; background-clip:text; color:transparent;
 }
 @keyframes alphaEdgeGleam {
-  to { transform:rotate(360deg); }
+  0% { background-position:140% 0; opacity:.25; }
+  35% { opacity:1; }
+  75% { background-position:-140% 0; opacity:.9; }
+  100% { background-position:-140% 0; opacity:0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .alpha-logo-edge-shine::before { animation:none; }
