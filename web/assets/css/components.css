@@ -127,7 +127,7 @@
 }
 .alpha-logo-stage {
   position:relative; display:inline-flex; align-items:center; justify-content:center;
-  width:48px; height:48px;
+  width:48px; height:48px; isolation:isolate;
   filter:drop-shadow(0 0 10px rgba(0, 229, 160, 0.45));
 }
 .bo-rail--collapsed .alpha-logo-stage { width:38px; height:38px; }

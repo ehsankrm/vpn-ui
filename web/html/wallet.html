@@ -377,14 +377,14 @@
               </div>
             </div>
             <div class="wl-tier-meta">
-              <span class="wl-tag wl-tag-blue" v-if="tier.maxDownloadKbps > 0 || tier.maxUploadKbps > 0">
+              <span class="wl-tag wl-tag-blue" v-if="tier.maxDownloadKbps > 0 || tier.maxUploadKbps > 0" style="min-width:198px;justify-content:center;">
                 {{ i18n "pages.wallet.speedLimit" }}:
                 [[ (tier.maxDownloadKbps || '∞') + '/' + (tier.maxUploadKbps || '∞') + ' kbps' ]]
               </span>
-              <span class="wl-tag wl-tag-orange" v-if="tier.maxClients > 0">
+              <span class="wl-tag wl-tag-orange" v-if="tier.maxClients > 0" style="justify-content:center;">
                 {{ i18n "pages.wallet.tierClients" }}: [[ tier.activeClients ]] / [[ tier.maxClients ]]
               </span>
-              <span class="wl-tag wl-tag-teal">
+              <span class="wl-tag wl-tag-teal" style="min-width:218px;justify-content:center;">
                 {{ i18n "pages.wallet.maxPurchasable" }}: <b>[[ fmtNum(tier.maxPurchasableGib) ]] GiB</b>
                 <span v-if="tier.maxPurchasableGib >= 10"> (≈ [[ Math.floor(tier.maxPurchasableGib / 10) ]] × 10GB)</span>
               </span>
