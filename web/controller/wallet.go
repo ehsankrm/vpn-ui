@@ -927,10 +927,27 @@ func listWalletOwnersHandler(c *gin.Context) {
 	}
 	caller := session.GetLoginUser(c)
 	type ownerOption struct {
-		ID           int    `json:"id"`
-		Username     string `json:"username"`
-		IsReseller   bool   `json:"isReseller"`
-		IsSuperAdmin bool   `json:"isSuperAdmin"`
+		ID               int    `json:"id"`
+		Username         string `json:"username"`
+		IsReseller       bool   `json:"isReseller"`
+		IsSuperAdmin     bool   `json:"isSuperAdmin"`
+		Currency         string `json:"currency"`
+		AvailableBalance int64  `json:"availableBalance"`
+		HeldBalance      int64  `json:"heldBalance"`
+		TotalSpent       int64  `json:"totalSpent"`
+		QueuedAmount     int64  `json:"queuedAmount"`
+		MaxClients       int    `json:"maxClients"`
+		ActiveClients    int64  `json:"activeClients"`
+		ParentUserID     int    `json:"parentUserId"`
+		ResellerDepth    int    `json:"resellerDepth"`
+	}
+	panelCur := defaultCurrencyForLang(c.GetString("lang"))
+	var curSetting model.Setting
+	if err := db.Where("key = ?", "panelWalletCurrency").First(&curSetting).Error; err == nil {
+		cand := strings.ToUpper(strings.TrimSpace(curSetting.Value))
+		if isSupportedCurrency(cand) {
+			panelCur = cand
+		}
 	}
 	var allowedIDs []int
 	if !isWalletSuperAdmin(caller) {
@@ -955,13 +972,54 @@ func listWalletOwnersHandler(c *gin.Context) {
 		jsonObj(c, nil, err)
 		return
 	}
+	walletByOwner := make(map[int]model.OwnerWallet, len(users))
+	if db.Migrator().HasTable(&model.OwnerWallet{}) {
+		var wallets []model.OwnerWallet
+		_ = db.Find(&wallets).Error
+		for _, w := range wallets {
+			walletByOwner[w.OwnerUserID] = w
+		}
+	}
+	queuedByOwner := make(map[int]int64, len(users))
+	if db.Migrator().HasTable(&model.WalletCreditBatch{}) {
+		type qRow struct {
+			OwnerUserID int
+			Total       int64
+		}
+		var qRows []qRow
+		_ = db.Model(&model.WalletCreditBatch{}).
+			Select("owner_user_id, COALESCE(SUM(remaining_amount), 0) AS total").
+			Where("state = ?", model.WalletBatchStateQueued).
+			Group("owner_user_id").Scan(&qRows).Error
+		for _, qr := range qRows {
+			queuedByOwner[qr.OwnerUserID] = qr.Total
+		}
+	}
 	out := make([]ownerOption, 0, len(users))
 	for _, u := range users {
+		w := walletByOwner[u.Id]
+		cur := strings.ToUpper(strings.TrimSpace(w.Currency))
+		if cur == "" {
+			cur = panelCur
+		}
+		var activeCnt int64
+		if db.Migrator().HasTable(&model.WalletAccountHold{}) {
+			_ = db.Model(&model.WalletAccountHold{}).Where("owner_user_id = ? AND state = ?", u.Id, model.WalletHoldStateActive).Count(&activeCnt).Error
+		}
 		out = append(out, ownerOption{
-			ID:           u.Id,
-			Username:     u.Username,
-			IsReseller:   u.IsReseller,
-			IsSuperAdmin: u.IsSuperAdmin,
+			ID:               u.Id,
+			Username:         u.Username,
+			IsReseller:       u.IsReseller,
+			IsSuperAdmin:     u.IsSuperAdmin,
+			Currency:         cur,
+			AvailableBalance: w.AvailableBalance,
+			HeldBalance:      w.HeldBalance,
+			TotalSpent:       w.TotalSpent,
+			QueuedAmount:     queuedByOwner[u.Id],
+			MaxClients:       w.MaxClients,
+			ActiveClients:    activeCnt,
+			ParentUserID:     w.ParentUserID,
+			ResellerDepth:    w.ResellerDepth,
 		})
 	}
 	jsonObj(c, out, nil)
