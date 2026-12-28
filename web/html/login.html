@@ -73,38 +73,94 @@ body { background:var(--bg); }
 }
 #app.login-app .lgt-stage { position:relative; width:100%; max-width:860px; }
 
-/* Embossed 3D seamless oval/pill card — single continuous surface, no split seam */
+/* Flowing neon-cyan silk ribbons & glowing ambient waves */
+#app.login-app .lgt-neon-bg {
+  position:fixed;
+  inset:0;
+  z-index:0;
+  pointer-events:none;
+  overflow:hidden;
+}
+body.dark #app.login-app .lgt-neon-bg {
+  background:
+    radial-gradient(ellipse 46% 36% at 14% 22%, rgba(0, 212, 200, .18), transparent 68%),
+    radial-gradient(ellipse 48% 38% at 86% 78%, rgba(6, 182, 212, .16), transparent 68%),
+    radial-gradient(ellipse 62% 52% at 50% 50%, rgba(10, 34, 52, .45), transparent 72%),
+    #020911;
+}
+#app.login-app .lgt-neon-svg {
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  opacity:.85;
+}
+:root:not(.dark) #app.login-app .lgt-neon-svg {
+  opacity:.18;
+}
+
+/* Neon-cyan glowing stadium/pill card matching reference mockup */
 #app.login-app .lgt-card {
   position:relative; z-index:1;
   background:linear-gradient(155deg, #f8fbff 0%, #eaf0f7 100%);
-  border:1.5px solid rgba(0, 135, 113, .28);
+  border:1.5px solid rgba(0, 175, 160, .38);
   border-radius:36px;
   box-shadow:
     0 30px 70px -22px rgba(15, 23, 42, .26),
     inset 0 2px 0 rgba(255, 255, 255, .92),
-    inset 0 -8px 20px rgba(15, 23, 42, .06),
-    0 0 42px -12px rgba(0, 135, 113, .16);
-  padding:28px 24px;
-  overflow:visible;
+    0 0 42px -10px rgba(6, 182, 212, .22);
+  padding:30px 24px;
+  overflow:hidden;
 }
 body.dark #app.login-app .lgt-card {
-  background:linear-gradient(155deg, rgba(20, 35, 59, .96) 0%, rgba(9, 17, 31, .98) 100%);
-  border:1.5px solid rgba(58, 211, 186, .28);
+  background:
+    radial-gradient(ellipse 58% 68% at 24% 48%, rgba(6, 182, 212, .11), transparent 70%),
+    linear-gradient(155deg, rgba(6, 20, 32, .88) 0%, rgba(3, 12, 22, .94) 100%);
+  border:1.5px solid rgba(34, 211, 238, .55);
   box-shadow:
-    0 36px 84px -22px rgba(0, 0, 0, .82),
-    0 0 0 1px rgba(255, 255, 255, .05),
-    inset 0 2px 0 rgba(255, 255, 255, .16),
-    inset 0 -10px 26px rgba(0, 0, 0, .42),
-    0 0 58px -12px rgba(0, 135, 113, .36);
+    0 0 0 1px rgba(34, 211, 238, .18),
+    0 0 38px -4px rgba(20, 220, 210, .34),
+    0 0 90px -20px rgba(6, 182, 212, .28),
+    inset 0 1px 0 rgba(165, 243, 252, .35),
+    inset 0 -1px 0 rgba(34, 211, 238, .22),
+    inset 0 0 40px rgba(6, 182, 212, .08);
+  backdrop-filter:blur(14px);
 }
+#app.login-app .lgt-card::before,
+#app.login-app .lgt-card::after {
+  content:'';
+  position:absolute;
+  pointer-events:none;
+  width:220px;
+  height:140px;
+  border-radius:50%;
+  filter:blur(36px);
+  opacity:.42;
+  z-index:0;
+}
+#app.login-app .lgt-card::before {
+  top:-72px;
+  left:4%;
+  background:radial-gradient(circle, #22d3ee, transparent 70%);
+}
+#app.login-app .lgt-card::after {
+  bottom:-72px;
+  right:6%;
+  background:radial-gradient(circle, #14b8a6, transparent 70%);
+}
+:root:not(.dark) #app.login-app .lgt-card::before,
+:root:not(.dark) #app.login-app .lgt-card::after { opacity:.12; }
+
 @media (min-width:780px) {
   #app.login-app .lgt-card {
-    border-radius:999px;
-    padding:42px 68px;
+    border-radius:160px;
+    padding:48px 66px;
   }
 }
 
 #app.login-app .lgt-split {
+  position:relative;
+  z-index:1;
   display:grid;
   grid-template-columns:minmax(0, 1fr);
   gap:24px;
@@ -112,29 +168,43 @@ body.dark #app.login-app .lgt-card {
 }
 @media (min-width:780px) {
   #app.login-app .lgt-split {
-    grid-template-columns:minmax(0, 1.02fr) 1px minmax(0, 1fr);
-    gap:0 40px;
+    grid-template-columns:minmax(0, 1.06fr) 1px minmax(0, 1fr);
+    gap:0 42px;
   }
 }
 #app.login-app .lgt-divider {
   display:none;
   width:1px;
-  height:230px;
-  background:linear-gradient(180deg, transparent 0%, rgba(58, 211, 186, .30) 50%, transparent 100%);
+  height:255px;
+  background:linear-gradient(180deg, transparent 0%, rgba(34, 211, 238, .38) 50%, transparent 100%);
 }
 @media (min-width:780px) {
   #app.login-app .lgt-divider { display:block; }
 }
 
-/* Embossed brand column (minimal hexagon A + ALPHA PANEL) */
+/* Brand column with dotted globe backdrop */
 #app.login-app .lgt-brand-col {
+  position:relative;
   display:flex;
   flex-direction:column;
   align-items:center;
   text-align:center;
-  gap:14px;
-  padding:8px 0;
+  gap:13px;
+  padding:14px 0;
 }
+#app.login-app .lgt-globe-bg {
+  position:absolute;
+  top:-18px;
+  left:50%;
+  transform:translateX(-50%);
+  width:240px;
+  height:240px;
+  pointer-events:none;
+  opacity:.52;
+  z-index:0;
+}
+:root:not(.dark) #app.login-app .lgt-globe-bg { opacity:.16; }
+#app.login-app .lgt-brand-col > *:not(.lgt-globe-bg) { position:relative; z-index:1; }
 #app.login-app .lgt-wordmark {
   display:inline-flex;
   align-items:center;
@@ -143,84 +213,80 @@ body.dark #app.login-app .lgt-card {
   direction:ltr;
   unicode-bidi:isolate;
 }
+#app.login-app .lgt-wm-sep {
+  width:1.5px;
+  height:42px;
+  background:linear-gradient(180deg, transparent, rgba(226, 232, 240, .75), transparent);
+}
 #app.login-app .lgt-hex-logo {
   width:56px;
   height:56px;
   flex:0 0 auto;
   filter:
-    drop-shadow(0 6px 12px rgba(0, 0, 0, .38))
-    drop-shadow(0 0 16px rgba(58, 211, 186, .38));
+    drop-shadow(0 0 14px rgba(34, 211, 238, .55))
+    drop-shadow(0 6px 12px rgba(0, 0, 0, .42));
 }
 #app.login-app .lgt-wordmark-text {
   display:inline-flex;
   align-items:baseline;
-  gap:8px;
-  font-size:28px;
+  gap:7px;
+  font-size:27px;
   font-weight:800;
   letter-spacing:.06em;
   line-height:1;
 }
 #app.login-app .lgt-wm-alpha {
   color:#0f172a;
-  text-shadow:
-    0 1px 0 rgba(255, 255, 255, .9),
-    0 4px 10px rgba(15, 23, 42, .16);
+  text-shadow:0 1px 0 rgba(255, 255, 255, .9), 0 4px 10px rgba(15, 23, 42, .16);
 }
 body.dark #app.login-app .lgt-wm-alpha {
-  color:#f8fbff;
-  text-shadow:
-    0 2px 0 rgba(0, 0, 0, .65),
-    0 7px 18px rgba(0, 0, 0, .58),
-    0 -1px 0 rgba(255, 255, 255, .38);
+  color:#ffffff;
+  text-shadow:0 0 18px rgba(255, 255, 255, .22), 0 4px 14px rgba(0, 0, 0, .65);
 }
 #app.login-app .lgt-wm-panel {
-  color:#008771;
-  font-weight:700;
-  text-shadow:0 2px 10px rgba(0, 135, 113, .24);
+  color:#0d9488;
+  font-weight:800;
 }
 body.dark #app.login-app .lgt-wm-panel {
-  color:#3ad3ba;
-  text-shadow:
-    0 2px 0 rgba(0, 42, 36, .75),
-    0 0 20px rgba(58, 211, 186, .42),
-    0 6px 14px rgba(0, 0, 0, .48);
+  color:#2dd4bf;
+  text-shadow:0 0 22px rgba(45, 212, 191, .6), 0 4px 14px rgba(0, 0, 0, .55);
 }
 #app.login-app .lgt-brand-sub {
   font-size:12.5px;
   color:var(--text-2);
-  opacity:.86;
+  opacity:.9;
 }
 #app.login-app .lgt-chips {
   display:flex;
   flex-wrap:wrap;
   justify-content:center;
-  gap:7px;
-  margin-top:2px;
+  max-width:300px;
+  gap:8px;
+  margin-top:4px;
 }
 #app.login-app .lgt-chip {
   display:inline-flex;
   align-items:center;
-  gap:5px;
-  padding:4px 10px;
+  gap:6px;
+  padding:5px 12px;
   border-radius:999px;
-  font-size:11px;
+  font-size:11.2px;
   font-weight:600;
   color:var(--text-2);
-  background:rgba(0, 135, 113, .10);
-  border:1px solid rgba(58, 211, 186, .24);
+  background:rgba(6, 182, 212, .08);
+  border:1px solid rgba(34, 211, 238, .32);
 }
 body.dark #app.login-app .lgt-chip {
-  color:#cbd5e1;
-  background:rgba(7, 16, 31, .68);
-  border:1px solid rgba(58, 211, 186, .22);
-  box-shadow:inset 0 1px 0 rgba(255, 255, 255, .05);
+  color:#e2e8f0;
+  background:rgba(4, 18, 30, .74);
+  border:1px solid rgba(34, 211, 238, .36);
+  box-shadow:0 0 14px -4px rgba(34, 211, 238, .22), inset 0 1px 0 rgba(255, 255, 255, .06);
 }
-#app.login-app .lgt-chip-dot {
-  width:6px;
-  height:6px;
-  border-radius:50%;
-  background:#3ad3ba;
-  box-shadow:0 0 6px rgba(58, 211, 186, .8);
+#app.login-app .lgt-chip svg {
+  width:13px;
+  height:13px;
+  color:#2dd4bf;
+  flex:none;
 }
 
 #app.login-app .lgt-rise { animation:lgt-rise .4s cubic-bezier(.22,1,.36,1) both; }
@@ -478,6 +544,36 @@ body.dark #app.login-app .lgt-control {
     their backing store, the shell is painted once, and the fetch landing
     only moves the quiet zone.
   */}}
+  <div class="lgt-neon-bg" aria-hidden="true">
+    <svg class="lgt-neon-svg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="neonRibbon1" x1="0%" y1="100%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#06b6d4" stop-opacity="0"/>
+          <stop offset="35%" stop-color="#22d3ee" stop-opacity="0.72"/>
+          <stop offset="70%" stop-color="#2dd4bf" stop-opacity="0.4"/>
+          <stop offset="100%" stop-color="#06b6d4" stop-opacity="0"/>
+        </linearGradient>
+        <linearGradient id="neonRibbon2" x1="100%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0"/>
+          <stop offset="45%" stop-color="#22d3ee" stop-opacity="0.58"/>
+          <stop offset="100%" stop-color="#0891b2" stop-opacity="0"/>
+        </linearGradient>
+        <filter id="neonGlow" x="-20%" y="-20%" width="140%" height="140%">
+          <feGaussianBlur stdDeviation="5" result="b"/>
+          <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+        </filter>
+      </defs>
+      <path d="M-80 760 C 180 610, 260 440, 480 420 C 760 395, 860 660, 1180 480 C 1320 400, 1420 260, 1520 180" fill="none" stroke="url(#neonRibbon1)" stroke-width="2.6" filter="url(#neonGlow)"/>
+      <path d="M-80 820 C 200 660, 320 500, 560 490 C 820 480, 960 720, 1280 560 C 1400 500, 1460 360, 1540 280" fill="none" stroke="url(#neonRibbon1)" stroke-width="1.4" opacity="0.55"/>
+      <path d="M-60 220 C 140 80, 340 160, 540 310 C 720 445, 980 200, 1240 240 C 1360 260, 1440 340, 1520 390" fill="none" stroke="url(#neonRibbon2)" stroke-width="2.2" filter="url(#neonGlow)"/>
+      <path d="M980 940 C 1100 760, 1240 690, 1500 680" fill="none" stroke="url(#neonRibbon2)" stroke-width="2.6" filter="url(#neonGlow)"/>
+      <g fill="#22d3ee" opacity="0.6">
+        <circle cx="135" cy="145" r="2.2"/><circle cx="240" cy="495" r="1.6"/><circle cx="315" cy="645" r="2"/><circle cx="1180" cy="195" r="2"/>
+        <circle cx="1290" cy="520" r="1.8"/><circle cx="1120" cy="730" r="2.1"/><circle cx="88" cy="610" r="1.7"/><circle cx="1370" cy="360" r="1.9"/>
+      </g>
+    </svg>
+  </div>
+
   <div class="lgt-ground" aria-hidden="true">
     <canvas ref="shellCanvas"></canvas>
     <canvas ref="flowCanvas"></canvas>
@@ -510,21 +606,36 @@ body.dark #app.login-app .lgt-control {
       <div class="lgt-card lgt-rise" ref="card">
         <div class="lgt-split">
 
-          <!-- Left column: Embossed minimal hexagon A + ALPHA PANEL wordmark -->
+          <!-- Left column: Dotted globe + hexagon A + ALPHA PANEL wordmark -->
           <div class="lgt-brand-col" v-pre>
+            <svg class="lgt-globe-bg" viewBox="0 0 220 220" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <circle cx="110" cy="110" r="92" stroke="#22d3ee" stroke-width="1" stroke-dasharray="2 5" opacity="0.55"/>
+              <ellipse cx="110" cy="110" rx="92" ry="34" stroke="#2dd4bf" stroke-width="0.9" stroke-dasharray="2 4" opacity="0.48"/>
+              <ellipse cx="110" cy="110" rx="92" ry="64" stroke="#22d3ee" stroke-width="0.8" stroke-dasharray="2 5" opacity="0.38"/>
+              <ellipse cx="110" cy="110" rx="34" ry="92" stroke="#2dd4bf" stroke-width="0.9" stroke-dasharray="2 4" opacity="0.45"/>
+              <ellipse cx="110" cy="110" rx="64" ry="92" stroke="#22d3ee" stroke-width="0.8" stroke-dasharray="2 5" opacity="0.36"/>
+              <circle cx="110" cy="110" r="92" fill="url(#globeFade)" opacity="0.22"/>
+              <defs>
+                <radialGradient id="globeFade" cx="42%" cy="32%" r="65%">
+                  <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.42"/>
+                  <stop offset="100%" stop-color="#020911" stop-opacity="0"/>
+                </radialGradient>
+              </defs>
+            </svg>
             <div class="lgt-wordmark">
               <svg class="lgt-hex-logo" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
                 <defs>
                   <linearGradient id="alphaHexGrad" x1="10" y1="6" x2="54" y2="58" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stop-color="#5ff0d8"/>
-                    <stop offset="55%" stop-color="#3ad3ba"/>
-                    <stop offset="100%" stop-color="#008771"/>
+                    <stop offset="0%" stop-color="#67e8f9"/>
+                    <stop offset="50%" stop-color="#2dd4bf"/>
+                    <stop offset="100%" stop-color="#0d9488"/>
                   </linearGradient>
                 </defs>
-                <path d="M32 5 L55 18.2 V45.8 L32 59 L9 45.8 V18.2 Z" stroke="url(#alphaHexGrad)" stroke-width="5.5" stroke-linejoin="round" fill="rgba(58,211,186,0.08)"/>
+                <path d="M32 5 L55 18.2 V45.8 L32 59 L9 45.8 V18.2 Z" stroke="url(#alphaHexGrad)" stroke-width="5.5" stroke-linejoin="round" fill="rgba(45,212,191,0.12)"/>
                 <path d="M32 16 L46 44 H39.4 L32 28.5 L24.6 44 H18 Z" fill="url(#alphaHexGrad)"/>
                 <path d="M24 37.5 H40 L37.8 42 H26.2 Z" fill="url(#alphaHexGrad)"/>
               </svg>
+              <span class="lgt-wm-sep" aria-hidden="true"></span>
               <span class="lgt-wordmark-text">
                 <span class="lgt-wm-alpha">ALPHA</span>
                 <span class="lgt-wm-panel">PANEL</span>
@@ -533,9 +644,18 @@ body.dark #app.login-app .lgt-control {
             <p class="lgt-brand" v-pre style="font-size:11px;letter-spacing:.08em;color:var(--text-3);margin:0;">[{{ or .brand_name "ALPHA PANEL" }}]</p>
             <p class="lgt-brand-sub">Secure Server &amp; Reseller Control Portal</p>
             <div class="lgt-chips">
-              <span class="lgt-chip"><span class="lgt-chip-dot"></span>Multi-Protocol</span>
-              <span class="lgt-chip"><span class="lgt-chip-dot"></span>Tiered Wallet</span>
-              <span class="lgt-chip"><span class="lgt-chip-dot"></span>TLS Encrypted</span>
+              <span class="lgt-chip">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3.6v5.2c0 4.9-3.3 8.1-8 9.2-4.7-1.1-8-4.3-8-9.2V6.6L12 3z"/><path d="M9 12.2l2 2 4-4"/></svg>
+                Multi-Protocol
+              </span>
+              <span class="lgt-chip">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                Tiered Wallet
+              </span>
+              <span class="lgt-chip">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+                TLS Encrypted
+              </span>
             </div>
           </div>
 
