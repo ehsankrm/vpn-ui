@@ -1,8 +1,10 @@
 package controller
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -101,6 +103,7 @@ func (a *AdminController) initRouter(g *gin.RouterGroup) {
 	g.POST("/update/:id", a.update)
 	g.POST("/del/:id", a.del)
 	g.POST("/reassign/:from/:to", a.reassign)
+	g.GET("/convert-preview/:id", requirePanelOwner(), a.convertPreview)
 	g.POST("/convert-to-reseller/:id", requirePanelOwner(), a.convertToReseller)
 }
 
@@ -289,6 +292,181 @@ func adminRoleResult(c *gin.Context, err error) {
 	jsonMsg(c, "", err)
 }
 
+func (a *AdminController) convertPreview(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		jsonObj(c, nil, service.ErrAdminNotFound)
+		return
+	}
+	var u model.User
+	if err := db.First(&u, id).Error; err != nil {
+		jsonObj(c, nil, service.ErrAdminNotFound)
+		return
+	}
+
+	// 1. Existing admin group grants (AdminGroupAccess).
+	var groupIDs []int
+	if db.Migrator().HasTable(&model.AdminGroupAccess{}) {
+		_ = db.Model(&model.AdminGroupAccess{}).Where("user_id = ?", id).Pluck("group_id", &groupIDs).Error
+	}
+
+	// 2. Panel currency & existing wallet (if any).
+	panelCur := "IRT"
+	var curSetting model.Setting
+	if err := db.Where("key = ?", "panelWalletCurrency").First(&curSetting).Error; err == nil {
+		cand := strings.ToUpper(strings.TrimSpace(curSetting.Value))
+		if isSupportedCurrency(cand) {
+			panelCur = cand
+		}
+	}
+	existingCur := panelCur
+	var existingBalance int64
+	if db.Migrator().HasTable(&model.OwnerWallet{}) {
+		var w model.OwnerWallet
+		if err := db.Where("owner_user_id = ?", id).First(&w).Error; err == nil {
+			if cur := strings.ToUpper(strings.TrimSpace(w.Currency)); isSupportedCurrency(cur) {
+				existingCur = cur
+			}
+			existingBalance = w.AvailableBalance
+		}
+	}
+
+	// 3. Existing accounts owned by this admin + their assigned groups & tiers.
+	var accounts []model.Account
+	_ = db.Select("id", "total_gb").Where("owner_admin_id = ?", id).Find(&accounts).Error
+	accountIDs := make([]int, 0, len(accounts))
+	var totalBytes int64
+	for _, acc := range accounts {
+		accountIDs = append(accountIDs, acc.Id)
+		if acc.TotalGB > 0 {
+			totalBytes += acc.TotalGB
+		}
+	}
+
+	// Load groups & tiers.
+	groupTierID := make(map[int]int)
+	if db.Migrator().HasTable(&model.ClientGroup{}) {
+		var groups []model.ClientGroup
+		_ = db.Select("id", "tier_id").Find(&groups).Error
+		for _, g := range groups {
+			if g.TierID != nil && *g.TierID > 0 {
+				groupTierID[g.ID] = *g.TierID
+			}
+		}
+	}
+	tiersByID := make(map[int]model.GroupTier)
+	if db.Migrator().HasTable(&model.GroupTier{}) {
+		var tiers []model.GroupTier
+		_ = db.Find(&tiers).Error
+		for _, t := range tiers {
+			tiersByID[t.ID] = t
+		}
+	}
+
+	accGroupMap := make(map[int][]int)
+	seenGroups := make(map[int]bool, len(groupIDs))
+	for _, gid := range groupIDs {
+		seenGroups[gid] = true
+	}
+	if len(accountIDs) > 0 && db.Migrator().HasTable(&model.AccountGroup{}) {
+		var ags []model.AccountGroup
+		_ = db.Where("account_id IN ?", accountIDs).Find(&ags).Error
+		for _, ag := range ags {
+			accGroupMap[ag.AccountID] = append(accGroupMap[ag.AccountID], ag.GroupID)
+			if len(groupIDs) == 0 && !seenGroups[ag.GroupID] {
+				seenGroups[ag.GroupID] = true
+				groupIDs = append(groupIDs, ag.GroupID)
+			}
+		}
+	}
+
+	type tierEstimate struct {
+		TierID      int     `json:"tierId"`
+		Name        string  `json:"name"`
+		BadgeKey    string  `json:"badgeKey"`
+		ColorHex    string  `json:"colorHex"`
+		Currency    string  `json:"currency"`
+		PricePerGiB int64   `json:"pricePerGib"`
+		TotalBytes  int64   `json:"totalBytes"`
+		GiB         float64 `json:"gib"`
+		CostMinor   int64   `json:"costMinor"`
+	}
+	tierBytes := make(map[int]int64)
+	var estimatedWallet int64
+	var untieredBytes int64
+
+	for _, acc := range accounts {
+		if acc.TotalGB <= 0 {
+			continue
+		}
+		// Pick highest-priced tier among the account's groups (Max-Tier Hold rule).
+		var bestTier *model.GroupTier
+		for _, gid := range accGroupMap[acc.Id] {
+			tid := groupTierID[gid]
+			if tid <= 0 {
+				continue
+			}
+			t, ok := tiersByID[tid]
+			if !ok {
+				continue
+			}
+			if bestTier == nil || t.PricePerGiB > bestTier.PricePerGiB {
+				tc := t
+				bestTier = &tc
+			}
+		}
+		if bestTier == nil {
+			untieredBytes += acc.TotalGB
+			continue
+		}
+		tierBytes[bestTier.ID] += acc.TotalGB
+	}
+
+	breakdown := make([]tierEstimate, 0, len(tierBytes))
+	for tid, b := range tierBytes {
+		t := tiersByID[tid]
+		gib := float64(b) / float64(model.BytesPerGiB)
+		cost := int64(math.Ceil(gib * float64(t.PricePerGiB)))
+		breakdown = append(breakdown, tierEstimate{
+			TierID:      t.ID,
+			Name:        t.Name,
+			BadgeKey:    t.BadgeKey,
+			ColorHex:    t.ColorHex,
+			Currency:    strings.ToUpper(strings.TrimSpace(t.Currency)),
+			PricePerGiB: t.PricePerGiB,
+			TotalBytes:  b,
+			GiB:         math.Round(gib*100) / 100,
+			CostMinor:   cost,
+		})
+		if strings.EqualFold(t.Currency, existingCur) || strings.TrimSpace(t.Currency) == "" {
+			estimatedWallet += cost
+		}
+	}
+
+	suggestedGiB := int(math.Ceil(float64(totalBytes) / float64(model.BytesPerGiB)))
+	jsonObj(c, gin.H{
+		"userId":                id,
+		"username":              u.Username,
+		"groupIds":              groupIDs,
+		"clientCount":           len(accounts),
+		"totalAllocatedBytes":   totalBytes,
+		"totalAllocatedGiB":     math.Round((float64(totalBytes)/float64(model.BytesPerGiB))*100) / 100,
+		"suggestedCreditGiB":    suggestedGiB,
+		"untieredGiB":           math.Round((float64(untieredBytes)/float64(model.BytesPerGiB))*100) / 100,
+		"panelCurrency":         panelCur,
+		"existingCurrency":      existingCur,
+		"existingBalance":       existingBalance,
+		"estimatedWalletAmount": estimatedWallet,
+		"tierBreakdown":         breakdown,
+		"supportedCurrencies":   supportedWalletCurrencies,
+	}, nil)
+}
+
 func (a *AdminController) convertToReseller(c *gin.Context) {
 	db := database.GetDB()
 	if db == nil {
@@ -386,6 +564,19 @@ func (a *AdminController) convertToReseller(c *gin.Context) {
 			cleanGroups = append(cleanGroups, gid)
 		}
 
+		// Persist RepresentativeGroupAccess so the converted reseller keeps access to all selected groups.
+		if tx.Migrator().HasTable(&model.RepresentativeGroupAccess{}) {
+			_ = tx.Where("user_id = ?", u.Id).Delete(&model.RepresentativeGroupAccess{}).Error
+			for _, gid := range cleanGroups {
+				if err := tx.Create(&model.RepresentativeGroupAccess{
+					UserID:  u.Id,
+					GroupID: gid,
+				}).Error; err != nil {
+					return err
+				}
+			}
+		}
+
 		if mode == "quota" {
 			primaryGroupID := 0
 			if len(cleanGroups) > 0 {
@@ -442,28 +633,62 @@ func (a *AdminController) convertToReseller(c *gin.Context) {
 			}
 		} else {
 			cur := strings.ToUpper(strings.TrimSpace(req.Currency))
-			if cur != "USD" {
+			if !isSupportedCurrency(cur) {
 				cur = "IRT"
 			}
-			w := model.OwnerWallet{
-				OwnerUserID:      u.Id,
-				Currency:         cur,
-				AvailableBalance: req.WalletAmount,
-				MaxClients:       req.MaxClients,
-			}
-			if err := tx.Create(&w).Error; err != nil {
-				return err
+			groupsJSON, _ := json.Marshal(cleanGroups)
+			var w model.OwnerWallet
+			findErr := tx.Where("owner_user_id = ?", u.Id).First(&w).Error
+			if errors.Is(findErr, gorm.ErrRecordNotFound) {
+				w = model.OwnerWallet{
+					OwnerUserID:         u.Id,
+					Currency:            cur,
+					AvailableBalance:    req.WalletAmount,
+					MaxClients:          req.MaxClients,
+					AllowedGroupIDsJSON: string(groupsJSON),
+				}
+				if err := tx.Create(&w).Error; err != nil {
+					return err
+				}
+			} else if findErr != nil {
+				return findErr
+			} else {
+				w.Currency = cur
+				w.MaxClients = req.MaxClients
+				w.AllowedGroupIDsJSON = string(groupsJSON)
+				w.AvailableBalance += req.WalletAmount
+				if err := tx.Save(&w).Error; err != nil {
+					return err
+				}
 			}
 			if req.WalletAmount > 0 {
+				tNow := time.Now().UTC()
+				batch := model.WalletCreditBatch{
+					OwnerUserID:     u.Id,
+					Amount:          req.WalletAmount,
+					RemainingAmount: req.WalletAmount,
+					DurationDays:    0,
+					State:           model.WalletBatchStateActive,
+					ActivatedAt:     &tNow,
+					Note:            "Initial balance on admin-to-reseller conversion",
+					CreatedBy:       caller.Id,
+					CreatedAt:       tNow,
+					UpdatedAt:       tNow,
+				}
+				if err := tx.Create(&batch).Error; err != nil {
+					return err
+				}
 				if err := tx.Create(&model.WalletLedger{
-					IdempotencyKey: fmt.Sprintf("convert-admin-wallet:%d:%d", u.Id, time.Now().UnixNano()),
+					IdempotencyKey: fmt.Sprintf("convert-admin-wallet:%d:%d", u.Id, tNow.UnixNano()),
 					OwnerUserID:    u.Id,
 					EventType:      model.WalletLedgerTopup,
 					Amount:         req.WalletAmount,
-					BalanceAfter:   req.WalletAmount,
-					HeldAfter:      0,
+					BalanceAfter:   w.AvailableBalance,
+					HeldAfter:      w.HeldBalance,
+					BatchID:        batch.ID,
 					ActorUserID:    caller.Id,
 					Note:           "Initial balance on admin-to-reseller conversion",
+					CreatedAt:      tNow,
 				}).Error; err != nil {
 					return err
 				}

@@ -117,6 +117,21 @@
                       <a-radio-button value="wallet">Wallet (IRT / USD)</a-radio-button>
                     </a-radio-group>
                   </a-form-item>
+                  <div v-if="convertModal.previewLoading" style="font-size:12px;opacity:.75;margin-bottom:10px;"><a-spin size="small"></a-spin></div>
+                  <div v-else-if="convertModal.preview" style="margin-bottom:12px;padding:10px 12px;border-radius:10px;background:rgba(15,23,42,0.55);border:1px solid rgba(58,211,186,0.28);font-size:12px;">
+                    <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                      <span>{{ i18n "pages.clients.title" }}: <b>[[ convertModal.preview.clientCount ]]</b></span>
+                      <span>Total: <b dir="ltr" style="color:#3ad3ba;">[[ convertModal.preview.totalAllocatedGiB ]] GiB</b></span>
+                    </div>
+                    <div v-if="convertModal.preview.tierBreakdown && convertModal.preview.tierBreakdown.length" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+                      <span v-for="tb in convertModal.preview.tierBreakdown" :key="'cv-tb-' + tb.tierId"
+                        style="display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font-size:11px;border:1px solid rgba(148,163,184,0.3);background:rgba(10,18,34,0.6);">
+                        <span :style="{ width:'7px', height:'7px', borderRadius:'50%', background: tb.colorHex || '#3ad3ba', display:'inline-block' }"></span>
+                        <b>[[ tb.name ]]</b>: <span dir="ltr">[[ tb.gib ]] GiB</span>
+                        <span dir="ltr" style="color:#3ad3ba;">([[ formatPreviewAmount(tb.costMinor, tb.currency || convertModal.currency) ]])</span>
+                      </span>
+                    </div>
+                  </div>
                   <template v-if="convertModal.mode === 'quota'">
                     <a-row :gutter="8">
                       <a-col :span="12">
@@ -130,21 +145,13 @@
                         </a-form-item>
                       </a-col>
                     </a-row>
-                    <a-form-item label='{{ i18n "pages.groups.title" }}'>
-                      <div style="max-height:130px;overflow-y:auto;border:1px solid var(--border,#2c3950);border-radius:8px;padding:8px;">
-                        <a-checkbox-group v-model="convertModal.groupIds" style="display:flex;flex-wrap:wrap;gap:8px;">
-                          <a-checkbox v-for="g in allGroups" :key="'cv-g-' + g.id" :value="g.id">[[ g.name ]] (#[[ g.id ]])</a-checkbox>
-                        </a-checkbox-group>
-                      </div>
-                    </a-form-item>
                   </template>
                   <template v-else>
                     <a-row :gutter="8">
                       <a-col :span="8">
                         <a-form-item label='Currency'>
                           <a-select v-model="convertModal.currency" style="width:100%">
-                            <a-select-option value="IRT">IRT</a-select-option>
-                            <a-select-option value="USD">USD</a-select-option>
+                            <a-select-option v-for="cur in convertCurrencies" :key="'cv-cur-' + cur" :value="cur">[[ cur ]]</a-select-option>
                           </a-select>
                         </a-form-item>
                       </a-col>
@@ -159,7 +166,17 @@
                         </a-form-item>
                       </a-col>
                     </a-row>
+                    <div v-if="convertModal.walletAmount > 0" style="font-size:11.5px;color:#3ad3ba;margin-top:-12px;margin-bottom:10px;" dir="ltr">
+                      [[ formatPreviewAmount(toConvertMinor(convertModal.walletAmount, convertModal.currency), convertModal.currency) ]]
+                    </div>
                   </template>
+                  <a-form-item label='{{ i18n "pages.groups.title" }}'>
+                    <div style="max-height:140px;overflow-y:auto;border:1px solid var(--border,#2c3950);border-radius:8px;padding:8px;">
+                      <a-checkbox-group v-model="convertModal.groupIds" style="display:flex;flex-wrap:wrap;gap:8px;">
+                        <a-checkbox v-for="g in allGroups" :key="'cv-g-' + g.id" :value="g.id">[[ g.name ]] (#[[ g.id ]])</a-checkbox>
+                      </a-checkbox-group>
+                    </div>
+                  </a-form-item>
                   <a-form-item label='{{ i18n "pages.admins.permissions" }}'>
                     <div style="display:flex;flex-direction:column;gap:6px;">
                       <a-checkbox v-model="convertModal.allowOverview">{{ i18n "menu.dashboard" }}</a-checkbox>
@@ -206,8 +223,9 @@
       roles: [],
       isPanelOwner: {{ if .perms.panelOwner }}true{{ else }}false{{ end }},
       roleModal: {visible:false,loading:false,id:0,name:'',permissions:[]},
+      convertCurrencies: ['IRT', 'TRY', 'USD', 'EUR', 'GBP', 'RUB'],
       convertModal: {
-        visible: false, loading: false, id: 0, title: '',
+        visible: false, loading: false, previewLoading: false, preview: null, id: 0, title: '',
         mode: 'quota', creditGiB: 100, maxClients: 0, groupIds: [],
         currency: 'IRT', walletAmount: 0,
         allowOverview: false, allowOverviewManage: false,
@@ -247,14 +265,42 @@
           if (msg && msg.success) {role.visible=false;await Promise.all([this.loadRoles(),this.loadAdmins()]);}
         } finally {role.loading=false;}
       },
-      openConvertReseller(admin) {
+      convertDecimals(cur) {
+        const c = String(cur || 'IRT').toUpperCase();
+        return (c === 'USD' || c === 'EUR' || c === 'GBP') ? 2 : 0;
+      },
+      toConvertMinor(val, cur) {
+        const dec = this.convertDecimals(cur);
+        const n = Number(val || 0);
+        if (!Number.isFinite(n) || n <= 0) return 0;
+        return Math.round(n * Math.pow(10, dec));
+      },
+      fromConvertMinor(minor, cur) {
+        const dec = this.convertDecimals(cur);
+        const n = Number(minor || 0);
+        if (!Number.isFinite(n)) return 0;
+        return dec > 0 ? Number((n / Math.pow(10, dec)).toFixed(dec)) : Math.trunc(n);
+      },
+      formatPreviewAmount(minor, cur) {
+        const c = String(cur || 'IRT').toUpperCase();
+        const label = c === 'IRT' ? '{{ i18n "pages.wallet.currencyToman" }}' : c;
+        const n = Number(minor || 0);
+        if (this.convertDecimals(c) > 0) {
+          const trimmed = (Math.abs(n) / 100).toFixed(2).replace(/\.?0+$/, '');
+          return (n < 0 ? '-' : '') + (trimmed || '0') + ' ' + label;
+        }
+        return (Math.trunc(n) < 0 ? '-' : '') + String(Math.abs(Math.trunc(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ' ' + label;
+      },
+      async openConvertReseller(admin) {
         this.convertModal = {
           visible: true,
           loading: false,
+          previewLoading: true,
+          preview: null,
           id: admin.id,
           title: '{{ i18n "pages.admins.convertToReseller" }}: ' + admin.username,
           mode: 'quota',
-          creditGiB: 100,
+          creditGiB: 0,
           maxClients: 0,
           groupIds: [],
           currency: 'IRT',
@@ -264,6 +310,25 @@
           allowFreezeClient: false,
           allowClientActivity: false,
         };
+        try {
+          const res = await HttpUtil.get('/panel/admins/convert-preview/' + admin.id);
+          if (res && res.success && res.obj) {
+            const p = res.obj;
+            this.convertModal.preview = p;
+            if (Array.isArray(p.supportedCurrencies) && p.supportedCurrencies.length) {
+              this.convertCurrencies = p.supportedCurrencies;
+            }
+            if (Array.isArray(p.groupIds)) {
+              this.convertModal.groupIds = p.groupIds.map(Number);
+            }
+            const cur = p.existingCurrency || p.panelCurrency || 'IRT';
+            this.convertModal.currency = cur;
+            this.convertModal.creditGiB = Number(p.suggestedCreditGiB || 0);
+            this.convertModal.walletAmount = this.fromConvertMinor(p.estimatedWalletAmount || 0, cur);
+          }
+        } finally {
+          this.convertModal.previewLoading = false;
+        }
       },
       async submitConvertReseller() {
         const cm = this.convertModal;
@@ -276,7 +341,7 @@
             maxClients: Number(cm.maxClients) || 0,
             groupIds: Array.isArray(cm.groupIds) ? cm.groupIds.map(Number) : [],
             currency: cm.currency || 'IRT',
-            walletAmount: Number(cm.walletAmount) || 0,
+            walletAmount: this.toConvertMinor(cm.walletAmount, cm.currency),
             allowOverview: !!cm.allowOverview,
             allowOverviewManage: !!cm.allowOverviewManage,
             allowFreezeClient: !!cm.allowFreezeClient,
