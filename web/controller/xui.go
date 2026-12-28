@@ -109,9 +109,41 @@ func (a *XUIController) index(c *gin.Context) {
 	var serverService service.ServerService
 	panelName, domain := serverService.BackupNameParts(browserHost(c))
 
+	managerName := ""
+	managerIsOwner := false
+	if caller := session.GetLoginUser(c); caller != nil && (!caller.IsPanelOwner || caller.IsReseller) {
+		if db := database.GetDB(); db != nil {
+			parentID := 0
+			if db.Migrator().HasTable(&model.OwnerWallet{}) {
+				var w model.OwnerWallet
+				if err := db.Select("parent_user_id").Where("owner_user_id = ?", caller.Id).First(&w).Error; err == nil {
+					parentID = w.ParentUserID
+				}
+			}
+			var mgr model.User
+			found := false
+			if parentID > 0 {
+				if err := db.Select("username, is_panel_owner").Where("id = ?", parentID).First(&mgr).Error; err == nil {
+					found = true
+				}
+			}
+			if !found {
+				if err := db.Select("username, is_panel_owner").Where("is_panel_owner = ?", true).Order("id ASC").First(&mgr).Error; err == nil {
+					found = true
+				}
+			}
+			if found {
+				managerName = mgr.Username
+				managerIsOwner = mgr.IsPanelOwner
+			}
+		}
+	}
+
 	html(c, "index.html", "pages.index.title", gin.H{
 		"backup_panel_name": panelName,
 		"backup_domain":     domain,
+		"manager_name":      managerName,
+		"manager_is_owner":  managerIsOwner,
 	})
 }
 

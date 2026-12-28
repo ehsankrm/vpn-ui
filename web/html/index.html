@@ -28,6 +28,15 @@
     </a-alert>
   </transition>
 
+  {{ if .manager_name }}
+  <div v-pre style="display:inline-flex;align-items:center;gap:8px;margin-bottom:12px;padding:7px 14px;border-radius:999px;background:rgba(0,135,113,0.12);border:1px solid rgba(58,211,186,0.35);color:var(--text,#eef3f9);font-size:12.5px;">
+    <svg class="bo-icon bo-icon-14" aria-hidden="true" style="color:#3ad3ba;flex:none;"><use href="#bo-i-user"></use></svg>
+    <span style="color:var(--text-2,#9db0ca);">مدیر شما / Manager:</span>
+    <bdi dir="auto" style="font-weight:700;color:#3ad3ba;">{{ .manager_name }}</bdi>
+    <span style="font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;background:rgba(58,211,186,0.16);color:#7eead9;">{{ if .manager_is_owner }}Panel Owner{{ else }}Reseller{{ end }}</span>
+  </div>
+  {{ end }}
+
   <!-- Reserve the viewport height on first paint so the bento grid does not
        pop in against a collapsed container. -->
   <div v-if="!loadingStates.fetched" :style="{ minHeight: 'calc(100vh - 160px)' }"></div>
