@@ -3,10 +3,14 @@
     <nav class="bo-rail" :class="{ 'bo-rail--collapsed': collapsed }"
         aria-label='{{ i18n "menu.navigation"}}'>
         <div class="bo-rail-brand">
-            <a href="{{ .base_path }}panel/" aria-label="{{ or .brand_name "ALPHA PANEL" }}" title="{{ or .brand_name "ALPHA PANEL" }}" v-pre>
+            <a href="{{ .base_path }}panel/" class="alpha-brand-link" aria-label="{{ or .brand_name "ALPHA PANEL" }}" title="{{ or .brand_name "ALPHA PANEL" }}" v-pre>
+                <span class="alpha-logo-stage">
+                    <img class="alpha-logo-base" src="{{ .base_path }}assets/img/alpha-logo-3d.png" alt="ALPHA PANEL" />
+                    <span class="alpha-logo-edge-shine" style="-webkit-mask-image:url('{{ .base_path }}assets/img/alpha-logo-3d.png');mask-image:url('{{ .base_path }}assets/img/alpha-logo-3d.png');" aria-hidden="true"></span>
+                </span>
                 {{ if and .brand_name (ne .brand_name "ALPHA PANEL") }}
-                <span style="display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;color:var(--accent);font-weight:700">{{ .brand_name }}</span>
-                {{ else }}<img src="{{ .base_path }}assets/img/logo.png" alt="ALPHA PANEL" />{{ end }}
+                <span class="alpha-brand-text">{{ .brand_name }}</span>
+                {{ else }}<span class="alpha-brand-text">ALPHA PANEL</span>{{ end }}
             </a>
         </div>
 
