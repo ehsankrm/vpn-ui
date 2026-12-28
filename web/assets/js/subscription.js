@@ -261,6 +261,10 @@
       filesModalVisible: false,
       filesModalTitle: '',
       filesModalItems: [],
+      infoModalVisible: false,
+      infoModalTitle: '',
+      infoModalFields: [],
+      infoModalFiles: [],
       configFilesByProto: { wireguard: [], amneziawg: [], openvpn: [], gre: [], ikev2: [], other: [] },
     },
     async mounted() {
@@ -308,6 +312,9 @@
         this.configFilesByProto = buckets;
 
         const dlLabel = (tpl && tpl.getAttribute('data-download-label')) || 'Download';
+        const isRtl = (this.lang || '').toLowerCase().startsWith('fa') || (this.lang || '').toLowerCase().startsWith('ar');
+        const infoLabel = isRtl ? 'مشاهده اطلاعات' : 'Info';
+        const eyeSvg = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
 
         this.$el.querySelectorAll('.sub-native-card').forEach(card => {
           const h = card.querySelector(':scope > h3');
@@ -328,19 +335,48 @@
               h.insertBefore(badge, h.firstChild);
             }
           }
+          const dl = card.querySelector(':scope > dl');
+          const fields = [];
+          if (dl) {
+            Array.from(dl.querySelectorAll('dt')).forEach(dt => {
+              const dd = dt.nextElementSibling;
+              if (!dd || dd.tagName !== 'DD') return;
+              const label = (dt.textContent || '').trim();
+              const value = (dd.textContent || '').trim();
+              if (!value) return;
+              const secret = /password|رمز|psk|secret|کلید|credentials|اطلاعات/i.test(label);
+              fields.push({ label, value, secret, revealed: false });
+            });
+          }
           const links = Array.from(card.querySelectorAll('a.sub-config-btn')).map(extractLink).filter(x => x.url);
-          if (links.length > 0 && !card.querySelector('.sub-smart-dl-bar')) {
+          if ((fields.length > 0 || links.length > 0) && !card.querySelector('.sub-smart-dl-bar')) {
             const bar = document.createElement('div');
             bar.className = 'sub-actions sub-smart-dl-bar';
             bar.style.marginTop = '8px';
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'sub-btn sub-btn-primary';
-            btn.style.flex = '1';
-            btn.textContent = '↓ ' + dlLabel + (links.length > 1 ? ' (' + links.length + ')' : '');
-            const title = (h ? h.textContent : 'Config Files').trim();
-            btn.addEventListener('click', () => this.handleProtocolDownload(title, links));
-            bar.appendChild(btn);
+            bar.style.gap = '6px';
+            const title = (h ? h.textContent : 'Connection Info').trim();
+            if (fields.length > 0) {
+              const infoBtn = document.createElement('button');
+              infoBtn.type = 'button';
+              infoBtn.className = links.length > 0 ? 'sub-btn' : 'sub-btn sub-btn-primary';
+              infoBtn.style.flex = '1';
+              infoBtn.style.display = 'inline-flex';
+              infoBtn.style.alignItems = 'center';
+              infoBtn.style.justifyContent = 'center';
+              infoBtn.style.gap = '5px';
+              infoBtn.innerHTML = eyeSvg + '<span>' + infoLabel + '</span>';
+              infoBtn.addEventListener('click', () => this.openInfoModal(title, fields, links));
+              bar.appendChild(infoBtn);
+            }
+            if (links.length > 0) {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'sub-btn sub-btn-primary';
+              btn.style.flex = '1';
+              btn.textContent = '↓ ' + dlLabel + (links.length > 1 ? ' (' + links.length + ')' : '');
+              btn.addEventListener('click', () => this.handleProtocolDownload(title, links));
+              bar.appendChild(btn);
+            }
             card.appendChild(bar);
           }
         });
@@ -495,6 +531,25 @@
       },
       closeFilesModal() {
         this.filesModalVisible = false;
+      },
+      openInfoModal(title, fields, files) {
+        this.infoModalTitle = title || 'Connection Info';
+        this.infoModalFields = (fields || []).map(f => ({
+          label: f.label,
+          value: f.value,
+          secret: !!f.secret,
+          revealed: false,
+        }));
+        this.infoModalFiles = files || [];
+        this.infoModalVisible = true;
+      },
+      toggleInfoSecret(idx) {
+        const item = this.infoModalFields[idx];
+        if (!item) return;
+        this.$set(item, 'revealed', !item.revealed);
+      },
+      closeInfoModal() {
+        this.infoModalVisible = false;
       },
       fileExt,
       renderLink,

@@ -928,6 +928,68 @@
         background: rgba(148, 163, 184, 0.14);
         color: var(--sub-text);
     }
+    .sub-info-list {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+    }
+    .sub-info-row {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+    .sub-info-label {
+        font-size: 11px;
+        font-weight: 700;
+        color: var(--sub-muted);
+    }
+    .sub-info-val-wrap {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+    .sub-info-val {
+        flex: 1;
+        min-width: 0;
+        padding: 7px 10px;
+        border-radius: 9px;
+        background: var(--sub-card-2);
+        border: 1px solid var(--sub-border);
+        color: var(--sub-text);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 12px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        direction: ltr;
+        text-align: left;
+    }
+    .sub-info-icon-btn {
+        flex: none;
+        width: 34px;
+        height: 34px;
+        padding: 0;
+        border-radius: 9px;
+        border: 1px solid var(--sub-border);
+        background: var(--sub-card-2);
+        color: var(--sub-text);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+    }
+    .sub-info-icon-btn:hover {
+        border-color: rgba(58, 211, 186, 0.55);
+        color: #3ad3ba;
+    }
+    .sub-info-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-top: 14px;
+    }
 </style>
 {{ template "page/head_end" .}}
 
@@ -1389,6 +1451,41 @@
         </div>
         <div style="display:flex;justify-content:flex-end;margin-top:14px;">
             <button type="button" class="sub-btn" @click="closeFilesModal">{{ i18n "close" }}</button>
+        </div>
+    </a-modal>
+
+    <!-- Connection Info Modal for native / credential protocols -->
+    <a-modal :visible="infoModalVisible" :title="infoModalTitle" :footer="null" :mask-closable="true"
+        centered :width="440" :wrap-class-name="themeSwitcher.currentTheme" @cancel="closeInfoModal">
+        <div class="sub-info-list">
+            <div v-for="(field, iIdx) in infoModalFields" :key="field.label + '-' + iIdx" class="sub-info-row">
+                <div class="sub-info-label"><bdi dir="auto">[[ field.label ]]</bdi></div>
+                <div class="sub-info-val-wrap">
+                    <div class="sub-info-val" dir="ltr" :title="field.secret && !field.revealed ? '' : field.value">
+                        [[ field.secret && !field.revealed ? '••••••••' : field.value ]]
+                    </div>
+                    <button v-if="field.secret" type="button" class="sub-info-icon-btn"
+                        :aria-label="field.revealed ? 'Hide' : 'Show'" @click="toggleInfoSecret(iIdx)">
+                        <svg v-if="!field.revealed" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>
+                        <svg v-else viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-7 0-11-7-11-7a21.77 21.77 0 0 1 5.06-5.94"/><path d="M9.9 4.24A10.94 10.94 0 0 1 12 5c7 0 11 7 11 7a21.77 21.77 0 0 1-2.16 3.19"/><path d="M1 1l22 22"/></svg>
+                    </button>
+                    <button type="button" class="sub-btn sub-btn-primary"
+                        style="flex:none;min-height:34px;padding:0 12px;font-size:11.5px;display:inline-flex;align-items:center;gap:4px;"
+                        @click="copy(field.value)">
+                        <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                        {{ i18n "copy" }}
+                    </button>
+                </div>
+            </div>
+        </div>
+        <div class="sub-info-footer">
+            <div>
+                <button v-if="infoModalFiles.length > 0" type="button" class="sub-btn sub-btn-primary"
+                    @click="handleProtocolDownload(infoModalTitle, infoModalFiles)">
+                    ↓ {{ i18n "download" }}<template v-if="infoModalFiles.length > 1"> ([[ infoModalFiles.length ]])</template>
+                </button>
+            </div>
+            <button type="button" class="sub-btn" @click="closeInfoModal">{{ i18n "close" }}</button>
         </div>
     </a-modal>
 </div>
