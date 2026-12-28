@@ -1598,13 +1598,15 @@ func (a *InboundController) updateInboundClient(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
+	var stored *model.Inbound
 	if _, present := c.Get(clientActivityPreferenceKey); present {
-		current, err := a.inboundService.GetInbound(inbound.Id)
+		var err error
+		stored, err = a.inboundService.GetInbound(inbound.Id)
 		if err != nil {
 			jsonObj(c, nil, err)
 			return
 		}
-		if !checkActivityTarget(c, a.clientEmailOnInbound(current, clientId)) {
+		if !checkActivityTarget(c, a.clientEmailOnInbound(stored, clientId)) {
 			return
 		}
 	}
@@ -1653,8 +1655,17 @@ func (a *InboundController) updateInboundClient(c *gin.Context) {
 	// same thing but only for a reseller, and a rename by an admin splits the account
 	// exactly as badly.
 	previousEmail := ""
-	if stored, gerr := a.inboundService.GetInbound(inbound.Id); gerr == nil {
+	if stored == nil {
+		if fetched, gerr := a.inboundService.GetInbound(inbound.Id); gerr == nil {
+			stored = fetched
+		}
+	}
+	if stored != nil {
 		previousEmail = a.clientEmailOnInbound(stored, clientId)
+	}
+	var existingAccount *model.Account
+	if previousEmail != "" {
+		existingAccount, _ = accountService.GetAccountByEmail(previousEmail)
 	}
 
 	needRestart, err := a.inboundService.UpdateInboundClient(inbound, clientId, clientAuditOperation(c))
@@ -1680,9 +1691,7 @@ func (a *InboundController) updateInboundClient(c *gin.Context) {
 	// onto its inbounds and removes it from any it was unticked from.
 	email := postedClientEmail(inbound)
 	if email == "" {
-		if dbInbound, gerr := a.inboundService.GetInbound(inbound.Id); gerr == nil {
-			email = a.clientEmailOnInbound(dbInbound, clientId)
-		}
+		email = previousEmail
 	}
 	// Carry the ACCOUNT onto the new email, the same way the ledger was carried just
 	// above, and before anything applies memberships under the new key.
@@ -1721,7 +1730,13 @@ func (a *InboundController) updateInboundClient(c *gin.Context) {
 	// a new per-account routing rule on every inbound the old email was written into,
 	// and those inbounds are not otherwise in any of the three lists.
 	reconcile := unionInboundIds(unionInboundIds(membershipIds, previous), projected)
-	a.reconcileForInbounds(unionInboundIds(reconcile, renamed), needRestart || len(projected) > 0 || len(renamed) > 0)
+	targetIDs := unionInboundIds(reconcile, renamed)
+	restart := needRestart || len(projected) > 0 || len(renamed) > 0
+	var updatedAccount *model.Account
+	if existingAccount != nil && len(renamed) == 0 && email != "" {
+		updatedAccount, _ = accountService.GetAccountByEmail(email)
+	}
+	a.reconcileClientEdit(targetIDs, restart, existingAccount, updatedAccount, previous, perr == nil && len(renamed) == 0)
 }
 
 // unionInboundIds merges two id lists, preserving order and dropping duplicates.
