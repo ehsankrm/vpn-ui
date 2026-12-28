@@ -1033,7 +1033,10 @@
           </div>
           <div v-if="dashboard.tiers && dashboard.tiers.length > 0" style="display:flex;flex-direction:column;gap:8px;">
             <div v-for="tier in dashboard.tiers" :key="'calc-' + tier.id"
-              style="display:grid;grid-template-columns:minmax(0,1.2fr) 92px minmax(0,1fr);gap:8px;align-items:center;padding:8px 10px;border:1px solid #2c3950;border-radius:10px;background:rgba(10,18,34,0.45);">
+              @click="selectedCalcTierId = tier.id"
+              :style="{ display:'grid', gridTemplateColumns:'minmax(0,1.2fr) 92px minmax(0,1fr)', gap:'8px', alignItems:'center', padding:'8px 10px', borderRadius:'10px', cursor:'pointer',
+                border: Number(selectedCalcTierId || (dashboard.tiers[0] && dashboard.tiers[0].id)) === Number(tier.id) ? '1.5px solid #3ad3ba' : '1px solid #2c3950',
+                background: Number(selectedCalcTierId || (dashboard.tiers[0] && dashboard.tiers[0].id)) === Number(tier.id) ? 'rgba(0,135,113,0.16)' : 'rgba(10,18,34,0.45)' }">
               <div style="min-width:0;">
                 <div style="display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;">
                   <span :style="{ width:'9px', height:'9px', borderRadius:'50%', background: tier.colorHex || '#3ad3ba', display:'inline-block', flex:'none' }"></span>
@@ -1041,7 +1044,7 @@
                 </div>
                 <div style="font-size:11px;color:#9db0ca;">[[ fmtShort(tier.pricePerGib) ]] / GB</div>
               </div>
-              <a-input-number :value="previewTierVolumes[tier.id] || 0" @change="val => setTierCalcVolume(tier.id, val)"
+              <a-input-number :value="previewTierVolumes[tier.id] || 0" @focus="selectedCalcTierId = tier.id" @change="val => { selectedCalcTierId = tier.id; setTierCalcVolume(tier.id, val); }"
                 :min="0" :precision="0" style="width:100%;" size="small" placeholder="GB"></a-input-number>
               <div style="text-align:end;font-size:12px;font-weight:700;color:#ffa031;">
                 [[ fmtShort(tierCalcSubtotal(tier)) ]]
@@ -1889,7 +1892,11 @@
         this.previewForm.volumeGib = vol;
         const tiers = (this.dashboard && Array.isArray(this.dashboard.tiers)) ? this.dashboard.tiers : [];
         if (tiers.length > 0) {
-          this.setTierCalcVolume(tiers[0].id, vol);
+          const targetId = Number(this.selectedCalcTierId) > 0 && tiers.some(t => Number(t.id) === Number(this.selectedCalcTierId))
+            ? Number(this.selectedCalcTierId)
+            : tiers[0].id;
+          this.selectedCalcTierId = targetId;
+          this.setTierCalcVolume(targetId, vol);
         }
       },
       addSalePreset() {
