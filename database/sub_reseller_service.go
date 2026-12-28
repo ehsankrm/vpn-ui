@@ -273,6 +273,14 @@ func TransferWalletCredit(db *gorm.DB, in TransferWalletCreditInput) error {
 		if parent.AvailableBalance < in.Amount {
 			return ErrInsufficientWalletFunds
 		}
+		parentCur := strings.ToUpper(strings.TrimSpace(parent.Currency))
+		childCur := strings.ToUpper(strings.TrimSpace(child.Currency))
+		if parentCur != "" && childCur != parentCur {
+			if child.AvailableBalance > 0 || child.HeldBalance > 0 {
+				return fmt.Errorf("this reseller already has credit in %s; remove previous credit before transferring %s", childCur, parentCur)
+			}
+			child.Currency = parentCur
+		}
 
 		// Compute child expiry and enforce childExpiry <= parent earliest active expiry when parent is bounded.
 		var parentExp *time.Time

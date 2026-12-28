@@ -899,20 +899,23 @@
             <div class="wl-field">
               <label class="wl-label">{{ i18n "pages.wallet.toSubResellerLabel" }}</label>
               <a-select v-model="transferForm.childId" allow-clear show-search option-filter-prop="children" :placeholder="transferTargetPlaceholder" style="width:100%;">
-                <a-select-option v-for="u in transferTargetOptions" :key="'trc-u-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
+                <a-select-option v-for="u in transferTargetOptions" :key="'trc-u-' + u.id" :value="u.id">[[ u.username ]] — [[ fmtAmount(u.availableBalance, u.currency || globalCurrency) ]] [[ currencyLabel(u.currency || globalCurrency) ]]</a-select-option>
               </a-select>
               <div v-if="transferForm.parentUserId && transferTargetOptions.length === 0" style="font-size:11px;color:#ffa031;margin-top:2px;">
                 {{ i18n "pages.wallet.noSubResellersYet" }}
+              </div>
+              <div v-if="transferCurrencyMismatch" style="font-size:11.5px;color:#ff5f56;margin-top:4px;padding:6px 8px;border-radius:6px;background:rgba(255,95,86,0.12);border:1px solid rgba(255,95,86,0.35);">
+                <a-icon type="warning" style="margin-inline-end:4px;"></a-icon>[[ transferCurrencyMismatch ]]
               </div>
             </div>
             <div class="wl-field">
               <label class="wl-label">{{ i18n "pages.wallet.amount" }}</label>
               <div style="display:flex;gap:6px;align-items:center;">
-                <a-input-number v-model="transferForm.amount" :min="0" :max="transferParentBalance > 0 ? transferParentBalance : 0" :formatter="numFormatter" :parser="numParser" style="flex:1;"></a-input-number>
+                <a-input-number v-model="transferForm.amount" :min="0" :max="transferParentBalance > 0 ? fromMinorUnits(transferParentBalance, transferCurrency) : 0" :step="currencyDecimals(transferCurrency) > 0 ? 0.01 : 1" :precision="currencyDecimals(transferCurrency)" :formatter="currencyDecimals(transferCurrency) > 0 ? undefined : numFormatter" :parser="currencyDecimals(transferCurrency) > 0 ? undefined : numParser" style="flex:1;"></a-input-number>
                 <span class="wl-tag wl-tag-teal" style="height:32px;padding:0 10px;flex:none;">[[ currencyLabel(transferCurrency) ]]</span>
               </div>
               <div style="font-size:11.5px;margin-top:2px;" :style="{ color: transferExceedsBalance ? '#ff5f56' : '#3ad3ba' }">
-                [[ fmtShortWithCur(transferForm.amount, transferCurrency) ]]
+                [[ fmtShortWithCur(toMinorUnits(transferForm.amount, transferCurrency), transferCurrency) ]]
                 <span v-if="transferExceedsBalance"> — {{ i18n "pages.wallet.exceedsResellerBalance" }}</span>
               </div>
             </div>
@@ -935,7 +938,7 @@
             <div v-if="transferSavedMsg" style="padding:6px 10px;border-radius:8px;background:rgba(58,211,186,0.14);border:1px solid rgba(58,211,186,0.45);color:#3ad3ba;font-size:12px;font-weight:600;text-align:center;">
               <a-icon type="check-circle" style="margin-inline-end:4px;"></a-icon>[[ transferSavedMsg ]]
             </div>
-            <a-button type="primary" block style="margin-top:auto;" :disabled="transferExceedsBalance" @click="transferSubCredit">{{ i18n "pages.subReseller.transferCredit" }}</a-button>
+            <a-button type="primary" block style="margin-top:auto;" :disabled="transferExceedsBalance || !!transferCurrencyMismatch" @click="transferSubCredit">{{ i18n "pages.subReseller.transferCredit" }}</a-button>
           </div>
         </div>
         <a-tabs default-active-key="tree">
@@ -1332,14 +1335,37 @@
         return (this.ownerOptions || []).find(u => Number(u.id) === pid) || null;
       },
       transferCurrency() {
-        return this.globalCurrency || 'IRT';
+        if (!this.isPanelOwner) return (this.dashboard.wallet && this.dashboard.wallet.currency) || this.globalCurrency || 'IRT';
+        return (this.transferParentObj && this.transferParentObj.currency) || this.globalCurrency || 'IRT';
+      },
+      transferTargetObj() {
+        const cid = Number(this.transferForm && this.transferForm.childId);
+        if (!cid) return null;
+        return (this.ownerOptions || []).find(u => Number(u.id) === cid)
+          || (this.subResellers || []).find(u => Number(u.ownerUserId) === cid)
+          || null;
+      },
+      transferCurrencyMismatch() {
+        const target = this.transferTargetObj;
+        if (!target) return '';
+        const hasCredit = Number(target.availableBalance || 0) > 0 || Number(target.heldBalance || 0) > 0;
+        if (!hasCredit) return '';
+        const fromCur = String(this.transferCurrency || '').toUpperCase();
+        const toCur = String(target.currency || '').toUpperCase();
+        if (!fromCur || !toCur || fromCur === toCur) return '';
+        const isRtl = String(document.documentElement.lang || '').toLowerCase().startsWith('fa');
+        const toLabel = this.currencyLabel(toCur);
+        const fromLabel = this.currencyLabel(fromCur);
+        return isRtl
+          ? 'این نماینده از قبل با واحد پول ' + toLabel + ' اعتبار دارد؛ ابتدا اعتبار قبلی را حذف کنید تا بتوانید ' + fromLabel + ' انتقال دهید.'
+          : 'This reseller already has credit in ' + toLabel + '. Remove previous credit before transferring ' + fromLabel + '.';
       },
       transferParentBalance() {
         if (!this.isPanelOwner) return Number((this.dashboard.wallet && this.dashboard.wallet.availableBalance) || 0);
         return this.transferParentObj ? Number(this.transferParentObj.availableBalance || 0) : 0;
       },
       transferExceedsBalance() {
-        const amt = Number(this.transferForm && this.transferForm.amount) || 0;
+        const amt = this.toMinorUnits(this.transferForm && this.transferForm.amount, this.transferCurrency);
         return amt > 0 && amt > this.transferParentBalance;
       },
       selectPlaceholder() {
@@ -1819,7 +1845,11 @@
           this.transferForm.childId = undefined;
           return;
         }
-        const amt = Number(this.transferForm.amount) || 0;
+        if (this.transferCurrencyMismatch) {
+          this.$message.error(this.transferCurrencyMismatch);
+          return;
+        }
+        const amt = this.toMinorUnits(this.transferForm.amount, this.transferCurrency);
         if (amt <= 0) {
           this.$message.warning('Amount must be greater than 0.');
           return;
@@ -1840,10 +1870,9 @@
         if (this.isPanelOwner && this.transferForm.parentUserId) {
           payload.parentUserId = Number(this.transferForm.parentUserId);
         }
-        const curLabel = this.currencyLabel(this.transferCurrency);
         const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/' + Number(this.transferForm.childId) + '/transfer', payload);
         if (res && res.success) {
-          const msg = '{{ i18n "pages.wallet.transferCompleted" }}: ' + this.fmtNum(amt) + ' ' + curLabel;
+          const msg = '{{ i18n "pages.wallet.transferCompleted" }}: ' + this.fmtShortWithCur(amt, this.transferCurrency);
           this.transferSavedMsg = msg;
           this.$message.success(msg);
           this.transferForm.amount = 0;
