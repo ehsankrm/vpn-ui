@@ -1386,7 +1386,7 @@
 
         <!-- 8. Troubleshooting & Recent 10 Renewals -->
         {{ if .portal }}
-        <div class="sub-bento-row {{ if .portal.RecentRenewals }}sub-bento-row-equal{{ end }}">
+        <div class="sub-bento-row sub-bento-row-equal">
             <section class="sub-bento-card" v-pre>
                 <div class="sub-bento-head">
                     <h2 class="sub-bento-title">{{ i18n "subscription.portal.troubleshootTitle" }}</h2>
@@ -1398,7 +1398,6 @@
                 </ol>
             </section>
 
-            {{ if .portal.RecentRenewals }}
             <section class="sub-bento-card" v-pre>
                 <div class="sub-bento-head">
                     <h2 class="sub-bento-title">{{ i18n "subscription.portal.recentRenewals" }}</h2>
@@ -1413,6 +1412,7 @@
                             </tr>
                         </thead>
                         <tbody>
+                            {{ if .portal.RecentRenewals }}
                             {{ range .portal.RecentRenewals }}
                             <tr>
                                 <td dir="ltr">{{ .At }}</td>
@@ -1420,18 +1420,22 @@
                                 <td>{{ .Actor }}</td>
                             </tr>
                             {{ end }}
+                            {{ else }}
+                            <tr>
+                                <td colspan="3" style="text-align:center;opacity:.65;padding:12px 8px;">—</td>
+                            </tr>
+                            {{ end }}
                         </tbody>
                     </table>
                 </div>
             </section>
-            {{ end }}
         </div>
 
         <!-- 9. Self-Service Security Bar -->
         <footer class="sub-footer-bar" v-pre>
             <span>{{ i18n "subscription.portal.rotateLink" }}</span>
             <button type="button" class="sub-btn sub-btn-warn" id="sub-rotate-link-btn"
-                onclick="if(confirm('{{ i18n "subscription.portal.rotateConfirm" }}')){fetch('{{ .portal.RotateEndpoint }}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true})}).then(function(r){return r.json()}).then(function(d){if(d&&d.success&&d.newUrl){location.href=d.newUrl;}})}">
+                onclick="if(confirm('{{ i18n "subscription.portal.rotateConfirm" }}')){var b=this;b.disabled=true;fetch('{{ .portal.RotateEndpoint }}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true})}).then(function(r){return r.json()}).then(function(d){if(d&&d.success&&d.newUrl){location.href=d.newUrl;}else{b.disabled=false;alert((d&&d.msg)||'Error');}}).catch(function(){b.disabled=false;alert('Error');})}">
                 {{ i18n "subscription.portal.rotateLink" }}
             </button>
         </footer>

@@ -3,6 +3,7 @@ package sub
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"github.com/mhsanaei/3x-ui/v2/web/service"
+	"gorm.io/gorm"
 )
 
 // PortalProtocolCard represents one standalone protocol card on the subscriber portal.
@@ -312,6 +314,36 @@ func BuildSubPortalData(
 					})
 				}
 			}
+			if len(portal.RecentRenewals) == 0 {
+				var events []model.AccountEvent
+				if err := db.Where("account_id = ? AND kind IN ?", acc.Id, []string{"renewed", "autoRenewed", "created"}).
+					Order("id desc").Limit(10).Find(&events).Error; err == nil {
+					for _, ev := range events {
+						atStr := "-"
+						if ev.At > 0 {
+							atStr = time.UnixMilli(ev.At).UTC().Format("2006-01-02 15:04")
+						}
+						addGB := "-"
+						if ev.Details != nil {
+							if ev.Details.Quota != nil && ev.Details.Quota.After > ev.Details.Quota.Before {
+								addGB = fmt.Sprintf("+%.1f", float64(ev.Details.Quota.After-ev.Details.Quota.Before)/(1024*1024*1024))
+							} else if ev.Details.Created != nil && ev.Details.Created.Quota > 0 {
+								addGB = fmt.Sprintf("%.1f", float64(ev.Details.Created.Quota)/(1024*1024*1024))
+							}
+						}
+						actor := ev.Kind
+						if ev.Kind == "autoRenewed" {
+							actor = "auto"
+						}
+						portal.RecentRenewals = append(portal.RecentRenewals, PortalRenewalItem{
+							At:      atStr,
+							AddGB:   addGB,
+							AddDays: "-",
+							Actor:   actor,
+						})
+					}
+				}
+			}
 		}
 	}
 
@@ -501,7 +533,8 @@ func RecordSubTgAlert(subID string, enabled bool) error {
 }
 
 // RotateAccountSubID safely rotates an account's subscription ID behind confirmation.
-// Returns the new subId or an error if the account cannot be found.
+// Updates both accounts.sub_id and every matching client subId inside inbounds.settings
+// atomically so the new URL works immediately and the old URL is revoked.
 func RotateAccountSubID(oldSubID string) (string, error) {
 	if strings.TrimSpace(oldSubID) == "" {
 		return "", fmt.Errorf("empty subID")
@@ -510,16 +543,60 @@ func RotateAccountSubID(oldSubID string) (string, error) {
 	if db == nil {
 		return "", fmt.Errorf("database unavailable")
 	}
-	var acc model.Account
-	if err := db.Where("sub_id = ?", oldSubID).First(&acc).Error; err != nil {
-		return "", err
-	}
-	var buf [12]byte
-	if _, err := rand.Read(buf[:]); err != nil {
-		return "", err
-	}
-	newID := hex.EncodeToString(buf[:])
-	if err := db.Model(&acc).Update("sub_id", newID).Error; err != nil {
+	var newID string
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var acc model.Account
+		if err := tx.Where("sub_id = ?", oldSubID).First(&acc).Error; err != nil {
+			return err
+		}
+		var buf [12]byte
+		if _, err := rand.Read(buf[:]); err != nil {
+			return err
+		}
+		newID = hex.EncodeToString(buf[:])
+		if err := tx.Model(&acc).Update("sub_id", newID).Error; err != nil {
+			return err
+		}
+		// Keep inbounds.settings JSON client subId values in sync because
+		// getInboundsBySubId queries JSON_EXTRACT(client.value, '$.subId').
+		var inbounds []model.Inbound
+		if err := tx.Where("settings LIKE ?", "%"+oldSubID+"%").Find(&inbounds).Error; err != nil {
+			return err
+		}
+		for _, ib := range inbounds {
+			var settings map[string]any
+			if err := json.Unmarshal([]byte(ib.Settings), &settings); err != nil {
+				continue
+			}
+			rawClients, ok := settings["clients"].([]any)
+			if !ok {
+				continue
+			}
+			changed := false
+			for _, rc := range rawClients {
+				cm, ok := rc.(map[string]any)
+				if !ok {
+					continue
+				}
+				if sid, ok := cm["subId"].(string); ok && sid == oldSubID {
+					cm["subId"] = newID
+					changed = true
+				}
+			}
+			if !changed {
+				continue
+			}
+			updatedBytes, err := json.MarshalIndent(settings, "", "  ")
+			if err != nil {
+				return err
+			}
+			if err := tx.Model(&model.Inbound{}).Where("id = ?", ib.Id).Update("settings", string(updatedBytes)).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		return "", err
 	}
 	return newID, nil
