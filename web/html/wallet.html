@@ -216,10 +216,10 @@
         <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;">
           <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
             <span class="wl-label" style="font-size:13px;">Global Panel Currency:</span>
-            <a-select v-model="globalCurrency" style="width:120px;">
+            <a-select :value="globalCurrency" @change="onGlobalCurrencyChange" :dropdown-class-name="themeSwitcher.currentTheme" style="width:120px;">
               <a-select-option v-for="cur in supportedCurrencies" :key="'top-cur-' + cur" :value="cur">[[ cur ]]</a-select-option>
             </a-select>
-            <a-button size="small" type="primary" @click="saveGlobalCurrency">{{ i18n "pages.wallet.save" }}</a-button>
+            <a-button size="small" type="primary" :loading="currencySaving" @click="saveGlobalCurrency">{{ i18n "pages.wallet.save" }}</a-button>
             <a-tag v-if="currencyLocked" color="orange" style="margin:0;">🔒 Soft-Locked</a-tag>
             <span style="font-size:11px;color:#ffa031;">⚠ Label only — does NOT convert existing numeric prices/balances.</span>
           </div>
@@ -1236,6 +1236,8 @@
       ownerOptions: [],
       globalCurrency: 'IRT',
       currencyLocked: false,
+      currencySaving: false,
+      currencyDirty: false,
       salePresets: (function(){ try { return JSON.parse(localStorage.getItem('vpnui_sale_presets') || '[]'); } catch(e) { return []; } })(),
       supportedCurrencies: ['USD', 'IRT', 'RUB', 'TRY', 'EUR', 'GBP', 'AED', 'CNY', 'JPY', 'BRL', 'UAH', 'IDR', 'VND', 'EGP'],
       subResellerEnabled: false,
@@ -1642,9 +1644,11 @@
             HttpUtil.get('/panel/api/wallet/currency'),
           ]);
           if (curRes && curRes.success && curRes.obj) {
-            this.globalCurrency = curRes.obj.currency || 'IRT';
+            if (!this.currencyDirty) {
+              this.globalCurrency = curRes.obj.currency || 'IRT';
+            }
             this.currencyLocked = !!curRes.obj.hasTransactions;
-            if (Array.isArray(curRes.obj.supported)) this.supportedCurrencies = curRes.obj.supported;
+            if (Array.isArray(curRes.obj.supported) && curRes.obj.supported.length) this.supportedCurrencies = curRes.obj.supported;
             if (!this.newTier.currency) this.newTier.currency = this.globalCurrency;
             if (!this.adminTopup.currency) this.adminTopup.currency = this.globalCurrency;
             if (!this.topupReq.currency) this.topupReq.currency = (this.dashboard.wallet && this.dashboard.wallet.currency) || this.globalCurrency;
@@ -2042,8 +2046,15 @@
           },
         });
       },
+      onGlobalCurrencyChange(val) {
+        const next = String(val || '').trim().toUpperCase();
+        if (!next) return;
+        this.globalCurrency = next;
+        this.currencyDirty = true;
+      },
       async saveGlobalCurrency() {
-        const target = this.globalCurrency;
+        const target = String(this.globalCurrency || '').trim().toUpperCase();
+        if (!target) return;
         const locked = !!this.currencyLocked;
         this.$confirm({
           title: (locked ? '⚠ Currency is Soft-Locked — ' : '') + 'Change global currency to ' + target + '?',
@@ -2051,13 +2062,24 @@
             ? 'Real wallet transactions already exist. Changing the currency only updates the label across all plans and wallets and does NOT convert existing numeric prices or balances. Confirm unlock?'
             : 'This updates the currency label across all plans and wallets. Existing numeric prices and balances will NOT be converted.',
           onOk: async () => {
-            const res = await HttpUtil.post('/panel/api/wallet/currency', { currency: target, confirmUnlock: locked });
-            if (res && res.success) {
-              this.newTier.currency = target;
-              this.adminTopup.currency = target;
-              this.subForm.initialCurrency = target;
-              this.$message.success('Global currency updated: ' + target);
-              this.loadAll();
+            this.currencySaving = true;
+            try {
+              const res = await HttpUtil.post('/panel/api/wallet/currency', { currency: target, confirmUnlock: locked });
+              if (res && res.success) {
+                this.currencyDirty = false;
+                this.globalCurrency = target;
+                if (this.dashboard && this.dashboard.wallet) this.dashboard.wallet.currency = target;
+                this.newTier.currency = target;
+                this.adminTopup.currency = target;
+                this.subForm.initialCurrency = target;
+                this.topupReq.currency = target;
+                this.$message.success('Global currency updated: ' + target);
+                await this.loadAll();
+              } else {
+                this.$message.error((res && res.msg) || 'Failed to update currency');
+              }
+            } finally {
+              this.currencySaving = false;
             }
           },
         });
