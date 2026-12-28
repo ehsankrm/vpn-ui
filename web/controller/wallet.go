@@ -926,20 +926,29 @@ func listWalletOwnersHandler(c *gin.Context) {
 		return
 	}
 	caller := session.GetLoginUser(c)
+	type ownerTierPower struct {
+		TierID      int     `json:"tierId"`
+		Name        string  `json:"name"`
+		BadgeKey    string  `json:"badgeKey"`
+		ColorHex    string  `json:"colorHex"`
+		PricePerGib int64   `json:"pricePerGib"`
+		MaxGib      float64 `json:"maxGib"`
+	}
 	type ownerOption struct {
-		ID               int    `json:"id"`
-		Username         string `json:"username"`
-		IsReseller       bool   `json:"isReseller"`
-		IsSuperAdmin     bool   `json:"isSuperAdmin"`
-		Currency         string `json:"currency"`
-		AvailableBalance int64  `json:"availableBalance"`
-		HeldBalance      int64  `json:"heldBalance"`
-		TotalSpent       int64  `json:"totalSpent"`
-		QueuedAmount     int64  `json:"queuedAmount"`
-		MaxClients       int    `json:"maxClients"`
-		ActiveClients    int64  `json:"activeClients"`
-		ParentUserID     int    `json:"parentUserId"`
-		ResellerDepth    int    `json:"resellerDepth"`
+		ID               int              `json:"id"`
+		Username         string           `json:"username"`
+		IsReseller       bool             `json:"isReseller"`
+		IsSuperAdmin     bool             `json:"isSuperAdmin"`
+		Currency         string           `json:"currency"`
+		AvailableBalance int64            `json:"availableBalance"`
+		HeldBalance      int64            `json:"heldBalance"`
+		TotalSpent       int64            `json:"totalSpent"`
+		QueuedAmount     int64            `json:"queuedAmount"`
+		MaxClients       int              `json:"maxClients"`
+		ActiveClients    int64            `json:"activeClients"`
+		ParentUserID     int              `json:"parentUserId"`
+		ResellerDepth    int              `json:"resellerDepth"`
+		TierPowers       []ownerTierPower `json:"tierPowers"`
 	}
 	panelCur := defaultCurrencyForLang(c.GetString("lang"))
 	var curSetting model.Setting
@@ -995,6 +1004,18 @@ func listWalletOwnersHandler(c *gin.Context) {
 			queuedByOwner[qr.OwnerUserID] = qr.Total
 		}
 	}
+	var tiers []model.GroupTier
+	if db.Migrator().HasTable(&model.GroupTier{}) {
+		_ = db.Order("id ASC").Find(&tiers).Error
+	}
+	customPriceByOwnerTier := make(map[string]int64)
+	if db.Migrator().HasTable(&model.OwnerTierPrice{}) {
+		var overrides []model.OwnerTierPrice
+		_ = db.Find(&overrides).Error
+		for _, ov := range overrides {
+			customPriceByOwnerTier[fmt.Sprintf("%d:%d", ov.OwnerUserID, ov.TierID)] = ov.PricePerGiB
+		}
+	}
 	out := make([]ownerOption, 0, len(users))
 	for _, u := range users {
 		w := walletByOwner[u.Id]
@@ -1005,6 +1026,25 @@ func listWalletOwnersHandler(c *gin.Context) {
 		var activeCnt int64
 		if db.Migrator().HasTable(&model.WalletAccountHold{}) {
 			_ = db.Model(&model.WalletAccountHold{}).Where("owner_user_id = ? AND state = ?", u.Id, model.WalletHoldStateActive).Count(&activeCnt).Error
+		}
+		powers := make([]ownerTierPower, 0, len(tiers))
+		for _, t := range tiers {
+			effPrice := t.PricePerGiB
+			if ov, ok := customPriceByOwnerTier[fmt.Sprintf("%d:%d", u.Id, t.ID)]; ok && ov > 0 {
+				effPrice = ov
+			}
+			var maxGib float64
+			if effPrice > 0 && w.AvailableBalance > 0 {
+				maxGib = float64(w.AvailableBalance) / float64(effPrice)
+			}
+			powers = append(powers, ownerTierPower{
+				TierID:      t.ID,
+				Name:        t.Name,
+				BadgeKey:    t.BadgeKey,
+				ColorHex:    t.ColorHex,
+				PricePerGib: effPrice,
+				MaxGib:      maxGib,
+			})
 		}
 		out = append(out, ownerOption{
 			ID:               u.Id,
@@ -1020,6 +1060,7 @@ func listWalletOwnersHandler(c *gin.Context) {
 			ActiveClients:    activeCnt,
 			ParentUserID:     w.ParentUserID,
 			ResellerDepth:    w.ResellerDepth,
+			TierPowers:       powers,
 		})
 	}
 	jsonObj(c, out, nil)

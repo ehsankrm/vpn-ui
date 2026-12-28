@@ -657,6 +657,18 @@
           <template slot="owClients" slot-scope="text, record">
             <span class="wl-tag wl-tag-blue" dir="ltr">[[ record.activeClients || 0 ]] / [[ record.maxClients > 0 ? record.maxClients : '∞' ]]</span>
           </template>
+          <template slot="owTierPowers" slot-scope="text, record">
+            <div v-if="record.tierPowers && record.tierPowers.length" style="display:flex;flex-wrap:wrap;gap:4px;">
+              <span v-for="tp in record.tierPowers" :key="'owtp-' + record.id + '-' + tp.tierId"
+                class="wl-tag"
+                :style="{ background: 'rgba(15,23,42,0.55)', borderColor: tp.colorHex || '#3ad3ba', color: '#eef3f9', fontSize: '10.5px', padding: '1px 7px' }"
+                :title="fmtNum(tp.pricePerGib) + ' / GiB'">
+                <span :style="{ width:'7px', height:'7px', borderRadius:'50%', background: tp.colorHex || '#3ad3ba', display:'inline-block' }"></span>
+                [[ tp.name ]]: <b dir="ltr">[[ Math.floor(tp.maxGib || 0) ]] GiB</b>
+              </span>
+            </div>
+            <span v-else style="opacity:.55;font-size:11px;">—</span>
+          </template>
         </a-table>
       </div>
 
@@ -1166,12 +1178,13 @@
       policySaving: false,
       policySavedMsg: '',
       ownerOverviewColumns: [
-        { title: 'نماینده / User', key: 'owUser', scopedSlots: { customRender: 'owUser' }, width: 200 },
-        { title: 'موجودی آزاد / Available', key: 'owAvail', scopedSlots: { customRender: 'owAvail' }, width: 170 },
-        { title: 'رزرو‌شده / Hold', key: 'owHeld', scopedSlots: { customRender: 'owHeld' }, width: 130 },
-        { title: 'در صف / Queued', key: 'owQueued', scopedSlots: { customRender: 'owQueued' }, width: 120 },
-        { title: 'مصرف‌شده / Spent', key: 'owSpent', scopedSlots: { customRender: 'owSpent' }, width: 120 },
-        { title: 'کلاینت‌ها / Clients', key: 'owClients', scopedSlots: { customRender: 'owClients' }, width: 115 }
+        { title: 'نماینده / User', key: 'owUser', scopedSlots: { customRender: 'owUser' }, width: 185 },
+        { title: 'موجودی آزاد / Available', key: 'owAvail', scopedSlots: { customRender: 'owAvail' }, width: 155 },
+        { title: 'رزرو‌شده / Hold', key: 'owHeld', scopedSlots: { customRender: 'owHeld' }, width: 110 },
+        { title: 'در صف / Queued', key: 'owQueued', scopedSlots: { customRender: 'owQueued' }, width: 105 },
+        { title: 'مصرف‌شده / Spent', key: 'owSpent', scopedSlots: { customRender: 'owSpent' }, width: 105 },
+        { title: 'کلاینت‌ها / Clients', key: 'owClients', scopedSlots: { customRender: 'owClients' }, width: 100 },
+        { title: 'توان خرید پلن‌ها / Plan Power (GiB)', key: 'owTierPowers', scopedSlots: { customRender: 'owTierPowers' }, width: 290 }
       ],
       subColumns: [
         { title: 'User ID', dataIndex: 'ownerUserId', width: 90 },
