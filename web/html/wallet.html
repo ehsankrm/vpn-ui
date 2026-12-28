@@ -440,7 +440,7 @@
             </div>
             <div class="wl-field">
               <label class="wl-label">{{ i18n "pages.wallet.pricePerGib" }}</label>
-              <a-input-number v-model="newTier.pricePerGib" :min="0" :step="currencyDecimals(newTier.currency || globalCurrency) > 0 ? 0.01 : 1" :precision="currencyDecimals(newTier.currency || globalCurrency)" :formatter="currencyDecimals(newTier.currency || globalCurrency) > 0 ? undefined : numFormatter" :parser="currencyDecimals(newTier.currency || globalCurrency) > 0 ? undefined : numParser" style="width:100%;"></a-input-number>
+              <a-input-number v-model="newTier.pricePerGib" :min="0" :step="currencyDecimals(newTier.currency || globalCurrency) > 0 ? 0.01 : 1" :formatter="currencyDecimals(newTier.currency || globalCurrency) > 0 ? undefined : numFormatter" :parser="currencyDecimals(newTier.currency || globalCurrency) > 0 ? undefined : numParser" style="width:100%;"></a-input-number>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
               <div class="wl-field">
@@ -502,7 +502,7 @@
             <div class="wl-field">
               <label class="wl-label">Custom Price per GiB</label>
               <div style="display:flex;gap:6px;align-items:center;">
-                <a-input-number v-model="customPriceForm.pricePerGib" :min="0" :step="currencyDecimals(globalCurrency) > 0 ? 0.01 : 1" :precision="currencyDecimals(globalCurrency)" :formatter="currencyDecimals(globalCurrency) > 0 ? undefined : numFormatter" :parser="currencyDecimals(globalCurrency) > 0 ? undefined : numParser" style="flex:1;"></a-input-number>
+                <a-input-number v-model="customPriceForm.pricePerGib" :min="0" :step="currencyDecimals(globalCurrency) > 0 ? 0.01 : 1" :formatter="currencyDecimals(globalCurrency) > 0 ? undefined : numFormatter" :parser="currencyDecimals(globalCurrency) > 0 ? undefined : numParser" style="flex:1;"></a-input-number>
                 <span class="wl-tag wl-tag-teal" style="height:32px;padding:0 10px;flex:none;">[[ currencyLabel(globalCurrency) ]]</span>
               </div>
             </div>
@@ -549,7 +549,7 @@
             <div class="wl-field">
               <label class="wl-label">{{ i18n "pages.wallet.amount" }}</label>
               <div style="display:flex;gap:6px;">
-                <a-input-number v-model="adminTopup.amount" :min="0" :step="currencyDecimals(adminTopupCurrency) > 0 ? 0.01 : 1" :precision="currencyDecimals(adminTopupCurrency)" :formatter="currencyDecimals(adminTopupCurrency) > 0 ? undefined : numFormatter" :parser="currencyDecimals(adminTopupCurrency) > 0 ? undefined : numParser" style="flex:1;"></a-input-number>
+                <a-input-number v-model="adminTopup.amount" :min="0" :step="currencyDecimals(adminTopupCurrency) > 0 ? 0.01 : 1" :formatter="currencyDecimals(adminTopupCurrency) > 0 ? undefined : numFormatter" :parser="currencyDecimals(adminTopupCurrency) > 0 ? undefined : numParser" style="flex:1;"></a-input-number>
                 <a-select v-model="adminTopup.currency" style="width:94px;">
                   <a-select-option v-for="cur in supportedCurrencies" :key="'at-cur-' + cur" :value="cur">[[ cur ]]</a-select-option>
                 </a-select>
@@ -866,7 +866,7 @@
             <div class="wl-field">
               <label class="wl-label">Initial Credit (optional)</label>
               <div style="display:flex;gap:6px;">
-                <a-input-number v-model="subForm.initialAmount" :min="0" :step="currencyDecimals(subFormCurrency) > 0 ? 0.01 : 1" :precision="currencyDecimals(subFormCurrency)" :formatter="currencyDecimals(subFormCurrency) > 0 ? undefined : numFormatter" :parser="currencyDecimals(subFormCurrency) > 0 ? undefined : numParser" style="flex:1;"></a-input-number>
+                <a-input-number v-model="subForm.initialAmount" :min="0" :step="currencyDecimals(subFormCurrency) > 0 ? 0.01 : 1" :formatter="currencyDecimals(subFormCurrency) > 0 ? undefined : numFormatter" :parser="currencyDecimals(subFormCurrency) > 0 ? undefined : numParser" style="flex:1;"></a-input-number>
                 <a-select v-if="isPanelOwner" v-model="subForm.initialCurrency" style="width:94px;">
                   <a-select-option v-for="cur in supportedCurrencies" :key="'sr-cur-' + cur" :value="cur">[[ cur ]]</a-select-option>
                 </a-select>
@@ -911,7 +911,7 @@
             <div class="wl-field">
               <label class="wl-label">{{ i18n "pages.wallet.amount" }}</label>
               <div style="display:flex;gap:6px;align-items:center;">
-                <a-input-number v-model="transferForm.amount" :min="0" :max="transferParentBalance > 0 ? fromMinorUnits(transferParentBalance, transferCurrency) : 0" :step="currencyDecimals(transferCurrency) > 0 ? 0.01 : 1" :precision="currencyDecimals(transferCurrency)" :formatter="currencyDecimals(transferCurrency) > 0 ? undefined : numFormatter" :parser="currencyDecimals(transferCurrency) > 0 ? undefined : numParser" style="flex:1;"></a-input-number>
+                <a-input-number v-model="transferForm.amount" :min="0" :max="transferParentBalance > 0 ? fromMinorUnits(transferParentBalance, transferCurrency) : 0" :step="currencyDecimals(transferCurrency) > 0 ? 0.01 : 1" :formatter="currencyDecimals(transferCurrency) > 0 ? undefined : numFormatter" :parser="currencyDecimals(transferCurrency) > 0 ? undefined : numParser" style="flex:1;"></a-input-number>
                 <span class="wl-tag wl-tag-teal" style="height:32px;padding:0 10px;flex:none;">[[ currencyLabel(transferCurrency) ]]</span>
               </div>
               <div style="font-size:11.5px;margin-top:2px;" :style="{ color: transferExceedsBalance ? '#ff5f56' : '#3ad3ba' }">
@@ -1149,7 +1149,7 @@
           </a-form-item>
           <a-form-item>
             <span slot="label" class="wl-label">{{ i18n "pages.wallet.pricePerGib" }}</span>
-            <a-input-number v-model="editTier.pricePerGib" :min="0" :step="currencyDecimals(editTier.currency || globalCurrency) > 0 ? 0.01 : 1" :precision="currencyDecimals(editTier.currency || globalCurrency)" :formatter="currencyDecimals(editTier.currency || globalCurrency) > 0 ? undefined : numFormatter" :parser="currencyDecimals(editTier.currency || globalCurrency) > 0 ? undefined : numParser" style="width:100%;"></a-input-number>
+            <a-input-number v-model="editTier.pricePerGib" :min="0" :step="currencyDecimals(editTier.currency || globalCurrency) > 0 ? 0.01 : 1" :formatter="currencyDecimals(editTier.currency || globalCurrency) > 0 ? undefined : numFormatter" :parser="currencyDecimals(editTier.currency || globalCurrency) > 0 ? undefined : numParser" style="width:100%;"></a-input-number>
           </a-form-item>
           <a-row :gutter="8">
             <a-col :span="12">
@@ -1563,7 +1563,8 @@
         if (d > 0) {
           const v = (Number(minor) || 0) / 100;
           const sign = v < 0 ? '-' : '';
-          return sign + Math.abs(v).toFixed(2);
+          const trimmed = Math.abs(v).toFixed(2).replace(/\.?0+$/, '');
+          return sign + (trimmed || '0');
         }
         return this.fmtNum(minor);
       },
