@@ -1212,6 +1212,7 @@ brandNameDesc = "در صفحهٔ ورود، بخش‌های پنل و عنوان
 "vpnOutImportNotWg" = "پیکربندی WireGuard نیست؛ کلید PrivateKey در [Interface] و PublicKey در [Peer] وجود ندارد."
 "vpnOutImportIgnored" = "کلیدهای بدون فیلد متناظر در فرم وارد نشدند:"
 "vpnOutImportKept" = "این مقادیر در فایل نیستند؛ مقدار ذخیره‌شده حفظ شد:"
+testAll = "پینگ همه اوت‌باندها"
 
 [pages.xray.balancer]
 gateway = "جابه‌جایی گیت‌وی"

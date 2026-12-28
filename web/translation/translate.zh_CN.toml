@@ -1224,6 +1224,7 @@ vpnOutImportMalformed = "不是 WireGuard 配置：需要在线部分或键 = �
 vpnOutImportNotWg = "不是 WireGuard 配置：它既不携带 [Interface] PrivateKey，也不携带 [Peer] PublicKey。"
 vpnOutImportIgnored = "隧道表单中没有字段的键，省略："
 vpnOutImportKept = "不在文件中，因此保留存储的值："
+testAll = "测试全部出站"
 
 [pages.xray.balancer]
 gateway = "网关故障转移"

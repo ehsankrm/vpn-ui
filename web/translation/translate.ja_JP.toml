@@ -1223,6 +1223,7 @@ vpnOutImportMalformed = "WireGuard 構成ではありません: オンライン�
 vpnOutImportNotWg = "WireGuard 構成ではありません。[インターフェイス] PrivateKey も [Peer] PublicKey も持ちません。"
 vpnOutImportIgnored = "トンネル フォームにフィールドがないため省略されたキー:"
 vpnOutImportKept = "ファイルにないため、保存された値が保持されます。"
+testAll = "全アウトバウンドをテスト"
 
 [pages.xray.balancer]
 gateway = "ゲートウェイのフェイルオーバー"

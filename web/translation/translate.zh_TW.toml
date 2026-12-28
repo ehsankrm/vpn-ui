@@ -1223,6 +1223,7 @@ vpnOutImportMalformed = "不是 WireGuard 配置：需要線上部分或鍵 = �
 vpnOutImportNotWg = "不是 WireGuard 配置：它既不攜帶 [Interface] PrivateKey，也不攜帶 [Peer] PublicKey。"
 vpnOutImportIgnored = "隧道表單中沒有欄位的鍵，省略："
 vpnOutImportKept = "不在檔案中，因此保留儲存的值："
+testAll = "測試全部出站"
 
 [pages.xray.balancer]
 gateway = "閘道容錯移轉"

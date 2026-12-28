@@ -1223,6 +1223,7 @@ vpnOutImportMalformed = "WireGuard konfigürasyonu değil: hat üzerinde bir bö
 vpnOutImportNotWg = "Bir WireGuard yapılandırması değildir: ne bir [Arayüz] Özel Anahtarı ne de bir [Eş] Genel Anahtarı taşımaz."
 vpnOutImportIgnored = "Tünel formunda alan bulunmayan anahtarlar, dışarıda bırakıldı:"
 vpnOutImportKept = "Dosyada olmadığından saklanan değer korunur:"
+testAll = "Tüm Çıkışları Test Et"
 
 [pages.xray.balancer]
 gateway = "Ağ geçidi yük devri"

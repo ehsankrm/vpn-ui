@@ -1224,6 +1224,7 @@ vpnOutImportMalformed = "ليس تكوين WireGuard: من المتوقع قسم
 vpnOutImportNotWg = "ليس تكوين WireGuard: فهو لا يحمل مفتاحًا خاصًا [واجهة] ولا مفتاحًا عامًا [نظيرًا]."
 vpnOutImportIgnored = "المفاتيح التي لا يحتوي نموذج النفق على حقل لها، تم استبعادها:"
 vpnOutImportKept = "غير موجود في الملف، لذلك يتم الاحتفاظ بالقيمة المخزنة:"
+testAll = "فحص جميع الصادرات"
 
 [pages.xray.balancer]
 gateway = "تبديل البوابة"

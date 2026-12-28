@@ -1224,6 +1224,7 @@ vpnOutImportMalformed = "Không phải cấu hình WireGuard: dự kiến ​​
 vpnOutImportNotWg = "Không phải cấu hình WireGuard: nó không mang [Giao diện] PrivateKey cũng như [Peer] PublicKey."
 vpnOutImportIgnored = "Các khóa mà biểu mẫu đường hầm không có trường, bị bỏ qua:"
 vpnOutImportKept = "Không có trong tệp nên giá trị được lưu trữ được giữ nguyên:"
+testAll = "Kiểm tra tất cả outbound"
 
 [pages.xray.balancer]
 gateway = "Chuyển đổi dự phòng cổng"

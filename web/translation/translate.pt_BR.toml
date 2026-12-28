@@ -1223,6 +1223,7 @@ vpnOutImportMalformed = "Não é uma configuração WireGuard: esperava uma seç
 vpnOutImportNotWg = "Não é uma configuração WireGuard: ela não carrega uma [Interface] PrivateKey nem uma [Peer] PublicKey."
 vpnOutImportIgnored = "Chaves para as quais o formulário de túnel não possui campo, deixadas de fora:"
 vpnOutImportKept = "Não está no arquivo, portanto o valor armazenado é mantido:"
+testAll = "Testar todas as saídas"
 
 [pages.xray.balancer]
 gateway = "Failover do gateway"

@@ -1223,6 +1223,7 @@ vpnOutImportMalformed = "Bukan konfigurasi WireGuard: mengharapkan bagian atau p
 vpnOutImportNotWg = "Bukan konfigurasi WireGuard: ia tidak membawa [Interface] PrivateKey maupun [Peer] PublicKey."
 vpnOutImportIgnored = "Kunci yang formulir terowongannya tidak memiliki kolom, ditinggalkan:"
 vpnOutImportKept = "Tidak ada di file, jadi nilai yang disimpan disimpan:"
+testAll = "Uji Semua Outbound"
 
 [pages.xray.balancer]
 gateway = "Pengalihan gateway"

@@ -1203,6 +1203,7 @@ brandNameDesc = "Shown on the login page, panel pages and browser titles. Leave 
 "allCities" = "All Cities"
 "privateKey" = "Private Key"
 "load" = "Load"
+testAll = "Ping All Outbounds"
 
 [pages.xray.balancer]
 gateway = "Gateway failover"

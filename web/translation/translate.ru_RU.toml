@@ -1224,6 +1224,7 @@ vpnOutImportMalformed = "не конфигурация WireGuard: ожидает
 vpnOutImportNotWg = "Не является конфигурацией WireGuard: она не содержит ни [Interface] PrivateKey, ни [Peer] PublicKey."
 vpnOutImportIgnored = "Ключи, для которых в туннельной форме нет полей, опущены:"
 vpnOutImportKept = "нет в файле, поэтому сохраненное значение сохраняется:"
+testAll = "Проверить все исходящие"
 
 [pages.xray.balancer]
 gateway = "Переключение шлюза"
