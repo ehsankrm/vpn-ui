@@ -1906,6 +1906,7 @@ freezeClient = "Дозволити заморожування облікових
 "accessXraySettings" = "Доступ до конфігурацій Xray"
 "accessPanelSettings" = "Доступ до параметрів панелі"
 "manageResellers" = "Керування реселерами"
+"viewResellerActivity" = "Перегляд активності реселерів та субреселерів"
 accessOverview = "Дозволити огляд"
 manageOverview = "Огляд керування"
 
@@ -2695,6 +2696,7 @@ thresholdsInvalidValues = "Некоректні значення (GB: 0.1–1000
 thresholdsSaveFailed = "Не вдалося зберегти"
 thresholdsNetworkError = "Помилка мережі під час збереження порогів"
 topups = "Журнал поповнень"
+topupRequests = "Журнал запитів на поповнення"
 topupAmount = "Сума"
 topupBalanceAfter = "Баланс після"
 

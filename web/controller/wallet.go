@@ -604,6 +604,13 @@ func createWalletTopupRequestHandler(c *gin.Context) {
 	jsonObj(c, req, nil)
 }
 
+func canReviewAllTopupRequests(caller *model.User) bool {
+	if caller == nil || !caller.Enable {
+		return false
+	}
+	return isWalletSuperAdmin(caller) || (!caller.IsReseller && model.Permission(caller.Permissions).Has(model.PermViewResellerActivity))
+}
+
 func listWalletTopupRequestsHandler(c *gin.Context) {
 	db := database.GetDB()
 	if db == nil {
@@ -611,9 +618,9 @@ func listWalletTopupRequestsHandler(c *gin.Context) {
 		return
 	}
 	caller := session.GetLoginUser(c)
-	isOwner := isWalletSuperAdmin(caller)
+	canReviewAll := canReviewAllTopupRequests(caller)
 	q := db.Model(&model.WalletTopupRequest{}).Order("id DESC")
-	if !isOwner {
+	if !canReviewAll {
 		allowedIDs := []int{caller.Id}
 		if caller.IsReseller && db.Migrator().HasTable(&model.OwnerWallet{}) {
 			var childIDs []int
@@ -679,7 +686,7 @@ func listWalletTopupRequestsHandler(c *gin.Context) {
 			WalletTopupRequest: r,
 			OwnerUsername:      userNames[r.OwnerUserID],
 			Currency:           cur,
-			IsIncoming:         isOwner || r.OwnerUserID != caller.Id,
+			IsIncoming:         canReviewAll || r.OwnerUserID != caller.Id,
 		})
 	}
 	jsonObj(c, out, nil)
@@ -691,9 +698,9 @@ type approveTopupForm struct {
 
 func approveTopupRequestHandler(c *gin.Context) {
 	caller := session.GetLoginUser(c)
-	isOwner := isWalletSuperAdmin(caller)
+	canReviewAll := canReviewAllTopupRequests(caller)
 	db := database.GetDB()
-	if !isOwner && (caller == nil || !caller.IsReseller || db == nil) {
+	if !canReviewAll && (caller == nil || !caller.IsReseller || db == nil) {
 		c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: "Super Admin only: wallet mutation forbidden"})
 		return
 	}
@@ -708,7 +715,7 @@ func approveTopupRequestHandler(c *gin.Context) {
 	}
 	var f approveTopupForm
 	_ = c.ShouldBind(&f)
-	if isOwner {
+	if canReviewAll {
 		req, batch, err := database.ApproveTopupRequest(db, id, caller.Id, f.Mode, time.Now().UTC())
 		jsonObj(c, gin.H{"request": req, "batch": batch}, err)
 		return
@@ -727,9 +734,9 @@ type rejectTopupForm struct {
 
 func rejectTopupRequestHandler(c *gin.Context) {
 	caller := session.GetLoginUser(c)
-	isOwner := isWalletSuperAdmin(caller)
+	canReviewAll := canReviewAllTopupRequests(caller)
 	db := database.GetDB()
-	if !isOwner && (caller == nil || !caller.IsReseller || db == nil) {
+	if !canReviewAll && (caller == nil || !caller.IsReseller || db == nil) {
 		c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: "Super Admin only: wallet mutation forbidden"})
 		return
 	}
@@ -742,7 +749,7 @@ func rejectTopupRequestHandler(c *gin.Context) {
 		jsonObj(c, nil, database.ErrWalletInvalidInput)
 		return
 	}
-	if !isOwner {
+	if !canReviewAll {
 		var req model.WalletTopupRequest
 		if err := db.Select("id", "owner_user_id").First(&req, id).Error; err != nil {
 			c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: "forbidden"})

@@ -1907,6 +1907,7 @@ freezeClient = "Разрешить замораживать учётные за�
 "accessXraySettings" = "Доступ к настройкам Xray"
 "accessPanelSettings" = "Доступ к настройкам панели"
 "manageResellers" = "Управление реселлерами"
+"viewResellerActivity" = "Просмотр активности реселлеров и субреселлеров"
 accessOverview = "Разрешить дашборд"
 manageOverview = "Обзор управления"
 
@@ -2696,6 +2697,7 @@ thresholdsInvalidValues = "Некорректные значения (GB: 0.1–
 thresholdsSaveFailed = "Не удалось сохранить"
 thresholdsNetworkError = "Ошибка сети при сохранении порогов"
 topups = "Журнал пополнений"
+topupRequests = "Журнал запросов на пополнение"
 topupAmount = "Сумма"
 topupBalanceAfter = "Баланс после"
 

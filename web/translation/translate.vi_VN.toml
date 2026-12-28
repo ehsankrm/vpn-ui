@@ -1907,6 +1907,7 @@ freezeClient = "Cho phép đóng băng tài khoản khách hàng"
 "accessXraySettings" = "Truy cập cài đặt Xray"
 "accessPanelSettings" = "Truy cập cài đặt bảng điều khiển"
 "manageResellers" = "Quản lý đại lý"
+"viewResellerActivity" = "Xem hoạt động đại lý & đại lý phụ"
 accessOverview = "Cho phép Trạng thái hệ thống"
 manageOverview = "Quản lý Tổng quan"
 
@@ -2696,6 +2697,7 @@ thresholdsInvalidValues = "Giá trị không hợp lệ (GB: 0.1–10000, Ngày:
 thresholdsSaveFailed = "Lưu thất bại"
 thresholdsNetworkError = "Lỗi mạng khi lưu ngưỡng"
 topups = "Nhật ký nạp tín dụng"
+topupRequests = "Nhật ký yêu cầu nạp tiền"
 topupAmount = "Số tiền"
 topupBalanceAfter = "Số dư sau"
 

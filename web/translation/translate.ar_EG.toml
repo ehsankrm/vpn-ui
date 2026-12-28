@@ -1907,6 +1907,7 @@ freezeClient = "السماح بتجميد حسابات العملاء"
 "accessXraySettings" = "الوصول لإعدادات Xray"
 "accessPanelSettings" = "الوصول لإعدادات البانل"
 "manageResellers" = "إدارة الموزعين"
+"viewResellerActivity" = "عرض نشاط الموزعين والموزعين الفرعيين"
 accessOverview = "السماح بصفحة نظرة عامة"
 manageOverview = "إدارة النظرة العامة"
 
@@ -2696,6 +2697,7 @@ thresholdsInvalidValues = "قيم غير صالحة (GB: 0.1–10000، الأي�
 thresholdsSaveFailed = "فشل الحفظ"
 thresholdsNetworkError = "خطأ في الشبكة أثناء حفظ الحدود"
 topups = "سجل شحن الرصيد"
+topupRequests = "سجل طلبات الشحن"
 topupAmount = "المبلغ"
 topupBalanceAfter = "الرصيد بعد الشحن"
 

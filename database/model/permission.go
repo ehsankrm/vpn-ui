@@ -66,6 +66,9 @@ const (
 	PermCreateGroup
 	PermEditGroup
 	PermDeleteGroup
+	// Delegated read/review access to reseller & sub-reseller activity logs and top-up requests.
+	// APPENDED, never inserted.
+	PermViewResellerActivity
 )
 
 // resellerPerms is what a reseller may do, derived from the role rather than
@@ -118,6 +121,7 @@ var AllPermissions = []PermissionDef{
 	{PermXraySettings, "accessXraySettings"},
 	{PermPanelSettings, "accessPanelSettings"},
 	{PermManageResellers, "manageResellers"},
+	{PermViewResellerActivity, "viewResellerActivity"},
 	{PermManageNodes, "manageNodes"},
 	{PermAccessOverview, "accessOverview"},
 	{PermOverviewManage, "manageOverview"},

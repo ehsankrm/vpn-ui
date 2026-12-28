@@ -213,16 +213,16 @@
       <div class="panel-activity-table" :class="{ 'panel-trash-table': mode === 'trash' }" tabindex="0">
         <table v-if="rows.length">
           <thead><tr>
-            <th v-if="mode === 'logins' || mode === 'topups' || (mode === 'trash' && scope === 'manager')">{{ i18n "username" }}</th>
+            <th v-if="mode === 'logins' || mode === 'topups' || mode === 'topup-requests' || (mode === 'trash' && scope === 'manager')">{{ i18n "username" }}</th>
             <th v-else>{{ i18n "pages.clients.email" }}</th>
             <th v-if="mode === 'logins'">IP</th>
             <th v-if="mode === 'logins'">{{ i18n "pages.activity.os" }}</th>
             <th v-if="['changes', 'renewals', 'payments'].includes(mode)">{{ i18n "pages.activity.clientOwner" }}</th>
-            <th v-if="['changes', 'renewals', 'payments', 'topups'].includes(mode)">{{ i18n "pages.activity.changedBy" }}</th>
+            <th v-if="['changes', 'renewals', 'payments', 'topups', 'topup-requests'].includes(mode)">{{ i18n "pages.activity.changedBy" }}</th>
             <th v-if="mode === 'lowQuota'">{{ i18n "pages.activity.remainingQuota" }}</th>
             <th v-else-if="mode === 'lowValidity'">{{ i18n "pages.clients.expiry" }}</th>
             <th v-else-if="mode !== 'trash'">{{ i18n "pages.activity.event" }}</th>
-            <th v-if="mode === 'topups'">{{ i18n "pages.activity.topupAmount" }}</th>
+            <th v-if="mode === 'topups' || mode === 'topup-requests'">{{ i18n "pages.activity.topupAmount" }}</th>
             <th v-if="mode === 'topups'">{{ i18n "pages.activity.topupBalanceAfter" }}</th>
             <th v-if="mode === 'changes' || mode === 'renewals'">{{ i18n "pages.activity.fields" }}</th>
             <th v-if="mode === 'trash' && scope === 'manager'">{{ i18n "pages.clients.title" }}</th>
@@ -230,6 +230,7 @@
             <th v-if="mode === 'changes' && owner">{{ i18n "pages.activity.restoreHiddenChange" }}</th>
             <th v-if="mode === 'changes' && !owner">{{ i18n "pages.activity.hideEvent" }}</th>
             <th v-if="mode === 'payments'">{{ i18n "pages.activity.confirmPayment" }}</th>
+            <th v-if="mode === 'topup-requests'">{{ i18n "pages.wallet.pendingRequests" }}</th>
             <th v-if="mode === 'trash'"></th>
             {{ if .perms.editClient }}
             <th v-if="clientThreshold">{{ i18n "edit" }}</th>
@@ -239,17 +240,20 @@
           <tbody>
             <tr v-for="row in rows" :key="row.id">
               <td dir="auto">
-                <span v-text="mode === 'trash' ? row.name : (mode === 'logins' ? row.username : (mode === 'topups' ? row.owner : row.email))"></span>
+                <span v-text="mode === 'trash' ? row.name : (mode === 'logins' ? row.username : (mode === 'topups' || mode === 'topup-requests' ? row.owner : row.email))"></span>
                 <small v-if="row.comment" class="panel-activity-client-comment" v-text="row.comment"></small>
               </td>
               <td v-if="mode === 'logins'" dir="ltr" v-text="row.ip || '—'"></td>
               <td v-if="mode === 'logins'" v-text="row.os || '—'"></td>
               <td v-if="['changes', 'renewals', 'payments'].includes(mode)" dir="auto" v-text="row.owner || unknownClientOwner"></td>
-              <td v-if="['changes', 'renewals', 'payments', 'topups'].includes(mode)" dir="auto" v-text="row.actor || '—'"></td>
+              <td v-if="['changes', 'renewals', 'payments', 'topups', 'topup-requests'].includes(mode)" dir="auto" v-text="row.actor || '—'"></td>
               <td v-if="mode === 'lowQuota'" v-text="quotaValue(row.remaining)"></td>
               <td v-else-if="mode === 'lowValidity'" :title="formatTime(row.expiryTime)" v-text="expiryRelative(row.expiryTime)"></td>
               <td v-else-if="mode !== 'trash'" v-text="mode === 'payments' && row.kind === 'updated' ? paymentExtension : (kinds[row.kind] || row.kind)"></td>
               <td v-if="mode === 'topups'" dir="ltr" :style="{ fontWeight: '700', color: Number(row.amount) >= 0 ? '#3ad3ba' : '#ff5f56' }" v-text="(Number(row.amount) > 0 ? '+' : '') + formatTopupAmount(row.amount, row.currency)"></td>
+              <td v-if="mode === 'topup-requests'" dir="ltr" style="font-weight:700;color:#c084fc;">
+                [[ formatTopupAmount(row.amount, row.currency) ]] <span v-if="row.durationDays" style="opacity:.7;font-weight:400;">([[ row.durationDays ]]d)</span>
+              </td>
               <td v-if="mode === 'topups'" dir="ltr" v-text="formatTopupAmount(row.balanceAfter, row.currency)"></td>
               <td v-if="mode === 'changes' || mode === 'renewals'">
                 <details v-if="changeLines(row).length" class="panel-activity-detail-box">
@@ -285,6 +289,18 @@
                     <a-button size="small" :disabled="busy">{{ i18n "pages.activity.markAsFree" }}</a-button>
                   </a-popconfirm>
                 </a-space>
+              </td>
+              <td v-if="mode === 'topup-requests'">
+                <div style="display:flex;flex-direction:column;gap:4px;">
+                  <div v-if="row.trackingCode" style="font-size:11.5px;opacity:.85;"># [[ row.trackingCode ]]</div>
+                  <div v-if="row.note" style="font-size:11.5px;color:#cbd5e1;white-space:pre-wrap;">[[ row.note ]]</div>
+                  <a v-if="row.receiptData" :href="row.receiptData" :download="row.receiptName || ('receipt-' + row.id)" style="color:#3ad3ba;font-size:11.5px;font-weight:600;">📎 [[ row.receiptName || 'Receipt' ]]</a>
+                  <div v-if="row.kind === 'pending' && row.isIncoming" style="display:flex;gap:4px;flex-wrap:wrap;margin-top:2px;">
+                    <a-button size="small" type="primary" :disabled="busy" @click="approveTopupReq(row.id, 'active')">{{ i18n "pages.wallet.approveActive" }}</a-button>
+                    <a-button size="small" :disabled="busy" @click="approveTopupReq(row.id, 'queued')">{{ i18n "pages.wallet.approveQueued" }}</a-button>
+                    <a-button size="small" type="danger" :disabled="busy" @click="rejectTopupReq(row.id)">{{ i18n "pages.wallet.reject" }}</a-button>
+                  </div>
+                </div>
               </td>
               {{ if .perms.editClient }}
               <td v-if="clientThreshold">
@@ -462,6 +478,34 @@
         }
         const sign = Math.trunc(n) < 0 ? '-' : '';
         return sign + String(Math.abs(Math.trunc(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ' ' + label;
+      },
+      async approveTopupReq(id, mode) {
+        this.busy = true;
+        try {
+          const res = await HttpUtil.post('/panel/api/wallet/topup-requests/' + id + '/approve', { mode });
+          if (res && res.success) {
+            this.$message.success('OK');
+            await this.load();
+          } else {
+            this.$message.error((res && res.msg) || 'Failed');
+          }
+        } finally {
+          this.busy = false;
+        }
+      },
+      async rejectTopupReq(id) {
+        this.busy = true;
+        try {
+          const res = await HttpUtil.post('/panel/api/wallet/topup-requests/' + id + '/reject', {});
+          if (res && res.success) {
+            this.$message.success('OK');
+            await this.load();
+          } else {
+            this.$message.error((res && res.msg) || 'Failed');
+          }
+        } finally {
+          this.busy = false;
+        }
       },
       summary(row) { return clientAudit.summary(row); },
       changeLines(row) { return clientAudit.changeLines(row); },

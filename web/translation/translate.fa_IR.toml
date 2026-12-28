@@ -1698,6 +1698,7 @@ freezeClient = "اجازهٔ توقف موقت حساب کلاینت‌ها"
 "accessXraySettings" = "دسترسی به پیکربندی ایکس‌ری"
 "accessPanelSettings" = "دسترسی به تنظیمات پنل"
 "manageResellers" = "مدیریت نماینده‌ها"
+"viewResellerActivity" = "مشاهده اکتیویتی نماینده و زیرنماینده‌ها"
 
 "accessOverview" = "دسترسی به نمای کلی"
 "manageOverview" = "مدیریت نمای کلی"
@@ -2710,6 +2711,7 @@ thresholdsInvalidValues = "مقادیر نامعتبر (حجم: 0.1 تا 10000،
 thresholdsSaveFailed = "ذخیره ناموفق بود"
 thresholdsNetworkError = "خطای شبکه هنگام ذخیره آستانه‌ها"
 topups = "لاگ اعمال شارژها"
+topupRequests = "لاگ درخواست‌های شارژ"
 topupAmount = "مبلغ"
 topupBalanceAfter = "موجودی بعد از شارژ"
 

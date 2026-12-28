@@ -2952,6 +2952,7 @@ button.bo-renew-status:focus-visible { outline:2px solid currentColor; outline-o
 .panel-activity-badge--renewal { background: var(--ok-weak); color: var(--ok); }
 .panel-activity-badge--low-quota { background: var(--info-weak); color: var(--info); }
 .panel-activity-badge--low-validity { background: var(--error-weak); color: var(--error); }
+.panel-activity-badge--topup-requests { background: rgba(168, 85, 247, 0.18); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.35); }
 .panel-activity-client-comment { display:block; color:var(--text-2); font-size:var(--fs-xs); overflow-wrap:anywhere; }
 .panel-gateway-group-title { color:var(--text-2); }
 .panel-gateway-routes { display:grid; gap:8px; margin:12px 0; padding:0; list-style:none; }

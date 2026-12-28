@@ -1907,6 +1907,7 @@ freezeClient = "Permitir congelar cuentas de clientes"
 "accessXraySettings" = "Acceder a ajustes Xray"
 "accessPanelSettings" = "Acceder a configuraciones del panel"
 "manageResellers" = "Gestionar revendedores"
+"viewResellerActivity" = "Ver actividad de revendedores y sub-revendedores"
 accessOverview = "Permitir Estado del Sistema"
 manageOverview = "Administrar descripción general"
 
@@ -2696,6 +2697,7 @@ thresholdsInvalidValues = "Valores no válidos (GB: 0.1–10000, Días: 1–365)
 thresholdsSaveFailed = "Error al guardar"
 thresholdsNetworkError = "Error de red al guardar umbrales"
 topups = "Registro de recargas"
+topupRequests = "Registro de solicitudes de recarga"
 topupAmount = "Monto"
 topupBalanceAfter = "Saldo posterior"
 

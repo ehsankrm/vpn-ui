@@ -1906,6 +1906,7 @@ freezeClient = "クライアントアカウントの凍結を許可"
 "accessXraySettings" = "Xray設定へのアクセス"
 "accessPanelSettings" = "パネル設定へのアクセス"
 "manageResellers" = "リセラーの管理"
+"viewResellerActivity" = "リセラー・サブリセラーのアクティビティを表示"
 accessOverview = "ダッシュボードを許可"
 manageOverview = "管理の概要"
 
@@ -2695,6 +2696,7 @@ thresholdsInvalidValues = "無効な値です (GB: 0.1–10000, 日数: 1–365)
 thresholdsSaveFailed = "保存に失敗しました"
 thresholdsNetworkError = "しきい値保存中のネットワークエラー"
 topups = "チャージ履歴"
+topupRequests = "チャージ申請ログ"
 topupAmount = "金額"
 topupBalanceAfter = "残高（処理後）"
 
