@@ -464,7 +464,7 @@
           <div v-if="walletSummary.wallet.maxClients > 0" class="ai-kv"><span class="k">{{ i18n "pages.wallet.maxClients" }}</span>
             <span class="v num">[[ walletSummary.activeClientsCount || 0 ]] / [[ walletSummary.wallet.maxClients ]]</span></div>
           <div v-if="walletSummary.tiers && walletSummary.tiers.length" style="margin-top:8px;">
-            <div style="font-size:11.5px;font-weight:700;opacity:.85;margin-bottom:6px;">{{ i18n "pages.wallet.purchasingPower" }}</div>
+            <div style="font-size:11.5px;font-weight:700;opacity:.85;margin-bottom:6px;">{{ i18n "pages.wallet.tierPowerTitle" }}</div>
             <div style="display:flex;flex-wrap:wrap;gap:6px;">
               <span v-for="t in walletSummary.tiers" :key="'ov-tier-' + t.id"
                 style="display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:8px;font-size:11.5px;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.45);">
@@ -493,7 +493,7 @@
         <div v-if="walletSummary.wallet.maxClients > 0" class="ai-kv"><span class="k">{{ i18n "pages.wallet.maxClients" }}</span>
           <span class="v num">[[ walletSummary.activeClientsCount || 0 ]] / [[ walletSummary.wallet.maxClients ]]</span></div>
         <div v-if="walletSummary.tiers && walletSummary.tiers.length" style="margin-top:8px;">
-          <div style="font-size:11.5px;font-weight:700;opacity:.85;margin-bottom:6px;">{{ i18n "pages.wallet.purchasingPower" }}</div>
+          <div style="font-size:11.5px;font-weight:700;opacity:.85;margin-bottom:6px;">{{ i18n "pages.wallet.tierPowerTitle" }}</div>
           <div style="display:flex;flex-wrap:wrap;gap:6px;">
             <span v-for="t in walletSummary.tiers" :key="'ov-tier2-' + t.id"
               style="display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:8px;font-size:11.5px;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.45);">
