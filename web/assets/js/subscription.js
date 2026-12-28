@@ -198,6 +198,7 @@
       infoModalTitle: '',
       infoModalFields: [],
       infoModalFiles: [],
+      extraCardCount: 0,
       configFilesByProto: { wireguard: [], amneziawg: [], openvpn: [], gre: [], ikev2: [], other: [] },
     },
     async mounted() {
@@ -250,107 +251,182 @@
         const dlLabel = (tpl && tpl.getAttribute('data-download-label')) || 'Download';
         const isRtl = (this.lang || '').toLowerCase().startsWith('fa') || (this.lang || '').toLowerCase().startsWith('ar');
         const infoLabel = isRtl ? 'مشاهده اطلاعات' : 'Info';
-        const eyeSvg = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+        const eyeSvg = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+        const dlSvg = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>';
 
-        this.$el.querySelectorAll('.sub-native-card').forEach(card => {
-          const h = card.querySelector(':scope > h3');
-          if (h && !h.querySelector('.sub-proto-badge')) {
-            const txt = (h.textContent || '').toLowerCase();
-            const hit = nativeIcons.find(i => txt.includes(i.match));
-            if (hit) {
-              h.style.display = 'flex';
-              h.style.alignItems = 'center';
-              h.style.gap = '9px';
-              const badge = document.createElement('span');
-              badge.className = 'sub-proto-badge';
-              badge.style.background = hit.bg;
-              badge.style.color = '#fff';
-              badge.innerHTML = hit.svg;
-              h.insertBefore(badge, h.firstChild);
-            }
-          }
-          const dl = card.querySelector(':scope > dl');
-          const fields = [];
-          if (dl) {
-            Array.from(dl.querySelectorAll('dt')).forEach(dt => {
-              const dd = dt.nextElementSibling;
-              if (!dd || dd.tagName !== 'DD') return;
-              const label = (dt.textContent || '').trim();
-              const value = (dd.textContent || '').trim();
-              if (!value) return;
-              const secret = /password|رمز|psk|secret|کلید|credentials|اطلاعات/i.test(label);
-              fields.push({ label, value, secret, revealed: false });
-            });
-          }
-          const links = Array.from(card.querySelectorAll('a.sub-config-btn')).map(extractLink).filter(x => x.url);
-          if ((fields.length > 0 || links.length > 0) && !card.querySelector('.sub-smart-dl-bar')) {
-            card.classList.add('sub-card-compact');
-            const bar = document.createElement('div');
-            bar.className = 'sub-actions sub-smart-dl-bar';
-            bar.style.marginTop = '2px';
-            bar.style.gap = '6px';
-            const title = (h ? h.textContent : 'Connection Info').trim();
-            if (fields.length > 0) {
-              const infoBtn = document.createElement('button');
-              infoBtn.type = 'button';
-              infoBtn.className = links.length > 0 ? 'sub-btn' : 'sub-btn sub-btn-primary';
-              infoBtn.style.flex = '1';
-              infoBtn.style.minHeight = '30px';
-              infoBtn.style.fontSize = '11px';
-              infoBtn.style.display = 'inline-flex';
-              infoBtn.style.alignItems = 'center';
-              infoBtn.style.justifyContent = 'center';
-              infoBtn.style.gap = '5px';
-              infoBtn.innerHTML = eyeSvg + '<span>' + infoLabel + '</span>';
-              infoBtn.addEventListener('click', () => this.openInfoModal(title, fields, links));
-              bar.appendChild(infoBtn);
-            }
-            if (links.length > 0) {
-              const btn = document.createElement('button');
-              btn.type = 'button';
-              btn.className = 'sub-btn sub-btn-primary';
-              btn.style.flex = '1';
-              btn.style.minHeight = '30px';
-              btn.style.fontSize = '11px';
-              btn.textContent = '↓ ' + dlLabel + (links.length > 1 ? ' (' + links.length + ')' : '');
-              btn.addEventListener('click', () => this.handleProtocolDownload(title, links));
-              bar.appendChild(btn);
-            }
-            card.appendChild(bar);
-          }
-        });
+        const unifiedGrid = document.getElementById('sub-unified-grid');
+        const rawRoot = document.getElementById('sub-raw-sources');
+        const fallbackBadgeSvg = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>';
+        let added = 0;
 
-        this.$el.querySelectorAll('.sub-file-downloads .sub-config-grid').forEach(grid => {
-          if (grid.previousElementSibling && grid.previousElementSibling.classList.contains('sub-config-group-bar')) return;
-          const links = Array.from(grid.querySelectorAll('a.sub-config-btn')).map(extractLink).filter(x => x.url);
-          if (links.length === 0) return;
-          const protoKey = classifyConfigFile(links[0].filename, links[0].label, links[0].url);
-          const meta = fileProtoMeta[protoKey] || fileProtoMeta.other;
-          const bar = document.createElement('div');
-          bar.className = 'sub-config-group-bar';
-          const left = document.createElement('div');
-          left.className = 'sub-config-group-id';
+        const appendUnifiedCard = ({ title, subtitle, iconBg, iconHtml, fields, files }) => {
+          if (!unifiedGrid) return;
+          const article = document.createElement('article');
+          article.className = 'sub-proto-card sub-unified-card';
+          const box = document.createElement('div');
+          box.className = 'qr-box';
+
+          const head = document.createElement('div');
+          head.className = 'sub-proto-head';
+          const idWrap = document.createElement('div');
+          idWrap.className = 'sub-proto-id';
           const badge = document.createElement('span');
-          badge.className = 'sub-proto-badge sub-proto-badge-sm';
-          badge.style.background = meta.bg;
+          badge.className = 'sub-proto-badge';
+          badge.style.background = iconBg || 'rgba(7,15,29,0.72)';
           badge.style.color = '#fff';
-          badge.innerHTML = meta.svg;
-          const name = document.createElement('span');
-          name.className = 'sub-config-group-title';
-          name.textContent = meta.title;
-          left.appendChild(badge);
-          left.appendChild(name);
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'sub-btn sub-btn-primary';
-          btn.style.minHeight = '30px';
-          btn.style.fontSize = '11.5px';
-          btn.textContent = '↓ ' + dlLabel + (links.length > 1 ? ' (' + links.length + ')' : '');
-          btn.addEventListener('click', () => this.handleProtocolDownload(meta.title, links));
-          bar.appendChild(left);
-          bar.appendChild(btn);
-          grid.parentNode.insertBefore(bar, grid);
-        });
+          badge.innerHTML = iconHtml || fallbackBadgeSvg;
+
+          const textWrap = document.createElement('div');
+          textWrap.style.minWidth = '0';
+          textWrap.style.flex = '1';
+          const tEl = document.createElement('div');
+          tEl.className = 'sub-proto-title';
+          tEl.textContent = title;
+          const subEl = document.createElement('span');
+          subEl.className = 'ant-tag sub-proto-sub';
+          const bdi = document.createElement('bdi');
+          bdi.setAttribute('dir', 'auto');
+          bdi.textContent = subtitle;
+          subEl.appendChild(bdi);
+          textWrap.appendChild(tEl);
+          textWrap.appendChild(subEl);
+
+          idWrap.appendChild(badge);
+          idWrap.appendChild(textWrap);
+          const dot = document.createElement('span');
+          dot.className = 'sub-dot';
+          dot.setAttribute('title', 'Online');
+          head.appendChild(idWrap);
+          head.appendChild(dot);
+
+          const actions = document.createElement('div');
+          actions.className = 'sub-actions';
+          actions.style.gap = '5px';
+          actions.style.marginTop = 'auto';
+
+          if (fields && fields.length > 0) {
+            const infoBtn = document.createElement('button');
+            infoBtn.type = 'button';
+            infoBtn.className = (files && files.length > 0) ? 'sub-btn' : 'sub-btn sub-btn-primary';
+            infoBtn.style.flex = '1';
+            infoBtn.style.display = 'inline-flex';
+            infoBtn.style.alignItems = 'center';
+            infoBtn.style.justifyContent = 'center';
+            infoBtn.style.gap = '4px';
+            infoBtn.innerHTML = eyeSvg + '<span>' + infoLabel + '</span>';
+            infoBtn.addEventListener('click', () => this.openInfoModal(title, fields, files || []));
+            actions.appendChild(infoBtn);
+          }
+
+          if (files && files.length > 0) {
+            const dlBtn = document.createElement('button');
+            dlBtn.type = 'button';
+            dlBtn.className = 'sub-btn sub-btn-primary';
+            dlBtn.style.flex = '1';
+            dlBtn.style.display = 'inline-flex';
+            dlBtn.style.alignItems = 'center';
+            dlBtn.style.justifyContent = 'center';
+            dlBtn.style.gap = '4px';
+            dlBtn.innerHTML = dlSvg + '<span>' + dlLabel + (files.length > 1 ? ' (' + files.length + ')' : '') + '</span>';
+            dlBtn.addEventListener('click', () => this.handleProtocolDownload(title, files));
+            actions.appendChild(dlBtn);
+          }
+
+          box.appendChild(head);
+          box.appendChild(actions);
+          article.appendChild(box);
+          unifiedGrid.appendChild(article);
+          added += 1;
+        };
+
+        if (unifiedGrid && rawRoot) {
+          // Clear previously appended unified cards if mounted runs again
+          unifiedGrid.querySelectorAll('.sub-unified-card').forEach(n => n.remove());
+
+          // 1) Manual & OpenVPN native cards
+          rawRoot.querySelectorAll('.sub-native-card').forEach(card => {
+            const h = card.querySelector(':scope > h3');
+            const rawTitle = (h ? h.textContent : 'VPN').trim();
+            const parts = rawTitle.split('·').map(s => s.trim()).filter(Boolean);
+            const title = parts.length > 1 ? parts[parts.length - 1] : rawTitle;
+            const subtitle = parts.length > 1 ? parts.slice(0, -1).join(' · ') : (isRtl ? 'اطلاعات اتصال' : 'Credentials');
+            const hit = nativeIcons.find(i => rawTitle.toLowerCase().includes(i.match));
+
+            const fields = [];
+            const dl = card.querySelector(':scope > dl');
+            if (dl) {
+              Array.from(dl.querySelectorAll('dt')).forEach(dt => {
+                const dd = dt.nextElementSibling;
+                if (!dd || dd.tagName !== 'DD') return;
+                const label = (dt.textContent || '').trim();
+                const value = (dd.textContent || '').trim();
+                if (!value) return;
+                const secret = /password|رمز|psk|secret|کلید|credentials|اطلاعات/i.test(label);
+                fields.push({ label, value, secret, revealed: false });
+              });
+            }
+            const files = Array.from(card.querySelectorAll('a.sub-config-btn')).map(extractLink).filter(x => x.url);
+            if (fields.length === 0 && files.length === 0) return;
+            appendUnifiedCard({
+              title,
+              subtitle,
+              iconBg: hit ? hit.bg : 'rgba(7,15,29,0.72)',
+              iconHtml: hit ? hit.svg : fallbackBadgeSvg,
+              fields,
+              files,
+            });
+          });
+
+          // 2) IKEv2 native tabs (rsa / psk / mschapv2)
+          rawRoot.querySelectorAll('.sub-ikev2-source').forEach(src => {
+            const mode = src.getAttribute('data-mode') || 'IKEv2';
+            const server = src.getAttribute('data-server') || '';
+            const username = src.getAttribute('data-username') || '';
+            const mobilecfg = src.getAttribute('data-mobilecfg') || '';
+            const ca = src.getAttribute('data-ca') || '';
+            const fields = [];
+            if (server) fields.push({ label: isRtl ? 'آدرس سرور' : 'Host', value: server, secret: false, revealed: false });
+            if (username) fields.push({ label: isRtl ? 'نام کاربری' : 'Username', value: username, secret: false, revealed: false });
+            const files = [];
+            if (mobilecfg) files.push({ url: mobilecfg, filename: 'ikev2-' + mode + '.mobileconfig', label: '.mobileconfig', sizeText: '' });
+            if (ca) files.push({ url: ca, filename: 'ikev2-ca.crt', label: 'CA .crt', sizeText: '' });
+            if (fields.length === 0 && files.length === 0) return;
+            appendUnifiedCard({
+              title: 'IKEv2',
+              subtitle: mode,
+              iconBg: 'rgba(7,15,29,0.72)',
+              iconHtml: protoImgHtml('ikev2', 'IKEv2'),
+              fields,
+              files,
+            });
+          });
+
+          // 3) Grouped file-only configs (AmneziaWG, GRE, WireGuard if not already linked via wireguard://)
+          const hasWgLink = this.links.some(l => (l || '').toLowerCase().startsWith('wireguard://'));
+          const fileBuckets = { amneziawg: [], wireguard: [], gre: [], ikev2: [], openvpn: [], other: [] };
+          rawRoot.querySelectorAll('.sub-file-downloads a.sub-config-btn').forEach(a => {
+            const item = extractLink(a);
+            if (!item.url) return;
+            const b = classifyConfigFile(item.filename, item.label, item.url);
+            if (fileBuckets[b]) fileBuckets[b].push(item);
+            else fileBuckets.other.push(item);
+          });
+          Object.keys(fileBuckets).forEach(key => {
+            const files = fileBuckets[key];
+            if (!files || files.length === 0) return;
+            if (key === 'wireguard' && hasWgLink) return;
+            const meta = fileProtoMeta[key] || fileProtoMeta.other;
+            appendUnifiedCard({
+              title: meta.title,
+              subtitle: isRtl ? (files.length + ' فایل کانفیگ') : (files.length + ' config file' + (files.length > 1 ? 's' : '')),
+              iconBg: meta.bg,
+              iconHtml: meta.svg,
+              fields: [],
+              files,
+            });
+          });
+        }
+        this.extraCardCount = added;
       } catch (e) { /* ignore */ }
       this._onResize = () => { this.viewportWidth = window.innerWidth; };
       window.addEventListener('resize', this._onResize);
@@ -369,6 +445,9 @@
       if (this._onQrClick && this.$el) this.$el.removeEventListener('click', this._onQrClick);
     },
     computed: {
+      totalProtocolCount() {
+        return (this.links ? this.links.length : 0) + (this.extraCardCount || 0);
+      },
       isMobile() {
         return this.viewportWidth < 576;
       },

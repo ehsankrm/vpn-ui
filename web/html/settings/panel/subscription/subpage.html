@@ -1278,15 +1278,15 @@
             {{ end }}
         </div>
 
-        <!-- 4. Separated Protocol Links & Cards -->
-        <section class="sub-bento-card" v-if="links && links.length > 0">
+        <!-- 4. Unified Protocol Grid (URI links + Manual/Info + IKEv2 + OpenVPN + Config Files) -->
+        <section class="sub-bento-card" id="sub-all-protocols" v-show="totalProtocolCount > 0">
             <div class="sub-bento-head">
                 <div>
                     <h2 class="sub-bento-title">{{ i18n "subscription.portal.protocolsTitle" }}</h2>
                 </div>
-                <span class="sub-chip sub-chip-ok">[[ links.length ]]</span>
+                <span class="sub-chip sub-chip-ok">[[ totalProtocolCount ]]</span>
             </div>
-            <div class="sub-proto-grid">
+            <div class="sub-proto-grid" id="sub-unified-grid">
                 <article v-for="(link, idx) in links" :key="link" class="sub-proto-card">
                     <div class="qr-box">
                         <div class="sub-proto-head">
@@ -1324,60 +1324,32 @@
             </div>
         </section>
 
-        <!-- 5. Native VPN Connections (manual credentials only inside .sub-native-grid) -->
-        {{ if .connections.Manual }}
-        <section class="sub-bento-card">
-            <a-divider style="margin-top:0;"><bdi dir="auto">{{ i18n "pages.activity.nativeVPN" }}</bdi></a-divider>
-            <div class="sub-native-grid" v-pre>
+        <!-- Hidden server-rendered source data unified into #sub-unified-grid by subscription.js -->
+        <div id="sub-raw-sources" style="display:none;" aria-hidden="true" v-pre>
+            {{ if .connections.Manual }}
+            <div class="sub-native-grid">
                 {{ range .connections.Manual }}{{ template "subscription/native-card" . }}{{ end }}
             </div>
+            {{ end }}
             {{ if and .portal .portal.Ikev2Tabs }}
-            <div class="sub-bento-head" style="margin-top:14px;">
-                <h3 class="sub-bento-title">{{ i18n "subscription.portal.ikev2NativeTitle" }}</h3>
-            </div>
-            <div class="sub-proto-grid" v-pre>
+            <div class="sub-ikev2-sources">
                 {{ range .portal.Ikev2Tabs }}
-                <section class="sub-proto-card">
-                    <div class="sub-proto-id">
-                        <span class="sub-proto-badge sub-proto-badge-sm">
-                            <img class="sub-proto-badge-img" src="{{ $.base_path }}assets/img/protocols/ikev2.png?{{ $.asset_ver }}" alt="IKEv2" loading="lazy">
-                        </span>
-                        <strong style="font-size:12.5px;">IKEv2 · {{ .Mode }}</strong>
-                    </div>
-                    <div style="font-size:10.5px;color:var(--sub-muted);margin-bottom:-4px;">{{ i18n "host" }}</div>
-                    <div class="sub-preview" dir="ltr">{{ .Server }}</div>
-                    {{ if .Username }}
-                    <div style="font-size:10.5px;color:var(--sub-muted);margin-bottom:-4px;">{{ i18n "username" }}</div>
-                    <div class="sub-preview" dir="ltr">{{ .Username }}</div>
-                    {{ end }}
-                    <div class="sub-actions">
-                        {{ if .MobileCfg }}<a class="sub-btn sub-btn-primary" href="{{ .MobileCfg }}">.mobileconfig</a>{{ end }}
-                        {{ if .CADownload }}<a class="sub-btn" href="{{ .CADownload }}">CA .crt</a>{{ end }}
-                    </div>
-                </section>
+                <section class="sub-ikev2-source" data-mode="{{ .Mode }}" data-server="{{ .Server }}" data-username="{{ .Username }}" data-mobilecfg="{{ .MobileCfg }}" data-ca="{{ .CADownload }}"></section>
                 {{ end }}
             </div>
             {{ end }}
-        </section>
-        {{ end }}
-
-        <!-- 6. Separated Config Files (OpenVPN, WireGuard/AmneziaWG, GRE) -->
-        {{ if or .connections.OpenVPN .connections.Files .connections.GRE }}
-        <section class="sub-bento-card">
-            <a-divider style="margin-top:0;">{{ i18n "subscription.configFiles" }}</a-divider>
             {{ if .connections.OpenVPN }}
-            <div class="sub-openvpn-list" v-pre>
+            <div class="sub-openvpn-list">
                 {{ range .connections.OpenVPN }}{{ template "subscription/native-card" . }}{{ end }}
             </div>
             {{ end }}
             {{ if or .connections.Files .connections.GRE }}
-            <div class="sub-file-downloads" v-pre>
+            <div class="sub-file-downloads">
                 {{ with .connections.Files }}{{ template "subscription/config-grid" . }}{{ end }}
                 {{ with .connections.GRE }}{{ template "subscription/config-grid" . }}{{ end }}
             </div>
             {{ end }}
-        </section>
-        {{ end }}
+        </div>
 
         <!-- 7. App Downloads -->
         {{ if or .androidApps .iosApps .windowsApps .macosApps }}

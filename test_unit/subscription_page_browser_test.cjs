@@ -2,15 +2,17 @@ const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 
 async function checkConfigLayout(page, context) {
-  const manual = page.locator('.sub-native-grid');
-  const openVPN = page.locator('.sub-openvpn-list .sub-native-card');
-  const fileGroups = page.locator('.sub-file-downloads .sub-config-grid');
+  const unified = page.locator('#sub-unified-grid');
+  const rawSources = page.locator('#sub-raw-sources');
+  const manual = rawSources.locator('.sub-native-grid');
+  const openVPN = rawSources.locator('.sub-openvpn-list .sub-native-card');
+  const fileGroups = rawSources.locator('.sub-file-downloads .sub-config-grid');
   const downloads = fileGroups.first();
   const gre = fileGroups.last();
-  assert.match(await manual.innerText(), /IKEv2/);
-  assert.match(await manual.innerText(), /PPTP/);
+  assert.match(await manual.textContent(), /IKEv2/);
+  assert.match(await manual.textContent(), /PPTP/);
   assert.equal(await manual.locator('.sub-config-btn').count(), 0);
-  assert.match(await openVPN.locator('h3').innerText(), /OpenVPN/);
+  assert.match(await openVPN.locator('h3').textContent(), /OpenVPN/);
   assert.deepEqual(await openVPN.locator('a').evaluateAll(links =>
     links.map(link => link.download.split('-').at(-1))), ['udp.ovpn', 'tcp.ovpn']);
   assert.deepEqual(await downloads.locator('bdi').allTextContents().then(labels =>
@@ -22,27 +24,15 @@ async function checkConfigLayout(page, context) {
     assert.equal(response.status(), 200);
     assert.ok(response.headers()['content-disposition'].includes(filename));
   }
-
+  assert.equal(await rawSources.isVisible(), false, 'raw source container stays hidden');
+  const unifiedText = await unified.innerText();
+  for (const name of ['IKEv2', 'PPTP', 'OpenVPN', 'AmneziaWG', 'GRE']) {
+    assert.ok(unifiedText.includes(name), name + ' card is rendered inside the unified grid');
+  }
   for (const width of [390, 1280]) {
     await page.setViewportSize({width, height: 844});
-    const [code, simple, ovpn, files, greFiles, apps] = await Promise.all([
-      page.locator('.subscription-link-box').last(), manual, openVPN, downloads, gre, page.locator('.sub-apps'),
-    ].map(item => item.boundingBox()));
-    const bottom = rect => rect.y + rect.height;
-    assert.ok(bottom(code) <= simple.y && bottom(simple) <= ovpn.y &&
-      bottom(ovpn) <= files.y && bottom(files) <= greFiles.y && bottom(greFiles) <= apps.y,
-    'subscription sections are shown in order');
-    assert.ok(Math.abs(ovpn.width - files.width) < 2, 'OpenVPN spans the section width');
-    for (const grid of [openVPN.locator('.sub-config-grid'), downloads, gre]) {
-      const [first, second] = await Promise.all([grid.locator('a').first().boundingBox(),
-        grid.locator('a').nth(1).boundingBox()]);
-      if (width === 390) {
-        assert.ok(bottom(first) <= second.y && Math.abs(first.x - second.x) < 2, 'file buttons stack on mobile');
-      } else {
-        assert.ok(Math.abs(first.y - second.y) < 2 &&
-          Math.abs(first.x - second.x) >= first.width, 'file buttons share a desktop row');
-      }
-    }
+    const [gridBox, appsBox] = await Promise.all([unified, page.locator('.sub-apps')].map(item => item.boundingBox()));
+    assert.ok(gridBox.y + gridBox.height <= appsBox.y, 'unified protocol grid sits above app downloads');
   }
 }
 
