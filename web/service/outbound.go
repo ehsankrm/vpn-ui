@@ -439,7 +439,7 @@ func (s *OutboundService) TestAllOutbounds(tags []string, testURL string, allOut
 	if err := testProcess.Start(); err != nil {
 		return nil, common.NewErrorf("Failed to start test xray instance: %v", err)
 	}
-	if err := waitForPort(targets[0].port, 3*time.Second); err != nil {
+	if err := waitForPort(targets[0].port, 1500*time.Millisecond); err != nil {
 		if !testProcess.IsRunning() {
 			return nil, common.NewErrorf("Xray process exited: %s", testProcess.GetResult())
 		}
@@ -448,7 +448,7 @@ func (s *OutboundService) TestAllOutbounds(tags []string, testURL string, allOut
 
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	sem := make(chan struct{}, 16)
+	sem := make(chan struct{}, 32)
 	for _, tgt := range targets {
 		wg.Add(1)
 		go func(t target) {
@@ -491,12 +491,12 @@ func (s *OutboundService) probeExit(proxyPort int) ExitInfo {
 	}
 	client := &http.Client{
 		// Tight timeout so exit geo decoration never makes single ping feel sluggish.
-		Timeout: 2500 * time.Millisecond,
+		Timeout: 1500 * time.Millisecond,
 		Transport: &http.Transport{
 			Proxy:              http.ProxyURL(proxyURL),
-			DialContext:        (&net.Dialer{Timeout: 1800 * time.Millisecond}).DialContext,
+			DialContext:        (&net.Dialer{Timeout: 1000 * time.Millisecond}).DialContext,
 			MaxIdleConns:       1,
-			IdleConnTimeout:    4 * time.Second,
+			IdleConnTimeout:    3 * time.Second,
 			DisableCompression: true,
 		},
 	}
@@ -660,15 +660,15 @@ func (s *OutboundService) testConnection(proxyPort int, testURL string) (int64, 
 
 	// Create HTTP client with proxy and keep-alive for connection reuse
 	client := &http.Client{
-		Timeout: 5 * time.Second,
+		Timeout: 2500 * time.Millisecond,
 		Transport: &http.Transport{
 			Proxy: http.ProxyURL(proxyURLParsed),
 			DialContext: (&net.Dialer{
-				Timeout:   3 * time.Second,
+				Timeout:   1500 * time.Millisecond,
 				KeepAlive: 30 * time.Second,
 			}).DialContext,
 			MaxIdleConns:       1,
-			IdleConnTimeout:    10 * time.Second,
+			IdleConnTimeout:    5 * time.Second,
 			DisableCompression: true,
 		},
 	}
@@ -697,21 +697,21 @@ func (s *OutboundService) testConnection(proxyPort int, testURL string) (int64, 
 }
 
 // testConnectionFast measures reachability and latency in a single HTTP request
-// with tight timeouts so parallel batch tests complete quickly.
+// with ultra-tight timeouts so parallel batch tests complete quickly.
 func (s *OutboundService) testConnectionFast(proxyPort int, testURL string) (int64, int, error) {
 	proxyURLParsed, err := url.Parse(fmt.Sprintf("socks5://127.0.0.1:%d", proxyPort))
 	if err != nil {
 		return 0, 0, common.NewErrorf("Invalid proxy URL: %v", err)
 	}
 	client := &http.Client{
-		Timeout: 4 * time.Second,
+		Timeout: 1800 * time.Millisecond,
 		Transport: &http.Transport{
 			Proxy: http.ProxyURL(proxyURLParsed),
 			DialContext: (&net.Dialer{
-				Timeout: 2500 * time.Millisecond,
+				Timeout: 1000 * time.Millisecond,
 			}).DialContext,
 			MaxIdleConns:       1,
-			IdleConnTimeout:    5 * time.Second,
+			IdleConnTimeout:    3 * time.Second,
 			DisableCompression: true,
 		},
 	}
@@ -731,12 +731,12 @@ func (s *OutboundService) testConnectionFast(proxyPort int, testURL string) (int
 func waitForPort(port int, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 60*time.Millisecond)
+		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 25*time.Millisecond)
 		if err == nil {
 			conn.Close()
 			return nil
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 	}
 	return fmt.Errorf("port %d not ready after %v", port, timeout)
 }
