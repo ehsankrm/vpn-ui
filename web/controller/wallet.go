@@ -842,13 +842,8 @@ func setWalletCurrencyHandler(c *gin.Context) {
 				return err
 			}
 		}
-		// Keep all plans and wallets aligned to one global panel currency to avoid confusion.
-		if err := tx.Model(&model.GroupTier{}).Where("1 = 1").Update("currency", cur).Error; err != nil {
-			return err
-		}
-		if err := tx.Model(&model.OwnerWallet{}).Where("1 = 1").Update("currency", cur).Error; err != nil {
-			return err
-		}
+		// Only update the panel default currency setting; preserve currencies
+		// already configured on existing plans and reseller wallets.
 		return nil
 	})
 	jsonObj(c, gin.H{"currency": cur}, err)

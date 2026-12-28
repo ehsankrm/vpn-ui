@@ -63,4 +63,20 @@ func TestWalletCurrencyUpdateFormAndSoftLock(t *testing.T) {
 	if !strings.Contains(w3.Body.String(), `"currency":"USD"`) {
 		t.Fatalf("expected GET /currency to return USD, got %s", w3.Body.String())
 	}
+
+	// 4. Verify existing plans and wallets keep their own configured currency (IRT)
+	var tier model.GroupTier
+	if err := db.First(&tier).Error; err != nil {
+		t.Fatal(err)
+	}
+	if tier.Currency != "IRT" {
+		t.Fatalf("expected existing tier currency to stay IRT, got %q", tier.Currency)
+	}
+	var wallet model.OwnerWallet
+	if err := db.First(&wallet).Error; err != nil {
+		t.Fatal(err)
+	}
+	if wallet.Currency != "IRT" {
+		t.Fatalf("expected existing wallet currency to stay IRT, got %q", wallet.Currency)
+	}
 }

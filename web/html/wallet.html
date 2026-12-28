@@ -2067,10 +2067,10 @@
         if (!target) return;
         const locked = !!this.currencyLocked;
         this.$confirm({
-          title: (locked ? '⚠ Currency is Soft-Locked — ' : '') + 'Change global currency to ' + target + '?',
+          title: (locked ? '⚠ Currency is Soft-Locked — ' : '') + 'Change default panel currency to ' + target + '?',
           content: locked
-            ? 'Real wallet transactions already exist. Changing the currency only updates the label across all plans and wallets and does NOT convert existing numeric prices or balances. Confirm unlock?'
-            : 'This updates the currency label across all plans and wallets. Existing numeric prices and balances will NOT be converted.',
+            ? 'Real wallet transactions already exist. This only changes the default currency for new plans and wallets and does NOT overwrite existing plans, wallets, or numeric values. Confirm?'
+            : 'This only changes the default currency for new plans and wallets. Existing plans, wallets, and numeric values will NOT be modified.',
           onOk: async () => {
             this.currencySaving = true;
             try {
@@ -2078,7 +2078,6 @@
               if (res && res.success) {
                 this.currencyDirty = false;
                 this.globalCurrency = target;
-                if (this.dashboard && this.dashboard.wallet) this.dashboard.wallet.currency = target;
                 this.newTier.currency = target;
                 this.adminTopup.currency = target;
                 this.subForm.initialCurrency = target;
