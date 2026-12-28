@@ -115,13 +115,15 @@ func (a *IndexController) login(c *gin.Context) {
 		}
 
 		logger.Warningf("failed login for username %q, IP %q", safeUser, getRemoteIp(c))
-		a.tgbot.UserLoginNotify(safeUser, getRemoteIp(c), attemptedAt, service.LoginFail)
+		loginIP := getRemoteIp(c)
+		go a.tgbot.UserLoginNotify(safeUser, loginIP, attemptedAt, service.LoginFail)
 		pureJsonMsg(c, http.StatusOK, false, I18nWeb(c, "pages.login.toasts.wrongUsernameOrPassword"))
 		return
 	}
 
 	logger.Infof("%s logged in successfully, Ip Address: %s\n", safeUser, getRemoteIp(c))
-	a.tgbot.UserLoginNotify(safeUser, getRemoteIp(c), attemptedAt, service.LoginSuccess)
+	loginIP := getRemoteIp(c)
+	go a.tgbot.UserLoginNotify(safeUser, loginIP, attemptedAt, service.LoginSuccess)
 
 	session.SetLoginUser(c, user)
 	if err := session.AttachBrowserDevice(c, user.Id); err != nil {
