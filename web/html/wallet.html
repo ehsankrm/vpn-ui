@@ -800,7 +800,7 @@
               <label class="wl-label">Sub-Reseller User / کاربر زیرنماینده</label>
               <a-select v-model="subForm.childUserId" show-search option-filter-prop="children" :placeholder="selectPlaceholder" style="width:100%;">
                 <a-select-option value="__new__">➕ Create Sub-Reseller / ساخت کاربر جدید</a-select-option>
-                <a-select-option v-for="u in ownerOptions" :key="'src-u-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
+                <a-select-option v-for="u in subChildOptions" :key="'src-u-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
               </a-select>
             </div>
             <div v-if="subForm.childUserId === '__new__'" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px;border-radius:8px;border:1px dashed rgba(58,211,186,0.45);background:rgba(0,135,113,0.08);">
@@ -823,7 +823,9 @@
                   </a-checkbox>
                 </a-checkbox-group>
               </div>
-              <a-input v-else v-model="subForm.groupIdsText" placeholder="1, 2"></a-input>
+              <div v-else style="font-size:11.5px;color:#9db0ca;padding:6px 8px;border:1px dashed #2c3950;border-radius:8px;">
+                گروهی برای این نماینده مجاز نشده است / No allowed groups assigned.
+              </div>
             </div>
             <div class="wl-field">
               <label class="wl-label">{{ i18n "pages.wallet.maxClients" }} (0 = Unlimited)</label>
@@ -1358,6 +1360,16 @@
       },
       transferParentMaxDays() {
         return this.transferParentObj ? (Number(this.transferParentObj.maxTransferDays) || 0) : 0;
+      },
+      subChildOptions() {
+        if (this.isPanelOwner) {
+          return Array.isArray(this.ownerOptions) ? this.ownerOptions : [];
+        }
+        const rows = Array.isArray(this.subResellers) ? this.subResellers : [];
+        return rows.map(s => ({
+          id: s.ownerUserId,
+          username: s.ownerUsername || this.userNameById(s.ownerUserId),
+        }));
       },
       transferTargetOptions() {
         const list = Array.isArray(this.ownerOptions) ? this.ownerOptions : [];

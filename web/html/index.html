@@ -446,7 +446,9 @@
 
     {{ if .reseller.isReseller }}
     <article class="bo-tile bo-t-vpnui" data-testid="representative-quota" aria-label='{{ i18n "pages.resellers.totalTraffic" }}'>
-      <div class="bo-tile-head"><h3 class="bo-tile-title">{{ i18n "pages.resellers.totalTraffic" }}</h3></div>
+      <div class="bo-tile-head">
+        <h3 class="bo-tile-title">{{ i18n "pages.resellers.totalTraffic" }}</h3>
+      </div>
       <div class="bo-vpnui-body">
         <div class="ai-kv"><span class="k">{{ i18n "pages.resellers.totalTraffic" }}</span>
           <span class="v num">[[ quotaBalance.unlimited ? '{{ i18n "pages.resellers.unlimited" }}' : SizeFormatter.sizeFormat(quotaBalance.allowanceBytes || 0) ]]</span></div>
@@ -454,6 +456,56 @@
           <span class="v num">[[ SizeFormatter.sizeFormat(quotaBalance.spentBytes || 0) ]]</span></div>
         <div class="ai-kv"><span class="k">{{ i18n "pages.resellers.available" }}</span>
           <span class="v num">[[ quotaBalance.unlimited ? '{{ i18n "pages.resellers.unlimited" }}' : SizeFormatter.sizeFormat(quotaBalance.availableBytes || 0) ]]</span></div>
+        <template v-if="walletSummary && walletSummary.wallet">
+          <div class="bo-divider" style="margin:8px 0;"></div>
+          <div class="ai-kv"><span class="k">{{ i18n "pages.wallet.availableBalance" }}</span>
+            <span class="v num" style="color:#3ad3ba;font-weight:700;">[[ fmtWalletNum(walletSummary.wallet.availableBalance) ]] [[ walletCurLabel(walletSummary.wallet.currency) ]]</span></div>
+          <div class="ai-kv"><span class="k">{{ i18n "pages.wallet.heldBalance" }}</span>
+            <span class="v num" style="color:#ffa031;">[[ fmtWalletNum(walletSummary.wallet.heldBalance) ]] [[ walletCurLabel(walletSummary.wallet.currency) ]]</span></div>
+          <div class="ai-kv"><span class="k">{{ i18n "pages.wallet.totalSpent" }}</span>
+            <span class="v num">[[ fmtWalletNum(walletSummary.wallet.totalSpent) ]] [[ walletCurLabel(walletSummary.wallet.currency) ]]</span></div>
+          <div v-if="walletSummary.wallet.maxClients > 0" class="ai-kv"><span class="k">{{ i18n "pages.wallet.maxClients" }}</span>
+            <span class="v num">[[ walletSummary.activeClientsCount || 0 ]] / [[ walletSummary.wallet.maxClients ]]</span></div>
+          <div v-if="walletSummary.tiers && walletSummary.tiers.length" style="margin-top:8px;">
+            <div style="font-size:11.5px;font-weight:700;opacity:.85;margin-bottom:6px;">{{ i18n "pages.wallet.purchasingPower" }}</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">
+              <span v-for="t in walletSummary.tiers" :key="'ov-tier-' + t.id"
+                style="display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:8px;font-size:11.5px;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.45);">
+                <span :style="{ width:'7px', height:'7px', borderRadius:'50%', background: t.colorHex || '#3ad3ba', display:'inline-block' }"></span>
+                <span>[[ t.name ]]</span>
+                <b class="num" style="color:#3ad3ba;" dir="ltr">[[ tierMaxGib(t, walletSummary.wallet.availableBalance) ]] GiB</b>
+              </span>
+            </div>
+          </div>
+        </template>
+      </div>
+    </article>
+    {{ else if not .perms.panelOwner }}
+    <article v-if="walletSummary && walletSummary.wallet" class="bo-tile bo-t-vpnui" aria-label='{{ i18n "pages.wallet.title" }}'>
+      <div class="bo-tile-head">
+        <h3 class="bo-tile-title">{{ i18n "pages.wallet.title" }}</h3>
+        <span class="bo-tile-meta">[[ walletCurLabel(walletSummary.wallet.currency) ]]</span>
+      </div>
+      <div class="bo-vpnui-body">
+        <div class="ai-kv"><span class="k">{{ i18n "pages.wallet.availableBalance" }}</span>
+          <span class="v num" style="color:#3ad3ba;font-weight:700;">[[ fmtWalletNum(walletSummary.wallet.availableBalance) ]] [[ walletCurLabel(walletSummary.wallet.currency) ]]</span></div>
+        <div class="ai-kv"><span class="k">{{ i18n "pages.wallet.heldBalance" }}</span>
+          <span class="v num" style="color:#ffa031;">[[ fmtWalletNum(walletSummary.wallet.heldBalance) ]] [[ walletCurLabel(walletSummary.wallet.currency) ]]</span></div>
+        <div class="ai-kv"><span class="k">{{ i18n "pages.wallet.totalSpent" }}</span>
+          <span class="v num">[[ fmtWalletNum(walletSummary.wallet.totalSpent) ]] [[ walletCurLabel(walletSummary.wallet.currency) ]]</span></div>
+        <div v-if="walletSummary.wallet.maxClients > 0" class="ai-kv"><span class="k">{{ i18n "pages.wallet.maxClients" }}</span>
+          <span class="v num">[[ walletSummary.activeClientsCount || 0 ]] / [[ walletSummary.wallet.maxClients ]]</span></div>
+        <div v-if="walletSummary.tiers && walletSummary.tiers.length" style="margin-top:8px;">
+          <div style="font-size:11.5px;font-weight:700;opacity:.85;margin-bottom:6px;">{{ i18n "pages.wallet.purchasingPower" }}</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+            <span v-for="t in walletSummary.tiers" :key="'ov-tier2-' + t.id"
+              style="display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:8px;font-size:11.5px;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.45);">
+              <span :style="{ width:'7px', height:'7px', borderRadius:'50%', background: t.colorHex || '#3ad3ba', display:'inline-block' }"></span>
+              <span>[[ t.name ]]</span>
+              <b class="num" style="color:#3ad3ba;" dir="ltr">[[ tierMaxGib(t, walletSummary.wallet.availableBalance) ]] GiB</b>
+            </span>
+          </div>
+        </div>
       </div>
     </article>
     {{ else if .perms.panelOwner }}
@@ -1885,6 +1937,7 @@
       // '' means every interface, which is what the aggregate netIO already is.
       ifaceFilter: '',
       quotaBalance: Object.assign({}, RESELLER),
+      walletSummary: null,
       overviewRevoked: false,
       userStats: { total: 0, online: 0, disabled: 0 },
       userStatsTimer: null,
@@ -2288,6 +2341,33 @@
           if (msg && msg.success && msg.obj) this.serverName = msg.obj.serverName || '';
         } catch (e) { /* best-effort */ }
       },
+      fmtWalletNum(v) {
+        const n = Math.trunc(Number(v || 0));
+        const sign = n < 0 ? '-' : '';
+        return sign + String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+      },
+      walletCurLabel(cur) {
+        const c = String(cur || 'IRT').toUpperCase();
+        return c === 'IRT' ? 'تومان' : c;
+      },
+      tierMaxGib(tier, balance) {
+        const price = Number(tier && tier.pricePerGib) || 0;
+        if (price <= 0) return '∞';
+        return Math.max(0, Math.floor((Number(balance) || 0) / price));
+      },
+      async fetchWalletSummary() {
+        {{ if .perms.panelOwner }}
+        return;
+        {{ else }}
+        if (this._walletPending) return;
+        this._walletPending = true;
+        try {
+          const msg = await HttpUtil.get('/panel/api/wallet/dashboard');
+          if (msg && msg.success && msg.obj && msg.obj.wallet) this.walletSummary = msg.obj;
+        } catch (e) { /* best-effort */ }
+        finally { this._walletPending = false; }
+        {{ end }}
+      },
       async fetchQuotaBalance() {
         if (!RESELLER.isReseller || this._quotaPending) return;
         this._quotaPending = true;
@@ -2298,6 +2378,7 @@
       },
       async fetchUserStats() {
         this.fetchQuotaBalance().catch(() => {});
+        this.fetchWalletSummary().catch(() => {});
         if (this.userStatsLoading) return;
         this.userStatsLoading = true;
         try {
