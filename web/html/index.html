@@ -601,6 +601,120 @@
     <!-- ===== connections ===== -->
 
   </div>
+
+  {{ if not .perms.panelOwner }}
+  <section style="display:flex;flex-direction:column;gap:14px;margin-top:16px;" aria-label="Reseller Dashboard Summary">
+    <!-- 1. Quick Actions Bar -->
+    <div class="bo-tile" style="padding:12px 16px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
+      <strong style="font-size:13.5px;color:var(--text);">دسترسی سریع / Quick Actions</strong>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;">
+        <a href="{{ .base_path }}panel/clients" class="bo-icon-btn bo-icon-btn--accent" style="text-decoration:none;">
+          <a-icon type="team"></a-icon> {{ i18n "pages.clients.title" }}
+        </a>
+        <a href="{{ .base_path }}panel/wallet" class="bo-icon-btn" style="text-decoration:none;">
+          <a-icon type="wallet"></a-icon> {{ i18n "pages.wallet.title" }}
+        </a>
+        <a href="{{ .base_path }}panel/inbounds" class="bo-icon-btn" style="text-decoration:none;">
+          <a-icon type="cluster"></a-icon> {{ i18n "pages.inbounds.title" }}
+        </a>
+      </div>
+    </div>
+
+    <!-- 2. Four Equal KPI Mini-Cards -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;">
+      <div class="bo-tile" style="padding:14px 16px;display:flex;flex-direction:column;gap:4px;">
+        <span style="font-size:11.5px;color:var(--text-3);">{{ i18n "pages.clients.title" }}</span>
+        <strong class="num" style="font-size:22px;color:var(--text);">[[ userStats.total || 0 ]]</strong>
+      </div>
+      <div class="bo-tile" style="padding:14px 16px;display:flex;flex-direction:column;gap:4px;">
+        <span style="font-size:11.5px;color:var(--text-3);display:inline-flex;align-items:center;gap:6px;">
+          <span style="width:8px;height:8px;border-radius:50%;background:#10b981;display:inline-block;box-shadow:0 0 8px rgba(16,185,129,.7);"></span>
+          {{ i18n "online" }}
+        </span>
+        <strong class="num" style="font-size:22px;color:#34d399;">[[ userStats.online || 0 ]]</strong>
+      </div>
+      <div class="bo-tile" style="padding:14px 16px;display:flex;flex-direction:column;gap:4px;">
+        <span style="font-size:11.5px;color:var(--text-3);">{{ i18n "disabled" }}</span>
+        <strong class="num" style="font-size:22px;color:#f59e0b;">[[ userStats.disabled || 0 ]]</strong>
+      </div>
+      <div class="bo-tile" style="padding:14px 16px;display:flex;flex-direction:column;gap:4px;" v-if="walletSummary && walletSummary.wallet">
+        <span style="font-size:11.5px;color:var(--text-3);">{{ i18n "pages.wallet.availableBalance" }}</span>
+        <strong class="num" style="font-size:20px;color:#3ad3ba;" dir="ltr">[[ fmtWalletNum(walletSummary.wallet.availableBalance) ]] <span style="font-size:12px;font-weight:600;opacity:.85;">[[ walletCurLabel(walletSummary.wallet.currency) ]]</span></strong>
+      </div>
+    </div>
+
+    <!-- 3. Balanced 2-Column Row: Account Limits & Tier Power -->
+    <div v-if="walletSummary && walletSummary.wallet" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;align-items:stretch;">
+      <article class="bo-tile" style="padding:16px 18px;display:flex;flex-direction:column;gap:10px;height:100%;">
+        <div class="bo-tile-head" style="margin-bottom:2px;">
+          <h3 class="bo-tile-title">محدودیت‌ها و وضعیت حساب / Account Limits</h3>
+          <span class="bo-tile-meta">[[ walletCurLabel(walletSummary.wallet.currency) ]]</span>
+        </div>
+        <div class="ai-kv"><span class="k">{{ i18n "pages.wallet.heldBalance" }}</span>
+          <span class="v num" style="color:#ffa031;">[[ fmtWalletNum(walletSummary.wallet.heldBalance) ]] [[ walletCurLabel(walletSummary.wallet.currency) ]]</span></div>
+        <div class="ai-kv"><span class="k">{{ i18n "pages.wallet.totalSpent" }}</span>
+          <span class="v num">[[ fmtWalletNum(walletSummary.wallet.totalSpent) ]] [[ walletCurLabel(walletSummary.wallet.currency) ]]</span></div>
+        <div class="ai-kv"><span class="k">{{ i18n "pages.wallet.speedLimit" }} (↓ / ↑)</span>
+          <span class="v num" dir="ltr" style="color:#60a5fa;font-weight:700;">[[ fmtWalletKbps(walletSummary.wallet.maxDownloadKbps) ]] / [[ fmtWalletKbps(walletSummary.wallet.maxUploadKbps) ]]</span></div>
+        <div class="ai-kv"><span class="k">{{ i18n "pages.wallet.maxClients" }}</span>
+          <span class="v num" dir="ltr">[[ walletSummary.activeClientsCount || 0 ]] / [[ walletSummary.wallet.maxClients > 0 ? walletSummary.wallet.maxClients : '∞' ]]</span></div>
+        <div v-if="walletSummary.wallet.maxClients > 0" style="width:100%;height:7px;border-radius:999px;background:rgba(148,163,184,0.18);overflow:hidden;">
+          <div :style="{ width: Math.min(100, Math.round(((walletSummary.activeClientsCount || 0) / walletSummary.wallet.maxClients) * 100)) + '%', height: '100%', background: 'linear-gradient(90deg,#10b981,#3ad3ba)' }"></div>
+        </div>
+        <div class="ai-kv" v-if="walletSummary.queuedBatches && walletSummary.queuedBatches.length"><span class="k">{{ i18n "pages.wallet.queuedReserve" }}</span>
+          <span class="v num" style="color:#a78bfa;">[[ walletSummary.queuedBatches.length ]]</span></div>
+      </article>
+
+      <article class="bo-tile" style="padding:16px 18px;display:flex;flex-direction:column;gap:8px;height:100%;">
+        <div class="bo-tile-head" style="margin-bottom:2px;">
+          <h3 class="bo-tile-title">{{ i18n "pages.wallet.tierPowerTitle" }}</h3>
+        </div>
+        <div v-if="walletSummary.tiers && walletSummary.tiers.length" style="display:flex;flex-direction:column;gap:7px;">
+          <div v-for="t in walletSummary.tiers" :key="'ov-bar-' + t.id"
+            style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;border-radius:10px;border:1px solid rgba(148,163,184,0.18);background:rgba(15,23,42,0.38);">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+              <span :style="{ width:'9px', height:'9px', borderRadius:'50%', background: t.colorHex || '#3ad3ba', flex:'none' }"></span>
+              <span style="font-weight:700;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">[[ t.name ]]</span>
+            </div>
+            <span style="flex:none;min-width:136px;text-align:center;font-size:11.5px;font-weight:700;padding:2px 9px;border-radius:999px;background:rgba(58,211,186,0.14);color:#3ad3ba;border:1px solid rgba(58,211,186,0.38);" dir="ltr">
+              [[ tierMaxGib(t, walletSummary.wallet.availableBalance) ]] GiB
+              <span v-if="tierMaxGib(t, walletSummary.wallet.availableBalance) >= 10" style="opacity:.82;font-weight:600;">(≈[[ Math.floor(tierMaxGib(t, walletSummary.wallet.availableBalance) / 10) ]]×10G)</span>
+            </span>
+          </div>
+        </div>
+        <div v-else style="font-size:12px;color:var(--text-3);padding:12px 0;text-align:center;">—</div>
+      </article>
+    </div>
+
+    <!-- 4. Recent Wallet Activity Feed -->
+    <article v-if="walletLedger && walletLedger.length" class="bo-tile" style="padding:14px 18px;">
+      <div class="bo-tile-head" style="margin-bottom:8px;">
+        <h3 class="bo-tile-title">آخرین فعالیت‌های کیف پول / Recent Wallet Activity</h3>
+        <a href="{{ .base_path }}panel/wallet" style="font-size:11.5px;color:#3ad3ba;text-decoration:none;">{{ i18n "pages.wallet.title" }} →</a>
+      </div>
+      <div style="overflow-x:auto;">
+        <table style="width:100%;border-collapse:collapse;font-size:12px;">
+          <thead>
+            <tr style="border-bottom:1px solid rgba(148,163,184,0.18);color:var(--text-3);text-align:start;">
+              <th style="padding:6px 8px;">Event</th>
+              <th style="padding:6px 8px;">Amount</th>
+              <th style="padding:6px 8px;">Balance</th>
+              <th style="padding:6px 8px;">Time</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in walletLedger" :key="'ov-led-' + row.id" style="border-bottom:1px solid rgba(148,163,184,0.1);">
+              <td style="padding:6px 8px;font-weight:600;">[[ row.eventType ]]</td>
+              <td class="num" dir="ltr" :style="{ padding:'6px 8px', color: row.amount >= 0 ? '#3ad3ba' : '#ffa031', fontWeight:'700' }">[[ (row.amount > 0 ? '+' : '') + fmtWalletNum(row.amount) ]]</td>
+              <td class="num" dir="ltr" style="padding:6px 8px;">[[ fmtWalletNum(row.balanceAfter) ]]</td>
+              <td class="num" dir="ltr" style="padding:6px 8px;opacity:.75;font-size:11px;">[[ fmtWalletDate(row.createdAt) ]]</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </article>
+  </section>
+  {{ end }}
 </a-spin>
   <!-- Panel update confirmation. The release notes are the whole point of the
        dialog: replacing the running binary and restarting is not something to
@@ -1934,6 +2048,7 @@
       ifaceFilter: '',
       quotaBalance: Object.assign({}, RESELLER),
       walletSummary: null,
+      walletLedger: [],
       overviewRevoked: false,
       userStats: { total: 0, online: 0, disabled: 0 },
       userStatsTimer: null,
@@ -2351,6 +2466,20 @@
         if (price <= 0) return '∞';
         return Math.max(0, Math.floor((Number(balance) || 0) / price));
       },
+      fmtWalletKbps(kbps) {
+        const n = Number(kbps) || 0;
+        if (n <= 0) return '∞';
+        if (n >= 1000000 && n % 1000000 === 0) return (n / 1000000) + ' Gbps';
+        if (n >= 1000 && n % 1000 === 0) return (n / 1000) + ' Mbps';
+        return n + ' Kbps';
+      },
+      fmtWalletDate(s) {
+        if (!s) return '—';
+        try {
+          const d = new Date(s);
+          return d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        } catch (e) { return s; }
+      },
       async fetchWalletSummary() {
         {{ if .perms.panelOwner }}
         return;
@@ -2358,8 +2487,12 @@
         if (this._walletPending) return;
         this._walletPending = true;
         try {
-          const msg = await HttpUtil.get('/panel/api/wallet/dashboard');
+          const [msg, led] = await Promise.all([
+            HttpUtil.get('/panel/api/wallet/dashboard'),
+            HttpUtil.get('/panel/api/wallet/ledger?eventType=all'),
+          ]);
           if (msg && msg.success && msg.obj && msg.obj.wallet) this.walletSummary = msg.obj;
+          if (led && led.success && Array.isArray(led.obj)) this.walletLedger = led.obj.slice(0, 6);
         } catch (e) { /* best-effort */ }
         finally { this._walletPending = false; }
         {{ end }}
