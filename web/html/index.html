@@ -46,13 +46,10 @@
     <!-- ===== identity ===== -->
     <article class="bo-tile bo-t-ident" aria-label='{{ i18n "pages.index.systemStatus" }}'>
       <div class="bo-ident-top">
-        <!-- The mark is painted as a CSS mask rather than an <svg><use>, so the
-             brand colour lives in components.css (where dark mode can override
-             the few brands that vanish on a dark surface) and only the one
-             logo the machine actually needs is ever fetched. -->
-        <span class="bo-ident-logo bo-distro" :class="'bo-distro--' + distroKey"
-          :style="{ maskImage: distroMask, WebkitMaskImage: distroMask }"
-          role="img" :aria-label="status.osName || 'Linux'"></span>
+        <span class="alpha-logo-stage bo-ident-logo" style="width:58px;height:58px;flex:0 0 auto;" role="img" aria-label="{{ or .brand_name "ALPHA PANEL" }}">
+          <img class="alpha-logo-base" src="{{ .base_path }}assets/img/alpha-logo-3d.png" alt="ALPHA PANEL" />
+          <span class="alpha-logo-edge-shine" style="-webkit-mask-image:url('{{ .base_path }}assets/img/alpha-logo-3d.png');mask-image:url('{{ .base_path }}assets/img/alpha-logo-3d.png');" aria-hidden="true"></span>
+        </span>
         <div class="bo-ident-name">
           <div class="bo-ident-nameline">
             <p class="bo-ident-os">[[ serverLabel ]]</p>
