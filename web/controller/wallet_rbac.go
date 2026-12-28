@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"github.com/mhsanaei/3x-ui/v2/web/entity"
 	"github.com/mhsanaei/3x-ui/v2/web/session"
@@ -40,8 +41,24 @@ func requireWalletSuperAdmin() gin.HandlerFunc {
 	}
 }
 
-// requireWalletViewer allows the Panel Owner or an active Reseller/Admin to read
-// their own wallet summary/ledger. Owner isolation is enforced inside every handler.
+func hasOwnWallet(userID int) bool {
+	if userID <= 0 {
+		return false
+	}
+	db := database.GetDB()
+	if db == nil || !db.Migrator().HasTable(&model.OwnerWallet{}) {
+		return false
+	}
+	var cnt int64
+	if err := db.Model(&model.OwnerWallet{}).Where("owner_user_id = ?", userID).Count(&cnt).Error; err != nil {
+		return false
+	}
+	return cnt > 0
+}
+
+// requireWalletViewer allows the Panel Owner, an active Reseller/Admin, or any
+// enabled user who owns a wallet row to read their own wallet summary/ledger.
+// Owner isolation is enforced inside every handler.
 func requireWalletViewer() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		user := session.GetLoginUser(c)
@@ -52,7 +69,7 @@ func requireWalletViewer() gin.HandlerFunc {
 			})
 			return
 		}
-		if !user.Enable || (!isWalletSuperAdmin(user) && !user.IsReseller && !user.IsSuperAdmin && !user.Can(model.PermManageResellers)) {
+		if !user.Enable || (!isWalletSuperAdmin(user) && !user.IsReseller && !user.IsSuperAdmin && !user.Can(model.PermManageResellers) && !hasOwnWallet(user.Id)) {
 			c.AbortWithStatusJSON(http.StatusForbidden, entity.Msg{
 				Success: false,
 				Msg:     I18nWeb(c, "pages.admins.ownerOnly"),
