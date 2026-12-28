@@ -437,6 +437,32 @@ func (s *AdminService) DeleteAdmin(id int) error {
 		if owned > 0 {
 			return fmt.Errorf("this admin still owns %d client account(s); transfer them first", owned)
 		}
+		if tx.Migrator().HasTable(&model.OwnerWallet{}) {
+			var w model.OwnerWallet
+			if err := tx.Where("owner_user_id = ?", id).First(&w).Error; err == nil {
+				if w.AvailableBalance > 0 || w.HeldBalance > 0 {
+					return fmt.Errorf("this admin still has wallet credit (available: %d, held: %d %s); clear or adjust it first", w.AvailableBalance, w.HeldBalance, w.Currency)
+				}
+			}
+			var subCount int64
+			if err := tx.Model(&model.OwnerWallet{}).Where("parent_user_id = ?", id).Count(&subCount).Error; err != nil {
+				return err
+			}
+			if subCount > 0 {
+				return fmt.Errorf("this admin still has %d sub-reseller(s); reassign or remove them first", subCount)
+			}
+		}
+		if tx.Migrator().HasTable(&model.WalletCreditBatch{}) {
+			var queuedCount int64
+			if err := tx.Model(&model.WalletCreditBatch{}).
+				Where("owner_user_id = ? AND state = ? AND remaining_amount > 0", id, model.WalletBatchStateQueued).
+				Count(&queuedCount).Error; err != nil {
+				return err
+			}
+			if queuedCount > 0 {
+				return fmt.Errorf("this admin still has %d queued credit batch(es); cancel them first", queuedCount)
+			}
+		}
 		_, _, err := archiveAndRemoveManager(tx, existing, true)
 		return err
 	})
