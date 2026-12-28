@@ -866,7 +866,7 @@
             <div class="wl-field">
               <label class="wl-label">Initial Credit (optional)</label>
               <div style="display:flex;gap:6px;">
-                <a-input-number v-model="subForm.initialAmount" :min="0" :formatter="numFormatter" :parser="numParser" style="flex:1;"></a-input-number>
+                <a-input-number v-model="subForm.initialAmount" :min="0" :step="currencyDecimals(subFormCurrency) > 0 ? 0.01 : 1" :precision="currencyDecimals(subFormCurrency)" :formatter="currencyDecimals(subFormCurrency) > 0 ? undefined : numFormatter" :parser="currencyDecimals(subFormCurrency) > 0 ? undefined : numParser" style="flex:1;"></a-input-number>
                 <a-select v-if="isPanelOwner" v-model="subForm.initialCurrency" style="width:94px;">
                   <a-select-option v-for="cur in supportedCurrencies" :key="'sr-cur-' + cur" :value="cur">[[ cur ]]</a-select-option>
                 </a-select>
@@ -876,7 +876,7 @@
                 {{ i18n "pages.wallet.initialExpiryAutoPrefix" }} ([[ subFormParentObj.maxTransferDays ]] {{ i18n "pages.wallet.daysUnit" }}).
               </div>
               <div v-if="subForm.initialAmount > 0" style="font-size:11.5px;margin-top:2px;" :style="{ color: subFormExceedsParent ? '#ff5f56' : '#3ad3ba' }">
-                [[ fmtShortWithCur(subForm.initialAmount, subFormCurrency) ]]
+                [[ fmtShortWithCur(toMinorUnits(subForm.initialAmount, subFormCurrency), subFormCurrency) ]]
                 <span v-if="subFormExceedsParent"> — {{ i18n "pages.wallet.insufficientResellerBalance" }} ([[ fmtShortWithCur(subParentBalance, subFormCurrency) ]])</span>
               </div>
             </div>
@@ -1323,7 +1323,7 @@
         return this.subFormParentObj ? Number(this.subFormParentObj.availableBalance || 0) : 0;
       },
       subFormExceedsParent() {
-        const amt = Number(this.subForm && this.subForm.initialAmount) || 0;
+        const amt = this.toMinorUnits(this.subForm && this.subForm.initialAmount, this.subFormCurrency);
         return amt > 0 && amt > this.subParentBalance;
       },
       transferParentObj() {
@@ -1639,11 +1639,7 @@
       },
       onSubParentChange(uid) {
         const u = (this.ownerOptions || []).find(x => Number(x.id) === Number(uid));
-        if (u && u.currency) {
-          this.subForm.initialCurrency = u.currency;
-        } else {
-          this.subForm.initialCurrency = this.globalCurrency || 'IRT';
-        }
+        this.subForm.initialCurrency = this.globalCurrency || 'IRT';
         if (u && Array.isArray(u.allowedGroupIds) && u.allowedGroupIds.length > 0) {
           this.subForm.groupIds = u.allowedGroupIds.map(Number);
         } else {
@@ -1705,8 +1701,7 @@
               this.onPolicyOwnerChange(this.policyForm.ownerId);
             }
             if (!this.subForm.initialCurrency) {
-              const pObj = this.ownerOptions.find(u => Number(u.id) === Number(this.subForm.parentUserId));
-              this.subForm.initialCurrency = (pObj && pObj.currency) || this.globalCurrency || 'IRT';
+              this.subForm.initialCurrency = this.globalCurrency || 'IRT';
             }
           }
           const grpRes = grpP.status === 'fulfilled' ? grpP.value : null;
@@ -1754,7 +1749,7 @@
           this.$message.warning('Select a parent reseller first.');
           return;
         }
-        const initAmtCheck = Number(this.subForm.initialAmount) || 0;
+        const initAmtCheck = this.toMinorUnits(this.subForm.initialAmount, this.subFormCurrency);
         if (initAmtCheck > 0 && initAmtCheck > this.subParentBalance) {
           this.$message.error('{{ i18n "pages.wallet.insufficientResellerBalance" }} (' + this.fmtShortWithCur(this.subParentBalance, this.subFormCurrency) + ')');
           return;
@@ -1781,7 +1776,7 @@
         const res = await HttpUtil.post('/panel/api/wallet/sub-resellers', payload);
         if (res && res.success) {
           const targetChildId = (res.obj && res.obj.ownerUserId) ? Number(res.obj.ownerUserId) : Number(this.subForm.childUserId);
-          const initAmt = Number(this.subForm.initialAmount) || 0;
+          const initAmt = this.toMinorUnits(this.subForm.initialAmount, this.subFormCurrency);
           if (initAmt > 0 && targetChildId > 0) {
             const trPayload = { amount: initAmt, durationDays: 0 };
             if (this.isPanelOwner && this.subForm.parentUserId) {
