@@ -186,6 +186,171 @@ func ApproveTopupRequest(db *gorm.DB, reqID, reviewerID int, mode string, now ti
 	return &req, batch, nil
 }
 
+// ApproveTopupRequestByParent lets a parent reseller approve a direct sub-reseller's
+// pending top-up request by transferring funds atomically from the parent's own wallet.
+// Guarantees zero money printing, currency safety, and childExpiry <= parentExpiry.
+func ApproveTopupRequestByParent(db *gorm.DB, reqID, parentUserID int, mode string, now time.Time) (*model.WalletTopupRequest, *model.WalletCreditBatch, error) {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode != model.WalletBatchStateActive && mode != model.WalletBatchStateQueued {
+		mode = model.WalletBatchStateActive
+	}
+	if parentUserID <= 0 || reqID <= 0 {
+		return nil, nil, ErrWalletInvalidInput
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+
+	var req model.WalletTopupRequest
+	var batch model.WalletCreditBatch
+
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.First(&req, reqID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrWalletTopupReqNotFound
+			}
+			return err
+		}
+		child, err := GetOrCreateOwnerWalletTx(tx, req.OwnerUserID)
+		if err != nil {
+			return err
+		}
+		if req.OwnerUserID == parentUserID || child.ParentUserID != parentUserID {
+			return ErrSubResellerAccessDenied
+		}
+		if req.State != model.WalletTopupStatePending {
+			return ErrWalletTopupReqReviewed
+		}
+		if _, err := ExpireAndAutoActivateBatchesTx(tx, parentUserID, now); err != nil {
+			return err
+		}
+		parent, err := GetOrCreateOwnerWalletTx(tx, parentUserID)
+		if err != nil {
+			return err
+		}
+		if parent.AvailableBalance < req.Amount {
+			return ErrInsufficientWalletFunds
+		}
+		parentCur := strings.ToUpper(strings.TrimSpace(parent.Currency))
+		childCur := strings.ToUpper(strings.TrimSpace(child.Currency))
+		if parentCur != "" && childCur != parentCur {
+			if child.AvailableBalance > 0 || child.HeldBalance > 0 {
+				return fmt.Errorf("this reseller already has credit in %s; remove previous credit before transferring %s", childCur, parentCur)
+			}
+			child.Currency = parentCur
+		}
+
+		// Compute child expiry and enforce childExpiry <= parent earliest active expiry when parent is bounded.
+		var parentExp *time.Time
+		var earliest model.WalletCreditBatch
+		if err := tx.Where("owner_user_id = ? AND state = ? AND expires_at IS NOT NULL", parentUserID, model.WalletBatchStateActive).
+			Order("expires_at ASC").First(&earliest).Error; err == nil {
+			parentExp = earliest.ExpiresAt
+		}
+		durationDays := req.DurationDays
+		var childExp *time.Time
+		if durationDays > 0 {
+			exp := now.Add(time.Duration(durationDays) * 24 * time.Hour)
+			childExp = &exp
+		}
+		if parentExp != nil {
+			if childExp == nil {
+				exp := *parentExp
+				childExp = &exp
+				daysLeft := int(exp.Sub(now).Hours() / 24)
+				if exp.Sub(now)%(24*time.Hour) > 0 {
+					daysLeft++
+				}
+				if daysLeft < 1 {
+					daysLeft = 1
+				}
+				durationDays = daysLeft
+			} else if childExp.After(*parentExp) {
+				return ErrSubResellerExpiryEscalate
+			}
+		}
+
+		if _, err := consumeBatchesFIFOTx(tx, parentUserID, req.Amount, now); err != nil {
+			return err
+		}
+		parent.AvailableBalance -= req.Amount
+		if err := tx.Save(parent).Error; err != nil {
+			return err
+		}
+
+		var activatedAt *time.Time
+		var expiresAt *time.Time
+		inEvent := model.WalletLedgerTransferIn
+		if mode == model.WalletBatchStateActive {
+			t := now
+			activatedAt = &t
+			expiresAt = childExp
+			child.AvailableBalance += req.Amount
+		} else {
+			inEvent = model.WalletLedgerBatchQueued
+		}
+		batch = model.WalletCreditBatch{
+			OwnerUserID:     req.OwnerUserID,
+			Amount:          req.Amount,
+			RemainingAmount: req.Amount,
+			DurationDays:    durationDays,
+			State:           mode,
+			ActivatedAt:     activatedAt,
+			ExpiresAt:       expiresAt,
+			Note:            fmt.Sprintf("approved request #%d (%s) from parent #%d", req.ID, req.TrackingCode, parentUserID),
+			CreatedBy:       parentUserID,
+			CreatedAt:       now,
+			UpdatedAt:       now,
+		}
+		if err := tx.Create(&batch).Error; err != nil {
+			return err
+		}
+		if err := tx.Save(child).Error; err != nil {
+			return err
+		}
+
+		idemBase := fmt.Sprintf("topup_req_approve:%d", req.ID)
+		note := fmt.Sprintf("approved request #%d (%s)", req.ID, req.TrackingCode)
+		if err := tx.Create(&model.WalletLedger{
+			IdempotencyKey: idemBase + ":out",
+			OwnerUserID:    parentUserID,
+			EventType:      model.WalletLedgerTransferOut,
+			Amount:         -req.Amount,
+			BalanceAfter:   parent.AvailableBalance,
+			BatchID:        batch.ID,
+			ActorUserID:    parentUserID,
+			Note:           note,
+			CreatedAt:      now,
+		}).Error; err != nil {
+			return err
+		}
+		if err := tx.Create(&model.WalletLedger{
+			IdempotencyKey: idemBase + ":in",
+			OwnerUserID:    req.OwnerUserID,
+			EventType:      inEvent,
+			Amount:         req.Amount,
+			BalanceAfter:   child.AvailableBalance,
+			BatchID:        batch.ID,
+			ActorUserID:    parentUserID,
+			Note:           note,
+			CreatedAt:      now,
+		}).Error; err != nil {
+			return err
+		}
+
+		req.State = model.WalletTopupStateApproved
+		req.ApprovedMode = mode
+		req.BatchID = batch.ID
+		req.ReviewedBy = parentUserID
+		req.ReviewedAt = &now
+		return tx.Save(&req).Error
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return &req, &batch, nil
+}
+
 // RejectTopupRequest marks a pending top-up request as rejected.
 func RejectTopupRequest(db *gorm.DB, reqID, reviewerID int, note string, now time.Time) (*model.WalletTopupRequest, error) {
 	if now.IsZero() {

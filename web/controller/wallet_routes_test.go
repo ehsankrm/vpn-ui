@@ -47,6 +47,11 @@ func TestWalletWriteRoutesEnforceStrict403ForNonOwner(t *testing.T) {
 		registerWalletRoutes(api)
 
 		for _, ep := range writeEndpoints {
+			// Parent resellers may approve/reject their own direct sub-resellers' requests;
+			// unauthorized/self/cross-reseller 403 enforcement is verified in TestResellerPendingTopupRequestsFlow.
+			if actor.user.IsReseller && (ep.path == "/panel/api/wallet/topup-requests/1/approve" || ep.path == "/panel/api/wallet/topup-requests/1/reject") {
+				continue
+			}
 			req := httptest.NewRequest(ep.method, ep.path, nil)
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, req)

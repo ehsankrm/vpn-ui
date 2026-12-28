@@ -31,6 +31,8 @@ func registerWalletRoutes(api *gin.RouterGroup) {
 	viewer.GET("/tiers", listWalletTiersHandler)
 	viewer.GET("/topup-requests", listWalletTopupRequestsHandler)
 	viewer.POST("/topup-requests", createWalletTopupRequestHandler)
+	viewer.POST("/topup-requests/:id/approve", approveTopupRequestHandler)
+	viewer.POST("/topup-requests/:id/reject", rejectTopupRequestHandler)
 	viewer.POST("/preview-hold", previewWalletHoldHandler)
 	viewer.GET("/currency", getWalletCurrencyHandler)
 	viewer.GET("/owners", listWalletOwnersHandler)
@@ -49,8 +51,6 @@ func registerWalletRoutes(api *gin.RouterGroup) {
 	admin.POST("/batches/:id/cancel", cancelQueuedBatchHandler)
 	admin.POST("/owners/:ownerId/limits", updateOwnerWalletLimitsHandler)
 	admin.POST("/owners/:ownerId/adjust", adjustOwnerWalletHandler)
-	admin.POST("/topup-requests/:id/approve", approveTopupRequestHandler)
-	admin.POST("/topup-requests/:id/reject", rejectTopupRequestHandler)
 	registerSubResellerRoutes(w)
 }
 
@@ -611,16 +611,78 @@ func listWalletTopupRequestsHandler(c *gin.Context) {
 		return
 	}
 	caller := session.GetLoginUser(c)
+	isOwner := isWalletSuperAdmin(caller)
 	q := db.Model(&model.WalletTopupRequest{}).Order("id DESC")
-	if !isWalletSuperAdmin(caller) {
-		q = q.Where("owner_user_id = ?", caller.Id)
+	if !isOwner {
+		allowedIDs := []int{caller.Id}
+		if caller.IsReseller && db.Migrator().HasTable(&model.OwnerWallet{}) {
+			var childIDs []int
+			if err := db.Model(&model.OwnerWallet{}).Where("parent_user_id = ?", caller.Id).Pluck("owner_user_id", &childIDs).Error; err == nil {
+				allowedIDs = append(allowedIDs, childIDs...)
+			}
+		}
+		q = q.Where("owner_user_id IN ?", allowedIDs)
 	}
 	var reqs []model.WalletTopupRequest
 	if err := q.Limit(100).Find(&reqs).Error; err != nil {
 		jsonObj(c, nil, err)
 		return
 	}
-	jsonObj(c, reqs, nil)
+	defaultCur := "IRT"
+	var curSetting model.Setting
+	if err := db.Where("key = ?", "panelWalletCurrency").First(&curSetting).Error; err == nil {
+		if v := strings.ToUpper(strings.TrimSpace(curSetting.Value)); v != "" {
+			defaultCur = v
+		}
+	}
+	userNames := make(map[int]string)
+	walletCurs := make(map[int]string)
+	if len(reqs) > 0 {
+		ids := make([]int, 0, len(reqs))
+		seen := make(map[int]struct{}, len(reqs))
+		for _, r := range reqs {
+			if _, ok := seen[r.OwnerUserID]; !ok {
+				seen[r.OwnerUserID] = struct{}{}
+				ids = append(ids, r.OwnerUserID)
+			}
+		}
+		var users []model.User
+		if err := db.Select("id", "username").Where("id IN ?", ids).Find(&users).Error; err == nil {
+			for _, u := range users {
+				userNames[u.Id] = u.Username
+			}
+		}
+		if db.Migrator().HasTable(&model.OwnerWallet{}) {
+			var wallets []model.OwnerWallet
+			if err := db.Select("owner_user_id", "currency").Where("owner_user_id IN ?", ids).Find(&wallets).Error; err == nil {
+				for _, w := range wallets {
+					if cur := strings.ToUpper(strings.TrimSpace(w.Currency)); cur != "" {
+						walletCurs[w.OwnerUserID] = cur
+					}
+				}
+			}
+		}
+	}
+	type topupRequestDTO struct {
+		model.WalletTopupRequest
+		OwnerUsername string `json:"ownerUsername,omitempty"`
+		Currency      string `json:"currency,omitempty"`
+		IsIncoming    bool   `json:"isIncoming"`
+	}
+	out := make([]topupRequestDTO, 0, len(reqs))
+	for _, r := range reqs {
+		cur := walletCurs[r.OwnerUserID]
+		if cur == "" {
+			cur = defaultCur
+		}
+		out = append(out, topupRequestDTO{
+			WalletTopupRequest: r,
+			OwnerUsername:      userNames[r.OwnerUserID],
+			Currency:           cur,
+			IsIncoming:         isOwner || r.OwnerUserID != caller.Id,
+		})
+	}
+	jsonObj(c, out, nil)
 }
 
 type approveTopupForm struct {
@@ -628,7 +690,13 @@ type approveTopupForm struct {
 }
 
 func approveTopupRequestHandler(c *gin.Context) {
+	caller := session.GetLoginUser(c)
+	isOwner := isWalletSuperAdmin(caller)
 	db := database.GetDB()
+	if !isOwner && (caller == nil || !caller.IsReseller || db == nil) {
+		c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: "Super Admin only: wallet mutation forbidden"})
+		return
+	}
 	if db == nil {
 		jsonObj(c, nil, errors.New("database unavailable"))
 		return
@@ -640,8 +708,16 @@ func approveTopupRequestHandler(c *gin.Context) {
 	}
 	var f approveTopupForm
 	_ = c.ShouldBind(&f)
-	caller := session.GetLoginUser(c)
-	req, batch, err := database.ApproveTopupRequest(db, id, caller.Id, f.Mode, time.Now().UTC())
+	if isOwner {
+		req, batch, err := database.ApproveTopupRequest(db, id, caller.Id, f.Mode, time.Now().UTC())
+		jsonObj(c, gin.H{"request": req, "batch": batch}, err)
+		return
+	}
+	req, batch, err := database.ApproveTopupRequestByParent(db, id, caller.Id, f.Mode, time.Now().UTC())
+	if errors.Is(err, database.ErrSubResellerAccessDenied) || errors.Is(err, database.ErrWalletTopupReqNotFound) {
+		c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: "forbidden"})
+		return
+	}
 	jsonObj(c, gin.H{"request": req, "batch": batch}, err)
 }
 
@@ -650,7 +726,13 @@ type rejectTopupForm struct {
 }
 
 func rejectTopupRequestHandler(c *gin.Context) {
+	caller := session.GetLoginUser(c)
+	isOwner := isWalletSuperAdmin(caller)
 	db := database.GetDB()
+	if !isOwner && (caller == nil || !caller.IsReseller || db == nil) {
+		c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: "Super Admin only: wallet mutation forbidden"})
+		return
+	}
 	if db == nil {
 		jsonObj(c, nil, errors.New("database unavailable"))
 		return
@@ -660,9 +742,20 @@ func rejectTopupRequestHandler(c *gin.Context) {
 		jsonObj(c, nil, database.ErrWalletInvalidInput)
 		return
 	}
+	if !isOwner {
+		var req model.WalletTopupRequest
+		if err := db.Select("id", "owner_user_id").First(&req, id).Error; err != nil {
+			c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: "forbidden"})
+			return
+		}
+		var child model.OwnerWallet
+		if err := db.Select("owner_user_id", "parent_user_id").Where("owner_user_id = ?", req.OwnerUserID).First(&child).Error; err != nil || req.OwnerUserID == caller.Id || child.ParentUserID != caller.Id {
+			c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: "forbidden"})
+			return
+		}
+	}
 	var f rejectTopupForm
 	_ = c.ShouldBind(&f)
-	caller := session.GetLoginUser(c)
 	req, err := database.RejectTopupRequest(db, id, caller.Id, f.Note, time.Now().UTC())
 	jsonObj(c, req, err)
 }
