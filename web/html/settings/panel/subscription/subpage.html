@@ -492,9 +492,9 @@
         flex: 1;
     }
     .sub-proto-badge {
-        width: 40px;
-        height: 40px;
-        border-radius: 10px;
+        width: 44px;
+        height: 44px;
+        border-radius: 12px;
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -502,7 +502,26 @@
         font-weight: 800;
         letter-spacing: 0.02em;
         flex: none;
-        box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+        background: rgba(7, 15, 29, 0.72);
+        border: 1px solid rgba(56, 189, 248, 0.16);
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+        overflow: hidden;
+    }
+    .sub-proto-badge-img {
+        width: 38px;
+        height: 38px;
+        object-fit: contain;
+        display: block;
+        filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.22));
+    }
+    .sub-proto-badge-sm {
+        width: 34px;
+        height: 34px;
+        border-radius: 10px;
+    }
+    .sub-proto-badge-sm .sub-proto-badge-img {
+        width: 28px;
+        height: 28px;
     }
     .sub-proto-title {
         font-size: 13px;
@@ -620,6 +639,32 @@
     @media (min-width: 600px) {
         .sub-native-grid, .sub-config-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .sub-native-grid > :only-child { grid-column: 1 / -1; }
+    }
+    @media (min-width: 1080px) {
+        .sub-native-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+    .sub-native-card.sub-card-compact {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 10px;
+        background: var(--sub-card);
+        border: 1px solid var(--sub-border);
+        border-radius: 13px;
+        padding: 11px 12px;
+        transition: border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+    .sub-native-card.sub-card-compact:hover {
+        border-color: var(--sub-accent-hi);
+        box-shadow: 0 0 0 1px rgba(58, 211, 186, 0.22);
+    }
+    .sub-native-card.sub-card-compact > h3 {
+        margin: 0;
+        font-size: 13px;
+        line-height: 1.3;
+    }
+    .sub-native-card.sub-card-compact > dl {
+        display: none;
     }
     .subscription-page .sub-config-btn {
         display: inline-flex;
@@ -1294,8 +1339,8 @@
                 {{ range .portal.Ikev2Tabs }}
                 <section class="sub-proto-card">
                     <div class="sub-proto-id">
-                        <span class="sub-proto-badge" style="background:linear-gradient(135deg,#059669,#34d399);color:#fff;width:30px;height:30px;">
-                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 5-3.4 8.2-8 9-4.6-.8-8-4-8-9V7l8-4z"/><path d="M12 8v4l2.5 2"/></svg>
+                        <span class="sub-proto-badge sub-proto-badge-sm">
+                            <img class="sub-proto-badge-img" src="{{ $.base_path }}assets/img/protocols/ikev2.png?{{ $.asset_ver }}" alt="IKEv2" loading="lazy">
                         </span>
                         <strong style="font-size:12.5px;">IKEv2 · {{ .Mode }}</strong>
                     </div>
@@ -1495,7 +1540,8 @@
     data-download="{{ .download }}" data-upload="{{ .upload }}" data-used="{{ .used }}" data-total="{{ .total }}"
     data-remained="{{ .remained }}" data-expire="{{ .expire }}" data-lastonline="{{ .lastOnline }}"
     data-downloadbyte="{{ .downloadByte }}" data-uploadbyte="{{ .uploadByte }}" data-totalbyte="{{ .totalByte }}"
-    data-datepicker="{{ .datepicker }}" data-enabled="{{ .enabled }}" data-download-label='{{ i18n "download" }}'></template>
+    data-datepicker="{{ .datepicker }}" data-enabled="{{ .enabled }}" data-download-label='{{ i18n "download" }}'
+    data-base-path="{{ .base_path }}" data-asset-ver="{{ .asset_ver }}"></template>
 <textarea id="subscription-links" style="display:none">{{ range .result }}{{ . }}
 {{ end }}</textarea>
 

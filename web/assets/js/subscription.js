@@ -101,86 +101,39 @@
     return 'Link ' + (idx + 1);
   }
 
+  const basePathAttr = el.getAttribute('data-base-path') || '/';
+  const assetVerAttr = el.getAttribute('data-asset-ver') || '';
+  const protoBase = (basePathAttr.endsWith('/') ? basePathAttr : basePathAttr + '/') + 'assets/img/protocols/';
+  function protoImgUrl(key) {
+    return protoBase + key + '.png' + (assetVerAttr ? '?' + assetVerAttr : '');
+  }
+  function protoImgHtml(key, alt) {
+    const safeAlt = String(alt || key).replace(/"/g, '&quot;');
+    return '<img class="sub-proto-badge-img" src="' + protoImgUrl(key) + '" alt="' + safeAlt + '" loading="lazy">';
+  }
+
   function linkProto(link) {
     const raw = (link || '').toLowerCase();
+    const mk = (key, short, label) => ({
+      key, short, label,
+      bg: 'rgba(7, 15, 29, 0.72)',
+      fg: '#fff',
+      svg: protoImgHtml(key, label),
+    });
     if (raw.startsWith('vless://')) {
       const reality = raw.includes('security=reality');
-      return {
-        key: 'vless', short: 'VL', label: reality ? 'VLESS Reality' : 'VLESS',
-        bg: 'linear-gradient(135deg,#2563eb,#38bdf8)', fg: '#fff',
-        svg: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 5-3.4 8.2-8 9-4.6-.8-8-4-8-9V7l8-4z"/><path d="M8.5 9.5L12 15.5l3.5-6"/></svg>'
-      };
+      return mk('vless', 'VL', reality ? 'VLESS Reality' : 'VLESS');
     }
-    if (raw.startsWith('vmess://')) {
-      return {
-        key: 'vmess', short: 'VM', label: 'VMess',
-        bg: 'linear-gradient(135deg,#db2777,#f472b6)', fg: '#fff',
-        svg: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7l3.5 10L12 9.5l4.5 7.5L20 7"/></svg>'
-      };
-    }
-    if (raw.startsWith('trojan://')) {
-      return {
-        key: 'trojan', short: 'TR', label: 'Trojan',
-        bg: 'linear-gradient(135deg,#e11d48,#fb7185)', fg: '#fff',
-        svg: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="12" r="3.8"/><path d="M12.3 12H21M17.5 12v3M20.5 12v2.2"/></svg>'
-      };
-    }
-    if (raw.startsWith('ss://')) {
-      return {
-        key: 'ss', short: 'SS', label: 'Shadowsocks',
-        bg: 'linear-gradient(135deg,#f59e0b,#f97316)', fg: '#fff',
-        svg: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M2.5 11.4l18.2-7.1c.8-.3 1.6.4 1.3 1.3L16.3 21c-.3.8-1.3 1-1.9.3l-4.2-4.8-3.2 2.4c-.5.4-1.2.1-1.2-.6v-3.2l11.2-7.9-12.5 6.4-2-.9c-.8-.3-.8-1.4 0-1.3z"/></svg>'
-      };
-    }
-    if (raw.startsWith('hysteria2://') || raw.startsWith('hy2://')) {
-      return {
-        key: 'hy2', short: 'H2', label: 'Hysteria2',
-        bg: 'linear-gradient(135deg,#0891b2,#22d3ee)', fg: '#fff',
-        svg: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.1 0l2.8-2.8a5 5 0 0 0-7.1-7.1L11.3 4.6"/><path d="M14 11a5 5 0 0 0-7.1 0L4.1 13.8a5 5 0 0 0 7.1 7.1l1.5-1.5"/></svg>'
-      };
-    }
-    if (raw.startsWith('tuic://')) {
-      return {
-        key: 'tuic', short: 'TU', label: 'TUIC',
-        bg: 'linear-gradient(135deg,#0d9488,#2dd4bf)', fg: '#fff',
-        svg: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5h13l-3-3M20 15.5H7l3 3"/></svg>'
-      };
-    }
-    if (raw.startsWith('anytls://')) {
-      return {
-        key: 'anytls', short: 'AT', label: 'AnyTLS',
-        bg: 'linear-gradient(135deg,#10b981,#34d399)', fg: '#fff',
-        svg: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 9-8 9-8-9 8-9z"/><path d="M8 7.5l8 9M16 7.5l-8 9"/></svg>'
-      };
-    }
-    if (raw.startsWith('naive+https://') || raw.startsWith('naive+quic://') || raw.startsWith('naive://')) {
-      return {
-        key: 'naive', short: 'NV', label: 'NaiveProxy',
-        bg: 'linear-gradient(135deg,#475569,#64748b)', fg: '#fff',
-        svg: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h14l-3-3M20 15H6l3 3"/></svg>'
-      };
-    }
-    if (raw.startsWith('tg://')) {
-      return {
-        key: 'mtproto', short: 'TG', label: 'MTProto',
-        bg: 'linear-gradient(135deg,#0284c7,#38bdf8)', fg: '#fff',
-        svg: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M21.2 4.3L3.2 11.2c-1 .4-.9 1.8.1 2l4.5 1.4 1.7 5.3c.3.9 1.4 1.1 2 .4l2.5-2.6 4.7 3.5c.8.6 1.9.1 2.1-.8l2.5-14.6c.2-1-.8-1.9-2.1-1.5z"/></svg>'
-      };
-    }
-    if (raw.startsWith('wireguard://')) {
-      return {
-        key: 'wg', short: 'WG', label: 'WireGuard',
-        bg: 'linear-gradient(135deg,#991b1b,#dc2626)', fg: '#fff',
-        svg: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a8.5 8.5 0 1 1-7.4 4.3"/><path d="M12 6.8a5.2 5.2 0 1 1-4.5 2.6"/><path d="M12 10a2.2 2.2 0 1 1-2.2 2.2"/><circle cx="12" cy="12" r="1" fill="currentColor"/></svg>'
-      };
-    }
-    if (raw.startsWith('ssh://')) {
-      return {
-        key: 'ssh', short: 'SH', label: 'SSH',
-        bg: 'linear-gradient(135deg,#4338ca,#6366f1)', fg: '#fff',
-        svg: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7.5 10l3 2.3-3 2.2M12.5 14.5h4"/></svg>'
-      };
-    }
+    if (raw.startsWith('vmess://')) return mk('vmess', 'VM', 'VMess');
+    if (raw.startsWith('trojan://')) return mk('trojan', 'TR', 'Trojan');
+    if (raw.startsWith('ss://')) return mk('ss', 'SS', 'Shadowsocks');
+    if (raw.startsWith('hysteria2://') || raw.startsWith('hy2://')) return mk('hy2', 'H2', 'Hysteria2');
+    if (raw.startsWith('tuic://')) return mk('tuic', 'TU', 'TUIC');
+    if (raw.startsWith('anytls://')) return mk('anytls', 'AT', 'AnyTLS');
+    if (raw.startsWith('naive+https://') || raw.startsWith('naive+quic://') || raw.startsWith('naive://')) return mk('naive', 'NV', 'NaiveProxy');
+    if (raw.startsWith('tg://')) return mk('mtproto', 'TG', 'MTProto');
+    if (raw.startsWith('wireguard://')) return mk('wg', 'WG', 'WireGuard');
+    if (raw.startsWith('ssh://')) return mk('ssh', 'SH', 'SSH');
     return {
       key: 'link', short: 'LN', label: 'Proxy',
       bg: 'linear-gradient(135deg,#334155,#64748b)', fg: '#fff',
@@ -214,31 +167,11 @@
   }
 
   const fileProtoMeta = {
-    wireguard: {
-      title: 'WireGuard',
-      bg: 'linear-gradient(135deg,#991b1b,#dc2626)',
-      svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a8.5 8.5 0 1 1-7.4 4.3"/><path d="M12 6.8a5.2 5.2 0 1 1-4.5 2.6"/><path d="M12 10a2.2 2.2 0 1 1-2.2 2.2"/><circle cx="12" cy="12" r="1" fill="#fff"/></svg>',
-    },
-    amneziawg: {
-      title: 'AmneziaWG',
-      bg: 'linear-gradient(135deg,#881337,#be123c)',
-      svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a8.5 8.5 0 1 1-7.4 4.3"/><path d="M12 6.8a5.2 5.2 0 1 1-4.5 2.6"/><circle cx="12" cy="12" r="1.4" fill="#fff"/></svg>',
-    },
-    openvpn: {
-      title: 'OpenVPN',
-      bg: 'linear-gradient(135deg,#ea580c,#f59e0b)',
-      svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="10" r="4"/><path d="M12 14v7M9 21h6"/></svg>',
-    },
-    gre: {
-      title: 'GRE Tunnel',
-      bg: 'linear-gradient(135deg,#3b82f6,#6366f1)',
-      svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>',
-    },
-    ikev2: {
-      title: 'IKEv2',
-      bg: 'linear-gradient(135deg,#059669,#34d399)',
-      svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 5-3.4 8.2-8 9-4.6-.8-8-4-8-9V7l8-4z"/><path d="M12 8v4l2.5 2"/></svg>',
-    },
+    wireguard: { title: 'WireGuard', bg: 'rgba(7,15,29,0.72)', svg: protoImgHtml('wg', 'WireGuard') },
+    amneziawg: { title: 'AmneziaWG', bg: 'rgba(7,15,29,0.72)', svg: protoImgHtml('amneziawg', 'AmneziaWG') },
+    openvpn: { title: 'OpenVPN', bg: 'rgba(7,15,29,0.72)', svg: protoImgHtml('openvpn', 'OpenVPN') },
+    gre: { title: 'GRE Tunnel', bg: 'rgba(7,15,29,0.72)', svg: protoImgHtml('gre', 'GRE Tunnel') },
+    ikev2: { title: 'IKEv2', bg: 'rgba(7,15,29,0.72)', svg: protoImgHtml('ikev2', 'IKEv2') },
     other: {
       title: 'Config Files',
       bg: 'linear-gradient(135deg,#334155,#64748b)',
@@ -286,15 +219,18 @@
       } catch (e) { /* ignore */ }
       try {
         const nativeIcons = [
-          { match: 'l2tp', bg: 'linear-gradient(135deg,#2563eb,#60a5fa)', svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.1 0l2.8-2.8a5 5 0 0 0-7.1-7.1L11.3 4.6"/><path d="M14 11a5 5 0 0 0-7.1 0L4.1 13.8a5 5 0 0 0 7.1 7.1l1.5-1.5"/></svg>' },
-          { match: 'pptp', bg: 'linear-gradient(135deg,#1d4ed8,#3b82f6)', svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.1 0l2.8-2.8a5 5 0 0 0-7.1-7.1L11.3 4.6"/><path d="M14 11a5 5 0 0 0-7.1 0L4.1 13.8a5 5 0 0 0 7.1 7.1l1.5-1.5"/></svg>' },
-          { match: 'openconnect', bg: 'linear-gradient(135deg,#0891b2,#22d3ee)', svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 5-3.4 8.2-8 9-4.6-.8-8-4-8-9V7l8-4z"/><path d="M9 12l2 2 4-4"/></svg>' },
-          { match: 'sstp', bg: 'linear-gradient(135deg,#4f46e5,#818cf8)', svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>' },
-          { match: 'ikev2', bg: 'linear-gradient(135deg,#059669,#34d399)', svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 5-3.4 8.2-8 9-4.6-.8-8-4-8-9V7l8-4z"/><path d="M12 8v4l2.5 2"/></svg>' },
-          { match: 'mtproto', bg: 'linear-gradient(135deg,#0284c7,#38bdf8)', svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="#fff"><path d="M21.2 4.3L3.2 11.2c-1 .4-.9 1.8.1 2l4.5 1.4 1.7 5.3c.3.9 1.4 1.1 2 .4l2.5-2.6 4.7 3.5c.8.6 1.9.1 2.1-.8l2.5-14.6c.2-1-.8-1.9-2.1-1.5z"/></svg>' },
-          { match: 'ssh', bg: 'linear-gradient(135deg,#4338ca,#6366f1)', svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7.5 10l3 2.3-3 2.2M12.5 14.5h4"/></svg>' },
-          { match: 'openvpn', bg: 'linear-gradient(135deg,#ea580c,#f59e0b)', svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="10" r="4"/><path d="M12 14v7M9 21h6"/></svg>' },
-          { match: 'softether', bg: 'linear-gradient(135deg,#16a34a,#4ade80)', svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>' },
+          { match: 'l2tp', bg: 'rgba(7,15,29,0.72)', svg: protoImgHtml('l2tp', 'L2TP') },
+          { match: 'pptp', bg: 'rgba(7,15,29,0.72)', svg: protoImgHtml('pptp', 'PPTP') },
+          { match: 'openconnect', bg: 'rgba(7,15,29,0.72)', svg: protoImgHtml('openconnect', 'OpenConnect') },
+          { match: 'sstp', bg: 'rgba(7,15,29,0.72)', svg: protoImgHtml('sstp', 'SSTP') },
+          { match: 'ikev2', bg: 'rgba(7,15,29,0.72)', svg: protoImgHtml('ikev2', 'IKEv2') },
+          { match: 'mtproto', bg: 'rgba(7,15,29,0.72)', svg: protoImgHtml('mtproto', 'MTProto') },
+          { match: 'ssh', bg: 'rgba(7,15,29,0.72)', svg: protoImgHtml('ssh', 'SSH') },
+          { match: 'openvpn', bg: 'rgba(7,15,29,0.72)', svg: protoImgHtml('openvpn', 'OpenVPN') },
+          { match: 'softether', bg: 'rgba(7,15,29,0.72)', svg: protoImgHtml('softether', 'SoftEther') },
+          { match: 'amnezia', bg: 'rgba(7,15,29,0.72)', svg: protoImgHtml('amneziawg', 'AmneziaWG') },
+          { match: 'wireguard', bg: 'rgba(7,15,29,0.72)', svg: protoImgHtml('wg', 'WireGuard') },
+          { match: 'gre', bg: 'rgba(7,15,29,0.72)', svg: protoImgHtml('gre', 'GRE') },
         ];
         const buckets = { wireguard: [], amneziawg: [], openvpn: [], gre: [], ikev2: [], other: [] };
         const extractLink = (a) => {
@@ -329,8 +265,6 @@
               badge.className = 'sub-proto-badge';
               badge.style.background = hit.bg;
               badge.style.color = '#fff';
-              badge.style.width = '30px';
-              badge.style.height = '30px';
               badge.innerHTML = hit.svg;
               h.insertBefore(badge, h.firstChild);
             }
@@ -350,9 +284,10 @@
           }
           const links = Array.from(card.querySelectorAll('a.sub-config-btn')).map(extractLink).filter(x => x.url);
           if ((fields.length > 0 || links.length > 0) && !card.querySelector('.sub-smart-dl-bar')) {
+            card.classList.add('sub-card-compact');
             const bar = document.createElement('div');
             bar.className = 'sub-actions sub-smart-dl-bar';
-            bar.style.marginTop = '8px';
+            bar.style.marginTop = '2px';
             bar.style.gap = '6px';
             const title = (h ? h.textContent : 'Connection Info').trim();
             if (fields.length > 0) {
@@ -360,6 +295,8 @@
               infoBtn.type = 'button';
               infoBtn.className = links.length > 0 ? 'sub-btn' : 'sub-btn sub-btn-primary';
               infoBtn.style.flex = '1';
+              infoBtn.style.minHeight = '30px';
+              infoBtn.style.fontSize = '11px';
               infoBtn.style.display = 'inline-flex';
               infoBtn.style.alignItems = 'center';
               infoBtn.style.justifyContent = 'center';
@@ -373,6 +310,8 @@
               btn.type = 'button';
               btn.className = 'sub-btn sub-btn-primary';
               btn.style.flex = '1';
+              btn.style.minHeight = '30px';
+              btn.style.fontSize = '11px';
               btn.textContent = '↓ ' + dlLabel + (links.length > 1 ? ' (' + links.length + ')' : '');
               btn.addEventListener('click', () => this.handleProtocolDownload(title, links));
               bar.appendChild(btn);
@@ -392,11 +331,9 @@
           const left = document.createElement('div');
           left.className = 'sub-config-group-id';
           const badge = document.createElement('span');
-          badge.className = 'sub-proto-badge';
+          badge.className = 'sub-proto-badge sub-proto-badge-sm';
           badge.style.background = meta.bg;
           badge.style.color = '#fff';
-          badge.style.width = '28px';
-          badge.style.height = '28px';
           badge.innerHTML = meta.svg;
           const name = document.createElement('span');
           name.className = 'sub-config-group-title';
