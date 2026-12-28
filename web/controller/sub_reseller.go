@@ -84,6 +84,17 @@ func loadUsernamesMap(db *gorm.DB) map[int]string {
 	return out
 }
 
+func loadPanelOwnerIDs(db *gorm.DB) map[int]bool {
+	ownerIDs := map[int]bool{}
+	var admins []model.User
+	if err := db.Select("id").Where("is_super_admin = ? OR is_panel_owner = ?", true, true).Find(&admins).Error; err == nil {
+		for _, u := range admins {
+			ownerIDs[u.Id] = true
+		}
+	}
+	return ownerIDs
+}
+
 func listSubResellersHandler(c *gin.Context) {
 	db := database.GetDB()
 	if db == nil {
@@ -101,13 +112,7 @@ func listSubResellersHandler(c *gin.Context) {
 		return
 	}
 	names := loadUsernamesMap(db)
-	ownerIDs := map[int]bool{}
-	var admins []model.User
-	if err := db.Select("id").Where("is_super_admin = ? OR is_panel_owner = ?", true, true).Find(&admins).Error; err == nil {
-		for _, u := range admins {
-			ownerIDs[u.Id] = true
-		}
-	}
+	ownerIDs := loadPanelOwnerIDs(db)
 	type subResellerRow struct {
 		model.OwnerWallet
 		OwnerUsername  string `json:"ownerUsername"`
@@ -401,6 +406,7 @@ func listSubResellerAuditHandler(c *gin.Context) {
 		return
 	}
 	names := loadUsernamesMap(db)
+	ownerIDs := loadPanelOwnerIDs(db)
 	type auditRow struct {
 		model.ResellerAuditEvent
 		ActorUsername  string `json:"actorUsername"`
@@ -409,10 +415,21 @@ func listSubResellerAuditHandler(c *gin.Context) {
 	}
 	out := make([]auditRow, 0, len(rows))
 	for _, r := range rows {
+		if ownerIDs[r.TargetUserID] {
+			continue
+		}
+		actorName := names[r.ActorUserID]
+		if ownerIDs[r.ActorUserID] {
+			actorName = "—"
+		}
+		parentName := names[r.ParentUserID]
+		if ownerIDs[r.ParentUserID] {
+			parentName = "—"
+		}
 		out = append(out, auditRow{
 			ResellerAuditEvent: r,
-			ActorUsername:      names[r.ActorUserID],
-			ParentUsername:     names[r.ParentUserID],
+			ActorUsername:      actorName,
+			ParentUsername:     parentName,
 			TargetUsername:     names[r.TargetUserID],
 		})
 	}
