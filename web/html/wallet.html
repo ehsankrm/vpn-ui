@@ -335,7 +335,7 @@
             </div>
             <div v-if="expandedTiers[tier.id]" @click.stop style="display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin-top:6px;padding-top:8px;border-top:1px solid rgba(44,57,80,0.65);width:100%;">
               <span v-if="!tier.groups || !tier.groups.length" style="font-size:11px;opacity:.6;width:100%;">{{ i18n "pages.wallet.noGroupsLinked" }}</span>
-              <a-tag v-for="g in tier.groups" :key="g.id" color="blue" style="margin:0;">[[ g.name ]] (#[[ g.id ]])</a-tag>
+              <a-tag v-for="g in tier.groups" :key="g.id" color="blue" style="margin:0;">[[ g.name ]]</a-tag>
               <div style="display:flex;gap:6px;width:100%;justify-content:center;margin-top:4px;">
                 <a-button size="small" icon="edit" @click.stop="openEditTier(tier)">{{ i18n "edit" }}</a-button>
                 <a-button size="small" type="danger" icon="delete" @click.stop="deleteTier(tier)">{{ i18n "delete" }}</a-button>
@@ -396,7 +396,7 @@
           <div v-if="expandedTiers[tier.id]" class="wl-tier-groups">
             <span style="font-size:11.5px;opacity:.75;margin-inline-end:6px;">{{ i18n "pages.wallet.linkedGroups" }}:</span>
             <span v-if="!tier.groups || !tier.groups.length" style="font-size:11.5px;opacity:.6;">{{ i18n "pages.wallet.noGroupsLinked" }}</span>
-            <a-tag v-for="g in tier.groups" :key="g.id" color="blue">[[ g.name ]] (#[[ g.id ]])</a-tag>
+            <a-tag v-for="g in tier.groups" :key="g.id" color="blue">[[ g.name ]]</a-tag>
           </div>
         </div>
         </template>
@@ -478,7 +478,7 @@
               <label class="wl-label">{{ i18n "pages.wallet.linkedGroups" }}</label>
               <div style="max-height:110px;overflow-y:auto;border:1px solid #2c3950;border-radius:8px;padding:6px 8px;">
                 <a-checkbox-group v-model="newTier.groupIds" style="display:flex;flex-direction:column;gap:6px;width:100%;">
-                  <a-checkbox v-for="g in walletGroups" :key="'nt-g-' + g.id" :value="g.id" style="margin:0;width:100%;">[[ g.name ]] (#[[ g.id ]])</a-checkbox>
+                  <a-checkbox v-for="g in walletGroups" :key="'nt-g-' + g.id" :value="g.id" style="margin:0;width:100%;">[[ g.name ]]</a-checkbox>
                 </a-checkbox-group>
               </div>
             </div>
@@ -490,7 +490,7 @@
             <div class="wl-field">
               <label class="wl-label">Target User (Admin / Reseller / Sub-Reseller)</label>
               <a-select v-model="customPriceForm.ownerUserId" @change="loadCustomPriceRows" show-search option-filter-prop="children" placeholder="Select User" style="width:100%;">
-                <a-select-option v-for="u in ownerOptions" :key="'cp-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
+                <a-select-option v-for="u in ownerOptions" :key="'cp-u-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
               </a-select>
             </div>
             <div class="wl-field">
@@ -543,7 +543,7 @@
             <div class="wl-field">
               <label class="wl-label">Target User</label>
               <a-select v-model="adminTopup.ownerUserId" @change="onAdminTopupOwnerChange" show-search option-filter-prop="children" style="width:100%;">
-                <a-select-option v-for="u in ownerOptions" :key="'at-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]]) — [[ fmtNum(u.availableBalance) ]] [[ currencyLabel(u.currency || globalCurrency) ]]</a-select-option>
+                <a-select-option v-for="u in ownerOptions" :key="'at-u-' + u.id" :value="u.id">[[ u.username ]] — [[ fmtNum(u.availableBalance) ]] [[ currencyLabel(u.currency || globalCurrency) ]]</a-select-option>
               </a-select>
             </div>
             <div class="wl-field">
@@ -588,7 +588,7 @@
             <div class="wl-field">
               <label class="wl-label">Account / Owner</label>
               <a-select v-model="ownerLimitsForm.ownerUserId" show-search option-filter-prop="children" style="width:100%;">
-                <a-select-option v-for="u in ownerOptions" :key="'ol-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
+                <a-select-option v-for="u in ownerOptions" :key="'ol-u-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
               </a-select>
             </div>
             <div class="wl-field">
@@ -619,7 +619,7 @@
             <div style="flex:1;max-height:225px;overflow-y:auto;padding-right:4px;border:1px solid rgba(44,57,80,0.55);border-radius:10px;padding:8px;background:rgba(15,23,42,0.35);">
               <div v-if="!pendingRequests.length" style="font-size:12px;opacity:.65;padding:8px 0;text-align:center;">No pending top-up requests.</div>
               <div v-for="r in pendingRequests" :key="r.id" style="border:1px solid #2c3950;border-radius:10px;padding:10px;margin-bottom:6px;font-size:12px;background:rgba(10,18,34,0.45);">
-                <div>Owner #[[ r.ownerUserId ]] — <b>[[ fmtShort(r.amount) ]]</b> ([[ r.durationDays ]]d)</div>
+                <div><b>[[ userNameById(r.ownerUserId) ]]</b> — <b>[[ fmtShort(r.amount) ]]</b> ([[ r.durationDays ]]d)</div>
                 <div v-if="r.trackingCode" style="opacity:.8;">Tracking: [[ r.trackingCode ]]</div>
                 <div v-if="r.note" style="margin-top:4px;white-space:pre-wrap;color:#cbd5e1;background:rgba(15,23,42,0.55);border-radius:6px;padding:6px 8px;">[[ r.note ]]</div>
                 <div v-if="r.receiptData" style="margin-top:6px;">
@@ -648,7 +648,6 @@
         <a-table :data-source="ownerOptions" :columns="ownerOverviewColumns" row-key="id" :scroll="{ x: 780 }" :pagination="{ pageSize: 10 }" size="small">
           <template slot="owUser" slot-scope="text, record">
             <span style="font-weight:700;color:#eef3f9;">[[ record.username ]]</span>
-            <span style="opacity:.6;font-size:11px;margin-inline-start:4px;">(#[[ record.id ]])</span>
             <span v-if="record.parentUserId > 0" class="wl-tag wl-tag-blue" style="margin-inline-start:6px;font-size:10px;">Sub of [[ userNameById(record.parentUserId) ]]</span>
           </template>
           <template slot="owAvail" slot-scope="text, record">
@@ -714,7 +713,7 @@
             <div class="wl-field">
               <label class="wl-label">Reseller / نماینده</label>
               <a-select v-model="policyForm.ownerId" @change="onPolicyOwnerChange" allow-clear show-search option-filter-prop="children" :placeholder="selectPlaceholder" style="width:100%;">
-                <a-select-option v-for="u in ownerOptions" :key="'pol-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
+                <a-select-option v-for="u in ownerOptions" :key="'pol-u-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
               </a-select>
             </div>
             <div class="wl-field">
@@ -762,7 +761,7 @@
               <label class="wl-label">Allowed Groups / گروه‌های مجاز</label>
               <div v-if="walletGroups && walletGroups.length > 0" style="max-height:110px;overflow-y:auto;border:1px solid #2c3950;border-radius:8px;padding:6px 8px;">
                 <a-checkbox-group v-model="policyForm.allowedGroupIds" style="display:flex;flex-direction:column;gap:6px;width:100%;">
-                  <a-checkbox v-for="g in walletGroups" :key="'pol-g-' + g.id" :value="g.id" style="margin:0;width:100%;">[[ g.name ]] (#[[ g.id ]])</a-checkbox>
+                  <a-checkbox v-for="g in walletGroups" :key="'pol-g-' + g.id" :value="g.id" style="margin:0;width:100%;">[[ g.name ]]</a-checkbox>
                 </a-checkbox-group>
               </div>
               <div v-else style="font-size:11.5px;color:#9db0ca;">No groups found.</div>
@@ -794,14 +793,14 @@
             <div v-if="isPanelOwner" class="wl-field">
               <label class="wl-label">Parent Reseller / نماینده والد</label>
               <a-select v-model="subForm.parentUserId" @change="onSubParentChange" allow-clear show-search option-filter-prop="children" :placeholder="selectPlaceholder" style="width:100%;">
-                <a-select-option v-for="u in ownerOptions" :key="'srp-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]]) — [[ fmtNum(u.availableBalance) ]] [[ currencyLabel(u.currency || globalCurrency) ]]</a-select-option>
+                <a-select-option v-for="u in ownerOptions" :key="'srp-u-' + u.id" :value="u.id">[[ u.username ]] — [[ fmtNum(u.availableBalance) ]] [[ currencyLabel(u.currency || globalCurrency) ]]</a-select-option>
               </a-select>
             </div>
             <div class="wl-field">
               <label class="wl-label">Sub-Reseller User / کاربر زیرنماینده</label>
               <a-select v-model="subForm.childUserId" show-search option-filter-prop="children" :placeholder="selectPlaceholder" style="width:100%;">
                 <a-select-option value="__new__">➕ Create Sub-Reseller / ساخت کاربر جدید</a-select-option>
-                <a-select-option v-for="u in ownerOptions" :key="'src-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
+                <a-select-option v-for="u in ownerOptions" :key="'src-u-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
               </a-select>
             </div>
             <div v-if="subForm.childUserId === '__new__'" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px;border-radius:8px;border:1px dashed rgba(58,211,186,0.45);background:rgba(0,135,113,0.08);">
@@ -819,7 +818,7 @@
               <div v-if="subFormAvailableGroups && subFormAvailableGroups.length > 0" style="max-height:110px;overflow-y:auto;border:1px solid #2c3950;border-radius:8px;padding:6px 8px;">
                 <a-checkbox-group v-model="subForm.groupIds" style="display:flex;flex-direction:column;gap:6px;width:100%;">
                   <a-checkbox v-for="g in subFormAvailableGroups" :key="'sr-g-' + g.id" :value="g.id" style="margin:0;width:100%;">
-                    [[ g.name ]] (#[[ g.id ]])
+                    [[ g.name ]]
                     <span v-if="subParentAllowedSet[g.id]" style="color:#3ad3ba;font-size:10.5px;margin-inline-start:4px;">✓ مجاز</span>
                   </a-checkbox>
                 </a-checkbox-group>
@@ -883,7 +882,7 @@
             <div v-if="isPanelOwner" class="wl-field">
               <label class="wl-label">From Reseller / از نماینده</label>
               <a-select v-model="transferForm.parentUserId" @change="onTransferParentChange" allow-clear show-search option-filter-prop="children" :placeholder="selectPlaceholder" style="width:100%;">
-                <a-select-option v-for="u in ownerOptions" :key="'trp-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]]) — [[ fmtNum(u.availableBalance) ]] [[ currencyLabel(u.currency || globalCurrency) ]]</a-select-option>
+                <a-select-option v-for="u in ownerOptions" :key="'trp-u-' + u.id" :value="u.id">[[ u.username ]] — [[ fmtNum(u.availableBalance) ]] [[ currencyLabel(u.currency || globalCurrency) ]]</a-select-option>
               </a-select>
             </div>
             <div style="padding:7px 10px;border-radius:8px;border:1px solid rgba(58,211,186,0.3);background:rgba(0,135,113,0.1);display:flex;align-items:center;justify-content:space-between;font-size:12px;">
@@ -893,7 +892,7 @@
             <div class="wl-field">
               <label class="wl-label">To Sub-Reseller / به زیرنماینده</label>
               <a-select v-model="transferForm.childId" allow-clear show-search option-filter-prop="children" :placeholder="transferTargetPlaceholder" style="width:100%;">
-                <a-select-option v-for="u in transferTargetOptions" :key="'trc-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
+                <a-select-option v-for="u in transferTargetOptions" :key="'trc-u-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
               </a-select>
               <div v-if="transferForm.parentUserId && transferTargetOptions.length === 0" style="font-size:11px;color:#ffa031;margin-top:2px;">
                 این نماینده هنوز زیرنماینده‌ای ندارد.
@@ -937,7 +936,6 @@
             <a-table :data-source="subResellers" :columns="subColumns" row-key="ownerUserId" size="small" :pagination="{ pageSize: 10 }" :scroll="{ x: 700 }">
               <template slot="subOwner" slot-scope="text, record">
                 <span style="font-weight:700;color:#eef3f9;">[[ record.ownerUsername || userNameById(record.ownerUserId) ]]</span>
-                <span style="opacity:.55;font-size:11px;margin-inline-start:4px;">(#[[ record.ownerUserId ]])</span>
               </template>
               <template slot="subParent" slot-scope="text, record">
                 <span v-if="record.parentUserId > 0" class="wl-tag wl-tag-blue" style="font-size:11px;">[[ record.parentUsername || userNameById(record.parentUserId) ]]</span>
@@ -1173,7 +1171,7 @@
           <a-form-item label='{{ i18n "pages.wallet.linkedGroups" }}'>
             <div style="max-height:150px;overflow-y:auto;border:1px solid #2c3950;border-radius:8px;padding:8px;">
               <a-checkbox-group v-model="editTier.groupIds" style="display:flex;flex-direction:column;gap:6px;width:100%;">
-                <a-checkbox v-for="g in walletGroups" :key="'et-g-' + g.id" :value="g.id" style="margin:0;width:100%;">[[ g.name ]] (#[[ g.id ]])</a-checkbox>
+                <a-checkbox v-for="g in walletGroups" :key="'et-g-' + g.id" :value="g.id" style="margin:0;width:100%;">[[ g.name ]]</a-checkbox>
               </a-checkbox-group>
             </div>
           </a-form-item>
@@ -1527,7 +1525,7 @@
       },
       groupNameById(gid) {
         const g = (this.walletGroups || []).find(x => Number(x.id) === Number(gid));
-        return g ? (g.name + ' (#' + g.id + ')') : ('#' + gid);
+        return g ? g.name : ('Group ' + gid);
       },
       fmtKbps(kbps) {
         const n = Number(kbps) || 0;

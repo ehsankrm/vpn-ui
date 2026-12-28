@@ -51,21 +51,34 @@ func (ActivityService) SetPaymentReminders(user *model.User, enabled bool) error
 		WHERE id=?`, enabled, enabled, user.Id).Error
 }
 
-func (ActivityService) ConfirmPayment(user *model.User, revision int64) error {
+func (ActivityService) resolvePayment(user *model.User, revision int64, status string) error {
 	if !user.Can(model.PermAccessInbounds) || revision <= 0 {
 		return gorm.ErrRecordNotFound
 	}
-	// Authorize and confirm the exact displayed revision in one write, so an
-	// newer billable change cannot be approved from a stale tab.
-	result := database.GetDB().Exec(`UPDATE panel_payment_reminders
-		SET confirmed_at=?, confirmed_by=? WHERE revision=? AND confirmed_at=0 AND actor_id=?
-		AND EXISTS (SELECT 1 FROM users WHERE id=? AND enable AND payment_reminders AND ? >= payment_reminder_start_revision)`,
-		time.Now().UnixMilli(), user.Id, revision, user.Id, user.Id, revision)
-	if result.Error != nil {
-		return result.Error
+	if status != "paid" && status != "free" {
+		status = "paid"
 	}
-	if result.RowsAffected != 1 {
-		return gorm.ErrRecordNotFound
-	}
-	return nil
+	return database.GetDB().Transaction(func(tx *gorm.DB) error {
+		// Authorize and confirm the exact displayed revision in one write, so an
+		// newer billable change cannot be approved from a stale tab.
+		result := tx.Exec(`UPDATE panel_payment_reminders
+			SET confirmed_at=?, confirmed_by=?, status=? WHERE revision=? AND confirmed_at=0 AND actor_id=?
+			AND EXISTS (SELECT 1 FROM users WHERE id=? AND enable AND payment_reminders AND ? >= payment_reminder_start_revision)`,
+			time.Now().UnixMilli(), user.Id, status, revision, user.Id, user.Id, revision)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		return tx.Exec(`UPDATE account_events SET payment_status=? WHERE id=?`, status, revision).Error
+	})
+}
+
+func (a ActivityService) ConfirmPayment(user *model.User, revision int64) error {
+	return a.resolvePayment(user, revision, "paid")
+}
+
+func (a ActivityService) MarkPaymentFree(user *model.User, revision int64) error {
+	return a.resolvePayment(user, revision, "free")
 }

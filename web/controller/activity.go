@@ -460,6 +460,22 @@ func registerPaymentReminderRoutes(g *gin.RouterGroup) {
 		}
 		pureJsonMsg(c, http.StatusOK, true, I18nWeb(c, "pages.activity.paymentRecorded"))
 	})
+	g.POST("/free", func(c *gin.Context) {
+		var input struct{ ID int64 }
+		if !bindActivity(c, &input) {
+			return
+		}
+		err := activityService.MarkPaymentFree(session.GetLoginUser(c), input.ID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			pureJsonMsg(c, http.StatusOK, false, I18nWeb(c, "pages.activity.paymentUnavailable"))
+			return
+		}
+		if err != nil {
+			jsonMsg(c, "", err)
+			return
+		}
+		pureJsonMsg(c, http.StatusOK, true, I18nWeb(c, "pages.activity.paymentRecorded"))
+	})
 }
 
 func registerTrashRoutes(g *gin.RouterGroup) {

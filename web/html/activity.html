@@ -263,10 +263,16 @@
                 <a-button size="small" :disabled="busy" @click="hideEvent(row.id)">{{ i18n "pages.activity.hideEvent" }}</a-button>
               </td>
               <td v-if="mode === 'payments'">
-                <a-popconfirm @confirm="confirmPayment(row.id)" title='{{ i18n "pages.activity.confirmPaymentPrompt" }}'
-                  ok-text='{{ i18n "pages.activity.confirmPayment" }}' cancel-text='{{ i18n "cancel" }}'>
-                  <a-button size="small" type="primary" :disabled="busy">{{ i18n "pages.activity.confirmPayment" }}</a-button>
-                </a-popconfirm>
+                <a-space :size="6" wrap>
+                  <a-popconfirm @confirm="confirmPayment(row.id)" title='{{ i18n "pages.activity.confirmPaymentPrompt" }}'
+                    ok-text='{{ i18n "pages.activity.confirmPayment" }}' cancel-text='{{ i18n "cancel" }}'>
+                    <a-button size="small" type="primary" :disabled="busy">{{ i18n "pages.activity.confirmPayment" }}</a-button>
+                  </a-popconfirm>
+                  <a-popconfirm @confirm="markPaymentFree(row.id)" title='آیا این مورد به عنوان حساب رایگان ثبت شود؟ / Mark as free?'
+                    ok-text='رایگان / Free' cancel-text='{{ i18n "cancel" }}'>
+                    <a-button size="small" :disabled="busy">رایگان / Free</a-button>
+                  </a-popconfirm>
+                </a-space>
               </td>
               {{ if .perms.editClient }}
               <td v-if="clientThreshold">
@@ -634,6 +640,18 @@
         this.busy = true;
         try {
           await panelActivityWrite('payments/confirm', { id });
+          await this.load();
+          if (!this.rows.length && this.cursors.length > 1) await this.move(false);
+          window.dispatchEvent(new Event('panel-activity-refresh'));
+        } finally {
+          this.busy = false;
+        }
+      },
+      async markPaymentFree(id) {
+        if (this.busy) return;
+        this.busy = true;
+        try {
+          await panelActivityWrite('payments/free', { id });
           await this.load();
           if (!this.rows.length && this.cursors.length > 1) await this.move(false);
           window.dispatchEvent(new Event('panel-activity-refresh'));

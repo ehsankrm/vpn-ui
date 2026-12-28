@@ -803,6 +803,7 @@ type AccountEvent struct {
 	AuditOperation string               `json:"-" gorm:"not null;default:''"`
 	ActorID        int                  `json:"-" gorm:"not null;default:0"`
 	Actor          string               `json:"actor,omitempty" gorm:"-"`
+	PaymentStatus  string               `json:"paymentStatus,omitempty" gorm:"not null;default:''"`
 	Details        *ClientChangeDetails `json:"details,omitempty" gorm:"serializer:json;type:text"`
 }
 

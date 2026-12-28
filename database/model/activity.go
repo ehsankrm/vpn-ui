@@ -99,8 +99,9 @@ type PanelPaymentReminder struct {
 	Revision    int64 `gorm:"not null"`
 	Kind        string
 	At          int64
-	ConfirmedAt int64 `gorm:"not null;default:0"`
-	ConfirmedBy int   `gorm:"not null;default:0"`
+	ConfirmedAt int64  `gorm:"not null;default:0"`
+	ConfirmedBy int    `gorm:"not null;default:0"`
+	Status      string `gorm:"not null;default:''"`
 }
 
 // PanelTrash stores private snapshots. The Activity API exposes only metadata.

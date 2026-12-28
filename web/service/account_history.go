@@ -52,10 +52,39 @@ func (s *AccountService) AccountHistory(user *model.User, email string, before i
 	if err != nil {
 		return nil, err
 	}
+	var pendingRev int64
+	_ = db.Table("panel_payment_reminders").
+		Select("revision").
+		Where("account_id = ? AND confirmed_at = 0", account.Id).
+		Scan(&pendingRev).Error
+
+	statusMap := map[int64]string{}
+	if len(rows) > 0 {
+		ids := make([]int64, 0, len(rows))
+		for _, r := range rows {
+			ids = append(ids, r.Id)
+		}
+		var statuses []struct {
+			Id            int64  `gorm:"column:id"`
+			PaymentStatus string `gorm:"column:payment_status"`
+		}
+		_ = db.Table("account_events").Select("id, payment_status").Where("id IN ?", ids).Scan(&statuses).Error
+		for _, st := range statuses {
+			if st.PaymentStatus != "" {
+				statusMap[st.Id] = st.PaymentStatus
+			}
+		}
+	}
+
 	for _, row := range rows {
+		status := statusMap[row.Id]
+		if status == "" && pendingRev > 0 && row.Id == pendingRev {
+			status = "pending"
+		}
 		out.Events = append(out.Events, model.AccountEvent{
 			Id: row.Id, AccountID: row.AccountID, Kind: row.Kind, At: row.At,
 			Changes: row.Changes, Details: row.Details, Actor: row.Actor,
+			PaymentStatus: status,
 		})
 	}
 	if len(out.Events) > accountHistoryPageSize {
