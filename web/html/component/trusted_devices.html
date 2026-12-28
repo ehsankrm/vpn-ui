@@ -3,6 +3,8 @@
   <section id="trusted-devices" :style="{maxWidth: '720px', margin: '16px auto', color: 'var(--text)'}">
     <a-card title='{{ i18n "trustedDevice.title" }}' :loading="loading" :class="themeClass">
       <a-alert v-if="error" type="error" :message="error" show-icon></a-alert>
+      <a-alert v-else-if="!loading && !policy" type="warning" message="Trusted devices policy is unavailable / اطلاعات دستگاه‌های مورد اعتماد در دسترس نیست." show-icon></a-alert>
+      <a-alert v-else-if="!loading && policy && !policy.enabled && !owner" type="info" message="Trusted devices is currently disabled by the panel owner / قابلیت دستگاه‌های مورد اعتماد توسط مدیر اصلی غیرفعال است." show-icon></a-alert>
       <template v-if="policy">
         <a-form v-if="owner" layout="vertical" @submit.prevent="save('policy', policyDraft)">
           <a-form-item label='{{ i18n "trustedDevice.enable" }}'><a-switch v-model="policyDraft.enabled"></a-switch></a-form-item>
@@ -129,12 +131,14 @@
       async load() {
         try {
           const data = await window.trustedDevicePanel.check(true);
-          if (!data.policy) return;
+          if (!data || !data.policy) return;
           const { owner, twoFactor, current, policy, preference, devices, now } = data;
-          Object.assign(this, { owner, twoFactor, current, policy, devices, now });
+          const safePref = preference || { idleOff: false, idleSeconds: policy.minSeconds || 60 };
+          const safeDevices = Array.isArray(devices) ? devices : [];
+          Object.assign(this, { owner: !!owner, twoFactor: !!twoFactor, current: current || '', policy, devices: safeDevices, now: now || 0 });
           this.policyDraft = { ...policy, applyExisting: false };
-          this.pref = { ...preference };
-          this.idleValue = (data.idle || preference.idleSeconds) / this.idleUnit;
+          this.pref = { ...safePref };
+          this.idleValue = (data.idle || safePref.idleSeconds || 60) / this.idleUnit;
         } catch (failure) {
           this.error = failure.response?.data?.msg || failure.message;
         } finally { this.loading = false; }
