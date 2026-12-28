@@ -287,7 +287,19 @@ func TransferWalletCredit(db *gorm.DB, in TransferWalletCreditInput) error {
 			childExp = &exp
 		}
 		if parentExp != nil {
-			if childExp == nil || childExp.After(*parentExp) {
+			if childExp == nil {
+				// Inherit parent's remaining expiry when caller leaves DurationDays = 0 (default/initial transfer).
+				exp := *parentExp
+				childExp = &exp
+				daysLeft := int(exp.Sub(now).Hours() / 24)
+				if exp.Sub(now)%((24)*time.Hour) > 0 {
+					daysLeft++
+				}
+				if daysLeft < 1 {
+					daysLeft = 1
+				}
+				in.DurationDays = daysLeft
+			} else if childExp.After(*parentExp) {
 				return ErrSubResellerExpiryEscalate
 			}
 		}

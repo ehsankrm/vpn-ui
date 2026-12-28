@@ -704,7 +704,7 @@
             <h4>1. {{ i18n "pages.subReseller.policyTitle" }}</h4>
             <div class="wl-field">
               <label class="wl-label">Reseller / نماینده</label>
-              <a-select v-model="policyForm.ownerId" show-search option-filter-prop="children" placeholder="Select reseller..." style="width:100%;">
+              <a-select v-model="policyForm.ownerId" @change="onPolicyOwnerChange" allow-clear show-search option-filter-prop="children" :placeholder="selectPlaceholder" style="width:100%;">
                 <a-select-option v-for="u in ownerOptions" :key="'pol-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
               </a-select>
             </div>
@@ -758,6 +758,21 @@
               </div>
               <div v-else style="font-size:11.5px;color:#9db0ca;">No groups found.</div>
             </div>
+            <div v-if="selectedPolicyOwnerObj" style="padding:8px 10px;border-radius:9px;border:1px solid rgba(148,163,184,0.22);background:rgba(15,23,42,0.38);font-size:11.5px;display:flex;flex-direction:column;gap:4px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;font-weight:700;color:#cbd5e1;">
+                <span>تنظیمات ذخیره‌شده / Saved Policy</span>
+                <span :style="{ color: selectedPolicyOwnerObj.canCreateResellers ? '#3ad3ba' : '#ffa031' }">[[ selectedPolicyOwnerObj.canCreateResellers ? 'ON' : 'OFF' ]]</span>
+              </div>
+              <div style="color:#9db0ca;">
+                Max Subs: <b style="color:#eef3f9;">[[ selectedPolicyOwnerObj.maxSubResellers || '∞' ]]</b>
+                &middot; Depth: <b style="color:#eef3f9;">[[ selectedPolicyOwnerObj.maxResellerDepth || '∞' ]]</b>
+                &middot; ↓/↑: <b style="color:#eef3f9;">[[ fmtKbps(selectedPolicyOwnerObj.maxDownloadKbps) ]] / [[ fmtKbps(selectedPolicyOwnerObj.maxUploadKbps) ]]</b>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:2px;">
+                <span v-if="!selectedPolicyOwnerObj.allowedGroupIds || !selectedPolicyOwnerObj.allowedGroupIds.length" style="color:#9db0ca;">All groups / محدودیت گروه ثبت نشده</span>
+                <span v-else v-for="gid in selectedPolicyOwnerObj.allowedGroupIds" :key="'pols-' + gid" class="wl-tag wl-tag-blue" style="font-size:10.5px;padding:1px 7px;">[[ groupNameById(gid) ]]</span>
+              </div>
+            </div>
             <div v-if="policySavedMsg" style="padding:6px 10px;border-radius:8px;background:rgba(58,211,186,0.14);border:1px solid rgba(58,211,186,0.45);color:#3ad3ba;font-size:12px;font-weight:600;text-align:center;">
               <a-icon type="check-circle" style="margin-inline-end:4px;"></a-icon>[[ policySavedMsg ]]
             </div>
@@ -769,13 +784,13 @@
             <h4><span v-if="isPanelOwner">2. </span>{{ i18n "pages.subReseller.createSubReseller" }}</h4>
             <div v-if="isPanelOwner" class="wl-field">
               <label class="wl-label">Parent Reseller / نماینده والد</label>
-              <a-select v-model="subForm.parentUserId" @change="onSubParentChange" show-search option-filter-prop="children" placeholder="Select parent reseller..." style="width:100%;">
+              <a-select v-model="subForm.parentUserId" @change="onSubParentChange" allow-clear show-search option-filter-prop="children" :placeholder="selectPlaceholder" style="width:100%;">
                 <a-select-option v-for="u in ownerOptions" :key="'srp-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]]) — [[ fmtNum(u.availableBalance) ]] [[ currencyLabel(u.currency || globalCurrency) ]]</a-select-option>
               </a-select>
             </div>
             <div class="wl-field">
               <label class="wl-label">Sub-Reseller User / کاربر زیرنماینده</label>
-              <a-select v-model="subForm.childUserId" show-search option-filter-prop="children" placeholder="Select user or create new..." style="width:100%;">
+              <a-select v-model="subForm.childUserId" show-search option-filter-prop="children" :placeholder="selectPlaceholder" style="width:100%;">
                 <a-select-option value="__new__">➕ Create Sub-Reseller / ساخت کاربر جدید</a-select-option>
                 <a-select-option v-for="u in ownerOptions" :key="'src-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
               </a-select>
@@ -792,9 +807,12 @@
             </div>
             <div class="wl-field">
               <label class="wl-label">Allowed Groups / گروه‌های مجاز</label>
-              <div v-if="walletGroups && walletGroups.length > 0" style="max-height:110px;overflow-y:auto;border:1px solid #2c3950;border-radius:8px;padding:6px 8px;">
+              <div v-if="subFormAvailableGroups && subFormAvailableGroups.length > 0" style="max-height:110px;overflow-y:auto;border:1px solid #2c3950;border-radius:8px;padding:6px 8px;">
                 <a-checkbox-group v-model="subForm.groupIds" style="display:flex;flex-direction:column;gap:6px;width:100%;">
-                  <a-checkbox v-for="g in walletGroups" :key="'sr-g-' + g.id" :value="g.id" style="margin:0;width:100%;">[[ g.name ]] (#[[ g.id ]])</a-checkbox>
+                  <a-checkbox v-for="g in subFormAvailableGroups" :key="'sr-g-' + g.id" :value="g.id" style="margin:0;width:100%;">
+                    [[ g.name ]] (#[[ g.id ]])
+                    <span v-if="subParentAllowedSet[g.id]" style="color:#3ad3ba;font-size:10.5px;margin-inline-start:4px;">✓ مجاز</span>
+                  </a-checkbox>
                 </a-checkbox-group>
               </div>
               <a-input v-else v-model="subForm.groupIdsText" placeholder="1, 2"></a-input>
@@ -839,6 +857,9 @@
                   <a-select-option v-for="cur in supportedCurrencies" :key="'sr-cur-' + cur" :value="cur">[[ cur ]]</a-select-option>
                 </a-select>
               </div>
+              <div v-if="subFormParentObj && subFormParentObj.maxTransferDays > 0" style="font-size:11px;color:#9db0ca;margin-top:2px;">
+                انقضای اعتبار اولیه به‌صورت خودکار حداکثر برابر انقضای والد ([[ subFormParentObj.maxTransferDays ]] روز) ثبت می‌شود.
+              </div>
               <div v-if="subForm.initialAmount > 0" style="font-size:11.5px;margin-top:2px;" :style="{ color: subFormExceedsParent ? '#ff5f56' : '#3ad3ba' }">
                 [[ fmtShortWithCur(subForm.initialAmount, subFormCurrency) ]]
                 <span v-if="subFormExceedsParent"> — اعتبار نماینده کافی نیست (موجودی: [[ fmtShortWithCur(subParentBalance, subFormCurrency) ]])</span>
@@ -852,7 +873,7 @@
             <h4><span v-if="isPanelOwner">3. </span>{{ i18n "pages.subReseller.transferCredit" }}</h4>
             <div v-if="isPanelOwner" class="wl-field">
               <label class="wl-label">From Reseller / از نماینده</label>
-              <a-select v-model="transferForm.parentUserId" @change="onTransferParentChange" show-search option-filter-prop="children" placeholder="Select source reseller..." style="width:100%;">
+              <a-select v-model="transferForm.parentUserId" @change="onTransferParentChange" allow-clear show-search option-filter-prop="children" :placeholder="selectPlaceholder" style="width:100%;">
                 <a-select-option v-for="u in ownerOptions" :key="'trp-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]]) — [[ fmtNum(u.availableBalance) ]] [[ currencyLabel(u.currency || globalCurrency) ]]</a-select-option>
               </a-select>
             </div>
@@ -862,9 +883,12 @@
             </div>
             <div class="wl-field">
               <label class="wl-label">To Sub-Reseller / به زیرنماینده</label>
-              <a-select v-model="transferForm.childId" show-search option-filter-prop="children" placeholder="Select sub-reseller..." style="width:100%;">
+              <a-select v-model="transferForm.childId" allow-clear show-search option-filter-prop="children" :placeholder="transferTargetPlaceholder" style="width:100%;">
                 <a-select-option v-for="u in transferTargetOptions" :key="'trc-u-' + u.id" :value="u.id">[[ u.username ]] (#[[ u.id ]])</a-select-option>
               </a-select>
+              <div v-if="transferForm.parentUserId && transferTargetOptions.length === 0" style="font-size:11px;color:#ffa031;margin-top:2px;">
+                این نماینده هنوز زیرنماینده‌ای ندارد.
+              </div>
             </div>
             <div class="wl-field">
               <label class="wl-label">{{ i18n "pages.wallet.amount" }} ([[ currencyLabel(transferCurrency) ]]) — واحد نماینده (اجباری)</label>
@@ -878,7 +902,7 @@
               </div>
             </div>
             <div class="wl-field">
-              <label class="wl-label">Duration (0 = Unlimited)</label>
+              <label class="wl-label">Duration (0 = inherit parent / هم‌انقضا با والد)</label>
               <div style="display:flex;gap:6px;">
                 <a-input-number v-model="transferForm.durationValue" :min="0" style="flex:1;"></a-input-number>
                 <a-select v-model="transferForm.durationUnit" style="width:104px;">
@@ -887,7 +911,11 @@
                   <a-select-option value="year">Year / سال</a-select-option>
                 </a-select>
               </div>
-              <div style="font-size:11px;color:#9db0ca;margin-top:2px;">= [[ transferComputedDays ]] days (0 = Unlimited)</div>
+              <div style="font-size:11px;color:#9db0ca;margin-top:2px;">
+                = [[ transferComputedDays ]] days
+                <span v-if="transferParentMaxDays > 0"> (حداکثر مجاز: [[ transferParentMaxDays ]] روز؛ 0 = هم‌انقضا با والد)</span>
+                <span v-else> (0 = نامحدود)</span>
+              </div>
             </div>
             <div v-if="transferSavedMsg" style="padding:6px 10px;border-radius:8px;background:rgba(58,211,186,0.14);border:1px solid rgba(58,211,186,0.45);color:#3ad3ba;font-size:12px;font-weight:600;text-align:center;">
               <a-icon type="check-circle" style="margin-inline-end:4px;"></a-icon>[[ transferSavedMsg ]]
@@ -1249,11 +1277,49 @@
         const amt = Number(this.transferForm && this.transferForm.amount) || 0;
         return amt > 0 && amt > this.transferParentBalance;
       },
+      selectPlaceholder() {
+        const l = String(document.documentElement.lang || '').toLowerCase();
+        return (l.startsWith('fa') || l.startsWith('ar')) ? 'انتخاب کنید...' : 'Select...';
+      },
+      transferTargetPlaceholder() {
+        const l = String(document.documentElement.lang || '').toLowerCase();
+        if (this.isPanelOwner && !this.transferForm.parentUserId) {
+          return (l.startsWith('fa') || l.startsWith('ar')) ? 'ابتدا نماینده مبدا را انتخاب کنید...' : 'Select source reseller first...';
+        }
+        return (l.startsWith('fa') || l.startsWith('ar')) ? 'زیرنماینده را انتخاب کنید...' : 'Select sub-reseller...';
+      },
+      selectedPolicyOwnerObj() {
+        const pid = Number(this.policyForm && this.policyForm.ownerId);
+        if (!pid) return null;
+        return (this.ownerOptions || []).find(u => Number(u.id) === pid) || null;
+      },
+      subParentAllowedSet() {
+        const m = {};
+        const p = this.subFormParentObj;
+        if (p && Array.isArray(p.allowedGroupIds)) {
+          p.allowedGroupIds.forEach(gid => { m[Number(gid)] = true; });
+        }
+        return m;
+      },
+      subFormAvailableGroups() {
+        const all = Array.isArray(this.walletGroups) ? this.walletGroups : [];
+        const p = this.subFormParentObj;
+        if (p && Array.isArray(p.allowedGroupIds) && p.allowedGroupIds.length > 0) {
+          const allow = {};
+          p.allowedGroupIds.forEach(gid => { allow[Number(gid)] = true; });
+          return all.filter(g => allow[Number(g.id)]);
+        }
+        return all;
+      },
+      transferParentMaxDays() {
+        return this.transferParentObj ? (Number(this.transferParentObj.maxTransferDays) || 0) : 0;
+      },
       transferTargetOptions() {
         const list = Array.isArray(this.ownerOptions) ? this.ownerOptions : [];
-        if (!this.isPanelOwner || !this.transferForm || !this.transferForm.parentUserId) return list;
+        if (!this.isPanelOwner) return list;
+        if (!this.transferForm || !this.transferForm.parentUserId) return [];
         const pid = Number(this.transferForm.parentUserId);
-        return list.filter(u => Number(u.id) !== pid);
+        return list.filter(u => Number(u.parentUserId) === pid);
       },
       capacityPct() {
         const max = this.dashboard.wallet.maxClients || 0;
@@ -1396,12 +1462,55 @@
           this.adminTopup.currency = this.globalCurrency;
         }
       },
+      groupNameById(gid) {
+        const g = (this.walletGroups || []).find(x => Number(x.id) === Number(gid));
+        return g ? (g.name + ' (#' + g.id + ')') : ('#' + gid);
+      },
+      fmtKbps(kbps) {
+        const n = Number(kbps) || 0;
+        if (n <= 0) return '∞';
+        if (n >= 1000000 && n % 1000000 === 0) return (n / 1000000) + ' Gbps';
+        if (n >= 1000 && n % 1000 === 0) return (n / 1000) + ' Mbps';
+        return n + ' Kbps';
+      },
+      onPolicyOwnerChange(uid) {
+        this.policySavedMsg = '';
+        const u = (this.ownerOptions || []).find(x => Number(x.id) === Number(uid));
+        if (!u) {
+          this.policyForm.canCreateResellers = false;
+          this.policyForm.maxSubResellers = 0;
+          this.policyForm.maxResellerDepth = 1;
+          this.policyForm.maxDownloadValue = 0;
+          this.policyForm.downUnit = 'mbps';
+          this.policyForm.maxUploadValue = 0;
+          this.policyForm.upUnit = 'mbps';
+          this.policyForm.allowedGroupIds = [];
+          return;
+        }
+        const dk = Number(u.maxDownloadKbps) || 0;
+        const uk = Number(u.maxUploadKbps) || 0;
+        const dMbps = dk > 0 && dk % 1000 === 0;
+        const uMbps = uk > 0 && uk % 1000 === 0;
+        this.policyForm.canCreateResellers = !!u.canCreateResellers;
+        this.policyForm.maxSubResellers = Number(u.maxSubResellers) || 0;
+        this.policyForm.maxResellerDepth = Number(u.maxResellerDepth) || 0;
+        this.policyForm.maxDownloadValue = dMbps ? dk / 1000 : dk;
+        this.policyForm.downUnit = (dMbps || dk === 0) ? 'mbps' : 'kbps';
+        this.policyForm.maxUploadValue = uMbps ? uk / 1000 : uk;
+        this.policyForm.upUnit = (uMbps || uk === 0) ? 'mbps' : 'kbps';
+        this.policyForm.allowedGroupIds = Array.isArray(u.allowedGroupIds) ? u.allowedGroupIds.map(Number) : [];
+      },
       onSubParentChange(uid) {
         const u = (this.ownerOptions || []).find(x => Number(x.id) === Number(uid));
         if (u && u.currency) {
           this.subForm.initialCurrency = u.currency;
         } else {
           this.subForm.initialCurrency = this.globalCurrency || 'IRT';
+        }
+        if (u && Array.isArray(u.allowedGroupIds) && u.allowedGroupIds.length > 0) {
+          this.subForm.groupIds = u.allowedGroupIds.map(Number);
+        } else {
+          this.subForm.groupIds = [];
         }
       },
       async loadAll() {
@@ -1434,13 +1543,13 @@
             if (this.customPriceForm.ownerUserId) this.loadCustomPriceRows();
             if (!this.adminTopup.ownerUserId) this.adminTopup.ownerUserId = firstId;
             if (!this.adminTopup.currency) this.adminTopup.currency = this.globalCurrency || 'IRT';
-            if (!this.policyForm.ownerId) this.policyForm.ownerId = firstId;
-            if (!this.subForm.parentUserId) this.subForm.parentUserId = firstId;
+            if (this.policyForm.ownerId) {
+              this.onPolicyOwnerChange(this.policyForm.ownerId);
+            }
             if (!this.subForm.initialCurrency) {
               const pObj = this.ownerOptions.find(u => Number(u.id) === Number(this.subForm.parentUserId));
               this.subForm.initialCurrency = (pObj && pObj.currency) || this.globalCurrency || 'IRT';
             }
-            if (!this.transferForm.parentUserId) this.transferForm.parentUserId = firstId;
           }
           if (this.isPanelOwner) {
             const [grpRes, srSetRes] = await Promise.all([
@@ -1537,7 +1646,9 @@
       },
       onTransferParentChange() {
         this.transferSavedMsg = '';
-        if (this.transferForm.childId && Number(this.transferForm.childId) === Number(this.transferForm.parentUserId)) {
+        const pid = Number(this.transferForm.parentUserId);
+        const child = (this.ownerOptions || []).find(u => Number(u.id) === Number(this.transferForm.childId));
+        if (!pid || !child || Number(child.parentUserId) !== pid) {
           this.transferForm.childId = undefined;
         }
       },
@@ -1561,9 +1672,14 @@
           this.$message.error('اعتبار نماینده مورد نظر کم است (موجودی: ' + this.fmtShortWithCur(this.transferParentBalance, this.transferCurrency) + ')');
           return;
         }
+        const days = this.transferComputedDays;
+        if (this.transferParentMaxDays > 0 && days > this.transferParentMaxDays) {
+          this.$message.error('مدت اعتبار زیرنماینده نمی‌تواند بیشتر از انقضای والد (' + this.transferParentMaxDays + ' روز) باشد.');
+          return;
+        }
         const payload = {
           amount: amt,
-          durationDays: this.transferComputedDays,
+          durationDays: days,
         };
         if (this.isPanelOwner && this.transferForm.parentUserId) {
           payload.parentUserId = Number(this.transferForm.parentUserId);
@@ -1585,6 +1701,7 @@
           this.$message.warning('Select a reseller first.');
           return;
         }
+        const keepOwnerId = this.policyForm.ownerId;
         this.policySaving = true;
         this.policySavedMsg = '';
         try {
@@ -1596,11 +1713,15 @@
             maxUploadKbps: this.speedToKbps(this.policyForm.maxUploadValue, this.policyForm.upUnit),
             allowedGroupIds: Array.isArray(this.policyForm.allowedGroupIds) ? this.policyForm.allowedGroupIds.map(Number).filter(n => n > 0) : [],
           };
-          const res = await HttpUtil.post('/panel/api/wallet/resellers/' + Number(this.policyForm.ownerId) + '/policy', payload);
+          const res = await HttpUtil.post('/panel/api/wallet/resellers/' + Number(keepOwnerId) + '/policy', payload);
           if (res && res.success) {
-            this.policySavedMsg = 'ذخیره شد / Delegation policy saved';
-            this.$message.success(this.policySavedMsg);
-            this.loadSubResellers();
+            const msg = 'ذخیره شد / Delegation policy saved';
+            this.policySavedMsg = msg;
+            this.$message.success(msg);
+            await this.loadAll();
+            this.policyForm.ownerId = keepOwnerId;
+            this.onPolicyOwnerChange(keepOwnerId);
+            this.policySavedMsg = msg;
           } else {
             this.$message.error((res && res.msg) || 'Save failed');
           }
