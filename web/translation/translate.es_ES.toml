@@ -2695,6 +2695,9 @@ thresholdsSaved = "Umbrales guardados"
 thresholdsInvalidValues = "Valores no válidos (GB: 0.1–10000, Días: 1–365)"
 thresholdsSaveFailed = "Error al guardar"
 thresholdsNetworkError = "Error de red al guardar umbrales"
+topups = "Registro de recargas"
+topupAmount = "Monto"
+topupBalanceAfter = "Saldo posterior"
 
 [pages.nodes.selectAllCores]
 other = "Select all"

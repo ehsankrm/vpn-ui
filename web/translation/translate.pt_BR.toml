@@ -2694,6 +2694,9 @@ thresholdsSaved = "Limites salvos"
 thresholdsInvalidValues = "Valores inválidos (GB: 0.1–10000, Dias: 1–365)"
 thresholdsSaveFailed = "Falha ao salvar"
 thresholdsNetworkError = "Erro de rede ao salvar limites"
+topups = "Registro de recargas"
+topupAmount = "Valor"
+topupBalanceAfter = "Saldo após"
 
 [pages.nodes.selectAllCores]
 other = "Select all"

@@ -2709,6 +2709,9 @@ thresholdsSaved = "آستانه‌ها ذخیره شد"
 thresholdsInvalidValues = "مقادیر نامعتبر (حجم: 0.1 تا 10000، روز: 1 تا 365)"
 thresholdsSaveFailed = "ذخیره ناموفق بود"
 thresholdsNetworkError = "خطای شبکه هنگام ذخیره آستانه‌ها"
+topups = "لاگ اعمال شارژها"
+topupAmount = "مبلغ"
+topupBalanceAfter = "موجودی بعد از شارژ"
 
 [pages.nodes.selectAllCores]
 other = "انتخاب همه"

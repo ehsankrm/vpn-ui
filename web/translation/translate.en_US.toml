@@ -2698,6 +2698,9 @@ thresholdsSaved = "Thresholds saved"
 thresholdsInvalidValues = "Invalid values (GB: 0.1–10000, Days: 1–365)"
 thresholdsSaveFailed = "Save failed"
 thresholdsNetworkError = "Network error while saving thresholds"
+topups = "Credit Top-Up Log"
+topupAmount = "Amount"
+topupBalanceAfter = "Balance After"
 
 [pages.nodes.selectAllCores]
 other = "Select all"

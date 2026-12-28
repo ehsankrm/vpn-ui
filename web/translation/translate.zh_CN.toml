@@ -2695,6 +2695,9 @@ thresholdsSaved = "阈值已保存"
 thresholdsInvalidValues = "数值无效（GB: 0.1–10000，天数: 1–365）"
 thresholdsSaveFailed = "保存失败"
 thresholdsNetworkError = "保存阈值时发生网络错误"
+topups = "充值记录"
+topupAmount = "金额"
+topupBalanceAfter = "操作后余额"
 
 [pages.nodes.selectAllCores]
 other = "Select all"

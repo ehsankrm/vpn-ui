@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"github.com/mhsanaei/3x-ui/v2/logger"
 	"github.com/mhsanaei/3x-ui/v2/web/service"
@@ -337,6 +338,7 @@ func registerActivityRoutes(api *gin.RouterGroup) {
 		jsonMsg(c, "", activityService.PurgeChangeEvents(month))
 	})
 	registerSubscriptionAppRoutes(owner)
+	registerTopupActivityRoutes(g)
 }
 
 func parseActivityHistoryFilter(userID int, date string) (service.ActivityHistoryFilter, error) {
@@ -571,5 +573,104 @@ func registerSubscriptionAppRoutes(g *gin.RouterGroup) {
 			return
 		}
 		jsonMsg(c, "", err)
+	})
+}
+
+func registerTopupActivityRoutes(g *gin.RouterGroup) {
+	topupEvents := []string{
+		model.WalletLedgerTopup,
+		model.WalletLedgerBatchQueued,
+		model.WalletLedgerBatchActivated,
+		model.WalletLedgerTransferIn,
+		model.WalletLedgerTransferOut,
+		model.WalletLedgerAdjustment,
+	}
+	g.GET("/topups", func(c *gin.Context) {
+		db := database.GetDB()
+		if db == nil {
+			activityRows[struct{}](c, nil, errors.New("database unavailable"))
+			return
+		}
+		if !db.Migrator().HasTable(&model.WalletLedger{}) {
+			jsonObj(c, gin.H{"rows": []any{}, "more": false}, nil)
+			return
+		}
+		user := session.GetLoginUser(c)
+		q := db.Model(&model.WalletLedger{}).Where("event_type IN ?", topupEvents)
+		if !user.IsPanelOwner {
+			q = q.Where("owner_user_id = ? OR actor_user_id = ?", user.Id, user.Id)
+		}
+		if before := activityBefore(c); before > 0 {
+			q = q.Where("id < ?", before)
+		}
+		const pageSize = 100
+		var entries []model.WalletLedger
+		if err := q.Order("id DESC").Limit(pageSize + 1).Find(&entries).Error; err != nil {
+			jsonObj(c, nil, err)
+			return
+		}
+		more := len(entries) > pageSize
+		if more {
+			entries = entries[:pageSize]
+		}
+		names := loadUsernamesMap(db)
+		defaultCur := defaultCurrencyForLang(c.GetString("lang"))
+		var curSetting model.Setting
+		if err := db.Where("key = ?", "panelWalletCurrency").First(&curSetting).Error; err == nil {
+			cand := strings.ToUpper(strings.TrimSpace(curSetting.Value))
+			if isSupportedCurrency(cand) {
+				defaultCur = cand
+			}
+		}
+		walletCurrencies := make(map[int]string)
+		if db.Migrator().HasTable(&model.OwnerWallet{}) {
+			var wallets []model.OwnerWallet
+			if err := db.Select("owner_user_id", "currency").Find(&wallets).Error; err == nil {
+				for _, w := range wallets {
+					cur := strings.ToUpper(strings.TrimSpace(w.Currency))
+					if cur != "" {
+						walletCurrencies[w.OwnerUserID] = cur
+					}
+				}
+			}
+		}
+		type topupActivityRow struct {
+			ID           int64  `json:"id"`
+			Owner        string `json:"owner"`
+			Actor        string `json:"actor"`
+			Kind         string `json:"kind"`
+			Amount       int64  `json:"amount"`
+			BalanceAfter int64  `json:"balanceAfter"`
+			Currency     string `json:"currency"`
+			Note         string `json:"note"`
+			At           int64  `json:"at"`
+		}
+		rows := make([]topupActivityRow, 0, len(entries))
+		for _, e := range entries {
+			cur := walletCurrencies[e.OwnerUserID]
+			if cur == "" {
+				cur = defaultCur
+			}
+			actor := names[e.ActorUserID]
+			if actor == "" && e.ActorUserID > 0 {
+				actor = "—"
+			}
+			ownerName := names[e.OwnerUserID]
+			if ownerName == "" {
+				ownerName = "—"
+			}
+			rows = append(rows, topupActivityRow{
+				ID:           e.ID,
+				Owner:        ownerName,
+				Actor:        actor,
+				Kind:         e.EventType,
+				Amount:       e.Amount,
+				BalanceAfter: e.BalanceAfter,
+				Currency:     cur,
+				Note:         e.Note,
+				At:           e.CreatedAt.UnixMilli(),
+			})
+		}
+		jsonObj(c, gin.H{"rows": rows, "more": more}, nil)
 	})
 }

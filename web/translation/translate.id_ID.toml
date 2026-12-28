@@ -2694,6 +2694,9 @@ thresholdsSaved = "Batas disimpan"
 thresholdsInvalidValues = "Nilai tidak valid (GB: 0.1–10000, Hari: 1–365)"
 thresholdsSaveFailed = "Gagal menyimpan"
 thresholdsNetworkError = "Kesalahan jaringan saat menyimpan batas"
+topups = "Log Isi Ulang Kredit"
+topupAmount = "Jumlah"
+topupBalanceAfter = "Saldo Sesudah"
 
 [pages.nodes.selectAllCores]
 other = "Select all"

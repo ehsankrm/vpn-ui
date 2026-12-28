@@ -2695,6 +2695,9 @@ thresholdsSaved = "Пороги сохранены"
 thresholdsInvalidValues = "Некорректные значения (GB: 0.1–10000, Дни: 1–365)"
 thresholdsSaveFailed = "Не удалось сохранить"
 thresholdsNetworkError = "Ошибка сети при сохранении порогов"
+topups = "Журнал пополнений"
+topupAmount = "Сумма"
+topupBalanceAfter = "Баланс после"
 
 [pages.nodes.selectAllCores]
 other = "Select all"

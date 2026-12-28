@@ -2695,6 +2695,9 @@ thresholdsSaved = "تم حفظ الحدود"
 thresholdsInvalidValues = "قيم غير صالحة (GB: 0.1–10000، الأيام: 1–365)"
 thresholdsSaveFailed = "فشل الحفظ"
 thresholdsNetworkError = "خطأ في الشبكة أثناء حفظ الحدود"
+topups = "سجل شحن الرصيد"
+topupAmount = "المبلغ"
+topupBalanceAfter = "الرصيد بعد الشحن"
 
 [pages.nodes.selectAllCores]
 other = "Select all"

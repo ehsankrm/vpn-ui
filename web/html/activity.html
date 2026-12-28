@@ -213,15 +213,17 @@
       <div class="panel-activity-table" :class="{ 'panel-trash-table': mode === 'trash' }" tabindex="0">
         <table v-if="rows.length">
           <thead><tr>
-            <th v-if="mode === 'logins' || (mode === 'trash' && scope === 'manager')">{{ i18n "username" }}</th>
+            <th v-if="mode === 'logins' || mode === 'topups' || (mode === 'trash' && scope === 'manager')">{{ i18n "username" }}</th>
             <th v-else>{{ i18n "pages.clients.email" }}</th>
             <th v-if="mode === 'logins'">IP</th>
             <th v-if="mode === 'logins'">{{ i18n "pages.activity.os" }}</th>
             <th v-if="['changes', 'renewals', 'payments'].includes(mode)">{{ i18n "pages.activity.clientOwner" }}</th>
-            <th v-if="['changes', 'renewals', 'payments'].includes(mode)">{{ i18n "pages.activity.changedBy" }}</th>
+            <th v-if="['changes', 'renewals', 'payments', 'topups'].includes(mode)">{{ i18n "pages.activity.changedBy" }}</th>
             <th v-if="mode === 'lowQuota'">{{ i18n "pages.activity.remainingQuota" }}</th>
             <th v-else-if="mode === 'lowValidity'">{{ i18n "pages.clients.expiry" }}</th>
             <th v-else-if="mode !== 'trash'">{{ i18n "pages.activity.event" }}</th>
+            <th v-if="mode === 'topups'">{{ i18n "pages.activity.topupAmount" }}</th>
+            <th v-if="mode === 'topups'">{{ i18n "pages.activity.topupBalanceAfter" }}</th>
             <th v-if="mode === 'changes' || mode === 'renewals'">{{ i18n "pages.activity.fields" }}</th>
             <th v-if="mode === 'trash' && scope === 'manager'">{{ i18n "pages.clients.title" }}</th>
             <th v-if="!clientThreshold">{{ i18n "pages.activity.date" }}</th>
@@ -237,16 +239,18 @@
           <tbody>
             <tr v-for="row in rows" :key="row.id">
               <td dir="auto">
-                <span v-text="mode === 'trash' ? row.name : (mode === 'logins' ? row.username : row.email)"></span>
+                <span v-text="mode === 'trash' ? row.name : (mode === 'logins' ? row.username : (mode === 'topups' ? row.owner : row.email))"></span>
                 <small v-if="row.comment" class="panel-activity-client-comment" v-text="row.comment"></small>
               </td>
               <td v-if="mode === 'logins'" dir="ltr" v-text="row.ip || '—'"></td>
               <td v-if="mode === 'logins'" v-text="row.os || '—'"></td>
               <td v-if="['changes', 'renewals', 'payments'].includes(mode)" dir="auto" v-text="row.owner || unknownClientOwner"></td>
-              <td v-if="['changes', 'renewals', 'payments'].includes(mode)" dir="auto" v-text="row.actor || '—'"></td>
+              <td v-if="['changes', 'renewals', 'payments', 'topups'].includes(mode)" dir="auto" v-text="row.actor || '—'"></td>
               <td v-if="mode === 'lowQuota'" v-text="quotaValue(row.remaining)"></td>
               <td v-else-if="mode === 'lowValidity'" :title="formatTime(row.expiryTime)" v-text="expiryRelative(row.expiryTime)"></td>
               <td v-else-if="mode !== 'trash'" v-text="mode === 'payments' && row.kind === 'updated' ? paymentExtension : (kinds[row.kind] || row.kind)"></td>
+              <td v-if="mode === 'topups'" dir="ltr" :style="{ fontWeight: '700', color: Number(row.amount) >= 0 ? '#3ad3ba' : '#ff5f56' }" v-text="(Number(row.amount) > 0 ? '+' : '') + formatTopupAmount(row.amount, row.currency)"></td>
+              <td v-if="mode === 'topups'" dir="ltr" v-text="formatTopupAmount(row.balanceAfter, row.currency)"></td>
               <td v-if="mode === 'changes' || mode === 'renewals'">
                 <details v-if="changeLines(row).length" class="panel-activity-detail-box">
                   <summary v-text="summary(row)"></summary>
@@ -445,6 +449,19 @@
             };
           }
         } finally { this.balancerPolling = false; }
+      },
+      formatTopupAmount(minor, cur) {
+        const c = String(cur || 'IRT').toUpperCase();
+        const label = c === 'IRT' ? '{{ i18n "pages.wallet.currencyToman" }}' : c;
+        const isDec = (c === 'USD' || c === 'EUR' || c === 'GBP');
+        const n = Number(minor || 0);
+        if (isDec) {
+          const sign = n < 0 ? '-' : '';
+          const trimmed = (Math.abs(n) / 100).toFixed(2).replace(/\.?0+$/, '');
+          return sign + (trimmed || '0') + ' ' + label;
+        }
+        const sign = Math.trunc(n) < 0 ? '-' : '';
+        return sign + String(Math.abs(Math.trunc(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ' ' + label;
       },
       summary(row) { return clientAudit.summary(row); },
       changeLines(row) { return clientAudit.changeLines(row); },

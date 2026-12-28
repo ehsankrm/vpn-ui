@@ -2695,6 +2695,9 @@ thresholdsSaved = "Đã lưu ngưỡng"
 thresholdsInvalidValues = "Giá trị không hợp lệ (GB: 0.1–10000, Ngày: 1–365)"
 thresholdsSaveFailed = "Lưu thất bại"
 thresholdsNetworkError = "Lỗi mạng khi lưu ngưỡng"
+topups = "Nhật ký nạp tín dụng"
+topupAmount = "Số tiền"
+topupBalanceAfter = "Số dư sau"
 
 [pages.nodes.selectAllCores]
 other = "Select all"
