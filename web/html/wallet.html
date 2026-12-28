@@ -439,7 +439,7 @@
               <a-input v-model="newTier.customBadgeName" placeholder="مثلاً: الماس / Diamond"></a-input>
             </div>
             <div class="wl-field">
-              <label class="wl-label">{{ i18n "pages.wallet.pricePerGib" }} ([[ newTier.currency ]])</label>
+              <label class="wl-label">{{ i18n "pages.wallet.pricePerGib" }}</label>
               <a-input-number v-model="newTier.pricePerGib" :min="0" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
@@ -500,8 +500,11 @@
               </a-select>
             </div>
             <div class="wl-field">
-              <label class="wl-label">Custom Price per GiB ([[ globalCurrency ]])</label>
-              <a-input-number v-model="customPriceForm.pricePerGib" :min="0" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
+              <label class="wl-label">Custom Price per GiB</label>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <a-input-number v-model="customPriceForm.pricePerGib" :min="0" :formatter="numFormatter" :parser="numParser" style="flex:1;"></a-input-number>
+                <span class="wl-tag wl-tag-teal" style="height:32px;padding:0 10px;flex:none;">[[ currencyLabel(globalCurrency) ]]</span>
+              </div>
             </div>
             <div style="margin-top:4px;padding:9px 10px;border-radius:10px;border:1px solid rgba(148,163,184,0.22);background:rgba(15,23,42,0.35);flex:1;display:flex;flex-direction:column;min-height:110px;">
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:11.5px;font-weight:700;color:#cbd5e1;">
@@ -544,7 +547,7 @@
               </a-select>
             </div>
             <div class="wl-field">
-              <label class="wl-label">{{ i18n "pages.wallet.amount" }} ([[ currencyLabel(adminTopupCurrency) ]])</label>
+              <label class="wl-label">{{ i18n "pages.wallet.amount" }}</label>
               <div style="display:flex;gap:6px;">
                 <a-input-number v-model="adminTopup.amount" :min="0" :formatter="numFormatter" :parser="numParser" style="flex:1;"></a-input-number>
                 <a-select v-model="adminTopup.currency" style="width:94px;">
@@ -594,12 +597,18 @@
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
               <div class="wl-field">
-                <label class="wl-label">Daily Spend Cap ([[ globalCurrency ]])</label>
-                <a-input-number v-model="ownerLimitsForm.dailySpendCap" :min="0" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
+                <label class="wl-label">Daily Spend Cap</label>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <a-input-number v-model="ownerLimitsForm.dailySpendCap" :min="0" :formatter="numFormatter" :parser="numParser" style="flex:1;"></a-input-number>
+                  <span class="wl-tag wl-tag-teal" style="height:32px;padding:0 8px;flex:none;">[[ currencyLabel(globalCurrency) ]]</span>
+                </div>
               </div>
               <div class="wl-field">
-                <label class="wl-label">Monthly Spend Cap ([[ globalCurrency ]])</label>
-                <a-input-number v-model="ownerLimitsForm.monthlySpendCap" :min="0" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
+                <label class="wl-label">Monthly Spend Cap</label>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <a-input-number v-model="ownerLimitsForm.monthlySpendCap" :min="0" :formatter="numFormatter" :parser="numParser" style="flex:1;"></a-input-number>
+                  <span class="wl-tag wl-tag-teal" style="height:32px;padding:0 8px;flex:none;">[[ currencyLabel(globalCurrency) ]]</span>
+                </div>
               </div>
             </div>
             <a-button type="primary" block style="margin-top:auto;" @click="saveOwnerLimits">{{ i18n "pages.wallet.save" }}</a-button>
@@ -640,7 +649,7 @@
           <template slot="owUser" slot-scope="text, record">
             <span style="font-weight:700;color:#eef3f9;">[[ record.username ]]</span>
             <span style="opacity:.6;font-size:11px;margin-inline-start:4px;">(#[[ record.id ]])</span>
-            <span v-if="record.parentUserId > 0" class="wl-tag wl-tag-blue" style="margin-inline-start:6px;font-size:10px;">Sub of #[[ record.parentUserId ]]</span>
+            <span v-if="record.parentUserId > 0" class="wl-tag wl-tag-blue" style="margin-inline-start:6px;font-size:10px;">Sub of [[ userNameById(record.parentUserId) ]]</span>
           </template>
           <template slot="owAvail" slot-scope="text, record">
             <span style="color:#3ad3ba;font-weight:700;direction:ltr;display:inline-block;">[[ fmtNum(record.availableBalance) ]] [[ currencyLabel(record.currency || globalCurrency) ]]</span>
@@ -850,7 +859,7 @@
               </div>
             </div>
             <div class="wl-field">
-              <label class="wl-label">Initial Credit (optional, [[ currencyLabel(subFormCurrency) ]])</label>
+              <label class="wl-label">Initial Credit (optional)</label>
               <div style="display:flex;gap:6px;">
                 <a-input-number v-model="subForm.initialAmount" :min="0" :formatter="numFormatter" :parser="numParser" style="flex:1;"></a-input-number>
                 <a-select v-model="subForm.initialCurrency" style="width:94px;">
@@ -891,7 +900,7 @@
               </div>
             </div>
             <div class="wl-field">
-              <label class="wl-label">{{ i18n "pages.wallet.amount" }} ([[ currencyLabel(transferCurrency) ]]) — واحد نماینده (اجباری)</label>
+              <label class="wl-label">{{ i18n "pages.wallet.amount" }}</label>
               <div style="display:flex;gap:6px;align-items:center;">
                 <a-input-number v-model="transferForm.amount" :min="0" :max="transferParentBalance > 0 ? transferParentBalance : 0" :formatter="numFormatter" :parser="numParser" style="flex:1;"></a-input-number>
                 <span class="wl-tag wl-tag-teal" style="height:32px;padding:0 10px;flex:none;">[[ currencyLabel(transferCurrency) ]]</span>
@@ -925,7 +934,21 @@
         </div>
         <a-tabs default-active-key="tree">
           <a-tab-pane key="tree" tab="{{ i18n "pages.subReseller.title" }}">
-            <a-table :data-source="subResellers" :columns="subColumns" row-key="ownerUserId" size="small" :pagination="{ pageSize: 10 }" :scroll="{ x: 640 }">
+            <a-table :data-source="subResellers" :columns="subColumns" row-key="ownerUserId" size="small" :pagination="{ pageSize: 10 }" :scroll="{ x: 700 }">
+              <template slot="subOwner" slot-scope="text, record">
+                <span style="font-weight:700;color:#eef3f9;">[[ record.ownerUsername || userNameById(record.ownerUserId) ]]</span>
+                <span style="opacity:.55;font-size:11px;margin-inline-start:4px;">(#[[ record.ownerUserId ]])</span>
+              </template>
+              <template slot="subParent" slot-scope="text, record">
+                <span v-if="record.parentUserId > 0" class="wl-tag wl-tag-blue" style="font-size:11px;">[[ record.parentUsername || userNameById(record.parentUserId) ]]</span>
+                <span v-else style="opacity:.5;">—</span>
+              </template>
+              <template slot="subAvail" slot-scope="text, record">
+                <span style="color:#3ad3ba;font-weight:700;direction:ltr;display:inline-block;">[[ fmtNum(record.availableBalance) ]] [[ currencyLabel(record.currency || globalCurrency) ]]</span>
+              </template>
+              <template slot="subHeld" slot-scope="text, record">
+                <span style="color:#ffa031;direction:ltr;display:inline-block;">[[ fmtNum(record.heldBalance) ]]</span>
+              </template>
               <template slot="subActions" slot-scope="text, record">
                 <a-checkbox v-model="trashRefundMap[record.ownerUserId]" style="margin-inline-end:6px;">{{ i18n "pages.subReseller.refundToParent" }}</a-checkbox>
                 <a-button size="small" type="danger" @click="trashSubReseller(record.ownerUserId)">{{ i18n "pages.subReseller.trash" }}</a-button>
@@ -940,7 +963,25 @@
             </a-table>
           </a-tab-pane>
           <a-tab-pane key="audit" tab="{{ i18n "pages.subReseller.auditLog" }}">
-            <a-table :data-source="subAuditRows" :columns="auditColumns" row-key="id" size="small" :pagination="{ pageSize: 10 }" :scroll="{ x: 640 }"></a-table>
+            <a-table :data-source="subAuditRows" :columns="auditColumns" row-key="id" size="small" :pagination="{ pageSize: 15 }" :scroll="{ x: 760 }">
+              <template slot="auditActor" slot-scope="text, record">
+                <span>[[ record.actorUsername || userNameById(record.actorUserId) ]]</span>
+              </template>
+              <template slot="auditParent" slot-scope="text, record">
+                <span v-if="record.parentUserId > 0" class="wl-tag wl-tag-blue" style="font-size:11px;">[[ record.parentUsername || userNameById(record.parentUserId) ]]</span>
+                <span v-else style="opacity:.5;">—</span>
+              </template>
+              <template slot="auditTarget" slot-scope="text, record">
+                <span style="font-weight:600;color:#eef3f9;">[[ record.targetUsername || userNameById(record.targetUserId) ]]</span>
+              </template>
+              <template slot="auditAmount" slot-scope="text, record">
+                <span v-if="record.amount > 0" style="color:#3ad3ba;direction:ltr;display:inline-block;">[[ fmtNum(record.amount) ]]</span>
+                <span v-else style="opacity:.5;">—</span>
+              </template>
+              <template slot="auditTime" slot-scope="text, record">
+                <span style="font-size:11.5px;direction:ltr;display:inline-block;">[[ fmtDateTime(record.createdAt) ]]</span>
+              </template>
+            </a-table>
           </a-tab-pane>
         </a-tabs>
       </div>
@@ -1025,8 +1066,11 @@
           <h3 style="margin:0 0 12px;font-size:15px;font-weight:700;">{{ i18n "pages.wallet.topupRequestTitle" }}</h3>
           <a-form layout="vertical">
             <a-form-item>
-              <span slot="label" class="wl-label">{{ i18n "pages.wallet.amount" }} ([[ globalCurrency ]])</span>
-              <a-input-number v-model="topupReq.amount" :min="1" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
+              <span slot="label" class="wl-label">{{ i18n "pages.wallet.amount" }}</span>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <a-input-number v-model="topupReq.amount" :min="1" :formatter="numFormatter" :parser="numParser" style="flex:1;"></a-input-number>
+                <span class="wl-tag wl-tag-teal" style="height:32px;padding:0 10px;flex:none;">[[ currencyLabel(globalCurrency) ]]</span>
+              </div>
               <div style="font-size:11.5px;color:#3ad3ba;margin-top:3px;">[[ fmtShort(topupReq.amount) ]]</div>
             </a-form-item>
             <a-form-item label="{{ i18n "pages.wallet.durationDays" }}">
@@ -1090,7 +1134,7 @@
             <a-input v-model="editTier.customBadgeName" placeholder="مثلاً: الماس / Diamond"></a-input>
           </a-form-item>
           <a-form-item>
-            <span slot="label" class="wl-label">{{ i18n "pages.wallet.pricePerGib" }} ([[ editTier.currency || globalCurrency ]])</span>
+            <span slot="label" class="wl-label">{{ i18n "pages.wallet.pricePerGib" }}</span>
             <a-input-number v-model="editTier.pricePerGib" :min="0" :formatter="numFormatter" :parser="numParser" style="width:100%;"></a-input-number>
           </a-form-item>
           <a-row :gutter="8">
@@ -1177,8 +1221,8 @@
       previewResult: null,
       topupReq: { amount: 1000000, durationDays: 30, trackingCode: '', note: '', receiptName: '', receiptData: '' },
       pendingRequests: [],
-      newTier: { name: '', badgeKey: 'gold', customBadgeName: '', colorHex: '#d48806', currency: 'IRT', pricePerGib: 20000, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', maxClients: 0, groupIds: [] },
-      editTier: { visible: false, saving: false, id: 0, name: '', badgeKey: 'gold', customBadgeName: '', colorHex: '#d48806', currency: 'IRT', pricePerGib: 0, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', maxClients: 0, groupIds: [] },
+      newTier: { name: '', badgeKey: 'gold', customBadgeName: '', colorHex: '#d48806', currency: '', pricePerGib: 20000, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', maxClients: 0, groupIds: [] },
+      editTier: { visible: false, saving: false, id: 0, name: '', badgeKey: 'gold', customBadgeName: '', colorHex: '#d48806', currency: '', pricePerGib: 0, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', maxClients: 0, groupIds: [] },
       walletGroups: [],
       ownerOptions: [],
       globalCurrency: 'IRT',
@@ -1192,7 +1236,7 @@
       customPriceSavedMsg: '',
       customPriceLoadingList: false,
       customPriceRows: [],
-      adminTopup: { ownerUserId: undefined, amount: 0, currency: 'IRT', durationValue: 30, durationUnit: 'day', durationDays: 30, mode: 'active' },
+      adminTopup: { ownerUserId: undefined, amount: 0, currency: '', durationValue: 30, durationUnit: 'day', durationDays: 30, mode: 'active' },
       adminTopupSaving: false,
       adminTopupSavedMsg: '',
       subResellers: [],
@@ -1215,11 +1259,11 @@
         { title: 'توان خرید پلن‌ها / Plan Power (GiB)', key: 'owTierPowers', scopedSlots: { customRender: 'owTierPowers' }, width: 290 }
       ],
       subColumns: [
-        { title: 'User ID', dataIndex: 'ownerUserId', width: 90 },
-        { title: 'Parent', dataIndex: 'parentUserId', width: 90 },
+        { title: 'User / نماینده', key: 'subOwner', scopedSlots: { customRender: 'subOwner' }, width: 170 },
+        { title: 'Parent / بالادست', key: 'subParent', scopedSlots: { customRender: 'subParent' }, width: 130 },
         { title: 'Depth', dataIndex: 'resellerDepth', width: 70 },
-        { title: 'Available', dataIndex: 'availableBalance', width: 120 },
-        { title: 'Held', dataIndex: 'heldBalance', width: 100 },
+        { title: 'Available', key: 'subAvail', scopedSlots: { customRender: 'subAvail' }, width: 145 },
+        { title: 'Held', key: 'subHeld', scopedSlots: { customRender: 'subHeld' }, width: 100 },
         { title: 'Action', key: 'subActions', scopedSlots: { customRender: 'subActions' }, width: 220 }
       ],
       trashColumns: [
@@ -1229,13 +1273,13 @@
         { title: 'Action', key: 'trashActions', scopedSlots: { customRender: 'trashActions' }, width: 110 }
       ],
       auditColumns: [
-        { title: 'ID', dataIndex: 'id', width: 70 },
+        { title: 'ID', dataIndex: 'id', width: 65 },
         { title: 'Event', dataIndex: 'eventType', width: 120 },
-        { title: 'Actor', dataIndex: 'actorUserId', width: 80 },
-        { title: 'Parent', dataIndex: 'parentUserId', width: 80 },
-        { title: 'Target', dataIndex: 'targetUserId', width: 80 },
-        { title: 'Amount', dataIndex: 'amount', width: 100 },
-        { title: 'Time', dataIndex: 'createdAt', width: 160 }
+        { title: 'Actor', key: 'auditActor', scopedSlots: { customRender: 'auditActor' }, width: 120 },
+        { title: 'Parent / بالادست', key: 'auditParent', scopedSlots: { customRender: 'auditParent' }, width: 120 },
+        { title: 'Target', key: 'auditTarget', scopedSlots: { customRender: 'auditTarget' }, width: 125 },
+        { title: 'Amount', key: 'auditAmount', scopedSlots: { customRender: 'auditAmount' }, width: 110 },
+        { title: 'Time', key: 'auditTime', scopedSlots: { customRender: 'auditTime' }, width: 165 }
       ]
     },
     computed: {
@@ -1303,6 +1347,9 @@
       },
       subFormAvailableGroups() {
         const all = Array.isArray(this.walletGroups) ? this.walletGroups : [];
+        if (this.isPanelOwner) {
+          return all;
+        }
         const p = this.subFormParentObj;
         if (p && Array.isArray(p.allowedGroupIds) && p.allowedGroupIds.length > 0) {
           const allow = {};
@@ -1450,6 +1497,22 @@
       fmtDate(s) {
         try { return new Date(s).toLocaleDateString(); } catch (e) { return s; }
       },
+      fmtDateTime(s) {
+        if (!s) return '—';
+        try {
+          const d = new Date(s);
+          return d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        } catch (e) { return s; }
+      },
+      userNameById(uid) {
+        const id = Number(uid);
+        if (!id) return '—';
+        const u = (this.ownerOptions || []).find(x => Number(x.id) === id);
+        if (u && u.username) return u.username;
+        const sr = (this.subResellers || []).find(x => Number(x.ownerUserId) === id);
+        if (sr && sr.ownerUsername) return sr.ownerUsername;
+        return '#' + id;
+      },
       toggleTier(id) {
         this.$set(this.expandedTiers, id, !this.expandedTiers[id]);
       },
@@ -1534,6 +1597,8 @@
             this.globalCurrency = curRes.obj.currency || 'IRT';
             this.currencyLocked = !!curRes.obj.hasTransactions;
             if (Array.isArray(curRes.obj.supported)) this.supportedCurrencies = curRes.obj.supported;
+            if (!this.newTier.currency) this.newTier.currency = this.globalCurrency;
+            if (!this.adminTopup.currency) this.adminTopup.currency = this.globalCurrency;
           }
           if (ownersRes && ownersRes.success && Array.isArray(ownersRes.obj)) {
             this.ownerOptions = ownersRes.obj.filter(u => !u.isSuperAdmin);
@@ -1551,14 +1616,12 @@
               this.subForm.initialCurrency = (pObj && pObj.currency) || this.globalCurrency || 'IRT';
             }
           }
+          const grpRes = await HttpUtil.get('/panel/api/wallet/groups');
+          if (grpRes && grpRes.success && Array.isArray(grpRes.obj)) {
+            this.walletGroups = grpRes.obj;
+          }
           if (this.isPanelOwner) {
-            const [grpRes, srSetRes] = await Promise.all([
-              HttpUtil.get('/panel/api/wallet/groups'),
-              HttpUtil.get('/panel/api/wallet/sub-resellers/settings'),
-            ]);
-            if (grpRes && grpRes.success && Array.isArray(grpRes.obj)) {
-              this.walletGroups = grpRes.obj;
-            }
+            const srSetRes = await HttpUtil.get('/panel/api/wallet/sub-resellers/settings');
             if (srSetRes && srSetRes.success && srSetRes.obj) {
               this.subResellerEnabled = !!srSetRes.obj.enabled;
             }
@@ -1933,6 +1996,9 @@
           onOk: async () => {
             const res = await HttpUtil.post('/panel/api/wallet/currency', { currency: target, confirmUnlock: locked });
             if (res && res.success) {
+              this.newTier.currency = target;
+              this.adminTopup.currency = target;
+              this.subForm.initialCurrency = target;
               this.$message.success('Global currency updated: ' + target);
               this.loadAll();
             }

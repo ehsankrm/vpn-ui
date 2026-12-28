@@ -187,7 +187,7 @@ func CreateSubReseller(db *gorm.DB, in CreateSubResellerInput) (*model.OwnerWall
 			return ErrSubResellerDepthExceeded
 		}
 		parentGroups := parseGroupIDsJSON(parent.AllowedGroupIDsJSON)
-		if len(parentGroups) > 0 && !isSubsetGroups(in.AllowedGroupIDs, parentGroups) {
+		if !in.ActorIsOwner && len(parentGroups) > 0 && !isSubsetGroups(in.AllowedGroupIDs, parentGroups) {
 			return ErrSubResellerGroupEscalate
 		}
 		if parent.MaxDownloadKbps > 0 && (in.MaxDownloadKbps == 0 || in.MaxDownloadKbps > parent.MaxDownloadKbps) {

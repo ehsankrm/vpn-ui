@@ -34,6 +34,7 @@ func registerWalletRoutes(api *gin.RouterGroup) {
 	viewer.POST("/preview-hold", previewWalletHoldHandler)
 	viewer.GET("/currency", getWalletCurrencyHandler)
 	viewer.GET("/owners", listWalletOwnersHandler)
+	viewer.GET("/groups", listWalletGroupsHandler)
 	viewer.GET("/owner-tier-prices", listOwnerTierPricesHandler)
 	viewer.POST("/owner-tier-prices", setOwnerTierPriceHandler)
 
@@ -43,7 +44,6 @@ func registerWalletRoutes(api *gin.RouterGroup) {
 	admin.POST("/tiers", createWalletTierHandler)
 	admin.PUT("/tiers/:id", updateWalletTierHandler)
 	admin.DELETE("/tiers/:id", deleteWalletTierHandler)
-	admin.GET("/groups", listWalletGroupsHandler)
 	admin.POST("/groups/:groupId/tier", assignGroupTierHandler)
 	admin.POST("/topup", topupWalletBatchHandler)
 	admin.POST("/batches/:id/cancel", cancelQueuedBatchHandler)
@@ -347,8 +347,29 @@ func listWalletGroupsHandler(c *gin.Context) {
 		jsonObj(c, nil, errors.New("database unavailable"))
 		return
 	}
+	caller := session.GetLoginUser(c)
 	var groups []model.ClientGroup
-	if err := db.Select("id, name, tier_id").Order("id ASC").Find(&groups).Error; err != nil {
+	q := db.Select("id, name, tier_id").Order("id ASC")
+	if !isWalletSuperAdmin(caller) {
+		var w model.OwnerWallet
+		if err := db.Where("owner_user_id = ?", caller.Id).First(&w).Error; err == nil {
+			var allowed []int
+			if strings.TrimSpace(w.AllowedGroupIDsJSON) != "" {
+				_ = json.Unmarshal([]byte(w.AllowedGroupIDsJSON), &allowed)
+			}
+			if len(allowed) > 0 {
+				q = q.Where("id IN ?", allowed)
+			} else {
+				// Reseller with no explicitly allowed groups sees none.
+				jsonObj(c, []model.ClientGroup{}, nil)
+				return
+			}
+		} else {
+			jsonObj(c, []model.ClientGroup{}, nil)
+			return
+		}
+	}
+	if err := q.Find(&groups).Error; err != nil {
 		jsonObj(c, nil, err)
 		return
 	}

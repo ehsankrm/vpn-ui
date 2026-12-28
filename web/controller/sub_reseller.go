@@ -73,6 +73,17 @@ func configureResellerPolicyHandler(c *gin.Context) {
 	jsonObj(c, w, err)
 }
 
+func loadUsernamesMap(db *gorm.DB) map[int]string {
+	out := map[int]string{}
+	var users []model.User
+	if err := db.Select("id, username").Find(&users).Error; err == nil {
+		for _, u := range users {
+			out[u.Id] = u.Username
+		}
+	}
+	return out
+}
+
 func listSubResellersHandler(c *gin.Context) {
 	db := database.GetDB()
 	if db == nil {
@@ -89,7 +100,21 @@ func listSubResellersHandler(c *gin.Context) {
 		jsonObj(c, nil, err)
 		return
 	}
-	jsonObj(c, rows, nil)
+	names := loadUsernamesMap(db)
+	type subResellerRow struct {
+		model.OwnerWallet
+		OwnerUsername  string `json:"ownerUsername"`
+		ParentUsername string `json:"parentUsername"`
+	}
+	out := make([]subResellerRow, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, subResellerRow{
+			OwnerWallet:    r,
+			OwnerUsername:  names[r.OwnerUserID],
+			ParentUsername: names[r.ParentUserID],
+		})
+	}
+	jsonObj(c, out, nil)
 }
 
 type createSubResellerForm struct {
@@ -358,12 +383,28 @@ func listSubResellerAuditHandler(c *gin.Context) {
 	caller := session.GetLoginUser(c)
 	q := db.Model(&model.ResellerAuditEvent{}).Order("id DESC")
 	if !isWalletSuperAdmin(caller) {
-		q = q.Where("parent_user_id = ? OR target_user_id = ?", caller.Id, caller.Id)
+		q = q.Where("actor_user_id = ? OR parent_user_id = ? OR target_user_id = ?", caller.Id, caller.Id, caller.Id)
 	}
 	var rows []model.ResellerAuditEvent
-	if err := q.Limit(100).Find(&rows).Error; err != nil {
+	if err := q.Limit(500).Find(&rows).Error; err != nil {
 		jsonObj(c, nil, err)
 		return
 	}
-	jsonObj(c, rows, nil)
+	names := loadUsernamesMap(db)
+	type auditRow struct {
+		model.ResellerAuditEvent
+		ActorUsername  string `json:"actorUsername"`
+		ParentUsername string `json:"parentUsername"`
+		TargetUsername string `json:"targetUsername"`
+	}
+	out := make([]auditRow, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, auditRow{
+			ResellerAuditEvent: r,
+			ActorUsername:      names[r.ActorUserID],
+			ParentUsername:     names[r.ParentUserID],
+			TargetUsername:     names[r.TargetUserID],
+		})
+	}
+	jsonObj(c, out, nil)
 }
