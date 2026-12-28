@@ -69,7 +69,7 @@ func requireWalletViewer() gin.HandlerFunc {
 			})
 			return
 		}
-		if !user.Enable || (!isWalletSuperAdmin(user) && !user.IsReseller && !user.IsSuperAdmin && !user.Can(model.PermManageResellers) && !hasOwnWallet(user.Id)) {
+		if !user.Enable || (!isWalletSuperAdmin(user) && !user.IsReseller && !user.IsSuperAdmin && !user.Can(model.PermManageResellers) && !user.Can(model.PermManageCredits) && !user.Can(model.PermViewResellerActivity) && !hasOwnWallet(user.Id)) {
 			c.AbortWithStatusJSON(http.StatusForbidden, entity.Msg{
 				Success: false,
 				Msg:     I18nWeb(c, "pages.admins.ownerOnly"),

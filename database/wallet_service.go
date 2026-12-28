@@ -1140,3 +1140,130 @@ func AdjustOwnerWallet(db *gorm.DB, ownerUserID int, delta int64, actorUserID in
 	}
 	return w, nil
 }
+
+// AdjustSubResellerWalletByParent lets a parent reseller add credit to or deduct credit from
+// their direct sub-reseller while conserving total funds:
+//   - delta > 0 transfers from parent -> child via TransferWalletCredit.
+//   - delta < 0 deducts (-delta) from child FIFO batches and refunds it atomically to parent.
+func AdjustSubResellerWalletByParent(db *gorm.DB, parentUserID, childUserID int, delta int64, idemKey, note string, now time.Time) (*model.OwnerWallet, error) {
+	if parentUserID <= 0 || childUserID <= 0 || parentUserID == childUserID || delta == 0 || strings.TrimSpace(idemKey) == "" {
+		return nil, ErrWalletInvalidInput
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+
+	// Verify direct parent-child relationship first.
+	var childCheck model.OwnerWallet
+	if err := db.Where("owner_user_id = ?", childUserID).First(&childCheck).Error; err != nil {
+		return nil, ErrSubResellerAccessDenied
+	}
+	if childCheck.ParentUserID != parentUserID {
+		return nil, ErrSubResellerAccessDenied
+	}
+
+	if delta > 0 {
+		err := TransferWalletCredit(db, TransferWalletCreditInput{
+			ParentUserID:   parentUserID,
+			ChildUserID:    childUserID,
+			Amount:         delta,
+			DurationDays:   0,
+			ActorUserID:    parentUserID,
+			ActorIsOwner:   false,
+			IdempotencyKey: idemKey,
+			Note:           note,
+			Now:            now,
+		})
+		if err != nil {
+			return nil, err
+		}
+		var out model.OwnerWallet
+		if err := db.Where("owner_user_id = ?", childUserID).First(&out).Error; err != nil {
+			return nil, err
+		}
+		return &out, nil
+	}
+
+	amount := -delta
+	var child *model.OwnerWallet
+	err := db.Transaction(func(tx *gorm.DB) error {
+		outKey := idemKey + ":out"
+		inKey := idemKey + ":in"
+		var existing model.WalletLedger
+		if err := tx.Where("idempotency_key = ?", outKey).First(&existing).Error; err == nil {
+			var err2 error
+			child, err2 = GetOrCreateOwnerWalletTx(tx, childUserID)
+			return err2
+		}
+
+		var err error
+		child, err = GetOrCreateOwnerWalletTx(tx, childUserID)
+		if err != nil {
+			return err
+		}
+		if child.ParentUserID != parentUserID {
+			return ErrSubResellerAccessDenied
+		}
+		if _, err := ExpireAndAutoActivateBatchesTx(tx, childUserID, now); err != nil {
+			return err
+		}
+		if child.AvailableBalance < amount {
+			return ErrInsufficientWalletFunds
+		}
+		parent, err := GetOrCreateOwnerWalletTx(tx, parentUserID)
+		if err != nil {
+			return err
+		}
+		parentCur := strings.ToUpper(strings.TrimSpace(parent.Currency))
+		childCur := strings.ToUpper(strings.TrimSpace(child.Currency))
+		if parentCur != "" && childCur != "" && parentCur != childCur {
+			return fmt.Errorf("currency mismatch: child has %s, parent has %s", childCur, parentCur)
+		}
+
+		if _, err := consumeBatchesFIFOTx(tx, childUserID, amount, now); err != nil {
+			return err
+		}
+		child.AvailableBalance -= amount
+		if err := tx.Save(child).Error; err != nil {
+			return err
+		}
+
+		if err := restoreToActiveBatchTx(tx, parentUserID, amount, now); err != nil {
+			return err
+		}
+		parent.AvailableBalance += amount
+		if err := tx.Save(parent).Error; err != nil {
+			return err
+		}
+
+		if err := tx.Create(&model.WalletLedger{
+			IdempotencyKey: outKey,
+			OwnerUserID:    childUserID,
+			EventType:      model.WalletLedgerTransferOut,
+			Amount:         -amount,
+			BalanceAfter:   child.AvailableBalance,
+			HeldAfter:      child.HeldBalance,
+			ActorUserID:    parentUserID,
+			Note:           fmt.Sprintf("reclaimed by parent #%d: %s", parentUserID, note),
+			CreatedAt:      now,
+		}).Error; err != nil {
+			return err
+		}
+		return tx.Create(&model.WalletLedger{
+			IdempotencyKey: inKey,
+			OwnerUserID:    parentUserID,
+			EventType:      model.WalletLedgerTransferIn,
+			Amount:         amount,
+			BalanceAfter:   parent.AvailableBalance,
+			HeldAfter:      parent.HeldBalance,
+			ActorUserID:    parentUserID,
+			Note:           fmt.Sprintf("reclaimed from sub-reseller #%d: %s", childUserID, note),
+			CreatedAt:      now,
+		}).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return child, nil
+}
+

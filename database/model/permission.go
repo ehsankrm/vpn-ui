@@ -69,6 +69,9 @@ const (
 	// Delegated read/review access to reseller & sub-reseller activity logs and top-up requests.
 	// APPENDED, never inserted.
 	PermViewResellerActivity
+	// Delegated ability for admins to add or deduct reseller credits (with full ledger audit).
+	// APPENDED, never inserted.
+	PermManageCredits
 )
 
 // resellerPerms is what a reseller may do, derived from the role rather than
@@ -122,6 +125,7 @@ var AllPermissions = []PermissionDef{
 	{PermPanelSettings, "accessPanelSettings"},
 	{PermManageResellers, "manageResellers"},
 	{PermViewResellerActivity, "viewResellerActivity"},
+	{PermManageCredits, "manageCredits"},
 	{PermManageNodes, "manageNodes"},
 	{PermAccessOverview, "accessOverview"},
 	{PermOverviewManage, "manageOverview"},

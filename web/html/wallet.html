@@ -637,7 +637,7 @@
       </div>
 
       <!-- Live Resellers & Sub-Resellers Balances Overview (Super Admin) -->
-      <div v-if="isPanelOwner" class="bo-tile wl-card" style="margin-bottom:16px;border-color:rgba(82,159,255,0.35);">
+      <div v-if="isPanelOwner || canManageCredits" class="bo-tile wl-card" style="margin-bottom:16px;border-color:rgba(82,159,255,0.35);">
         <div class="wl-header" style="margin-bottom:10px;">
           <div>
             <h2 style="margin:0;font-size:16px;font-weight:700;">{{ i18n "pages.wallet.resellersLiveBalances" }}</h2>
@@ -645,7 +645,7 @@
           </div>
           <a-button size="small" icon="reload" :loading="loading" @click="loadAll"></a-button>
         </div>
-        <a-table :data-source="ownerOptions" :columns="ownerOverviewColumns" row-key="id" :scroll="{ x: 780 }" :pagination="{ pageSize: 10 }" size="small">
+        <a-table :data-source="ownerOptions" :columns="ownerOverviewColumns" row-key="id" :scroll="{ x: 920 }" :pagination="{ pageSize: 10 }" size="small">
           <template slot="owUser" slot-scope="text, record">
             <span style="font-weight:700;color:#eef3f9;">[[ record.username ]]</span>
             <span v-if="record.parentUserId > 0" class="wl-tag wl-tag-blue" style="margin-inline-start:6px;font-size:10px;">Sub of [[ userNameById(record.parentUserId) ]]</span>
@@ -676,6 +676,9 @@
               </span>
             </div>
             <span v-else style="opacity:.55;font-size:11px;">—</span>
+          </template>
+          <template slot="owActions" slot-scope="text, record">
+            <a-button size="small" icon="swap" @click="openAdjustModal(record.id, record.username, record.currency || globalCurrency, record.availableBalance, false)">{{ i18n "pages.wallet.adjustBalance" }}</a-button>
           </template>
         </a-table>
       </div>
@@ -958,6 +961,7 @@
                 <span style="color:#ffa031;direction:ltr;display:inline-block;">[[ fmtNum(record.heldBalance) ]]</span>
               </template>
               <template slot="subActions" slot-scope="text, record">
+                <a-button size="small" icon="swap" style="margin-inline-end:6px;" @click="openAdjustModal(record.ownerUserId, record.ownerUsername || userNameById(record.ownerUserId), record.currency || globalCurrency, record.availableBalance, !isPanelOwner && !canManageCredits)">{{ i18n "pages.wallet.adjustBalance" }}</a-button>
                 <a-checkbox v-model="trashRefundMap[record.ownerUserId]" style="margin-inline-end:6px;">{{ i18n "pages.subReseller.refundToParent" }}</a-checkbox>
                 <a-button size="small" type="danger" @click="trashSubReseller(record.ownerUserId)">{{ i18n "pages.subReseller.trash" }}</a-button>
               </template>
@@ -1130,6 +1134,47 @@
       </div>
 
 </div>
+      <a-modal id="wallet-adjust-modal"
+        title='{{ i18n "pages.wallet.adjustBalance" }}'
+        :visible="adjustModal.visible"
+        :confirm-loading="adjustModal.saving"
+        ok-text='{{ i18n "pages.wallet.save" }}'
+        cancel-text='{{ i18n "cancel" }}'
+        :class="themeSwitcher.currentTheme"
+        :mask-closable="false"
+        @ok="submitAdjustBalance"
+        @cancel="adjustModal.visible = false">
+        <a-form layout="vertical">
+          <div style="margin-bottom:12px;padding:10px 12px;border-radius:10px;background:rgba(15,23,42,0.55);border:1px solid #2c3950;font-size:12.5px;">
+            <div><b>[[ adjustModal.username ]]</b></div>
+            <div style="margin-top:4px;opacity:.85;">
+              {{ i18n "pages.wallet.availableShort" }}:
+              <b dir="ltr" style="color:#3ad3ba;">[[ fmtAmount(adjustModal.currentBalance, adjustModal.currency) ]] [[ currencyLabel(adjustModal.currency) ]]</b>
+            </div>
+          </div>
+          <a-form-item>
+            <a-radio-group v-model="adjustModal.mode" button-style="solid" style="width:100%;display:flex;">
+              <a-radio-button value="deduct" style="flex:1;text-align:center;">− {{ i18n "pages.wallet.adjustDeduct" }}</a-radio-button>
+              <a-radio-button value="add" style="flex:1;text-align:center;">+ {{ i18n "pages.wallet.adjustAdd" }}</a-radio-button>
+            </a-radio-group>
+          </a-form-item>
+          <a-form-item label='{{ i18n "pages.wallet.amount" }}'>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <a-input-number v-model="adjustModal.amount" :min="0" :formatter="numFormatter" :parser="numParser" style="flex:1;"></a-input-number>
+              <span class="wl-tag wl-tag-teal" style="height:32px;padding:0 10px;flex:none;">[[ currencyLabel(adjustModal.currency) ]]</span>
+            </div>
+            <div v-if="adjustModal.amount > 0" style="font-size:11.5px;margin-top:4px;" :style="{ color: adjustModal.mode === 'deduct' ? '#ff9f43' : '#3ad3ba' }">
+              [[ adjustModal.mode === 'deduct' ? '−' : '+' ]] [[ fmtAmount(toMinorUnits(adjustModal.amount, adjustModal.currency), adjustModal.currency) ]] [[ currencyLabel(adjustModal.currency) ]]
+            </div>
+          </a-form-item>
+          <a-form-item label='{{ i18n "pages.wallet.messageNotes" }}'>
+            <a-input v-model="adjustModal.note" :maxlength="250"></a-input>
+          </a-form-item>
+          <a-alert v-if="adjustModal.isSubAdjust" type="info" show-icon
+            :message='adjustModal.mode === "deduct" ? "{{ i18n "pages.wallet.adjustSubDeductInfo" }}" : "{{ i18n "pages.wallet.adjustSubAddInfo" }}"'></a-alert>
+        </a-form>
+      </a-modal>
+
       <a-modal id="wallet-edit-tier-modal"
         title='{{ i18n "pages.wallet.tierName" }}'
         :visible="editTier.visible"
@@ -1228,6 +1273,8 @@
       pageTitle: '{{ i18n "pages.wallet.title" }}',
       pageClass: 'wallet-page',
       isPanelOwner: {{ if .is_panel_owner }}true{{ else }}false{{ end }},
+      canManageCredits: {{ if and .perms.manageCredits (not .reseller.isReseller) }}true{{ else }}false{{ end }},
+      adjustModal: { visible: false, saving: false, ownerId: 0, username: '', currency: 'IRT', currentBalance: 0, mode: 'deduct', amount: 0, note: '', isSubAdjust: false },
       loading: false,
       dashboard: {
         wallet: { availableBalance: 0, heldBalance: 0, totalSpent: 0, totalHoldRefunded: 0, maxClients: 0, currency: 'IRT' },
@@ -1294,7 +1341,8 @@
         { title: '{{ i18n "pages.wallet.colQueued" }}', key: 'owQueued', scopedSlots: { customRender: 'owQueued' }, width: 105 },
         { title: '{{ i18n "pages.wallet.colSpent" }}', key: 'owSpent', scopedSlots: { customRender: 'owSpent' }, width: 105 },
         { title: '{{ i18n "pages.clients.title" }}', key: 'owClients', scopedSlots: { customRender: 'owClients' }, width: 100 },
-        { title: '{{ i18n "pages.wallet.colPlanPower" }}', key: 'owTierPowers', scopedSlots: { customRender: 'owTierPowers' }, width: 290 }
+        { title: '{{ i18n "pages.wallet.colPlanPower" }}', key: 'owTierPowers', scopedSlots: { customRender: 'owTierPowers' }, width: 270 },
+        { title: '{{ i18n "pages.wallet.adjustBalance" }}', key: 'owActions', scopedSlots: { customRender: 'owActions' }, width: 150 }
       ],
       subColumns: [
         { title: '{{ i18n "pages.wallet.colUser" }}', key: 'subOwner', scopedSlots: { customRender: 'subOwner' }, width: 170 },
@@ -1302,7 +1350,7 @@
         { title: 'Depth', dataIndex: 'resellerDepth', width: 70 },
         { title: 'Available', key: 'subAvail', scopedSlots: { customRender: 'subAvail' }, width: 145 },
         { title: 'Held', key: 'subHeld', scopedSlots: { customRender: 'subHeld' }, width: 100 },
-        { title: 'Action', key: 'subActions', scopedSlots: { customRender: 'subActions' }, width: 220 }
+        { title: 'Action', key: 'subActions', scopedSlots: { customRender: 'subActions' }, width: 320 }
       ],
       trashColumns: [
         { title: 'ID', dataIndex: 'id', width: 70 },
@@ -2332,6 +2380,44 @@
         if (res && res.success) {
           this.$message.success('Rejected');
           this.loadAll();
+        }
+      },
+      openAdjustModal(ownerId, username, currency, currentBalance, isSubAdjust) {
+        this.adjustModal = {
+          visible: true,
+          saving: false,
+          ownerId: Number(ownerId) || 0,
+          username: username || ('#' + ownerId),
+          currency: String(currency || this.globalCurrency || 'IRT').toUpperCase(),
+          currentBalance: Number(currentBalance || 0),
+          mode: 'deduct',
+          amount: 0,
+          note: '',
+          isSubAdjust: !!isSubAdjust,
+        };
+      },
+      async submitAdjustBalance() {
+        const minor = this.toMinorUnits(this.adjustModal.amount, this.adjustModal.currency);
+        if (!this.adjustModal.ownerId || minor <= 0) {
+          this.$message.error('{{ i18n "pages.wallet.invalidInput" }}');
+          return;
+        }
+        const delta = this.adjustModal.mode === 'deduct' ? -minor : minor;
+        this.adjustModal.saving = true;
+        try {
+          const res = await HttpUtil.post('/panel/api/wallet/owners/' + this.adjustModal.ownerId + '/adjust', {
+            delta,
+            note: this.adjustModal.note || '',
+          });
+          if (res && res.success) {
+            this.$message.success('{{ i18n "pages.wallet.saved" }}');
+            this.adjustModal.visible = false;
+            await this.loadAll();
+          } else {
+            this.$message.error((res && res.msg) || '{{ i18n "pages.wallet.saveFailed" }}');
+          }
+        } finally {
+          this.adjustModal.saving = false;
         }
       }
     },

@@ -33,6 +33,7 @@ func registerWalletRoutes(api *gin.RouterGroup) {
 	viewer.POST("/topup-requests", createWalletTopupRequestHandler)
 	viewer.POST("/topup-requests/:id/approve", approveTopupRequestHandler)
 	viewer.POST("/topup-requests/:id/reject", rejectTopupRequestHandler)
+	viewer.POST("/owners/:ownerId/adjust", adjustOwnerWalletHandler)
 	viewer.POST("/preview-hold", previewWalletHoldHandler)
 	viewer.GET("/currency", getWalletCurrencyHandler)
 	viewer.GET("/owners", listWalletOwnersHandler)
@@ -50,7 +51,6 @@ func registerWalletRoutes(api *gin.RouterGroup) {
 	admin.POST("/topup", topupWalletBatchHandler)
 	admin.POST("/batches/:id/cancel", cancelQueuedBatchHandler)
 	admin.POST("/owners/:ownerId/limits", updateOwnerWalletLimitsHandler)
-	admin.POST("/owners/:ownerId/adjust", adjustOwnerWalletHandler)
 	registerSubResellerRoutes(w)
 }
 
@@ -511,8 +511,21 @@ type adjustWalletForm struct {
 	IdempotencyKey string `json:"idempotencyKey" form:"idempotencyKey"`
 }
 
+func canManageAllCredits(caller *model.User) bool {
+	if caller == nil || !caller.Enable {
+		return false
+	}
+	return isWalletSuperAdmin(caller) || (!caller.IsReseller && model.Permission(caller.Permissions).Has(model.PermManageCredits))
+}
+
 func adjustOwnerWalletHandler(c *gin.Context) {
+	caller := session.GetLoginUser(c)
+	canAll := canManageAllCredits(caller)
 	db := database.GetDB()
+	if !canAll && (caller == nil || !caller.IsReseller || db == nil) {
+		c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: "Super Admin only: wallet mutation forbidden"})
+		return
+	}
 	if db == nil {
 		jsonObj(c, nil, errors.New("database unavailable"))
 		return
@@ -530,8 +543,20 @@ func adjustOwnerWalletHandler(c *gin.Context) {
 	if strings.TrimSpace(f.IdempotencyKey) == "" {
 		f.IdempotencyKey = fmt.Sprintf("adjust:%d:%d:%d", ownerID, f.Delta, time.Now().UnixNano())
 	}
-	caller := session.GetLoginUser(c)
-	w, err := database.AdjustOwnerWallet(db, ownerID, f.Delta, caller.Id, f.IdempotencyKey, f.Note, time.Now().UTC())
+	if canAll {
+		w, err := database.AdjustOwnerWallet(db, ownerID, f.Delta, caller.Id, f.IdempotencyKey, f.Note, time.Now().UTC())
+		jsonObj(c, w, err)
+		return
+	}
+	if ownerID == caller.Id {
+		c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: "forbidden"})
+		return
+	}
+	w, err := database.AdjustSubResellerWalletByParent(db, caller.Id, ownerID, f.Delta, f.IdempotencyKey, f.Note, time.Now().UTC())
+	if errors.Is(err, database.ErrSubResellerAccessDenied) {
+		c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: "forbidden"})
+		return
+	}
 	jsonObj(c, w, err)
 }
 
@@ -1082,7 +1107,7 @@ func listWalletOwnersHandler(c *gin.Context) {
 		}
 	}
 	var allowedIDs []int
-	if !isWalletSuperAdmin(caller) {
+	if !canManageAllCredits(caller) {
 		var childWallets []model.OwnerWallet
 		_ = db.Select("owner_user_id").Where("parent_user_id = ?", caller.Id).Find(&childWallets).Error
 		for _, w := range childWallets {
