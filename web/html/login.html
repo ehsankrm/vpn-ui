@@ -732,13 +732,6 @@ body.dark #app.login-app .lgt-control {
                   </div>
                 </div>
 
-                <div style="text-align:end;margin-top:-4px;" v-if="!twoFactorEnable">
-                  <button type="button" @click="twoFactorEnable = true"
-                    style="background:none;border:0;padding:0;font-size:11.5px;color:#3ad3ba;cursor:pointer;text-decoration:underline;">
-                    {{ i18n "twoFactorCode" }}
-                  </button>
-                </div>
-
                 <div class="lgt-field lgt-code" v-if="twoFactorEnable">
                   <label class="lgt-label" for="lgt-code">{{ i18n "twoFactorCode" }}</label>
                   <div class="lgt-otp-wrap" @click="$el.querySelector('#lgt-code') && $el.querySelector('#lgt-code').focus()">
@@ -1339,7 +1332,10 @@ body.dark #app.login-app .lgt-control {
         if (msg.success) {
           location.href = basePath + 'panel/';
         } else if (msg.obj && msg.obj.twoFactorRequired) {
-          // Not a failure: the password was right and the account has 2FA.
+          // Not a failure on step 1: the password was right and the account has 2FA.
+          if (this.twoFactorEnable && this.user.twoFactorCode) {
+            this.loginError = msg.msg;
+          }
           this.twoFactorEnable = true;
           this.$nextTick(() => {
             const el = this.$el.querySelector('input[name="twoFactorCode"]');
