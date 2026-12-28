@@ -1076,9 +1076,11 @@
               <span slot="label" class="wl-label">{{ i18n "pages.wallet.amount" }}</span>
               <div style="display:flex;gap:6px;align-items:center;">
                 <a-input-number v-model="topupReq.amount" :min="1" :formatter="numFormatter" :parser="numParser" style="flex:1;"></a-input-number>
-                <span class="wl-tag wl-tag-teal" style="height:32px;padding:0 10px;flex:none;">[[ currencyLabel(globalCurrency) ]]</span>
+                <a-select v-model="topupReq.currency" style="width:94px;">
+                  <a-select-option v-for="cur in supportedCurrencies" :key="'trq-cur-' + cur" :value="cur">[[ cur ]]</a-select-option>
+                </a-select>
               </div>
-              <div style="font-size:11.5px;color:#3ad3ba;margin-top:3px;">[[ fmtShort(topupReq.amount) ]]</div>
+              <div style="font-size:11.5px;color:#3ad3ba;margin-top:3px;">[[ fmtShortWithCur(topupReq.amount, topupReq.currency || globalCurrency) ]]</div>
             </a-form-item>
             <a-form-item label="{{ i18n "pages.wallet.durationDays" }}">
               <a-input-number v-model="topupReq.durationDays" :min="0" style="width:100%;"></a-input-number>
@@ -1226,7 +1228,7 @@
       previewForm: { groupIds: [], groupIdsText: '', volumeGib: 10 },
       previewTierVolumes: {},
       previewResult: null,
-      topupReq: { amount: 1000000, durationDays: 30, trackingCode: '', note: '', receiptName: '', receiptData: '' },
+      topupReq: { amount: 1000000, currency: '', durationDays: 30, trackingCode: '', note: '', receiptName: '', receiptData: '' },
       pendingRequests: [],
       newTier: { name: '', badgeKey: 'gold', customBadgeName: '', colorHex: '#d48806', currency: '', pricePerGib: 20000, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', maxClients: 0, groupIds: [] },
       editTier: { visible: false, saving: false, id: 0, name: '', badgeKey: 'gold', customBadgeName: '', colorHex: '#d48806', currency: '', pricePerGib: 0, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', maxClients: 0, groupIds: [] },
@@ -1645,6 +1647,7 @@
             if (Array.isArray(curRes.obj.supported)) this.supportedCurrencies = curRes.obj.supported;
             if (!this.newTier.currency) this.newTier.currency = this.globalCurrency;
             if (!this.adminTopup.currency) this.adminTopup.currency = this.globalCurrency;
+            if (!this.topupReq.currency) this.topupReq.currency = (this.dashboard.wallet && this.dashboard.wallet.currency) || this.globalCurrency;
           }
           if (ownersRes && ownersRes.success && Array.isArray(ownersRes.obj)) {
             this.ownerOptions = ownersRes.obj.filter(u => !u.isSuperAdmin);
