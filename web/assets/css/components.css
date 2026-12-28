@@ -158,7 +158,7 @@
   );
   background-size:260% 100%;
   background-position:140% 0;
-  animation:alphaEdgeGleam 3.6s ease-in-out infinite;
+  animation:alphaEdgeGleam 5s ease-in-out infinite;
 }
 .alpha-brand-text {
   display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
