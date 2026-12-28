@@ -1250,6 +1250,7 @@ gatewayInUse = "Retira esta salida de su puerta de enlace antes de eliminarla."
 "tag" = "Etiqueta"
 "tagDesc" = "etiqueta única"
 "balancerDesc" = "No es posible utilizar balancerTag y outboundTag al mismo tiempo. Si se utilizan al mismo tiempo, sólo funcionará outboundTag."
+probeInterval = "Intervalo de prueba (s)"
 
 [pages.xray.mtproto]
 "modeClassic" = "Modo clasico"

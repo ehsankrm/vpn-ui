@@ -1250,6 +1250,7 @@ gatewayInUse = "أزل هذا المسار من البوابة قبل حذفه."
 "tag" = "تاج"
 "tagDesc" = "تاج فريد"
 "balancerDesc" = "ماينفعش تستخدم balancerTag و outboundTag مع بعض. لو اتستخدموا مع بعض، outboundTag هو اللي هيشتغل."
+probeInterval = "فاصل الفحص (ث)"
 
 [pages.xray.mtproto]
 "modeClassic" = "الوضع الكلاسيكي"

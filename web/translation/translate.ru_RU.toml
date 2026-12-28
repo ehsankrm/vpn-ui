@@ -1250,6 +1250,7 @@ gatewayInUse = "Перед удалением исключите это подк
 "tag" = "Тег"
 "tagDesc" = "Уникальный тег"
 "balancerDesc" = "Невозможно одновременно использовать balancerTag и outboundTag. При одновременном использовании будет работать только outboundTag."
+probeInterval = "Интервал проверки (с)"
 
 [pages.xray.mtproto]
 "modeClassic" = "Классический режим"

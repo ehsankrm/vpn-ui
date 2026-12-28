@@ -1249,6 +1249,7 @@ gatewayInUse = "削除する前に、このアウトバウンドをゲートウ�
 "tag" = "タグ"
 "tagDesc" = "一意のタグ"
 "balancerDesc" = "balancerTagとoutboundTagは同時に使用できません。同時に使用された場合、outboundTagのみが有効になります。"
+probeInterval = "プローブ間隔 (秒)"
 
 [pages.xray.mtproto]
 "modeClassic" = "クラシックモード"

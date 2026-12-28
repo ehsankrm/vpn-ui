@@ -1250,6 +1250,7 @@ gatewayInUse = "删除此前请先从网关移除此出站。"
 "tag" = "标签"
 "tagDesc" = "唯一标签"
 "balancerDesc" = "无法同时使用 balancerTag 和 outboundTag。如果同时使用，则只有 outboundTag 会生效。"
+probeInterval = "探测间隔 (秒)"
 
 [pages.xray.mtproto]
 "modeClassic" = "经典模式"

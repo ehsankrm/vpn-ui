@@ -1238,6 +1238,7 @@ gatewayInUse = "قبل از حذف، این اوت‌باند را از گیت�
 "tag" = "برچسب"
 "tagDesc" = "برچسب یگانه"
 "balancerDesc" = "امکان استفاده همزمان balancerTag و outboundTag باهم وجود ندارد. در صورت استفاده همزمان فقط outboundTag عمل خواهد کرد."
+probeInterval = "فاصله بررسی (ثانیه)"
 
 [pages.xray.mtproto]
 "modeClassic" = "حالت کلاسیک"

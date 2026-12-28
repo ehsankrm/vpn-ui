@@ -84,7 +84,7 @@
                 <a-input-number v-model="balancerModal.gateway.emergencyAttempts" :min="1" :max="10" @change="balancerModal.check()"></a-input-number>
             </a-form-item>
         </template>
-        <a-form-item v-if="balancerModal.balancer.strategy === 'failover'" label='Probe Interval (s)'>
+        <a-form-item v-if="balancerModal.balancer.strategy === 'failover'" label='{{ i18n "pages.xray.balancer.probeInterval" }}'>
             <a-input-number v-model="balancerModal.failoverIntervalSeconds" :min="1" :max="300" @change="balancerModal.check()"></a-input-number>
         </a-form-item>
         <a-form-item v-if="!balancerModal.exactStrategy" label="{{ i18n "pages.interface.fallback" }}">

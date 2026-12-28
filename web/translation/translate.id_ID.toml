@@ -1249,6 +1249,7 @@ gatewayInUse = "Keluarkan outbound ini dari gateway sebelum menghapusnya."
 "tag" = "Menandai"
 "tagDesc" = "Label Unik"
 "balancerDesc" = "BalancerTag dan outboundTag tidak dapat digunakan secara bersamaan. Jika digunakan secara bersamaan, hanya outboundTag yang akan berfungsi."
+probeInterval = "Interval Uji (d)"
 
 [pages.xray.mtproto]
 "modeClassic" = "Mode Klasik"

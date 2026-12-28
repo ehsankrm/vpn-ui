@@ -1249,6 +1249,7 @@ gatewayInUse = "Перш ніж видалити це з’єднання, пр�
 "tag" = "Тег"
 "tagDesc" = "Унікальний тег"
 "balancerDesc" = "Неможливо використовувати balancerTag і outboundTag одночасно. Якщо використовувати одночасно, працюватиме лише outboundTag."
+probeInterval = "Інтервал перевірки (с)"
 
 [pages.xray.mtproto]
 "modeClassic" = "Класичний режим"

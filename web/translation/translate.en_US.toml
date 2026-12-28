@@ -1229,6 +1229,7 @@ gatewayInUse = "Remove this outbound from its gateway before deleting it."
 "tag" = "Tag"
 "tagDesc" = "Unique Tag"
 "balancerDesc" = "It is not possible to use balancerTag and outboundTag at the same time. If used at the same time, only outboundTag will work."
+probeInterval = "Probe Interval (s)"
 
 [pages.xray.mtproto]
 "modeClassic" = "Classic Mode"

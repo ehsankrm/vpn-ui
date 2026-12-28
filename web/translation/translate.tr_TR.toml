@@ -1249,6 +1249,7 @@ gatewayInUse = "Bu çıkışı silmeden önce ağ geçidinden kaldırın."
 "tag" = "Etiket"
 "tagDesc" = "Benzersiz Etiket"
 "balancerDesc" = "Dengeleyici Etiketi ve Giden Etiketi aynı anda kullanılamaz. Aynı anda kullanıldığında yalnızca giden etiketi çalışır."
+probeInterval = "Kontrol Aralığı (sn)"
 
 [pages.xray.mtproto]
 "modeClassic" = "Klasik Mod"

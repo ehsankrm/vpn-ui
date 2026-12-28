@@ -1250,6 +1250,7 @@ gatewayInUse = "Gỡ kết nối này khỏi cổng trước khi xóa."
 "tag" = "Thẻ"
 "tagDesc" = "thẻ duy nhất"
 "balancerDesc" = "Không thể sử dụng balancerTag và outboundTag cùng một lúc. Nếu sử dụng cùng lúc thì chỉ outboundTag mới hoạt động."
+probeInterval = "Chu kỳ kiểm tra (s)"
 
 [pages.xray.mtproto]
 "modeClassic" = "Che do Classic"
