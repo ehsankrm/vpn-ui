@@ -276,9 +276,9 @@
                     ok-text='{{ i18n "pages.activity.confirmPayment" }}' cancel-text='{{ i18n "cancel" }}'>
                     <a-button size="small" type="primary" :disabled="busy">{{ i18n "pages.activity.confirmPayment" }}</a-button>
                   </a-popconfirm>
-                  <a-popconfirm @confirm="markPaymentFree(row.id)" title='آیا این مورد به عنوان حساب رایگان ثبت شود؟ / Mark as free?'
-                    ok-text='رایگان / Free' cancel-text='{{ i18n "cancel" }}'>
-                    <a-button size="small" :disabled="busy">رایگان / Free</a-button>
+                  <a-popconfirm @confirm="markPaymentFree(row.id)" title='{{ i18n "pages.activity.markAsFreePrompt" }}'
+                    ok-text='{{ i18n "pages.activity.markAsFree" }}' cancel-text='{{ i18n "cancel" }}'>
+                    <a-button size="small" :disabled="busy">{{ i18n "pages.activity.markAsFree" }}</a-button>
                   </a-popconfirm>
                 </a-space>
               </td>

@@ -95,7 +95,7 @@
     </a-form-item>
     <a-form-item v-if="resellerModal.panelOwner">
       <div class="bo-freeze-permission" data-testid="allow-server-resources">
-        <a-checkbox v-model="resellerModal.reseller.allowServerResources">مشاهده منابع سرور (CPU / RAM / Disk / Swap)</a-checkbox>
+        <a-checkbox v-model="resellerModal.reseller.allowServerResources">{{ i18n "pages.resellers.allowServerResources" }}</a-checkbox>
       </div>
     </a-form-item>
 

@@ -216,11 +216,11 @@
           </div>
           <div style="display:flex;flex-direction:column;gap:12px;">
             <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--text-2,#9db0ca);">
-              <span>Low Quota Threshold (GB) / حداقل حجم باقیمانده</span>
+              <span>{{ i18n "pages.activity.lowQuotaThresholdGb" }}</span>
               <input id="admin-thresholds-gb" type="number" min="0.1" max="10000" step="0.1" style="width:100%;height:34px;padding:0 10px;border-radius:8px;border:1px solid var(--border,#2c3950);background:var(--surface-2,#0d1526);color:var(--text,#eef3f9);font-size:13px;">
             </label>
             <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--text-2,#9db0ca);">
-              <span>Expiring Within (Days) / روز باقیمانده تا انقضا</span>
+              <span>{{ i18n "pages.activity.expiringWithinDays" }}</span>
               <input id="admin-thresholds-days" type="number" min="1" max="365" step="1" style="width:100%;height:34px;padding:0 10px;border-radius:8px;border:1px solid var(--border,#2c3950);background:var(--surface-2,#0d1526);color:var(--text,#eef3f9);font-size:13px;">
             </label>
             <div id="admin-thresholds-err" hidden style="font-size:12px;color:#fb7185;background:rgba(244,63,94,0.12);border:1px solid rgba(244,63,94,0.35);border-radius:8px;padding:6px 9px;"></div>
@@ -261,7 +261,7 @@
               const lowQuotaGB = parseFloat(gbInput ? gbInput.value : '');
               const lowValidityDays = parseInt(daysInput ? daysInput.value : '', 10);
               if (!Number.isFinite(lowQuotaGB) || lowQuotaGB < 0.1 || lowQuotaGB > 10000 || !Number.isFinite(lowValidityDays) || lowValidityDays < 1 || lowValidityDays > 365) {
-                showErr('Invalid values (GB: 0.1–10000, Days: 1–365)');
+                showErr('{{ i18n "pages.activity.thresholdsInvalidValues" }}');
                 return;
               }
               saveBtn.disabled = true;
@@ -274,15 +274,15 @@
                 });
                 const data = await resp.json().catch(() => null);
                 if (!resp.ok || !data || !data.success) {
-                  showErr((data && data.msg) || 'Save failed');
+                  showErr((data && data.msg) || '{{ i18n "pages.activity.thresholdsSaveFailed" }}');
                   return;
                 }
                 const pill = document.getElementById('admin-activity-thresholds-pill');
                 if (pill) pill.textContent = '< ' + lowQuotaGB + ' GB · ≤ ' + lowValidityDays + 'd';
-                if (window.antd && antd.message) antd.message.success('ذخیره شد / Thresholds saved');
+                if (window.antd && antd.message) antd.message.success('{{ i18n "pages.activity.thresholdsSaved" }}');
                 closeModal();
               } catch (e) {
-                showErr('Network error while saving thresholds');
+                showErr('{{ i18n "pages.activity.thresholdsNetworkError" }}');
               } finally {
                 saveBtn.disabled = false;
               }

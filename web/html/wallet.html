@@ -296,7 +296,7 @@
         <div class="wl-header" style="margin-bottom:10px;">
           <div>
             <h2 style="margin:0;font-size:16px;font-weight:700;">
-              <template v-if="isPanelOwner">Plans &amp; Prices / پلن‌ها و قیمت‌ها</template>
+              <template v-if="isPanelOwner">{{ i18n "pages.wallet.plansAndPrices" }}</template>
               <template v-else>{{ i18n "pages.wallet.tierPowerTitle" }}</template>
             </h2>
             <p class="wl-sub" v-if="!isPanelOwner">{{ i18n "pages.wallet.tierPowerNote" }}</p>
@@ -331,7 +331,7 @@
             <div style="font-weight:700;font-size:15px;color:#eef3f9;">[[ tier.name ]]</div>
             <div style="font-size:14px;font-weight:700;color:#3ad3ba;">
               [[ fmtNum(tier.pricePerGib) ]]
-              <span style="font-size:12px;font-weight:600;opacity:.9;">[[ (tier.currency || globalCurrency) === 'IRT' ? 'تومان' : (tier.currency || globalCurrency) ]]</span>
+              <span style="font-size:12px;font-weight:600;opacity:.9;">[[ (tier.currency || globalCurrency) === 'IRT' ? '{{ i18n "pages.wallet.currencyToman" }}' : (tier.currency || globalCurrency) ]]</span>
             </div>
             <div v-if="expandedTiers[tier.id]" @click.stop style="display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin-top:6px;padding-top:8px;border-top:1px solid rgba(44,57,80,0.65);width:100%;">
               <span v-if="!tier.groups || !tier.groups.length" style="font-size:11px;opacity:.6;width:100%;">{{ i18n "pages.wallet.noGroupsLinked" }}</span>
@@ -435,8 +435,8 @@
               </div>
             </div>
             <div v-if="newTier.badgeKey === 'custom'" class="wl-field">
-              <label class="wl-label">Custom Badge Name / نام نشان دلخواه</label>
-              <a-input v-model="newTier.customBadgeName" placeholder="مثلاً: الماس / Diamond"></a-input>
+              <label class="wl-label">{{ i18n "pages.wallet.customBadgeName" }}</label>
+              <a-input v-model="newTier.customBadgeName" placeholder='{{ i18n "pages.wallet.customBadgePlaceholder" }}'></a-input>
             </div>
             <div class="wl-field">
               <label class="wl-label">{{ i18n "pages.wallet.pricePerGib" }}</label>
@@ -508,12 +508,12 @@
             </div>
             <div style="margin-top:4px;padding:9px 10px;border-radius:10px;border:1px solid rgba(148,163,184,0.22);background:rgba(15,23,42,0.35);flex:1;display:flex;flex-direction:column;min-height:110px;">
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:11.5px;font-weight:700;color:#cbd5e1;">
-                <span>نرخ‌های اختصاصی / Saved Rates</span>
+                <span>{{ i18n "pages.wallet.savedRates" }}</span>
                 <span style="padding:1px 7px;border-radius:999px;background:rgba(58,211,186,0.15);color:#3ad3ba;font-size:11px;">[[ customPriceRows.length ]]</span>
               </div>
-              <div v-if="customPriceLoadingList" style="font-size:11.5px;color:#9db0ca;text-align:center;padding:6px 0;margin:auto 0;">در حال بارگذاری...</div>
-              <div v-else-if="!customPriceForm.ownerUserId" style="font-size:11.5px;color:#9db0ca;text-align:center;padding:6px 0;margin:auto 0;">ابتدا یک کاربر را انتخاب کنید.</div>
-              <div v-else-if="customPriceRows.length === 0" style="font-size:11.5px;color:#9db0ca;text-align:center;padding:6px 0;margin:auto 0;">هیچ نرخ اختصاصی ثبت نشده (قیمت پیش‌فرض پلن اعمال می‌شود).</div>
+              <div v-if="customPriceLoadingList" style="font-size:11.5px;color:#9db0ca;text-align:center;padding:6px 0;margin:auto 0;">{{ i18n "pages.wallet.loading" }}</div>
+              <div v-else-if="!customPriceForm.ownerUserId" style="font-size:11.5px;color:#9db0ca;text-align:center;padding:6px 0;margin:auto 0;">{{ i18n "pages.wallet.selectUserFirst" }}</div>
+              <div v-else-if="customPriceRows.length === 0" style="font-size:11.5px;color:#9db0ca;text-align:center;padding:6px 0;margin:auto 0;">{{ i18n "pages.wallet.noCustomRates" }}</div>
               <div v-else style="display:flex;flex-direction:column;gap:5px;max-height:220px;overflow-y:auto;">
                 <div v-for="row in customPriceRows" :key="'cpr-' + row.id" @click="selectCustomPriceRow(row)"
                   style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:7px;background:rgba(30,41,59,0.55);border:1px solid rgba(148,163,184,0.15);cursor:pointer;font-size:12px;"
@@ -561,9 +561,9 @@
               <div style="display:flex;gap:6px;">
                 <a-input-number v-model="adminTopup.durationValue" :min="0" style="flex:1;"></a-input-number>
                 <a-select v-model="adminTopup.durationUnit" style="width:108px;">
-                  <a-select-option value="day">Day / روز</a-select-option>
-                  <a-select-option value="month">Month / ماه</a-select-option>
-                  <a-select-option value="year">Year / سال</a-select-option>
+                  <a-select-option value="day">{{ i18n "pages.wallet.unitDay" }}</a-select-option>
+                  <a-select-option value="month">{{ i18n "pages.wallet.unitMonth" }}</a-select-option>
+                  <a-select-option value="year">{{ i18n "pages.wallet.unitYear" }}</a-select-option>
                 </a-select>
               </div>
               <div style="font-size:11px;color:#9db0ca;margin-top:2px;">= [[ adminTopupComputedDays ]] days (0 = Unlimited)</div>
@@ -640,8 +640,8 @@
       <div v-if="isPanelOwner" class="bo-tile wl-card" style="margin-bottom:16px;border-color:rgba(82,159,255,0.35);">
         <div class="wl-header" style="margin-bottom:10px;">
           <div>
-            <h2 style="margin:0;font-size:16px;font-weight:700;">موجودی، رزرو و سهمیه نماینده‌ها / Resellers Live Balances</h2>
-            <p class="wl-sub">نمای لحظه‌ای اعتبار آزاد، رزرو‌شده (Hold)، صف شارژ، مصرف کل و تعداد کلاینت هر نماینده و زیرنماینده</p>
+            <h2 style="margin:0;font-size:16px;font-weight:700;">{{ i18n "pages.wallet.resellersLiveBalances" }}</h2>
+            <p class="wl-sub">{{ i18n "pages.wallet.resellersLiveBalancesDesc" }}</p>
           </div>
           <a-button size="small" icon="reload" :loading="loading" @click="loadAll"></a-button>
         </div>
@@ -711,7 +711,7 @@
           <div v-if="isPanelOwner" class="wl-subcard" style="height:100%;">
             <h4>1. {{ i18n "pages.subReseller.policyTitle" }}</h4>
             <div class="wl-field">
-              <label class="wl-label">Reseller / نماینده</label>
+              <label class="wl-label">{{ i18n "pages.wallet.resellerLabel" }}</label>
               <a-select v-model="policyForm.ownerId" @change="onPolicyOwnerChange" allow-clear show-search option-filter-prop="children" :placeholder="selectPlaceholder" style="width:100%;">
                 <a-select-option v-for="u in ownerOptions" :key="'pol-u-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
               </a-select>
@@ -758,7 +758,7 @@
               </div>
             </div>
             <div class="wl-field">
-              <label class="wl-label">Allowed Groups / گروه‌های مجاز</label>
+              <label class="wl-label">{{ i18n "pages.wallet.allowedGroupsLabel" }}</label>
               <div v-if="walletGroups && walletGroups.length > 0" style="max-height:110px;overflow-y:auto;border:1px solid #2c3950;border-radius:8px;padding:6px 8px;">
                 <a-checkbox-group v-model="policyForm.allowedGroupIds" style="display:flex;flex-direction:column;gap:6px;width:100%;">
                   <a-checkbox v-for="g in walletGroups" :key="'pol-g-' + g.id" :value="g.id" style="margin:0;width:100%;">[[ g.name ]]</a-checkbox>
@@ -768,7 +768,7 @@
             </div>
             <div v-if="selectedPolicyOwnerObj" style="padding:8px 10px;border-radius:9px;border:1px solid rgba(148,163,184,0.22);background:rgba(15,23,42,0.38);font-size:11.5px;display:flex;flex-direction:column;gap:4px;">
               <div style="display:flex;align-items:center;justify-content:space-between;font-weight:700;color:#cbd5e1;">
-                <span>تنظیمات ذخیره‌شده / Saved Policy</span>
+                <span>{{ i18n "pages.wallet.savedPolicyTitle" }}</span>
                 <span :style="{ color: selectedPolicyOwnerObj.canCreateResellers ? '#3ad3ba' : '#ffa031' }">[[ selectedPolicyOwnerObj.canCreateResellers ? 'ON' : 'OFF' ]]</span>
               </div>
               <div style="color:#9db0ca;">
@@ -777,7 +777,7 @@
                 &middot; ↓/↑: <b style="color:#eef3f9;">[[ fmtKbps(selectedPolicyOwnerObj.maxDownloadKbps) ]] / [[ fmtKbps(selectedPolicyOwnerObj.maxUploadKbps) ]]</b>
               </div>
               <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:2px;">
-                <span v-if="!selectedPolicyOwnerObj.allowedGroupIds || !selectedPolicyOwnerObj.allowedGroupIds.length" style="color:#9db0ca;">All groups / محدودیت گروه ثبت نشده</span>
+                <span v-if="!selectedPolicyOwnerObj.allowedGroupIds || !selectedPolicyOwnerObj.allowedGroupIds.length" style="color:#9db0ca;">{{ i18n "pages.wallet.allGroupsUnrestricted" }}</span>
                 <span v-else v-for="gid in selectedPolicyOwnerObj.allowedGroupIds" :key="'pols-' + gid" class="wl-tag wl-tag-blue" style="font-size:10.5px;padding:1px 7px;">[[ groupNameById(gid) ]]</span>
               </div>
             </div>
@@ -791,40 +791,40 @@
           <div class="wl-subcard" style="height:100%;">
             <h4><span v-if="isPanelOwner">2. </span>{{ i18n "pages.subReseller.createSubReseller" }}</h4>
             <div v-if="isPanelOwner" class="wl-field">
-              <label class="wl-label">Parent Reseller / نماینده والد</label>
+              <label class="wl-label">{{ i18n "pages.wallet.parentResellerLabel" }}</label>
               <a-select v-model="subForm.parentUserId" @change="onSubParentChange" allow-clear show-search option-filter-prop="children" :placeholder="selectPlaceholder" style="width:100%;">
                 <a-select-option v-for="u in ownerOptions" :key="'srp-u-' + u.id" :value="u.id">[[ u.username ]] — [[ fmtNum(u.availableBalance) ]] [[ currencyLabel(u.currency || globalCurrency) ]]</a-select-option>
               </a-select>
             </div>
             <div class="wl-field">
-              <label class="wl-label">Sub-Reseller User / کاربر زیرنماینده</label>
+              <label class="wl-label">{{ i18n "pages.wallet.subResellerUserLabel" }}</label>
               <a-select v-model="subForm.childUserId" show-search option-filter-prop="children" :placeholder="selectPlaceholder" style="width:100%;">
-                <a-select-option value="__new__">➕ Create Sub-Reseller / ساخت کاربر جدید</a-select-option>
+                <a-select-option value="__new__">➕ {{ i18n "pages.wallet.createSubResellerOption" }}</a-select-option>
                 <a-select-option v-for="u in subChildOptions" :key="'src-u-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
               </a-select>
             </div>
             <div v-if="subForm.childUserId === '__new__'" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px;border-radius:8px;border:1px dashed rgba(58,211,186,0.45);background:rgba(0,135,113,0.08);">
               <div class="wl-field" style="margin-bottom:0;">
-                <label class="wl-label">Username / نام کاربری</label>
+                <label class="wl-label">{{ i18n "username" }}</label>
                 <a-input v-model="subForm.newUsername" placeholder="sub_ali"></a-input>
               </div>
               <div class="wl-field" style="margin-bottom:0;">
-                <label class="wl-label">Password / رمز عبور</label>
+                <label class="wl-label">{{ i18n "password" }}</label>
                 <a-input-password v-model="subForm.newPassword" placeholder="Min 4 chars"></a-input-password>
               </div>
             </div>
             <div class="wl-field">
-              <label class="wl-label">Allowed Groups / گروه‌های مجاز</label>
+              <label class="wl-label">{{ i18n "pages.wallet.allowedGroupsLabel" }}</label>
               <div v-if="subFormAvailableGroups && subFormAvailableGroups.length > 0" style="max-height:110px;overflow-y:auto;border:1px solid #2c3950;border-radius:8px;padding:6px 8px;">
                 <a-checkbox-group v-model="subForm.groupIds" style="display:flex;flex-direction:column;gap:6px;width:100%;">
                   <a-checkbox v-for="g in subFormAvailableGroups" :key="'sr-g-' + g.id" :value="g.id" style="margin:0;width:100%;">
                     [[ g.name ]]
-                    <span v-if="subParentAllowedSet[g.id]" style="color:#3ad3ba;font-size:10.5px;margin-inline-start:4px;">✓ مجاز</span>
+                    <span v-if="subParentAllowedSet[g.id]" style="color:#3ad3ba;font-size:10.5px;margin-inline-start:4px;">✓ {{ i18n "pages.wallet.allowedBadge" }}</span>
                   </a-checkbox>
                 </a-checkbox-group>
               </div>
               <div v-else style="font-size:11.5px;color:#9db0ca;padding:6px 8px;border:1px dashed #2c3950;border-radius:8px;">
-                گروهی برای این نماینده مجاز نشده است / No allowed groups assigned.
+                {{ i18n "pages.wallet.noAllowedGroups" }}
               </div>
             </div>
             <div class="wl-field">
@@ -860,7 +860,7 @@
               </div>
             </div>
             <div v-if="subParentMaxDownKbps > 0 || subParentMaxUpKbps > 0" style="font-size:11px;margin-top:-2px;" :style="{ color: subSpeedError ? '#ff5f56' : '#9db0ca' }">
-              سقف سرعت مجاز والد: ↓ <b dir="ltr">[[ fmtKbps(subParentMaxDownKbps) ]]</b> / ↑ <b dir="ltr">[[ fmtKbps(subParentMaxUpKbps) ]]</b>
+              {{ i18n "pages.wallet.parentSpeedCapLabel" }}: ↓ <b dir="ltr">[[ fmtKbps(subParentMaxDownKbps) ]]</b> / ↑ <b dir="ltr">[[ fmtKbps(subParentMaxUpKbps) ]]</b>
               <span v-if="subSpeedError"> — [[ subSpeedError ]]</span>
             </div>
             <div class="wl-field">
@@ -872,11 +872,11 @@
                 </a-select>
               </div>
               <div v-if="subFormParentObj && subFormParentObj.maxTransferDays > 0" style="font-size:11px;color:#9db0ca;margin-top:2px;">
-                انقضای اعتبار اولیه به‌صورت خودکار حداکثر برابر انقضای والد ([[ subFormParentObj.maxTransferDays ]] روز) ثبت می‌شود.
+                {{ i18n "pages.wallet.initialExpiryAutoPrefix" }} ([[ subFormParentObj.maxTransferDays ]] {{ i18n "pages.wallet.daysUnit" }}).
               </div>
               <div v-if="subForm.initialAmount > 0" style="font-size:11.5px;margin-top:2px;" :style="{ color: subFormExceedsParent ? '#ff5f56' : '#3ad3ba' }">
                 [[ fmtShortWithCur(subForm.initialAmount, subFormCurrency) ]]
-                <span v-if="subFormExceedsParent"> — اعتبار نماینده کافی نیست (موجودی: [[ fmtShortWithCur(subParentBalance, subFormCurrency) ]])</span>
+                <span v-if="subFormExceedsParent"> — {{ i18n "pages.wallet.insufficientResellerBalance" }} ([[ fmtShortWithCur(subParentBalance, subFormCurrency) ]])</span>
               </div>
             </div>
             <a-button type="primary" block style="margin-top:auto;" @click="createSubReseller">{{ i18n "pages.wallet.save" }}</a-button>
@@ -886,22 +886,22 @@
           <div class="wl-subcard" style="height:100%;">
             <h4><span v-if="isPanelOwner">3. </span>{{ i18n "pages.subReseller.transferCredit" }}</h4>
             <div v-if="isPanelOwner" class="wl-field">
-              <label class="wl-label">From Reseller / از نماینده</label>
+              <label class="wl-label">{{ i18n "pages.wallet.fromResellerLabel" }}</label>
               <a-select v-model="transferForm.parentUserId" @change="onTransferParentChange" allow-clear show-search option-filter-prop="children" :placeholder="selectPlaceholder" style="width:100%;">
                 <a-select-option v-for="u in ownerOptions" :key="'trp-u-' + u.id" :value="u.id">[[ u.username ]] — [[ fmtNum(u.availableBalance) ]] [[ currencyLabel(u.currency || globalCurrency) ]]</a-select-option>
               </a-select>
             </div>
             <div style="padding:7px 10px;border-radius:8px;border:1px solid rgba(58,211,186,0.3);background:rgba(0,135,113,0.1);display:flex;align-items:center;justify-content:space-between;font-size:12px;">
-              <span style="color:#9db0ca;">موجودی قابل انتقال / Available:</span>
+              <span style="color:#9db0ca;">{{ i18n "pages.wallet.availableShort" }}:</span>
               <b style="color:#3ad3ba;direction:ltr;">[[ fmtShortWithCur(transferParentBalance, transferCurrency) ]]</b>
             </div>
             <div class="wl-field">
-              <label class="wl-label">To Sub-Reseller / به زیرنماینده</label>
+              <label class="wl-label">{{ i18n "pages.wallet.toSubResellerLabel" }}</label>
               <a-select v-model="transferForm.childId" allow-clear show-search option-filter-prop="children" :placeholder="transferTargetPlaceholder" style="width:100%;">
                 <a-select-option v-for="u in transferTargetOptions" :key="'trc-u-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
               </a-select>
               <div v-if="transferForm.parentUserId && transferTargetOptions.length === 0" style="font-size:11px;color:#ffa031;margin-top:2px;">
-                این نماینده هنوز زیرنماینده‌ای ندارد.
+                {{ i18n "pages.wallet.noSubResellersYet" }}
               </div>
             </div>
             <div class="wl-field">
@@ -912,23 +912,23 @@
               </div>
               <div style="font-size:11.5px;margin-top:2px;" :style="{ color: transferExceedsBalance ? '#ff5f56' : '#3ad3ba' }">
                 [[ fmtShortWithCur(transferForm.amount, transferCurrency) ]]
-                <span v-if="transferExceedsBalance"> — بیشتر از موجودی نماینده است!</span>
+                <span v-if="transferExceedsBalance"> — {{ i18n "pages.wallet.exceedsResellerBalance" }}</span>
               </div>
             </div>
             <div class="wl-field">
-              <label class="wl-label">Duration (0 = inherit parent / هم‌انقضا با والد)</label>
+              <label class="wl-label">{{ i18n "pages.wallet.durationInheritParent" }}</label>
               <div style="display:flex;gap:6px;">
                 <a-input-number v-model="transferForm.durationValue" :min="0" style="flex:1;"></a-input-number>
                 <a-select v-model="transferForm.durationUnit" style="width:104px;">
-                  <a-select-option value="day">Day / روز</a-select-option>
-                  <a-select-option value="month">Month / ماه</a-select-option>
-                  <a-select-option value="year">Year / سال</a-select-option>
+                  <a-select-option value="day">{{ i18n "pages.wallet.unitDay" }}</a-select-option>
+                  <a-select-option value="month">{{ i18n "pages.wallet.unitMonth" }}</a-select-option>
+                  <a-select-option value="year">{{ i18n "pages.wallet.unitYear" }}</a-select-option>
                 </a-select>
               </div>
               <div style="font-size:11px;color:#9db0ca;margin-top:2px;">
                 = [[ transferComputedDays ]] days
-                <span v-if="transferParentMaxDays > 0"> (حداکثر مجاز: [[ transferParentMaxDays ]] روز؛ 0 = هم‌انقضا با والد)</span>
-                <span v-else> (0 = نامحدود)</span>
+                <span v-if="transferParentMaxDays > 0"> ({{ i18n "pages.wallet.maxAllowedHint" }}: [[ transferParentMaxDays ]] {{ i18n "pages.wallet.daysUnit" }})</span>
+                <span v-else> ({{ i18n "pages.wallet.unlimitedZero" }})</span>
               </div>
             </div>
             <div v-if="transferSavedMsg" style="padding:6px 10px;border-radius:8px;background:rgba(58,211,186,0.14);border:1px solid rgba(58,211,186,0.45);color:#3ad3ba;font-size:12px;font-weight:600;text-align:center;">
@@ -1088,10 +1088,10 @@
             <a-form-item label="{{ i18n "pages.wallet.trackingCode" }}">
               <a-input v-model="topupReq.trackingCode"></a-input>
             </a-form-item>
-            <a-form-item label="Message / توضیحات">
+            <a-form-item label='{{ i18n "pages.wallet.messageNotes" }}'>
               <a-textarea v-model="topupReq.note" :rows="3" :maxlength="500" placeholder="Optional message for panel owner..."></a-textarea>
             </a-form-item>
-            <a-form-item label="Payment Receipt / فایل رسید (PNG, JPG, WEBP, PDF - max 1.5 MB)">
+            <a-form-item label='{{ i18n "pages.wallet.receiptFileLabel" }}'>
               <input type="file" accept="image/png,image/jpeg,image/webp,application/pdf" @change="onReceiptFileChange" style="font-size:12px;width:100%;" />
               <div v-if="topupReq.receiptName" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;font-size:11.5px;color:#3ad3ba;">
                 <span>📎 [[ topupReq.receiptName ]]</span>
@@ -1139,8 +1139,8 @@
             </a-col>
           </a-row>
           <a-form-item v-if="editTier.badgeKey === 'custom'">
-            <span slot="label" class="wl-label">Custom Badge Name / نام نشان دلخواه</span>
-            <a-input v-model="editTier.customBadgeName" placeholder="مثلاً: الماس / Diamond"></a-input>
+            <span slot="label" class="wl-label">{{ i18n "pages.wallet.customBadgeName" }}</span>
+            <a-input v-model="editTier.customBadgeName" placeholder='{{ i18n "pages.wallet.customBadgePlaceholder" }}'></a-input>
           </a-form-item>
           <a-form-item>
             <span slot="label" class="wl-label">{{ i18n "pages.wallet.pricePerGib" }}</span>
@@ -1259,17 +1259,17 @@
       policySaving: false,
       policySavedMsg: '',
       ownerOverviewColumns: [
-        { title: 'نماینده / User', key: 'owUser', scopedSlots: { customRender: 'owUser' }, width: 185 },
-        { title: 'موجودی آزاد / Available', key: 'owAvail', scopedSlots: { customRender: 'owAvail' }, width: 155 },
-        { title: 'رزرو‌شده / Hold', key: 'owHeld', scopedSlots: { customRender: 'owHeld' }, width: 110 },
-        { title: 'در صف / Queued', key: 'owQueued', scopedSlots: { customRender: 'owQueued' }, width: 105 },
-        { title: 'مصرف‌شده / Spent', key: 'owSpent', scopedSlots: { customRender: 'owSpent' }, width: 105 },
-        { title: 'کلاینت‌ها / Clients', key: 'owClients', scopedSlots: { customRender: 'owClients' }, width: 100 },
-        { title: 'توان خرید پلن‌ها / Plan Power (GiB)', key: 'owTierPowers', scopedSlots: { customRender: 'owTierPowers' }, width: 290 }
+        { title: '{{ i18n "pages.wallet.colUser" }}', key: 'owUser', scopedSlots: { customRender: 'owUser' }, width: 185 },
+        { title: '{{ i18n "pages.wallet.availableShort" }}', key: 'owAvail', scopedSlots: { customRender: 'owAvail' }, width: 155 },
+        { title: '{{ i18n "pages.wallet.colHold" }}', key: 'owHeld', scopedSlots: { customRender: 'owHeld' }, width: 110 },
+        { title: '{{ i18n "pages.wallet.colQueued" }}', key: 'owQueued', scopedSlots: { customRender: 'owQueued' }, width: 105 },
+        { title: '{{ i18n "pages.wallet.colSpent" }}', key: 'owSpent', scopedSlots: { customRender: 'owSpent' }, width: 105 },
+        { title: '{{ i18n "pages.clients.title" }}', key: 'owClients', scopedSlots: { customRender: 'owClients' }, width: 100 },
+        { title: '{{ i18n "pages.wallet.colPlanPower" }}', key: 'owTierPowers', scopedSlots: { customRender: 'owTierPowers' }, width: 290 }
       ],
       subColumns: [
-        { title: 'User / نماینده', key: 'subOwner', scopedSlots: { customRender: 'subOwner' }, width: 170 },
-        { title: 'Parent / بالادست', key: 'subParent', scopedSlots: { customRender: 'subParent' }, width: 130 },
+        { title: '{{ i18n "pages.wallet.colUser" }}', key: 'subOwner', scopedSlots: { customRender: 'subOwner' }, width: 170 },
+        { title: '{{ i18n "pages.wallet.colParent" }}', key: 'subParent', scopedSlots: { customRender: 'subParent' }, width: 130 },
         { title: 'Depth', dataIndex: 'resellerDepth', width: 70 },
         { title: 'Available', key: 'subAvail', scopedSlots: { customRender: 'subAvail' }, width: 145 },
         { title: 'Held', key: 'subHeld', scopedSlots: { customRender: 'subHeld' }, width: 100 },
@@ -1285,7 +1285,7 @@
         { title: 'ID', dataIndex: 'id', width: 65 },
         { title: 'Event', dataIndex: 'eventType', width: 120 },
         { title: 'Actor', key: 'auditActor', scopedSlots: { customRender: 'auditActor' }, width: 120 },
-        { title: 'Parent / بالادست', key: 'auditParent', scopedSlots: { customRender: 'auditParent' }, width: 120 },
+        { title: '{{ i18n "pages.wallet.colParent" }}', key: 'auditParent', scopedSlots: { customRender: 'auditParent' }, width: 120 },
         { title: 'Target', key: 'auditTarget', scopedSlots: { customRender: 'auditTarget' }, width: 125 },
         { title: 'Amount', key: 'auditAmount', scopedSlots: { customRender: 'auditAmount' }, width: 110 },
         { title: 'Time', key: 'auditTime', scopedSlots: { customRender: 'auditTime' }, width: 165 }
@@ -1332,14 +1332,14 @@
       },
       selectPlaceholder() {
         const l = String(document.documentElement.lang || '').toLowerCase();
-        return (l.startsWith('fa') || l.startsWith('ar')) ? 'انتخاب کنید...' : 'Select...';
+        return '{{ i18n "pages.wallet.selectPlaceholder" }}';
       },
       transferTargetPlaceholder() {
         const l = String(document.documentElement.lang || '').toLowerCase();
         if (this.isPanelOwner && !this.transferForm.parentUserId) {
-          return (l.startsWith('fa') || l.startsWith('ar')) ? 'ابتدا نماینده مبدا را انتخاب کنید...' : 'Select source reseller first...';
+          return '{{ i18n "pages.wallet.selectSourceFirst" }}';
         }
-        return (l.startsWith('fa') || l.startsWith('ar')) ? 'زیرنماینده را انتخاب کنید...' : 'Select sub-reseller...';
+        return '{{ i18n "pages.wallet.selectSubReseller" }}';
       },
       selectedPolicyOwnerObj() {
         const pid = Number(this.policyForm && this.policyForm.ownerId);
@@ -1384,10 +1384,10 @@
         const cd = this.speedToKbps(this.subForm.maxDownloadValue, this.subForm.downUnit);
         const cu = this.speedToKbps(this.subForm.maxUploadValue, this.subForm.upUnit);
         if (pd > 0 && (cd === 0 || cd > pd)) {
-          return 'سرعت دانلود زیرنماینده نمی‌تواند نامحدود یا بیشتر از سقف والد (' + this.fmtKbps(pd) + ') باشد.';
+          return '{{ i18n "pages.wallet.errSubDownSpeedCap" }} (' + this.fmtKbps(pd) + ')';
         }
         if (pu > 0 && (cu === 0 || cu > pu)) {
-          return 'سرعت آپلود زیرنماینده نمی‌تواند نامحدود یا بیشتر از سقف والد (' + this.fmtKbps(pu) + ') باشد.';
+          return '{{ i18n "pages.wallet.errSubUpSpeedCap" }} (' + this.fmtKbps(pu) + ')';
         }
         return '';
       },
@@ -1418,12 +1418,12 @@
         switch (cur) {
           case 'IRT':
             return [
-              { amount: 200000, label: '200.000 تومان' },
-              { amount: 500000, label: '500.000 تومان' },
-              { amount: 1000000, label: '1.000.000 تومان' },
-              { amount: 2000000, label: '2.000.000 تومان' },
-              { amount: 5000000, label: '5.000.000 تومان' },
-              { amount: 10000000, label: '10.000.000 تومان' },
+              { amount: 200000, label: '200.000 {{ i18n "pages.wallet.currencyToman" }}' },
+              { amount: 500000, label: '500.000 {{ i18n "pages.wallet.currencyToman" }}' },
+              { amount: 1000000, label: '1.000.000 {{ i18n "pages.wallet.currencyToman" }}' },
+              { amount: 2000000, label: '2.000.000 {{ i18n "pages.wallet.currencyToman" }}' },
+              { amount: 5000000, label: '5.000.000 {{ i18n "pages.wallet.currencyToman" }}' },
+              { amount: 10000000, label: '10.000.000 {{ i18n "pages.wallet.currencyToman" }}' },
             ];
           case 'USD':
             return [{ amount: 10, label: '$10' }, { amount: 50, label: '$50' }, { amount: 100, label: '$100' }];
@@ -1436,7 +1436,7 @@
           case 'TRY':
             return [{ amount: 500, label: '500 ₺' }, { amount: 1000, label: '1,000 ₺' }, { amount: 5000, label: '5,000 ₺' }];
           case 'AED':
-            return [{ amount: 50, label: '50 د.إ' }, { amount: 100, label: '100 د.إ' }, { amount: 500, label: '500 د.إ' }];
+            return [{ amount: 50, label: '50 {{ i18n "pages.wallet.currencyDirham" }}' }, { amount: 100, label: '100 {{ i18n "pages.wallet.currencyDirham" }}' }, { amount: 500, label: '500 {{ i18n "pages.wallet.currencyDirham" }}' }];
           default:
             return [
               { amount: 100, label: '100 ' + cur },
@@ -1509,15 +1509,15 @@
       },
       currencyLabel(cur) {
         const c = String(cur || this.globalCurrency || 'IRT').toUpperCase();
-        return c === 'IRT' ? 'تومان' : c;
+        return c === 'IRT' ? '{{ i18n "pages.wallet.currencyToman" }}' : c;
       },
       fmtShortWithCur(v, cur) {
         const formatted = this.fmtNum(v);
         const c = String(cur || this.globalCurrency || (this.dashboard.wallet && this.dashboard.wallet.currency) || 'IRT').toUpperCase();
         if (c === 'IRT') {
-          return formatted + ' تومان';
+          return formatted + ' {{ i18n "pages.wallet.currencyToman" }}';
         }
-        const sym = { USD: '$', EUR: '€', GBP: '£', RUB: '₽', TRY: '₺', AED: 'د.إ' }[c];
+        const sym = { USD: '$', EUR: '€', GBP: '£', RUB: '₽', TRY: '₺', AED: '{{ i18n "pages.wallet.currencyDirham" }}' }[c];
         if (sym) {
           return (c === 'USD' || c === 'EUR' || c === 'GBP')
             ? sym + formatted
@@ -1697,11 +1697,11 @@
         }
         if (isNew) {
           if (!this.subForm.newUsername || !this.subForm.newUsername.trim()) {
-            this.$message.warning('نام کاربری زیرنماینده را وارد کنید (Enter username).');
+            this.$message.warning('{{ i18n "pages.wallet.errEnterUsername" }}');
             return;
           }
           if (!this.subForm.newPassword || this.subForm.newPassword.length < 4) {
-            this.$message.warning('رمز عبور باید حداقل ۴ کاراکتر باشد (Password min 4 chars).');
+            this.$message.warning('{{ i18n "pages.wallet.errPasswordMin4" }}');
             return;
           }
         }
@@ -1711,7 +1711,7 @@
         }
         const initAmtCheck = Number(this.subForm.initialAmount) || 0;
         if (initAmtCheck > 0 && initAmtCheck > this.subParentBalance) {
-          this.$message.error('اعتبار نماینده مورد نظر کم است (موجودی: ' + this.fmtShortWithCur(this.subParentBalance, this.subFormCurrency) + ')');
+          this.$message.error('{{ i18n "pages.wallet.insufficientResellerBalance" }} (' + this.fmtShortWithCur(this.subParentBalance, this.subFormCurrency) + ')');
           return;
         }
         if (this.subSpeedError) {
@@ -1744,12 +1744,12 @@
             }
             const tr = await HttpUtil.post('/panel/api/wallet/sub-resellers/' + targetChildId + '/transfer', trPayload);
             if (!tr || !tr.success) {
-              this.$message.error((tr && tr.msg) || 'اعتبار نماینده مورد نظر کم است (Insufficient reseller balance)');
+              this.$message.error((tr && tr.msg) || '{{ i18n "pages.wallet.insufficientResellerBalance" }}');
               this.loadAll();
               return;
             }
           }
-          this.$message.success(isNew ? 'زیرنماینده جدید ساخته شد / Sub-reseller created' : 'Created');
+          this.$message.success('{{ i18n "pages.wallet.subResellerCreated" }}');
           this.subForm.childUserId = undefined;
           this.subForm.newUsername = '';
           this.subForm.newPassword = '';
@@ -1775,7 +1775,7 @@
           return;
         }
         if (this.isPanelOwner && Number(this.transferForm.parentUserId) > 0 && Number(this.transferForm.childId) === Number(this.transferForm.parentUserId)) {
-          this.$message.warning('امکان انتقال اعتبار به همان نماینده وجود ندارد (Cannot transfer to self).');
+          this.$message.warning('{{ i18n "pages.wallet.errSelfTransfer" }}');
           this.transferForm.childId = undefined;
           return;
         }
@@ -1785,12 +1785,12 @@
           return;
         }
         if (amt > this.transferParentBalance) {
-          this.$message.error('اعتبار نماینده مورد نظر کم است (موجودی: ' + this.fmtShortWithCur(this.transferParentBalance, this.transferCurrency) + ')');
+          this.$message.error('{{ i18n "pages.wallet.insufficientResellerBalance" }} (' + this.fmtShortWithCur(this.transferParentBalance, this.transferCurrency) + ')');
           return;
         }
         const days = this.transferComputedDays;
         if (this.transferParentMaxDays > 0 && days > this.transferParentMaxDays) {
-          this.$message.error('مدت اعتبار زیرنماینده نمی‌تواند بیشتر از انقضای والد (' + this.transferParentMaxDays + ' روز) باشد.');
+          this.$message.error('{{ i18n "pages.wallet.errSubExpiryExceedsParent" }} (' + this.transferParentMaxDays + ' {{ i18n "pages.wallet.daysUnit" }})');
           return;
         }
         const payload = {
@@ -1803,7 +1803,7 @@
         const curLabel = this.currencyLabel(this.transferCurrency);
         const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/' + Number(this.transferForm.childId) + '/transfer', payload);
         if (res && res.success) {
-          const msg = 'انتقال انجام شد: ' + this.fmtNum(amt) + ' ' + curLabel;
+          const msg = '{{ i18n "pages.wallet.transferCompleted" }}: ' + this.fmtNum(amt) + ' ' + curLabel;
           this.transferSavedMsg = msg;
           this.$message.success(msg);
           this.transferForm.amount = 0;
@@ -1831,7 +1831,7 @@
           };
           const res = await HttpUtil.post('/panel/api/wallet/resellers/' + Number(keepOwnerId) + '/policy', payload);
           if (res && res.success) {
-            const msg = 'ذخیره شد / Delegation policy saved';
+            const msg = '{{ i18n "pages.wallet.delegationPolicySaved" }}';
             this.policySavedMsg = msg;
             this.$message.success(msg);
             await this.loadAll();
@@ -2128,11 +2128,11 @@
       async saveCustomTierPrice() {
         const f = this.customPriceForm;
         if (!f.ownerUserId) {
-          this.$message.warning('ابتدا یک کاربر انتخاب کنید.');
+          this.$message.warning('{{ i18n "pages.wallet.selectUserFirst" }}');
           return;
         }
         if (!f.tierId) {
-          this.$message.warning('ابتدا یک پلن انتخاب کنید.');
+          this.$message.warning('{{ i18n "pages.wallet.errSelectPlanFirst" }}');
           return;
         }
         this.customPriceSaving = true;
@@ -2145,16 +2145,16 @@
             pricePerGib: price,
           });
           if (res && res.success) {
-            const msg = 'ذخیره شد: ' + this.tierNameById(f.tierId) + ' — ' + this.fmtNum(price) + ' ' + this.globalCurrency;
+            const msg = '{{ i18n "pages.wallet.savedLabel" }}: ' + this.tierNameById(f.tierId) + ' — ' + this.fmtNum(price) + ' ' + this.globalCurrency;
             this.customPriceSavedMsg = msg;
             this.$message.success(msg);
             await this.loadCustomPriceRows();
             this.loadAll();
           } else {
-            this.$message.error((res && res.msg) || 'ذخیره ناموفق بود.');
+            this.$message.error((res && res.msg) || '{{ i18n "pages.wallet.saveFailed" }}');
           }
         } catch (e) {
-          this.$message.error('خطا در ذخیره نرخ اختصاصی.');
+          this.$message.error('{{ i18n "pages.wallet.errSaveCustomPrice" }}');
         } finally {
           this.customPriceSaving = false;
         }
@@ -2185,7 +2185,7 @@
           });
           const res = await HttpUtil.post('/panel/api/wallet/topup', payload);
           if (res && res.success) {
-            const msg = 'ذخیره شد: +' + this.fmtNum(amt) + ' ' + this.currencyLabel(keepCur) + ' → ' + targetName;
+            const msg = '{{ i18n "pages.wallet.savedLabel" }}: +' + this.fmtNum(amt) + ' ' + this.currencyLabel(keepCur) + ' → ' + targetName;
             this.adminTopupSavedMsg = msg;
             this.$message.success(msg);
             this.adminTopup.amount = 0;
@@ -2193,10 +2193,10 @@
             await this.loadAll();
             this.adminTopup.currency = keepCur;
           } else {
-            this.$message.error((res && res.msg) || 'ذخیره ناموفق بود.');
+            this.$message.error((res && res.msg) || '{{ i18n "pages.wallet.saveFailed" }}');
           }
         } catch (e) {
-          this.$message.error('خطا در شارژ نماینده.');
+          this.$message.error('{{ i18n "pages.wallet.errTopUpFailed" }}');
         } finally {
           this.adminTopupSaving = false;
         }
