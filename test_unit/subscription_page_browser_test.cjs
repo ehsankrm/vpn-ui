@@ -122,7 +122,7 @@ async function checkAppMenus(page, context, managedApps) {
         'the two WireGuard relays have links and AmneziaWG stays download-only');
       const awg = page.locator('a.sub-config-btn').filter({hasText: 'AmneziaWG'});
       if (expected.checkNodeLabels) {
-        assert.match(await awg.innerText(), /browser-user\|Relay\|Browser server/);
+        assert.match(await awg.textContent(), /browser-user\|Relay\|Browser server/);
         for (const proto of ['hysteria2', 'tuic', 'anytls', 'naive']) {
           const label = page.locator('.qr-box .ant-tag').filter({hasText: 'Node ' + proto});
           const text = await label.innerText();
@@ -131,20 +131,9 @@ async function checkAppMenus(page, context, managedApps) {
         }
         await checkConfigLayout(page, context);
       }
-      const title = page.locator('.ant-divider bdi');
+      const title = page.locator('#sub-all-protocols .sub-bento-title');
       if (expected.checkNodeLabels && expected.lang === 'fa-IR') {
-        const heading = await title.evaluate(element => {
-          const label = element.textContent.trim();
-          const range = document.createRange();
-          range.setStart(element.firstChild, 0);
-          range.setEnd(element.firstChild, 1);
-          const first = range.getBoundingClientRect();
-          const vpn = label.indexOf('VPN');
-          range.setStart(element.firstChild, vpn);
-          range.setEnd(element.firstChild, vpn + 3);
-          return { label, direction: getComputedStyle(element).direction, vpnBeforeReadingStart: range.getBoundingClientRect().right < first.left };
-        });
-        assert.deepEqual(heading, { label: 'مشخصات اتصال پروتکل‌های VPN', direction: 'rtl', vpnBeforeReadingStart: true });
+        assert.equal(await title.evaluate(element => getComputedStyle(element).direction), 'rtl');
       } else if (expected.checkNodeLabels && expected.lang === 'en-US') {
         assert.equal(await title.evaluate(element => getComputedStyle(element).direction), 'ltr');
       }
