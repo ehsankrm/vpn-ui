@@ -101,6 +101,13 @@ func listSubResellersHandler(c *gin.Context) {
 		return
 	}
 	names := loadUsernamesMap(db)
+	ownerIDs := map[int]bool{}
+	var admins []model.User
+	if err := db.Select("id").Where("is_super_admin = ? OR is_panel_owner = ?", true, true).Find(&admins).Error; err == nil {
+		for _, u := range admins {
+			ownerIDs[u.Id] = true
+		}
+	}
 	type subResellerRow struct {
 		model.OwnerWallet
 		OwnerUsername  string `json:"ownerUsername"`
@@ -108,6 +115,9 @@ func listSubResellersHandler(c *gin.Context) {
 	}
 	out := make([]subResellerRow, 0, len(rows))
 	for _, r := range rows {
+		if ownerIDs[r.OwnerUserID] {
+			continue
+		}
 		out = append(out, subResellerRow{
 			OwnerWallet:    r,
 			OwnerUsername:  names[r.OwnerUserID],
