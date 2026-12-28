@@ -206,6 +206,13 @@
   padding-top:6px; padding-bottom:8px;
   justify-content:flex-end; gap:8px;
 }
+.bo-page-title-row {
+  width:100%;
+}
+.bo-topbar-inner.bo-page-title-inner {
+  padding:12px 24px 0;
+  justify-content:flex-start;
+}
 .bo-topbar-left {
   display:flex; align-items:center; gap:10px; flex-wrap:wrap; min-width:0;
 }

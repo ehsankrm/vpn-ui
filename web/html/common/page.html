@@ -181,7 +181,6 @@
       <div class="bo-topbar-inner">
         <div class="bo-topbar-left">
           {{ if .me }}<button hidden type="button" class="ant-btn panel-lock-button" id="panel-lock-now" title='{{ i18n "trustedDevice.lock" }}' aria-label='{{ i18n "trustedDevice.lock" }}'><a-icon type="lock" aria-hidden="true"></a-icon></button>{{ end }}
-          <h1 class="bo-topbar-title" v-text="pageTitle"></h1>
         </div>
         {{ if .me }}<panel-activity></panel-activity>{{ end }}
       </div>
@@ -307,6 +306,11 @@
       </script>
       {{ end }}
     </header>
+    <div class="bo-page-title-row" v-if="pageTitle">
+      <div class="bo-topbar-inner bo-page-title-inner">
+        <h1 class="bo-topbar-title" v-text="pageTitle"></h1>
+      </div>
+    </div>
     <main class="bo-content">
 {{ end }}
 
