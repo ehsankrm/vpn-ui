@@ -53,6 +53,23 @@ func HoldOrUpdateAccountGroupsTx(
 		now = time.Now().UTC()
 	}
 
+	// Panel Owner is never billed against a credit wallet (even if an OwnerWallet row
+	// was auto-created by visiting /panel/wallet with balance 0).
+	var ownerUser model.User
+	if err := tx.Select("id", "is_panel_owner").Where("id = ?", ownerUserID).First(&ownerUser).Error; err == nil && ownerUser.IsPanelOwner {
+		return nil, nil
+	}
+	if actorUserID > 0 && actorUserID != ownerUserID {
+		var actorUser model.User
+		if err := tx.Select("id", "is_panel_owner").Where("id = ?", actorUserID).First(&actorUser).Error; err == nil && actorUser.IsPanelOwner {
+			var existingCount int64
+			_ = tx.Model(&model.WalletAccountHold{}).Where("account_id = ? AND state = ?", accountID, model.WalletHoldStateActive).Count(&existingCount).Error
+			if existingCount == 0 {
+				return nil, nil
+			}
+		}
+	}
+
 	// Only activate tiered wallet billing if owner has a configured wallet AND at least one group has a Tier.
 	var walletCount int64
 	if err := tx.Model(&model.OwnerWallet{}).Where("owner_user_id = ?", ownerUserID).Count(&walletCount).Error; err != nil {
