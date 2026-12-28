@@ -194,7 +194,7 @@
   position:sticky; top:0; z-index:10;
 }
 .bo-topbar-inner {
-  max-width:1320px; margin:0 auto; padding:14px 24px 10px;
+  max-width:none; width:100%; margin:0 auto; padding:14px clamp(12px, 1.5vw, 22px) 10px;
   display:flex; align-items:center; justify-content:space-between;
   gap:var(--gap-sm); flex-wrap:wrap;
 }
@@ -210,7 +210,7 @@
   width:100%;
 }
 .bo-topbar-inner.bo-page-title-inner {
-  padding:12px 24px 0;
+  padding:12px clamp(12px, 1.5vw, 22px) 0;
   justify-content:flex-start;
 }
 .bo-topbar-left {
@@ -259,7 +259,7 @@ body.dark .bo-theme-toggle .bo-i-moon { display:block; }
   color:var(--text); margin:0; text-wrap:balance;
 }
 
-.bo-content { max-width:1320px; width:100%; margin:0 auto; padding:12px 22px 8px; }
+.bo-content { max-width:none; width:100%; margin:0 auto; padding:12px clamp(12px, 1.5vw, 22px) 8px; }
 .bo-page-title {
   font-size:24px; font-weight:var(--fw-semibold);
   margin-bottom:var(--sp-5); text-wrap:balance;
