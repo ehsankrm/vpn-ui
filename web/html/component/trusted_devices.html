@@ -1,10 +1,8 @@
 {{ define "component/trustedDevices" }}
 <script type="text/x-template" id="trusted-devices-template">
-  <section id="trusted-devices" :style="{maxWidth: '720px', margin: '16px auto', color: 'var(--text)'}">
+  <section id="trusted-devices" v-if="owner || error || (policy && (policy.enabled || devices.length > 0))" :style="{maxWidth: '720px', margin: '16px auto', color: 'var(--text)'}">
     <a-card title='{{ i18n "trustedDevice.title" }}' :loading="loading" :class="themeClass">
       <a-alert v-if="error" type="error" :message="error" show-icon></a-alert>
-      <a-alert v-else-if="!loading && !policy" type="warning" message="Trusted devices policy is unavailable / اطلاعات دستگاه‌های مورد اعتماد در دسترس نیست." show-icon></a-alert>
-      <a-alert v-else-if="!loading && policy && !policy.enabled && !owner" type="info" message="Trusted devices is currently disabled by the panel owner / قابلیت دستگاه‌های مورد اعتماد توسط مدیر اصلی غیرفعال است." show-icon></a-alert>
       <template v-if="policy">
         <a-form v-if="owner" layout="vertical" @submit.prevent="save('policy', policyDraft)">
           <a-form-item label='{{ i18n "trustedDevice.enable" }}'><a-switch v-model="policyDraft.enabled"></a-switch></a-form-item>
