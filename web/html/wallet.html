@@ -2410,7 +2410,7 @@
             note: this.adjustModal.note || '',
           });
           if (res && res.success) {
-            this.$message.success('{{ i18n "pages.wallet.saved" }}');
+            this.$message.success('{{ i18n "pages.wallet.save" }}');
             this.adjustModal.visible = false;
             await this.loadAll();
           } else {
