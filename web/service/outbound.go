@@ -27,8 +27,18 @@ import (
 // It handles outbound traffic monitoring and statistics.
 type OutboundService struct{}
 
-// testSemaphore limits concurrent outbound tests to prevent resource exhaustion.
-var testSemaphore sync.Mutex
+// testSemaphore limits concurrent outbound tests to prevent resource exhaustion
+// while still allowing several individual pings to run at once.
+var testSemaphore = make(chan struct{}, 4)
+
+func acquireTestSlot() (func(), bool) {
+	select {
+	case testSemaphore <- struct{}{}:
+		return func() { <-testSemaphore }, true
+	default:
+		return nil, false
+	}
+}
 
 func (s *OutboundService) AddTraffic(traffics []*xray.Traffic, clientTraffics []*xray.ClientTraffic) (error, bool) {
 	var err error
@@ -157,14 +167,15 @@ func (s *OutboundService) TestOutbound(outboundJSON string, testURL string, allO
 		testURL = defaultOutboundTestURL
 	}
 
-	// Limit to one concurrent test at a time
-	if !testSemaphore.TryLock() {
+	// Allow up to 4 concurrent individual outbound tests without failing each other.
+	release, ok := acquireTestSlot()
+	if !ok {
 		return &TestOutboundResult{
 			Success: false,
-			Error:   "Another outbound test is already running, please wait",
+			Error:   "Too many outbound tests are already running, please wait",
 		}, nil
 	}
-	defer testSemaphore.Unlock()
+	defer release()
 
 	// Parse the outbound being tested to get its tag
 	var testOutbound map[string]any
@@ -309,10 +320,11 @@ func (s *OutboundService) TestAllOutbounds(tags []string, testURL string, allOut
 		testURL = defaultOutboundTestURL
 	}
 	results := make(map[string]*TestOutboundResult, len(tags))
-	if !testSemaphore.TryLock() {
-		return nil, common.NewError("Another outbound test is already running, please wait")
+	release, ok := acquireTestSlot()
+	if !ok {
+		return nil, common.NewError("Too many outbound tests are already running, please wait")
 	}
-	defer testSemaphore.Unlock()
+	defer release()
 
 	var allOutbounds []any
 	if allOutboundsJSON != "" {
