@@ -102,21 +102,29 @@
       </label>
     </div>
     <template v-if="mode === 'apps'">
-      <div class="panel-activity-controls">
-        <a-button icon="plus" @click="apps.push({ platform: 'android', name: '', url: '' })" :disabled="apps.length >= 60 || busy">{{ i18n "create" }}</a-button>
+      <div class="panel-activity-controls" style="flex-wrap:wrap;gap:8px;">
+        <a-button icon="plus" @click="apps.push({ platform: 'android', name: '', url: '' })" :disabled="apps.length >= 120 || busy">Android</a-button>
+        <a-button icon="plus" @click="apps.push({ platform: 'ios', name: '', url: '' })" :disabled="apps.length >= 120 || busy">iOS</a-button>
+        <a-button icon="plus" @click="apps.push({ platform: 'windows', name: '', url: '' })" :disabled="apps.length >= 120 || busy">Windows</a-button>
+        <a-button icon="plus" @click="apps.push({ platform: 'macos', name: '', url: '' })" :disabled="apps.length >= 120 || busy">macOS</a-button>
         <a-button icon="save" type="primary" @click="saveApps" :loading="busy">{{ i18n "save" }}</a-button>
       </div>
-      <div class="panel-activity-app" v-for="(item, index) in apps" :key="index">
-        <label>{{ i18n "pages.activity.platform" }}
-          <select class="ant-input" v-model="item.platform"><option value="android">Android</option><option value="ios">iOS</option><option value="windows">Windows</option><option value="macos">macOS</option></select>
-        </label>
-        <label>{{ i18n "pages.activity.appName" }}
-          <input class="ant-input" v-model.trim="item.name" maxlength="100" required />
-        </label>
-        <label>{{ i18n "pages.activity.downloadURL" }}
-          <input class="ant-input" v-model.trim="item.url" type="url" maxlength="2048" dir="ltr" required />
-        </label>
-        <a-button icon="delete" @click="apps.splice(index, 1)">{{ i18n "delete" }}</a-button>
+      <div v-for="plat in [{k:'android',l:'Android'},{k:'ios',l:'iOS'},{k:'windows',l:'Windows'},{k:'macos',l:'macOS'}]" :key="'grp-' + plat.k"
+        style="margin-top:10px;border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:rgba(15,23,42,0.22);">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+          <strong style="font-size:13.5px;">[[ plat.l ]] <span style="opacity:.6;font-size:11.5px;">([[ apps.filter(x => x.platform === plat.k).length ]])</span></strong>
+          <a-button size="small" icon="plus" @click="apps.push({ platform: plat.k, name: '', url: '' })" :disabled="apps.length >= 120 || busy">{{ i18n "create" }}</a-button>
+        </div>
+        <div class="panel-activity-app" v-for="(item, index) in apps" v-if="item.platform === plat.k" :key="plat.k + '-' + index">
+          <label>{{ i18n "pages.activity.appName" }}
+            <input class="ant-input" v-model.trim="item.name" maxlength="100" required />
+          </label>
+          <label>{{ i18n "pages.activity.downloadURL" }}
+            <input class="ant-input" v-model.trim="item.url" type="url" maxlength="2048" dir="ltr" placeholder="https://..." required />
+          </label>
+          <a-button icon="delete" @click="apps.splice(index, 1)">{{ i18n "delete" }}</a-button>
+        </div>
+        <div v-if="!apps.some(x => x.platform === plat.k)" style="font-size:11.5px;opacity:.6;padding:4px 0;">—</div>
       </div>
     </template>
     <template v-else-if="mode === 'balancers'">

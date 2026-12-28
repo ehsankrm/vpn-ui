@@ -41,7 +41,7 @@ func (s *SettingService) SubscriptionApps() ([]SubscriptionApp, error) {
 }
 
 func (s *SettingService) SetSubscriptionApps(apps []SubscriptionApp) error {
-	if apps == nil || len(apps) > 60 {
+	if apps == nil || len(apps) > 120 {
 		return ErrInvalidSubscriptionApps
 	}
 	for i := range apps {
