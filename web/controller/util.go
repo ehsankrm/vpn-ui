@@ -138,6 +138,39 @@ func html(c *gin.Context, name string, title string, data gin.H) {
 		features := service.TelegramManagerFeatures(database.GetDB(), user)
 		data["account_telegram_link"] = features&service.TelegramFeatureLink != 0
 		data["account_telegram_brand"] = features&(service.TelegramFeatureBrand|service.TelegramFeatureSupport|service.TelegramFeatureIntroduction) != 0
+		if _, hasMgr := data["manager_name"]; !hasMgr {
+			managerName := ""
+			managerIsOwner := false
+			if !user.IsPanelOwner || user.IsReseller {
+				if db := database.GetDB(); db != nil {
+					parentID := 0
+					if db.Migrator().HasTable(&model.OwnerWallet{}) {
+						var w model.OwnerWallet
+						if err := db.Select("parent_user_id").Where("owner_user_id = ?", user.Id).First(&w).Error; err == nil {
+							parentID = w.ParentUserID
+						}
+					}
+					var mgr model.User
+					found := false
+					if parentID > 0 {
+						if err := db.Select("username, is_panel_owner").Where("id = ?", parentID).First(&mgr).Error; err == nil {
+							found = true
+						}
+					}
+					if !found {
+						if err := db.Select("username, is_panel_owner").Where("is_panel_owner = ?", true).Order("id ASC").First(&mgr).Error; err == nil {
+							found = true
+						}
+					}
+					if found {
+						managerName = mgr.Username
+						managerIsOwner = mgr.IsPanelOwner
+					}
+				}
+			}
+			data["manager_name"] = managerName
+			data["manager_is_owner"] = managerIsOwner
+		}
 	}
 	c.HTML(http.StatusOK, name, getContext(data))
 }

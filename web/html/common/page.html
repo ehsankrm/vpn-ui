@@ -179,8 +179,18 @@
   <div class="bo-main">
     <header class="bo-topbar">
       <div class="bo-topbar-inner">
-        <div class="bo-topbar-left">
+        <div class="bo-topbar-left" style="display:flex;align-items:center;gap:8px;min-width:0;">
           {{ if .me }}<button hidden type="button" class="ant-btn panel-lock-button" id="panel-lock-now" title='{{ i18n "trustedDevice.lock" }}' aria-label='{{ i18n "trustedDevice.lock" }}'><a-icon type="lock" aria-hidden="true"></a-icon></button>{{ end }}
+          {{ if and .me .account_username }}
+          <span class="bo-account-pill" style="display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;background:var(--surface,rgba(255,255,255,0.06));border:1px solid var(--border,rgba(255,255,255,0.12));color:var(--text,#eef3f9);max-width:100%;overflow:hidden;white-space:nowrap;">
+            <a-icon type="user" style="color:var(--ok,#3ad3ba);font-size:12px;"></a-icon>
+            <strong style="font-weight:600;">{{ .account_username }}</strong>
+            {{ if .manager_name }}
+            <span style="opacity:0.45;">|</span>
+            <span style="color:var(--text-2,#9db0ca);overflow:hidden;text-overflow:ellipsis;">{{ if .manager_is_owner }}{{ i18n "pages.admins.owner" }}{{ else }}{{ i18n "pages.resellers.title" }}{{ end }}: <b style="color:var(--text,#eef3f9);font-weight:600;">{{ .manager_name }}</b></span>
+            {{ end }}
+          </span>
+          {{ end }}
         </div>
         {{ if .me }}<panel-activity></panel-activity>{{ end }}
       </div>
