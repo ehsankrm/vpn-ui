@@ -2466,6 +2466,7 @@ button.bo-renew-status:focus-visible { outline:2px solid currentColor; outline-o
 .bo-secnav-sub.is-active::before { border-inline-start-color: var(--accent); }
 
 .bo-secpanes { flex: 1 1 auto; min-width: 0; }
+.bo-secpanes > [data-section] { padding-top: 0 !important; }
 
 /* Narrow screens: the tree stops being a column and becomes a block above the
    form. No drawer and no second nav gesture, because the rail already owns the
