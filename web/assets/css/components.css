@@ -370,6 +370,13 @@ body.dark .bo-theme-toggle .bo-i-moon { display:block; }
       "manage manage manage manage users users users users vpnui vpnui vpnui vpnui"
       "svc svc svc svc svc svc svc svc svc svc svc svc";
   }
+  .bo-bento.bo-bento--reseller:not(:has(.bo-t-manage)) {
+    grid-template-areas:
+      "ident ident ident ident flow flow flow flow vit vit vit vit"
+      "xray xray xray xray users users users users vpnui vpnui vpnui vpnui"
+      "xray xray xray xray users users users users vpnui vpnui vpnui vpnui"
+      "svc svc svc svc svc svc svc svc svc svc svc svc";
+  }
 }
 
 .bo-t-ident { grid-area:ident; }
