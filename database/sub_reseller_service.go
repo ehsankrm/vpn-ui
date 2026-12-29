@@ -99,6 +99,39 @@ func isSubsetGroups(child, parent []int) bool {
 	return len(child) > 0
 }
 
+// syncRepresentativeGroupsTx keeps representative_group_accesses and users.group_access
+// synchronized with wallet-assigned AllowedGroupIDs so sub-resellers immediately see
+// their allowed groups and inbounds in Add Client and GroupService.List.
+// Empty groupIDs are ignored to avoid wiping legacy Resellers-page grants.
+func syncRepresentativeGroupsTx(tx *gorm.DB, userID int, groupIDs []int) error {
+	cleanIDs := parseGroupIDsJSON(encodeSortedGroupIDs(groupIDs))
+	if userID <= 0 || len(cleanIDs) == 0 {
+		return nil
+	}
+	if !tx.Migrator().HasTable(&model.User{}) || !tx.Migrator().HasTable(&model.RepresentativeGroupAccess{}) {
+		return nil
+	}
+	var u model.User
+	if err := tx.Select("id, is_super_admin, is_panel_owner").First(&u, userID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		return err
+	}
+	if u.IsSuperAdmin || u.IsPanelOwner {
+		return nil
+	}
+	if err := tx.Where("user_id = ?", userID).Delete(&model.RepresentativeGroupAccess{}).Error; err != nil {
+		return err
+	}
+	for _, gid := range cleanIDs {
+		if err := tx.Create(&model.RepresentativeGroupAccess{UserID: userID, GroupID: gid}).Error; err != nil {
+			return err
+		}
+	}
+	return tx.Model(&model.User{}).Where("id = ?", userID).Update("group_access", true).Error
+}
+
 // ConfigureResellerPolicy updates Super Admin-controlled delegation settings on an OwnerWallet.
 func ConfigureResellerPolicy(db *gorm.DB, in ResellerPolicyInput) (*model.OwnerWallet, error) {
 	if in.OwnerUserID <= 0 || in.MaxSubResellers < 0 || in.MaxResellerDepth < 0 || in.MaxDownloadKbps < 0 || in.MaxUploadKbps < 0 {
@@ -122,6 +155,9 @@ func ConfigureResellerPolicy(db *gorm.DB, in ResellerPolicyInput) (*model.OwnerW
 		w.MaxUploadKbps = in.MaxUploadKbps
 		w.AllowedGroupIDsJSON = encodeSortedGroupIDs(in.AllowedGroupIDs)
 		if err := tx.Save(w).Error; err != nil {
+			return err
+		}
+		if err := syncRepresentativeGroupsTx(tx, in.OwnerUserID, in.AllowedGroupIDs); err != nil {
 			return err
 		}
 		return recordResellerAuditTx(tx, in.ActorUserID, w.ParentUserID, w.OwnerUserID, "updated", 0, map[string]any{
@@ -209,6 +245,9 @@ func CreateSubReseller(db *gorm.DB, in CreateSubResellerInput) (*model.OwnerWall
 		child.MaxClients = in.MaxClients
 		child.CanCreateResellers = false // Only Super Admin can grant further delegation.
 		if err := tx.Save(child).Error; err != nil {
+			return err
+		}
+		if err := syncRepresentativeGroupsTx(tx, in.ChildUserID, in.AllowedGroupIDs); err != nil {
 			return err
 		}
 		return recordResellerAuditTx(tx, in.ActorUserID, in.ParentUserID, in.ChildUserID, "created", 0, map[string]any{
