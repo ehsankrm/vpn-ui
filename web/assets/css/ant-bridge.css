@@ -87,6 +87,8 @@
 :is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-table-small {
   border:1px solid var(--border);
   border-radius:var(--radius-md,8px);
+  overflow:hidden;
+  background:var(--surface);
 }
 :is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-table-small > .ant-table-content > .ant-table-header > table,
 :is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-table-small > .ant-table-content > .ant-table-body > table,
@@ -96,6 +98,9 @@
 :is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-table-small .ant-table-tbody > tr > td,
 :is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-table-placeholder {
   border-color:var(--border);
+}
+:is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-table-small .ant-table-tbody > tr:last-child > td {
+  border-bottom:0;
 }
 
 /* Deliberately NOT uppercase with letter-spacing, unlike .bo-tile-title.
