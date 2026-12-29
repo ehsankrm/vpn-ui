@@ -2795,7 +2795,7 @@
           this.panelUpdate.phase = 'restarting';
           this.panelUpdate.percent = 100;
           this.panelUpdate.speed = 0;
-          setTimeout(() => location.reload(), 9000);
+          this.waitForPanelAndReload(window.location.href, 4000);
         } catch (e) {
           clearInterval(poll);
           this.panelUpdate.updating = false;
@@ -2888,7 +2888,7 @@
             this.panelUpdate.speed = 0;
             if (!this.panelUpdateReloadArmed) {
               this.panelUpdateReloadArmed = true;
-              setTimeout(() => location.reload(), 9000);
+              this.waitForPanelAndReload(window.location.href, 4000);
             }
             return;
           }
@@ -3147,7 +3147,7 @@
           }
           this.panelUpdate.phase = 'restarting';
           this.panelUpdate.percent = 100;
-          setTimeout(() => location.reload(), 9000);
+          this.waitForPanelAndReload(window.location.href, 4000);
         } catch (e) {
           this.resetPanelUpdate();
           this.panelUpdate.error = '' + e;
@@ -3696,14 +3696,30 @@
               if (!uploadMsg || !uploadMsg.success) return;
               // Restart is scheduled by the restore request itself. Credentials
               // from the backup may already have invalidated this login.
-              await PromiseUtil.sleep(5000);
-              location.reload();
+              await this.waitForPanelAndReload(window.location.href, 4000);
             } finally {
               this.loading(false);
             }
           }
         });
         fileInput.click();
+      },
+      async waitForPanelAndReload(targetUrl, initialDelayMs = 4000) {
+        const url = targetUrl || window.location.href;
+        await PromiseUtil.sleep(initialDelayMs);
+        const deadline = Date.now() + 60000;
+        while (Date.now() < deadline) {
+          try {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 2500);
+            await fetch(url, { method: 'GET', cache: 'no-store', mode: 'no-cors', signal: ctrl.signal });
+            clearTimeout(timer);
+            break;
+          } catch (e) {
+            await PromiseUtil.sleep(1000);
+          }
+        }
+        window.location.replace(url);
       },
       // Import a stock 3x-ui (or vpn-ui) backup over the current data, keeping this
       // panel's own address/cert/secret. Distinct from importDatabase (a like-for-like
@@ -3736,8 +3752,7 @@
               this.$message.success('{{ i18n "pages.index.importDatabaseSuccess" }} (' +
                 (r.inbounds || 0) + ' / ' + (r.clients || 0) + ' / ' + (r.admins || 0) + ')');
               this.loading(true);
-              await PromiseUtil.sleep(5000);
-              location.reload();
+              await this.waitForPanelAndReload(window.location.href, 4000);
             });
             fileInput.click();
           },
