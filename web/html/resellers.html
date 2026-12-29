@@ -697,9 +697,40 @@
           this.quotaDash.owners = msg.obj.owners || [];
         }
       },
+      async postJson(path, body) {
+        const bp = (typeof basePath === 'string' && basePath) ? basePath : '/';
+        const cleanPath = String(path || '').replace(/^\/+/, '');
+        const url = (bp.endsWith('/') ? bp : bp + '/') + cleanPath;
+        try {
+          const resp = await fetch(url, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: JSON.stringify(body || {}),
+          });
+          if (resp.status === 401) {
+            window.location.reload();
+            return { success: false, msg: 'Unauthorized' };
+          }
+          const msg = await resp.json();
+          if (msg && msg.success) {
+            if (msg.msg) this.$message.success(msg.msg);
+          } else if (msg && msg.msg) {
+            this.$message.error(msg.msg);
+          }
+          return msg;
+        } catch (err) {
+          const errMsg = (err && err.message) ? err.message : 'Request failed';
+          this.$message.error(errMsg);
+          return { success: false, msg: errMsg };
+        }
+      },
       async runStageGMigration() {
         this.quotaDash.migrating = true;
-        const preview = await HttpUtil.post('/panel/api/quota/migration/stage-g', { dryRun: true });
+        const preview = await this.postJson('/panel/api/quota/migration/stage-g', { dryRun: true });
         this.quotaDash.migrating = false;
         if (!preview || !preview.success || !preview.obj) return;
         const res = preview.obj;
@@ -711,7 +742,7 @@
           class: themeSwitcher.currentTheme,
           onOk: async () => {
             this.quotaDash.migrating = true;
-            const applied = await HttpUtil.post('/panel/api/quota/migration/stage-g', {
+            const applied = await this.postJson('/panel/api/quota/migration/stage-g', {
               dryRun: false,
               confirmApply: true,
               operationKey: 'ui-stage-g-' + Date.now(),
@@ -756,7 +787,7 @@
           return;
         }
         this.quotaCreate.saving = true;
-        const msg = await HttpUtil.post('/panel/api/quota/dashboard/create', {
+        const msg = await this.postJson('/panel/api/quota/dashboard/create', {
           ownerUserId: Number(this.quotaCreate.ownerUserId),
           name: String(this.quotaCreate.name).trim(),
           creditGiB: Number(this.quotaCreate.creditGiB) || 0,
@@ -839,7 +870,7 @@
           payload.quotaBytes = Math.round((Number(f.quotaGiB) || 0) * 1073741824);
           payload.duration = Math.round((Number(f.durationDays) || 0) * 86400000);
         }
-        const msg = await HttpUtil.post('/panel/api/quota/dashboard/' + f.quotaId + '/allocations/' + f.allocationId + '/auto-renew', payload);
+        const msg = await this.postJson('/panel/api/quota/dashboard/' + f.quotaId + '/allocations/' + f.allocationId + '/auto-renew', payload);
         f.saving = false;
         if (msg && msg.success) {
           const quota = { quotaId: f.quotaId, name: f.quotaName };
@@ -879,7 +910,7 @@
           expiryAlertEnabled: !!this.quotaAlertForm.expiryAlertEnabled,
           expiryThresholdSeconds: Math.round((Number(this.quotaAlertForm.expiryThresholdHours) || 0) * 3600),
         };
-        const msg = await HttpUtil.post('/panel/api/quota/alerts/settings', payload);
+        const msg = await this.postJson('/panel/api/quota/alerts/settings', payload);
         this.quotaAlertForm.saving = false;
         if (msg && msg.success) {
           await this.loadQuotaAlertSettings();
@@ -895,12 +926,12 @@
       },
       async evaluateAndSendQuotaAlerts() {
         this.quotaAlerts.evaluating = true;
-        await HttpUtil.post('/panel/api/quota/alerts/evaluate', {});
+        await this.postJson('/panel/api/quota/alerts/evaluate', {});
         this.quotaAlerts.evaluating = false;
         await this.loadQuotaNotifications();
       },
       async retryQuotaNotification(id) {
-        await HttpUtil.post('/panel/api/quota/alerts/' + id + '/retry', {});
+        await this.postJson('/panel/api/quota/alerts/' + id + '/retry', {});
         await this.loadQuotaNotifications();
       },
       usedPercent(reseller) {
