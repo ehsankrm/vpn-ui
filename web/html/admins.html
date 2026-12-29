@@ -1,4 +1,9 @@
 {{ template "page/head_start" .}}
+<style>
+  .admins-table .ant-table-thead > tr > th {
+    text-align: center !important;
+  }
+</style>
 {{ template "page/head_end" .}}
 
 {{ template "page/body_start" .}}
@@ -17,7 +22,7 @@
               </a-card>
 
               <a-card hoverable :bodyStyle="{ padding: 0 }">
-                <a-table :columns="columns" :row-key="r => r.id" :data-source="admins"
+                <a-table class="admins-table" :columns="columns" :row-key="r => r.id" :data-source="admins"
                   :scroll="isMobile ? {} : { x: 700 }" :pagination="false" bordered
                   :locale='{ emptyText: `{{ i18n "noData" }}` }'>
 
@@ -92,7 +97,7 @@
               </a-card>
               <a-card title="{{ i18n "pages.admins.roles" }}" style="margin-top:16px">
                 <a-button type="primary" icon="plus" @click="openRole()">{{ i18n "create" }}</a-button>
-                <a-table :data-source="roles" :columns="roleColumns" :row-key="r=>r.id" :pagination="false" style="margin-top:12px">
+                <a-table class="admins-table" :data-source="roles" :columns="roleColumns" :row-key="r=>r.id" :pagination="false" style="margin-top:12px">
                   <template slot="rolePermissions" slot-scope="text,role"><a-tag v-for="slug in role.permissions" :key="slug">[[ permLabel(slug) ]]</a-tag></template>
                   <template slot="roleActions" slot-scope="text,role">
                     <a-button size="small" :disabled="!canEditRole(role)" @click="openRole(role)">{{ i18n "edit" }}</a-button>
@@ -232,10 +237,10 @@
         allowFreezeClient: false, allowClientActivity: false,
       },
       roleColumns:[
-        {title:'{{ i18n "pages.admins.roleName" }}',dataIndex:'name'},
+        {title:'{{ i18n "pages.admins.roleName" }}',dataIndex:'name',align:'center'},
         {title:'{{ i18n "pages.admins.permissions" }}',scopedSlots:{customRender:'rolePermissions'}},
-        {title:'{{ i18n "menu.admins" }}',dataIndex:'adminCount'},
-        {title:'',scopedSlots:{customRender:'roleActions'}},
+        {title:'{{ i18n "menu.admins" }}',dataIndex:'adminCount',align:'center'},
+        {title:'',scopedSlots:{customRender:'roleActions'},align:'center'},
       ],
       // Permission slugs come from the server rather than a hard-coded copy, so the
       // UI can never offer a permission this build does not enforce.
