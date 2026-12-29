@@ -335,19 +335,33 @@
         if (!cm.id || cm.loading) return;
         cm.loading = true;
         try {
-          const res = await axios.post('/panel/admins/convert-to-reseller/' + cm.id, {
-            mode: cm.mode,
-            creditGiB: Number(cm.creditGiB) || 0,
-            maxClients: Number(cm.maxClients) || 0,
-            groupIds: Array.isArray(cm.groupIds) ? cm.groupIds.map(Number) : [],
-            currency: cm.currency || 'IRT',
-            walletAmount: this.toConvertMinor(cm.walletAmount, cm.currency),
-            allowOverview: !!cm.allowOverview,
-            allowOverviewManage: !!cm.allowOverviewManage,
-            allowFreezeClient: !!cm.allowFreezeClient,
-            allowClientActivity: !!cm.allowClientActivity,
+          const bp = (typeof basePath === 'string' && basePath) ? basePath : '/';
+          const url = (bp.endsWith('/') ? bp : bp + '/') + 'panel/admins/convert-to-reseller/' + cm.id;
+          const resp = await fetch(url, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: JSON.stringify({
+              mode: cm.mode,
+              creditGiB: Number(cm.creditGiB) || 0,
+              maxClients: Number(cm.maxClients) || 0,
+              groupIds: Array.isArray(cm.groupIds) ? cm.groupIds.map(Number) : [],
+              currency: cm.currency || 'IRT',
+              walletAmount: this.toConvertMinor(cm.walletAmount, cm.currency),
+              allowOverview: !!cm.allowOverview,
+              allowOverviewManage: !!cm.allowOverviewManage,
+              allowFreezeClient: !!cm.allowFreezeClient,
+              allowClientActivity: !!cm.allowClientActivity,
+            }),
           });
-          const msg = res && res.data ? res.data : res;
+          if (resp.status === 401) {
+            window.location.reload();
+            return;
+          }
+          const msg = await resp.json();
           if (msg && msg.success) {
             cm.visible = false;
             this.$message.success('Converted to reseller');
@@ -355,6 +369,8 @@
           } else if (msg && msg.msg) {
             this.$message.error(msg.msg);
           }
+        } catch (err) {
+          this.$message.error((err && err.message) ? err.message : 'Request failed');
         } finally {
           cm.loading = false;
         }
