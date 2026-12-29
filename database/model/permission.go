@@ -72,6 +72,9 @@ const (
 	// Delegated ability for admins to add or deduct reseller credits (with full ledger audit).
 	// APPENDED, never inserted.
 	PermManageCredits
+	// Delegated access to open the Wallet page and view wallet data.
+	// APPENDED, never inserted.
+	PermAccessWallet
 )
 
 // resellerPerms is what a reseller may do, derived from the role rather than
@@ -124,6 +127,7 @@ var AllPermissions = []PermissionDef{
 	{PermXraySettings, "accessXraySettings"},
 	{PermPanelSettings, "accessPanelSettings"},
 	{PermManageResellers, "manageResellers"},
+	{PermAccessWallet, "accessWallet"},
 	{PermViewResellerActivity, "viewResellerActivity"},
 	{PermManageCredits, "manageCredits"},
 	{PermManageNodes, "manageNodes"},

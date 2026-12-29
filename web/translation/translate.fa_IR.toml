@@ -1698,6 +1698,7 @@ freezeClient = "اجازهٔ توقف موقت حساب کلاینت‌ها"
 "accessXraySettings" = "دسترسی به پیکربندی ایکس‌ری"
 "accessPanelSettings" = "دسترسی به تنظیمات پنل"
 "manageResellers" = "مدیریت نماینده‌ها"
+"accessWallet" = "دسترسی به کیف پول"
 "viewResellerActivity" = "مشاهده اکتیویتی نماینده و زیرنماینده‌ها"
 "manageCredits" = "افزایش / کسر کردیت نماینده‌ها"
 

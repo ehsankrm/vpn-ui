@@ -56,8 +56,25 @@ func hasOwnWallet(userID int) bool {
 	return cnt > 0
 }
 
-// requireWalletViewer allows the Panel Owner, an active Reseller/Admin, or any
-// enabled user who owns a wallet row to read their own wallet summary/ledger.
+// canAccessWallet reports whether the user may open the Wallet page and read their
+// scoped wallet endpoints.
+func canAccessWallet(user *model.User) bool {
+	if user == nil || !user.Enable {
+		return false
+	}
+	return isWalletSuperAdmin(user) ||
+		user.IsReseller ||
+		user.IsSuperAdmin ||
+		user.Can(model.PermAccessWallet) ||
+		user.Can(model.PermManageResellers) ||
+		user.Can(model.PermManageCredits) ||
+		user.Can(model.PermViewResellerActivity) ||
+		hasOwnWallet(user.Id)
+}
+
+// requireWalletViewer allows the Panel Owner, an active Reseller/Admin with
+// wallet access (or related delegated wallet permissions), or any enabled user
+// who owns a wallet row to read their own wallet summary/ledger.
 // Owner isolation is enforced inside every handler.
 func requireWalletViewer() gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -69,7 +86,7 @@ func requireWalletViewer() gin.HandlerFunc {
 			})
 			return
 		}
-		if !user.Enable || (!isWalletSuperAdmin(user) && !user.IsReseller && !user.IsSuperAdmin && !user.Can(model.PermManageResellers) && !user.Can(model.PermManageCredits) && !user.Can(model.PermViewResellerActivity) && !hasOwnWallet(user.Id)) {
+		if !canAccessWallet(user) {
 			c.AbortWithStatusJSON(http.StatusForbidden, entity.Msg{
 				Success: false,
 				Msg:     I18nWeb(c, "pages.admins.ownerOnly"),

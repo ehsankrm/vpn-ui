@@ -1906,6 +1906,7 @@ freezeClient = "Дозволити заморожування облікових
 "accessXraySettings" = "Доступ до конфігурацій Xray"
 "accessPanelSettings" = "Доступ до параметрів панелі"
 "manageResellers" = "Керування реселерами"
+"accessWallet" = "Доступ до гаманця"
 "viewResellerActivity" = "Перегляд активності реселерів та субреселерів"
 "manageCredits" = "Поповнення / списання балансу реселерів"
 accessOverview = "Дозволити огляд"

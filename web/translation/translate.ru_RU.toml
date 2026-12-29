@@ -1907,6 +1907,7 @@ freezeClient = "Разрешить замораживать учётные за�
 "accessXraySettings" = "Доступ к настройкам Xray"
 "accessPanelSettings" = "Доступ к настройкам панели"
 "manageResellers" = "Управление реселлерами"
+"accessWallet" = "Доступ к кошельку"
 "viewResellerActivity" = "Просмотр активности реселлеров и субреселлеров"
 "manageCredits" = "Пополнение / списание баланса реселлеров"
 accessOverview = "Разрешить дашборд"

@@ -515,7 +515,7 @@ func canManageAllCredits(caller *model.User) bool {
 	if caller == nil || !caller.Enable {
 		return false
 	}
-	return isWalletSuperAdmin(caller) || (!caller.IsReseller && model.Permission(caller.Permissions).Has(model.PermManageCredits))
+	return isWalletSuperAdmin(caller) || (!caller.IsReseller && !caller.IsSuperAdmin && caller.EffectivePermissions().Has(model.PermManageCredits))
 }
 
 func adjustOwnerWalletHandler(c *gin.Context) {
@@ -633,7 +633,7 @@ func canReviewAllTopupRequests(caller *model.User) bool {
 	if caller == nil || !caller.Enable {
 		return false
 	}
-	return isWalletSuperAdmin(caller) || (!caller.IsReseller && model.Permission(caller.Permissions).Has(model.PermViewResellerActivity))
+	return isWalletSuperAdmin(caller) || (!caller.IsReseller && !caller.IsSuperAdmin && caller.EffectivePermissions().Has(model.PermViewResellerActivity))
 }
 
 func listWalletTopupRequestsHandler(c *gin.Context) {

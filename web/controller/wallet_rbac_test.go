@@ -73,3 +73,81 @@ func TestRequireWalletSuperAdmin(t *testing.T) {
 		})
 	}
 }
+
+func TestCanAccessWalletAndRoleInheritance(t *testing.T) {
+	roleWallet := &model.AdminRole{ID: 10, Permissions: model.PermAccessWallet}
+	roleCredits := &model.AdminRole{ID: 11, Permissions: model.PermManageCredits}
+	roleActivity := &model.AdminRole{ID: 12, Permissions: model.PermViewResellerActivity}
+
+	tests := []struct {
+		name         string
+		user         *model.User
+		wantAccess   bool
+		wantCredits  bool
+		wantActivity bool
+	}{
+		{
+			name:         "plain admin without wallet permissions denied",
+			user:         &model.User{Id: 1001, Enable: true, Permissions: model.PermAccessInbounds},
+			wantAccess:   false,
+			wantCredits:  false,
+			wantActivity: false,
+		},
+		{
+			name:         "admin with direct PermAccessWallet allowed",
+			user:         &model.User{Id: 1002, Enable: true, Permissions: model.PermAccessWallet},
+			wantAccess:   true,
+			wantCredits:  false,
+			wantActivity: false,
+		},
+		{
+			name:         "admin inheriting PermAccessWallet from AdminRole allowed",
+			user:         &model.User{Id: 1003, Enable: true, AdminRoleID: roleWallet.ID, AdminRole: roleWallet},
+			wantAccess:   true,
+			wantCredits:  false,
+			wantActivity: false,
+		},
+		{
+			name:         "admin inheriting PermManageCredits from AdminRole can manage credits and access wallet",
+			user:         &model.User{Id: 1004, Enable: true, AdminRoleID: roleCredits.ID, AdminRole: roleCredits},
+			wantAccess:   true,
+			wantCredits:  true,
+			wantActivity: false,
+		},
+		{
+			name:         "admin inheriting PermViewResellerActivity from AdminRole can review topups and access wallet",
+			user:         &model.User{Id: 1005, Enable: true, AdminRoleID: roleActivity.ID, AdminRole: roleActivity},
+			wantAccess:   true,
+			wantCredits:  false,
+			wantActivity: true,
+		},
+		{
+			name:         "reseller can access wallet but not all-credits or all-topups",
+			user:         &model.User{Id: 1006, Enable: true, IsReseller: true},
+			wantAccess:   true,
+			wantCredits:  false,
+			wantActivity: false,
+		},
+		{
+			name:         "non-owner super admin can access wallet but stays denied on all-credits and all-topups",
+			user:         &model.User{Id: 1007, Enable: true, IsSuperAdmin: true, IsPanelOwner: false},
+			wantAccess:   true,
+			wantCredits:  false,
+			wantActivity: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := canAccessWallet(tc.user); got != tc.wantAccess {
+				t.Errorf("canAccessWallet() = %v, want %v", got, tc.wantAccess)
+			}
+			if got := canManageAllCredits(tc.user); got != tc.wantCredits {
+				t.Errorf("canManageAllCredits() = %v, want %v", got, tc.wantCredits)
+			}
+			if got := canReviewAllTopupRequests(tc.user); got != tc.wantActivity {
+				t.Errorf("canReviewAllTopupRequests() = %v, want %v", got, tc.wantActivity)
+			}
+		})
+	}
+}

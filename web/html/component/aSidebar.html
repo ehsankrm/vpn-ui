@@ -133,11 +133,13 @@
                         title: '{{ i18n "menu.resellers"}}'
                     },
                     {{ end }}
+                    {{ if .perms.accessWallet }}
                     {
                         key: '{{ .base_path }}panel/wallet',
                         icon: 'wallet',
                         title: '{{ i18n "pages.wallet.title"}}'
                     },
+                    {{ end }}
                     {
                         key: '{{ .base_path }}panel/security',
                         icon: 'safety',

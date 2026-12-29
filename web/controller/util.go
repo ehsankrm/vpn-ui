@@ -227,6 +227,7 @@ func templatePerms(c *gin.Context) map[string]bool {
 	perms["freezeClient"] = canFreezeClients(user)
 	perms["clientConnections"] = service.CanUseClientActivity(user)
 	perms["autoRenewClient"] = user.Can(model.PermEditClient) && canResetDuringRenewal(user)
+	perms["accessWallet"] = canAccessWallet(user)
 	return perms
 }
 
