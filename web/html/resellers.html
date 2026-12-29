@@ -7,23 +7,6 @@
         <transition name="list" appear>
           <a-row :gutter="[16, 16]" :style="{ margin: 0 }">
             <a-col :span="24">
-              {{if .perms.superAdmin}}
-              <a-card title='{{ i18n "pages.roles.title" }}' style="margin-bottom:16px">
-                <a-button type="primary" icon="plus" @click="pgRole.show(null)">{{ i18n "pages.roles.add" }}</a-button>
-                <a-button icon="reload" @click="resellerModal.loadRoles()"></a-button>
-                <a-empty v-if="!resellerModal.roles.length" description='{{ i18n "pages.roles.empty" }}'></a-empty>
-                <a-list :data-source="resellerModal.roles">
-                  <a-list-item slot="renderItem" slot-scope="role">
-                    <span style="color:var(--text,#eef3f9);font-weight:600;">[[ role.name ]]</span>
-                    <a-button slot="actions" @click="pgRole.show(role)">{{ i18n "edit" }}</a-button>
-                    <a-popconfirm slot="actions" title='{{ i18n "pages.roles.deleteConfirm" }}' @confirm="deleteRole(role)">
-                      <a-button type="danger">{{ i18n "delete" }}</a-button>
-                    </a-popconfirm>
-                  </a-list-item>
-                </a-list>
-              </a-card>
-              {{end}}
-
               <!-- Unified Resellers & Sub-Resellers Management (single source of truth in UI) -->
               <a-card hoverable :style="{ marginBottom: '16px' }">
                 <template slot="title">
@@ -52,10 +35,6 @@
                       <a-select v-model="subPolicyForm.ownerId" @change="onSubPolicyOwnerChange" allow-clear show-search option-filter-prop="children" style="width:100%;">
                         <a-select-option v-for="u in subOwnerOptions" :key="'rspol-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
                       </a-select>
-                    </div>
-                    <div style="display:flex;flex-direction:column;gap:6px;">
-                      <a-checkbox v-model="subPolicyForm.canCreateResellers" style="margin:0;">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
-                      <a-checkbox v-model="subPolicyForm.allowTrustedDevice" style="margin:0;">{{ i18n "trustedDevice.title" }}</a-checkbox>
                     </div>
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
                       <div>
@@ -91,9 +70,9 @@
                         </div>
                       </div>
                     </div>
-                    <div>
+                    <div style="flex:1;display:flex;flex-direction:column;min-height:0;">
                       <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.groups.title" }}</div>
-                      <div style="max-height:130px;overflow-y:auto;border:1px solid var(--border,#2c3950);border-radius:8px;padding:8px 10px;">
+                      <div style="flex:1;min-height:180px;max-height:360px;overflow-y:auto;border:1px solid var(--border,#2c3950);border-radius:8px;padding:8px 10px;">
                         <a-checkbox-group v-model="subPolicyForm.allowedGroupIds" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;width:100%;">
                           <a-checkbox v-for="g in allGroups" :key="'rspg-' + g.id" :value="g.id" style="margin:0;display:flex;align-items:center;min-width:0;">
                             <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">[[ g.name ]]</span>
@@ -101,7 +80,11 @@
                         </a-checkbox-group>
                       </div>
                     </div>
-                    <a-button type="primary" block :loading="subPolicySaving" @click="saveSubResellerPolicy" style="margin-top:auto;">{{ i18n "pages.wallet.save" }}</a-button>
+                    <div style="display:flex;flex-direction:column;gap:6px;">
+                      <a-checkbox v-model="subPolicyForm.canCreateResellers" style="margin:0;">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
+                      <a-checkbox v-model="subPolicyForm.allowTrustedDevice" style="margin:0;">{{ i18n "trustedDevice.title" }}</a-checkbox>
+                    </div>
+                    <a-button type="primary" block :loading="subPolicySaving" @click="saveSubResellerPolicy">{{ i18n "pages.wallet.save" }}</a-button>
                   </div>
                   {{end}}
 
@@ -279,6 +262,25 @@
                   </div>
                 </div>
               </a-modal>
+
+              {{if .perms.superAdmin}}
+              <a-card title='{{ i18n "pages.roles.title" }}' style="margin-top:16px;margin-bottom:16px">
+                <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">
+                  <a-button type="primary" icon="plus" @click="pgRole.show(null)">{{ i18n "pages.roles.add" }}</a-button>
+                  <a-button icon="reload" @click="resellerModal.loadRoles()"></a-button>
+                </div>
+                <a-empty v-if="!resellerModal.roles.length" description='{{ i18n "pages.roles.empty" }}'></a-empty>
+                <a-list v-else :data-source="resellerModal.roles">
+                  <a-list-item slot="renderItem" slot-scope="role">
+                    <span style="color:var(--text,#eef3f9);font-weight:600;">[[ role.name ]]</span>
+                    <a-button slot="actions" @click="pgRole.show(role)">{{ i18n "edit" }}</a-button>
+                    <a-popconfirm slot="actions" title='{{ i18n "pages.roles.deleteConfirm" }}' @confirm="deleteRole(role)">
+                      <a-button type="danger">{{ i18n "delete" }}</a-button>
+                    </a-popconfirm>
+                  </a-list-item>
+                </a-list>
+              </a-card>
+              {{end}}
 
               <a-card hoverable :style="{ marginTop: '16px', marginBottom: '16px' }">
                 <template slot="title">
