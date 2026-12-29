@@ -160,6 +160,12 @@
               <div class="bo-cf-withicon">
                 <a-input-number v-model="clientMembershipModal.totalGb" :min="0" @change="v => { if (v > 0) clientMembershipModal.unlimitedTraffic = false; }"
                   :style="{ width: '100%' }"></a-input-number>
+                <a-select class="bo-cf-duration-unit" :value="clientMembershipModal.quotaUnit"
+                  @change="v => clientMembershipModal.setQuotaUnit(v)"
+                  aria-label='{{ i18n "pages.inbounds.totalFlow" }}' :dropdown-class-name="themeSwitcher.currentTheme">
+                  <a-select-option value="GB">GB</a-select-option>
+                  <a-select-option value="MB">MB</a-select-option>
+                </a-select>
                 <a-tooltip v-if="clientMembershipModal.canResetTraffic">
                   <template slot="title">{{ i18n "pages.inbounds.resetTraffic" }}</template>
                   <a-button icon="retweet" data-testid="client-edit-reset-traffic"
@@ -169,7 +175,6 @@
                     @click="clientMembershipModal.resetTraffic()"></a-button>
                 </a-tooltip>
               </div>
-              <a-select :value="clientMembershipModal.quotaUnit" @change="v => clientMembershipModal.setQuotaUnit(v)"><a-select-option value="GB">GB</a-select-option><a-select-option value="MB">MB</a-select-option></a-select>
               <a-checkbox v-model="clientMembershipModal.unlimitedTraffic" @change="e => { if (e.target.checked) clientMembershipModal.totalGb = 0; }">{{ i18n "fairUse.unlimited" }}</a-checkbox>
               <div class="bo-cf-hint">{{ i18n "pages.clients.zeroUnlimited" }}</div>
             </div>
