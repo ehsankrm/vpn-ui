@@ -201,12 +201,12 @@
 <script>
   const columns = [
     { title: '{{ i18n "pages.admins.username" }}', align: 'center', width: 90, scopedSlots: { customRender: 'username' } },
-    { title: '{{ i18n "pages.admins.roleName" }}', scopedSlots:{customRender:'adminRole'}, width:100 },
+    { title: '{{ i18n "pages.admins.roleName" }}', align: 'center', scopedSlots:{customRender:'adminRole'}, width:100 },
     { title: '{{ i18n "pages.admins.nickname" }}', dataIndex: 'nickname', align: 'center', width: 70 },
     { title: '{{ i18n "status" }}', align: 'center', width: 50, scopedSlots: { customRender: 'enable' } },
     { title: '{{ i18n "pages.admins.twoFactor" }}', align: 'center', width: 45, scopedSlots: { customRender: 'twoFactor' } },
     { title: '{{ i18n "pages.groups.title" }}', align: 'center', width: 45, scopedSlots: { customRender: 'groupAccess' } },
-    { title: '{{ i18n "pages.admins.permissions" }}', align: 'left', width: 180, scopedSlots: { customRender: 'permissions' } },
+    { title: '{{ i18n "pages.admins.permissions" }}', align: 'left', customHeaderCell: () => ({ style: { textAlign: 'center' } }), width: 180, scopedSlots: { customRender: 'permissions' } },
     { title: '', align: 'center', width: 30, scopedSlots: { customRender: 'action' } },
   ];
 
