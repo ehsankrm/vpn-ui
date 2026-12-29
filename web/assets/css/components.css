@@ -2358,7 +2358,7 @@ button.bo-renew-status:focus-visible { outline:2px solid currentColor; outline-o
 .bo-secnav-layout {
   display: flex;
   align-items: flex-start;
-  gap: var(--sp-4);
+  gap: 10px;
 }
 
 .bo-secnav {
