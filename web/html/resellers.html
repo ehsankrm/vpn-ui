@@ -36,6 +36,10 @@
                         <a-select-option v-for="u in subOwnerOptions" :key="'rspol-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
                       </a-select>
                     </div>
+                    <div>
+                      <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.admins.nickname" }}</div>
+                      <a-input v-model.trim="subPolicyForm.nickname" placeholder="Real name / display name"></a-input>
+                    </div>
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
                       <div>
                         <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">{{ i18n "pages.subReseller.maxSubResellers" }} (0=∞)</div>
@@ -105,6 +109,10 @@
                       <a-input v-model="subCreateForm.newUsername" placeholder="sub_reseller"></a-input>
                     </div>
                     <div>
+                      <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.admins.nickname" }}</div>
+                      <a-input v-model.trim="subCreateForm.newNickname" placeholder="Real name / display name"></a-input>
+                    </div>
+                    <div>
                       <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "password" }}</div>
                       <a-input-password v-model="subCreateForm.newPassword" placeholder="min 4 chars"></a-input-password>
                     </div>
@@ -170,7 +178,7 @@
                           <a-tag v-if="record.legacy && record.legacy.enable === false" color="red" style="margin:0;">{{ i18n "disabled" }}</a-tag>
                           <a-tag v-if="record.legacy && record.legacy.twoFactorRequired" :color="record.legacy.twoFactorEnable ? 'green' : 'orange'" style="margin:0;">2FA</a-tag>
                         </div>
-                        <div v-if="record.legacy && record.legacy.nickname" class="bo-muted" style="font-size:11.5px;">[[ record.legacy.nickname ]]</div>
+                        <div v-if="record.ownerNickname || (record.legacy && record.legacy.nickname)" class="bo-muted" style="font-size:11.5px;">[[ record.ownerNickname || record.legacy.nickname ]]</div>
                       </template>
                       <template slot="srParent" slot-scope="text, record">
                         <a-tag v-if="record.parentUserId > 0" color="blue">[[ record.parentUsername || ('#' + record.parentUserId) ]]</a-tag>
@@ -224,6 +232,10 @@
                 cancel-text='{{ i18n "cancel" }}'
                 @ok="saveSubResellerPolicy">
                 <div style="display:flex;flex-direction:column;gap:12px;">
+                  <div>
+                    <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.admins.nickname" }}</div>
+                    <a-input v-model.trim="subPolicyForm.nickname" placeholder="Real name / display name"></a-input>
+                  </div>
                   <div style="display:flex;flex-direction:column;gap:6px;">
                     {{ if .caller_can_create_resellers }}
                     <a-checkbox v-model="subPolicyForm.canCreateResellers" style="margin:0;">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
@@ -807,8 +819,8 @@
       subCreateSaving: false,
       subPolicyModalVisible: false,
       subPolicyModalTitle: '',
-      subPolicyForm: { ownerId: undefined, canCreateResellers: true, allowTrustedDevice: false, telegramAllowed: false, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', allowedGroupIds: [] },
-      subCreateForm: { parentUserId: undefined, newUsername: '', newPassword: '', maxClients: 0, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', groupIds: [], canCreateResellers: false, allowTrustedDevice: false, telegramAllowed: false },
+      subPolicyForm: { ownerId: undefined, nickname: '', canCreateResellers: true, allowTrustedDevice: false, telegramAllowed: false, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', allowedGroupIds: [] },
+      subCreateForm: { parentUserId: undefined, newUsername: '', newNickname: '', newPassword: '', maxClients: 0, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', groupIds: [], canCreateResellers: false, allowTrustedDevice: false, telegramAllowed: false },
       subResellerColumns: [
         { title: '{{ i18n "username" }}', key: 'ownerUsername', scopedSlots: { customRender: 'srName' } },
         { title: '{{ i18n "pages.wallet.parentResellerLabel" }}', key: 'parent', scopedSlots: { customRender: 'srParent' } },
@@ -889,6 +901,7 @@
           map[id] = {
             ownerUserId: id,
             ownerUsername: r.username,
+            ownerNickname: r.nickname || '',
             parentUserId: 0,
             parentUsername: '',
             resellerDepth: 0,
@@ -905,6 +918,7 @@
           const existing = map[id];
           const srGroups = Array.isArray(sr.allowedGroupIds) ? sr.allowedGroupIds.map(Number) : [];
           if (existing) {
+            if (sr.ownerNickname) existing.ownerNickname = sr.ownerNickname;
             existing.parentUserId = Number(sr.parentUserId) || 0;
             existing.parentUsername = sr.parentUsername || '';
             existing.resellerDepth = Number(sr.resellerDepth) || 0;
@@ -1443,6 +1457,7 @@
       onSubPolicyOwnerChange(uid) {
         const row = (this.subResellers || []).find(x => Number(x.ownerUserId) === Number(uid));
         if (!row) {
+          this.subPolicyForm.nickname = '';
           this.subPolicyForm.canCreateResellers = false;
           this.subPolicyForm.allowTrustedDevice = false;
           this.subPolicyForm.telegramAllowed = false;
@@ -1459,6 +1474,7 @@
         const uk = Number(row.maxUploadKbps) || 0;
         const dUnit = (dk > 0 && dk % 1000000 === 0) ? 'gbps' : ((dk > 0 && dk % 1000 === 0) ? 'mbps' : (dk > 0 ? 'kbps' : 'mbps'));
         const uUnit = (uk > 0 && uk % 1000000 === 0) ? 'gbps' : ((uk > 0 && uk % 1000 === 0) ? 'mbps' : (uk > 0 ? 'kbps' : 'mbps'));
+        this.subPolicyForm.nickname = row.ownerNickname || '';
         this.subPolicyForm.canCreateResellers = !!row.canCreateResellers;
         this.subPolicyForm.allowTrustedDevice = !!row.allowTrustedDevice;
         this.subPolicyForm.telegramAllowed = !!row.telegramAllowed;
@@ -1478,6 +1494,7 @@
         this.subPolicySaving = true;
         try {
           const payload = {
+            nickname: String(this.subPolicyForm.nickname || '').trim(),
             canCreateResellers: !!this.subPolicyForm.canCreateResellers,
             allowTrustedDevice: !!this.subPolicyForm.allowTrustedDevice,
             telegramAllowed: !!this.subPolicyForm.telegramAllowed,
@@ -1491,7 +1508,7 @@
           if (res && res.success) {
             this.$message.success('{{ i18n "pages.wallet.delegationPolicySaved" }}');
             this.subPolicyModalVisible = false;
-            await this.loadSubResellers();
+            await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
           }
         } finally {
           this.subPolicySaving = false;
@@ -1506,6 +1523,7 @@
         try {
           const payload = {
             newUsername: String(this.subCreateForm.newUsername).trim(),
+            newNickname: String(this.subCreateForm.newNickname || '').trim(),
             newPassword: String(this.subCreateForm.newPassword),
             maxClients: Number(this.subCreateForm.maxClients) || 0,
             maxDownloadKbps: this.speedToKbps(this.subCreateForm.maxDownloadMbps, this.subCreateForm.downUnit),
@@ -1521,6 +1539,7 @@
           const res = await this.postJson('/panel/api/wallet/sub-resellers', payload);
           if (res && res.success) {
             this.subCreateForm.newUsername = '';
+            this.subCreateForm.newNickname = '';
             this.subCreateForm.newPassword = '';
             this.subCreateForm.groupIds = [];
             this.subCreateForm.canCreateResellers = false;

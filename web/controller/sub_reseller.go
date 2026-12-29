@@ -44,9 +44,10 @@ type resellerPolicyForm struct {
 	MaxResellerDepth   int   `json:"maxResellerDepth" form:"maxResellerDepth"`
 	MaxDownloadKbps    int64 `json:"maxDownloadKbps" form:"maxDownloadKbps"`
 	MaxUploadKbps      int64 `json:"maxUploadKbps" form:"maxUploadKbps"`
-	AllowedGroupIDs    []int `json:"allowedGroupIds" form:"allowedGroupIds"`
-	AllowTrustedDevice *bool `json:"allowTrustedDevice" form:"allowTrustedDevice"`
-	TelegramAllowed    *bool `json:"telegramAllowed" form:"telegramAllowed"`
+	AllowedGroupIDs    []int   `json:"allowedGroupIds" form:"allowedGroupIds"`
+	AllowTrustedDevice *bool   `json:"allowTrustedDevice" form:"allowTrustedDevice"`
+	TelegramAllowed    *bool   `json:"telegramAllowed" form:"telegramAllowed"`
+	Nickname           *string `json:"nickname" form:"nickname"`
 }
 
 func configureResellerPolicyHandler(c *gin.Context) {
@@ -79,6 +80,9 @@ func configureResellerPolicyHandler(c *gin.Context) {
 	})
 	if err == nil && f.TelegramAllowed != nil {
 		err = applySubResellerTelegram(db, caller, ownerID, *f.TelegramAllowed)
+	}
+	if err == nil && f.Nickname != nil {
+		err = db.Model(&model.User{}).Where("id = ?", ownerID).Update("nickname", strings.TrimSpace(*f.Nickname)).Error
 	}
 	jsonObj(c, w, err)
 }
@@ -126,13 +130,15 @@ func listSubResellersHandler(c *gin.Context) {
 	trustedMap := map[int]bool{}
 	twoFactorReqMap := map[int]bool{}
 	twoFactorEnableMap := map[int]bool{}
+	nicknameMap := map[int]string{}
 	if db.Migrator().HasTable(&model.User{}) {
 		var tUsers []model.User
-		if err := db.Select("id, allow_trusted_device, two_factor_required, two_factor_enable").Find(&tUsers).Error; err == nil {
+		if err := db.Select("id, nickname, allow_trusted_device, two_factor_required, two_factor_enable").Find(&tUsers).Error; err == nil {
 			for _, u := range tUsers {
 				trustedMap[u.Id] = u.AllowTrustedDevice
 				twoFactorReqMap[u.Id] = u.TwoFactorRequired
 				twoFactorEnableMap[u.Id] = u.TwoFactorEnable
+				nicknameMap[u.Id] = u.Nickname
 			}
 		}
 	}
@@ -148,6 +154,7 @@ func listSubResellersHandler(c *gin.Context) {
 	type subResellerRow struct {
 		model.OwnerWallet
 		OwnerUsername      string `json:"ownerUsername"`
+		OwnerNickname      string `json:"ownerNickname"`
 		ParentUsername     string `json:"parentUsername"`
 		AllowTrustedDevice bool   `json:"allowTrustedDevice"`
 		TwoFactorRequired  bool   `json:"twoFactorRequired"`
@@ -162,6 +169,7 @@ func listSubResellersHandler(c *gin.Context) {
 		out = append(out, subResellerRow{
 			OwnerWallet:        r,
 			OwnerUsername:      names[r.OwnerUserID],
+			OwnerNickname:      nicknameMap[r.OwnerUserID],
 			ParentUsername:     names[r.ParentUserID],
 			AllowTrustedDevice: trustedMap[r.OwnerUserID],
 			TwoFactorRequired:  twoFactorReqMap[r.OwnerUserID],
@@ -176,6 +184,7 @@ type createSubResellerForm struct {
 	ChildUserID        int    `json:"childUserId" form:"childUserId"`
 	NewUsername        string `json:"newUsername" form:"newUsername"`
 	NewPassword        string `json:"newPassword" form:"newPassword"`
+	NewNickname        string `json:"newNickname" form:"newNickname"`
 	AllowedGroupIDs    []int  `json:"allowedGroupIds" form:"allowedGroupIds"`
 	MaxDownloadKbps    int64  `json:"maxDownloadKbps" form:"maxDownloadKbps"`
 	MaxUploadKbps      int64  `json:"maxUploadKbps" form:"maxUploadKbps"`
@@ -273,6 +282,7 @@ func createSubResellerHandler(c *gin.Context) {
 		newUser := model.User{
 			Username:     newUsername,
 			Password:     pwHash,
+			Nickname:     strings.TrimSpace(f.NewNickname),
 			Enable:       true,
 			IsReseller:   true,
 			IsSuperAdmin: false,
