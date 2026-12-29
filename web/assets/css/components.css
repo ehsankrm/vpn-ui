@@ -363,6 +363,13 @@ body.dark .bo-theme-toggle .bo-i-moon { display:block; }
        stretching lands them flush. .bo-tile distributes its own content, see
        the justify-content rule there. */
   }
+  .bo-bento.bo-bento--reseller {
+    grid-template-areas:
+      "ident ident ident ident flow flow flow flow vit vit vit vit"
+      "xray xray xray xray users users users users vpnui vpnui vpnui vpnui"
+      "manage manage manage manage users users users users vpnui vpnui vpnui vpnui"
+      "svc svc svc svc svc svc svc svc svc svc svc svc";
+  }
 }
 
 .bo-t-ident { grid-area:ident; }

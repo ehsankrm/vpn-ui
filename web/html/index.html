@@ -41,7 +41,7 @@
        pop in against a collapsed container. -->
   <div v-if="!loadingStates.fetched" :style="{ minHeight: 'calc(100vh - 160px)' }"></div>
 
-  <div class="bo-bento" v-else>
+  <div class="bo-bento{{ if .reseller.isReseller }} bo-bento--reseller{{ end }}" v-else>
 
     <!-- ===== identity ===== -->
     <article class="bo-tile bo-t-ident" aria-label='{{ i18n "pages.index.systemStatus" }}'>
