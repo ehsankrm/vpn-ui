@@ -20,6 +20,7 @@ var (
 	ErrSubResellerSpeedEscalate  = errors.New("sub-reseller speed limit cannot exceed parent speed limit")
 	ErrSubResellerExpiryEscalate = errors.New("sub-reseller batch expiry cannot exceed parent expiry")
 	ErrSubResellerAccessDenied   = errors.New("sub-reseller access denied")
+	ErrSubResellerCrossParent    = errors.New("cross-parent sub-reseller transfer requires confirmation")
 	ErrSubResellerTrashNotFound  = errors.New("trashed sub-reseller not found")
 )
 
@@ -269,11 +270,12 @@ type TransferWalletCreditInput struct {
 	ChildUserID    int
 	Amount         int64
 	DurationDays   int
-	ActorUserID    int
-	ActorIsOwner   bool
-	IdempotencyKey string
-	Note           string
-	Now            time.Time
+	ActorUserID        int
+	ActorIsOwner       bool
+	ConfirmCrossParent bool
+	IdempotencyKey     string
+	Note               string
+	Now                time.Time
 }
 
 // TransferWalletCredit performs an atomic two-sided credit transfer (wallet_transfer_out + wallet_transfer_in).
@@ -299,8 +301,13 @@ func TransferWalletCredit(db *gorm.DB, in TransferWalletCreditInput) error {
 		if err != nil {
 			return err
 		}
-		if !in.ActorIsOwner && child.ParentUserID != in.ParentUserID {
-			return ErrSubResellerAccessDenied
+		if child.ParentUserID != in.ParentUserID {
+			if !in.ActorIsOwner {
+				return ErrSubResellerAccessDenied
+			}
+			if !in.ConfirmCrossParent {
+				return ErrSubResellerCrossParent
+			}
 		}
 		if _, err := ExpireAndAutoActivateBatchesTx(tx, in.ParentUserID, now); err != nil {
 			return err

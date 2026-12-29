@@ -1904,7 +1904,8 @@
           this.transferForm.childId = undefined;
         }
       },
-      async transferSubCredit() {
+      async transferSubCredit(confirmCrossParent) {
+        const confirmed = confirmCrossParent === true;
         this.transferSavedMsg = '';
         if (!this.transferForm.childId) {
           this.$message.warning('Select a sub-reseller first.');
@@ -1933,14 +1934,51 @@
           this.$message.error('{{ i18n "pages.wallet.errSubExpiryExceedsParent" }} (' + this.transferParentMaxDays + ' {{ i18n "pages.wallet.daysUnit" }})');
           return;
         }
+        const ownerList = Array.isArray(this.ownerOptions) ? this.ownerOptions : [];
+        const childObj = ownerList.find(u => Number(u.id) === Number(this.transferForm.childId));
+        if (this.isPanelOwner && !confirmed && childObj && Number(this.transferForm.parentUserId) > 0 && Number(childObj.parentUserId) !== Number(this.transferForm.parentUserId)) {
+          const realParentObj = ownerList.find(u => Number(u.id) === Number(childObj.parentUserId));
+          const realParentName = realParentObj ? realParentObj.username : (childObj.parentUsername || ('#' + childObj.parentUserId));
+          const content = Number(childObj.parentUserId) > 0
+            ? ('این زیرنماینده (' + childObj.username + ') متعلق به «' + realParentName + '» است. آیا انتقال اعتبار از نمایندهٔ انتخاب‌شده را تأیید می‌کنید؟')
+            : ('این کاربر (' + childObj.username + ') زیرمجموعهٔ مستقیم پنل اصلی است و والد دیگری ندارد. آیا انتقال اعتبار از نمایندهٔ انتخاب‌شده را تأیید می‌کنید؟');
+          this.$confirm({
+            title: 'هشدار انتقال بین دو نماینده',
+            content: content,
+            okText: 'بله، تأیید و انتقال',
+            cancelText: 'انصراف',
+            onOk: () => this.transferSubCredit(true),
+          });
+          return;
+        }
         const payload = {
           amount: amt,
           durationDays: days,
+          confirmCrossParent: confirmed,
         };
         if (this.isPanelOwner && this.transferForm.parentUserId) {
           payload.parentUserId = Number(this.transferForm.parentUserId);
         }
-        const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/' + Number(this.transferForm.childId) + '/transfer', payload);
+        let res = null;
+        try {
+          const resp = await axios.post('/panel/api/wallet/sub-resellers/' + Number(this.transferForm.childId) + '/transfer', payload);
+          res = resp && resp.data ? resp.data : null;
+        } catch (err) {
+          const data = err && err.response && err.response.data ? err.response.data : null;
+          if (data && data.obj && data.obj.requiresCrossParentConfirm && !confirmed) {
+            this.$confirm({
+              title: 'هشدار انتقال بین دو نماینده',
+              content: data.msg || 'این زیرنماینده متعلق به نمایندهٔ دیگری است. آیا انتقال را تأیید می‌کنید؟',
+              okText: 'بله، تأیید و انتقال',
+              cancelText: 'انصراف',
+              onOk: () => this.transferSubCredit(true),
+            });
+            return;
+          }
+          const msg = (data && data.msg) || (err && err.message) || 'Request failed';
+          this.$message.error(msg);
+          return;
+        }
         if (res && res.success) {
           const msg = '{{ i18n "pages.wallet.transferCompleted" }}: ' + this.fmtShortWithCur(amt, this.transferCurrency);
           this.transferSavedMsg = msg;

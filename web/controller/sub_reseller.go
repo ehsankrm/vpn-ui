@@ -264,11 +264,12 @@ func createSubResellerHandler(c *gin.Context) {
 }
 
 type transferCreditForm struct {
-	ParentUserID   int    `json:"parentUserId" form:"parentUserId"`
-	Amount         int64  `json:"amount" form:"amount"`
-	DurationDays   int    `json:"durationDays" form:"durationDays"`
-	IdempotencyKey string `json:"idempotencyKey" form:"idempotencyKey"`
-	Note           string `json:"note" form:"note"`
+	ParentUserID       int    `json:"parentUserId" form:"parentUserId"`
+	Amount             int64  `json:"amount" form:"amount"`
+	DurationDays       int    `json:"durationDays" form:"durationDays"`
+	ConfirmCrossParent bool   `json:"confirmCrossParent" form:"confirmCrossParent"`
+	IdempotencyKey     string `json:"idempotencyKey" form:"idempotencyKey"`
+	Note               string `json:"note" form:"note"`
 }
 
 func transferSubResellerCreditHandler(c *gin.Context) {
@@ -296,17 +297,50 @@ func transferSubResellerCreditHandler(c *gin.Context) {
 		parentID = f.ParentUserID
 	}
 	err = database.TransferWalletCredit(db, database.TransferWalletCreditInput{
-		ParentUserID:   parentID,
-		ChildUserID:    childID,
-		Amount:         f.Amount,
-		DurationDays:   f.DurationDays,
-		ActorUserID:    caller.Id,
-		ActorIsOwner:   isWalletSuperAdmin(caller),
-		IdempotencyKey: f.IdempotencyKey,
-		Note:           f.Note,
+		ParentUserID:       parentID,
+		ChildUserID:        childID,
+		Amount:             f.Amount,
+		DurationDays:       f.DurationDays,
+		ActorUserID:        caller.Id,
+		ActorIsOwner:       isWalletSuperAdmin(caller),
+		ConfirmCrossParent: f.ConfirmCrossParent,
+		IdempotencyKey:     f.IdempotencyKey,
+		Note:               f.Note,
 	})
 	if errors.Is(err, database.ErrSubResellerAccessDenied) {
 		c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: I18nWeb(c, "pages.admins.ownerOnly")})
+		return
+	}
+	if errors.Is(err, database.ErrSubResellerCrossParent) {
+		names := loadUsernamesMap(db)
+		childName := names[childID]
+		if childName == "" {
+			childName = fmt.Sprintf("#%d", childID)
+		}
+		var childWallet model.OwnerWallet
+		actualParentID := 0
+		if qErr := db.Select("parent_user_id").Where("owner_user_id = ?", childID).First(&childWallet).Error; qErr == nil {
+			actualParentID = childWallet.ParentUserID
+		}
+		realParentName := names[actualParentID]
+		msg := fmt.Sprintf("این کاربر (%s) زیرمجموعهٔ مستقیم پنل اصلی است و والد دیگری ندارد. آیا انتقال از نمایندهٔ انتخاب‌شده را تأیید می‌کنید؟", childName)
+		if actualParentID > 0 {
+			if realParentName == "" {
+				realParentName = fmt.Sprintf("#%d", actualParentID)
+			}
+			msg = fmt.Sprintf("این زیرنماینده (%s) متعلق به «%s» است. آیا انتقال اعتبار از نمایندهٔ انتخاب‌شده را تأیید می‌کنید؟", childName, realParentName)
+		}
+		c.JSON(http.StatusConflict, entity.Msg{
+			Success: false,
+			Msg:     msg,
+			Obj: gin.H{
+				"requiresCrossParentConfirm": true,
+				"childId":                    childID,
+				"childUsername":              childName,
+				"actualParentId":             actualParentID,
+				"actualParentUsername":       realParentName,
+			},
+		})
 		return
 	}
 	if errors.Is(err, database.ErrInsufficientWalletFunds) {
