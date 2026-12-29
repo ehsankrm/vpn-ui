@@ -209,8 +209,20 @@
                       </template>
                     </a-table>
                   </a-tab-pane>
-                  <a-tab-pane key="trash" tab="{{ i18n "pages.subReseller.trash" }}">
-                    <a-table :data-source="trashedSubResellers" :columns="subTrashColumns" row-key="id" size="small" :pagination="{ pageSize: 10 }" :scroll="{ x: 520 }">
+                  <a-tab-pane key="trash" tab="{{ i18n "pages.activity.trash" }}">
+                    <a-table :data-source="trashedSubResellers" :columns="subTrashColumns" row-key="id" size="small" :pagination="{ pageSize: 10 }" :scroll="{ x: 560 }">
+                      <template slot="srTrashName" slot-scope="text, record">
+                        <div><strong>[[ record.ownerUsername || record.name || ('#' + record.id) ]]</strong></div>
+                        <div v-if="record.ownerNickname" class="bo-muted" style="font-size:11.5px;">[[ record.ownerNickname ]]</div>
+                      </template>
+                      <template slot="srTrashParent" slot-scope="text, record">
+                        <a-tag v-if="record.parentUsername === 'Panel owner'" color="green">{{ i18n "pages.admins.owner" }}</a-tag>
+                        <a-tag v-else-if="record.parentUsername" color="blue">[[ record.parentUsername ]]</a-tag>
+                        <span v-else>—</span>
+                      </template>
+                      <template slot="srTrashTime" slot-scope="text, record">
+                        <span dir="ltr">[[ fmtUnix(record.deletedAt) ]]</span>
+                      </template>
                       <template slot="srTrashActions" slot-scope="text, record">
                         <a-button size="small" type="primary" @click="restoreSubReseller(record.id)">{{ i18n "pages.subReseller.restore" }}</a-button>
                       </template>
@@ -838,10 +850,10 @@
         { title: '{{ i18n "pages.core.actions" }}', key: 'actions', align: 'center', scopedSlots: { customRender: 'srActions' } },
       ],
       subTrashColumns: [
-        { title: 'ID', dataIndex: 'id', key: 'id' },
-        { title: '{{ i18n "username" }}', dataIndex: 'ownerUsername', key: 'ownerUsername' },
-        { title: '{{ i18n "pages.wallet.parentResellerLabel" }}', dataIndex: 'parentUsername', key: 'parentUsername' },
-        { title: '', key: 'actions', scopedSlots: { customRender: 'srTrashActions' } },
+        { title: '{{ i18n "username" }}', key: 'ownerUsername', scopedSlots: { customRender: 'srTrashName' } },
+        { title: '{{ i18n "pages.wallet.parentResellerLabel" }}', key: 'parentUsername', scopedSlots: { customRender: 'srTrashParent' } },
+        { title: 'Time', key: 'deletedAt', scopedSlots: { customRender: 'srTrashTime' } },
+        { title: '{{ i18n "pages.core.actions" }}', key: 'actions', align: 'center', scopedSlots: { customRender: 'srTrashActions' } },
       ],
       subAuditColumns: [
         { title: 'Event', dataIndex: 'eventType', key: 'eventType' },
@@ -1581,7 +1593,7 @@
           this.delReseller(record.legacy);
           return;
         }
-        this.trashSubReseller(record.ownerUserId);
+        this.trashSubReseller(record.ownerUserId, record.ownerUsername);
       },
       async toggleSubResellerTrustedDevice(record) {
         if (!record || !record.ownerUserId) return;
@@ -1610,10 +1622,11 @@
           await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
         }
       },
-      trashSubReseller(childId) {
+      trashSubReseller(childId, username) {
+        const label = username ? username : ('#' + childId);
         this.$confirm({
           title: '{{ i18n "pages.subReseller.trash" }}',
-          content: 'Move sub-reseller #' + childId + ' to trash?',
+          content: 'Move ' + label + ' to trash?',
           okType: 'danger',
           class: themeSwitcher.currentTheme,
           onOk: async () => {

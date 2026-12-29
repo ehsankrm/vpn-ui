@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -626,7 +627,55 @@ func listTrashedSubResellersHandler(c *gin.Context) {
 		jsonObj(c, nil, err)
 		return
 	}
-	jsonObj(c, rows, nil)
+	names := loadUsernamesMap(db)
+	ownerIDs := loadPanelOwnerIDs(db)
+	nicknames := map[int]string{}
+	if db.Migrator().HasTable(&model.User{}) {
+		var uRows []model.User
+		if err := db.Select("id, nickname").Find(&uRows).Error; err == nil {
+			for _, u := range uRows {
+				nicknames[u.Id] = u.Nickname
+			}
+		}
+	}
+	type trashSnap struct {
+		ChildUserID  int `json:"childUserId"`
+		ParentUserID int `json:"parentUserId"`
+	}
+	type trashRow struct {
+		model.PanelTrash
+		OwnerUserID    int    `json:"ownerUserId"`
+		OwnerUsername  string `json:"ownerUsername"`
+		OwnerNickname  string `json:"ownerNickname"`
+		ParentUsername string `json:"parentUsername"`
+	}
+	out := make([]trashRow, 0, len(rows))
+	for _, r := range rows {
+		var snap trashSnap
+		_ = json.Unmarshal([]byte(r.Payload), &snap)
+		uname := strings.TrimSpace(names[snap.ChildUserID])
+		if uname == "" {
+			uname = r.Name
+		}
+		pname := strings.TrimSpace(names[snap.ParentUserID])
+		if ownerIDs[snap.ParentUserID] {
+			pname = "Panel owner"
+		}
+		if pname == "" && r.OwnerID > 0 {
+			pname = strings.TrimSpace(names[r.OwnerID])
+			if ownerIDs[r.OwnerID] {
+				pname = "Panel owner"
+			}
+		}
+		out = append(out, trashRow{
+			PanelTrash:     r,
+			OwnerUserID:    snap.ChildUserID,
+			OwnerUsername:  uname,
+			OwnerNickname:  nicknames[snap.ChildUserID],
+			ParentUsername: pname,
+		})
+	}
+	jsonObj(c, out, nil)
 }
 
 func restoreSubResellerHandler(c *gin.Context) {
