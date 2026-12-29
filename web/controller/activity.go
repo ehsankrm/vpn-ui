@@ -58,6 +58,16 @@ func activityPage(mode string) gin.HandlerFunc {
 	}
 }
 
+func requireResellerActivity(c *gin.Context) {
+	user := session.GetLoginUser(c)
+	allowed := user != nil && user.Enable && (canReviewAllTopupRequests(user) || (user.IsReseller && user.AllowResellerActivity))
+	if !allowed {
+		deny(c, http.StatusForbidden, "pages.admins.forbidden", landingPath(c))
+		return
+	}
+	c.Next()
+}
+
 func activityRows[T any](c *gin.Context, rows []T, err error) {
 	more := len(rows) > service.ActivityPageSize
 	if more {
@@ -789,7 +799,7 @@ func registerTopupActivityRoutes(g *gin.RouterGroup) {
 		jsonObj(c, gin.H{"rows": rows, "more": more}, nil)
 	})
 
-	g.GET("/reseller-changes", func(c *gin.Context) {
+	g.GET("/reseller-changes", requireResellerActivity, func(c *gin.Context) {
 		db := database.GetDB()
 		if db == nil {
 			activityRows[struct{}](c, nil, errors.New("database unavailable"))
@@ -803,10 +813,6 @@ func registerTopupActivityRoutes(g *gin.RouterGroup) {
 		canViewAll := canReviewAllTopupRequests(user)
 		q := db.Model(&model.ResellerAuditEvent{})
 		if !canViewAll {
-			if user == nil || !user.IsReseller || !user.AllowResellerActivity {
-				jsonObj(c, gin.H{"rows": []any{}, "more": false}, nil)
-				return
-			}
 			q = q.Where("actor_user_id = ? OR parent_user_id = ? OR target_user_id = ?", user.Id, user.Id, user.Id)
 		}
 		if before := activityBefore(c); before > 0 {
