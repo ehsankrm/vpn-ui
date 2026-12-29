@@ -95,6 +95,7 @@
                       <a-checkbox v-model="subPolicyForm.canCreateResellers" style="margin:0;">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
                       <a-checkbox v-model="subPolicyForm.allowTrustedDevice" style="margin:0;">{{ i18n "trustedDevice.title" }}</a-checkbox>
                       <a-checkbox v-model="subPolicyForm.telegramAllowed" style="margin:0;">{{ i18n "pages.settings.TGBotSettings" }}</a-checkbox>
+                      <a-checkbox v-model="subPolicyForm.allowClientActivity" style="margin:0;">{{ i18n "pages.activity.clientConnections" }}</a-checkbox>
                     </div>
                     <a-button type="primary" block :loading="subPolicySaving" @click="saveSubResellerPolicy">{{ i18n "pages.wallet.save" }}</a-button>
                   </div>
@@ -170,6 +171,9 @@
                       {{ end }}
                       {{ if .caller_allow_telegram_access }}
                       <a-checkbox v-model="subCreateForm.telegramAllowed" style="margin:0;">{{ i18n "pages.settings.TGBotSettings" }}</a-checkbox>
+                      {{ end }}
+                      {{ if .caller_allow_client_activity }}
+                      <a-checkbox v-model="subCreateForm.allowClientActivity" style="margin:0;">{{ i18n "pages.activity.clientConnections" }}</a-checkbox>
                       {{ end }}
                     </div>
                     <a-button type="primary" block :loading="subCreateSaving" @click="createSubReseller">{{ i18n "pages.wallet.save" }}</a-button>
@@ -288,6 +292,9 @@
                     {{ end }}
                     {{ if .caller_allow_telegram_access }}
                     <a-checkbox v-model="subPolicyForm.telegramAllowed" style="margin:0;">{{ i18n "pages.settings.TGBotSettings" }}</a-checkbox>
+                    {{ end }}
+                    {{ if .caller_allow_client_activity }}
+                    <a-checkbox v-model="subPolicyForm.allowClientActivity" style="margin:0;">{{ i18n "pages.activity.clientConnections" }}</a-checkbox>
                     {{ end }}
                   </div>
                   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
@@ -882,8 +889,8 @@
       subPolicyModalVisible: false,
       subPolicyModalTitle: '',
       renameModal: { visible: false, saving: false, ownerId: 0, oldUsername: '', newUsername: '' },
-      subPolicyForm: { ownerId: undefined, username: '', nickname: '', newPassword: '', canCreateResellers: true, allowTrustedDevice: false, telegramAllowed: false, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', allowedGroupIds: [] },
-      subCreateForm: { parentUserId: undefined, newUsername: '', newNickname: '', newPassword: '', maxClients: 0, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', groupIds: [], canCreateResellers: false, allowTrustedDevice: false, telegramAllowed: false },
+      subPolicyForm: { ownerId: undefined, username: '', nickname: '', newPassword: '', canCreateResellers: true, allowTrustedDevice: false, telegramAllowed: false, allowClientActivity: false, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', allowedGroupIds: [] },
+      subCreateForm: { parentUserId: undefined, newUsername: '', newNickname: '', newPassword: '', maxClients: 0, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', groupIds: [], canCreateResellers: false, allowTrustedDevice: false, telegramAllowed: false, allowClientActivity: false },
       subResellerColumns: [
         { title: '{{ i18n "username" }}', key: 'ownerUsername', align: 'center', scopedSlots: { customRender: 'srName' } },
         { title: '{{ i18n "pages.wallet.parentResellerLabel" }}', key: 'parent', align: 'center', scopedSlots: { customRender: 'srParent' } },
@@ -1530,6 +1537,7 @@
           this.subPolicyForm.canCreateResellers = false;
           this.subPolicyForm.allowTrustedDevice = false;
           this.subPolicyForm.telegramAllowed = false;
+          this.subPolicyForm.allowClientActivity = false;
           this.subPolicyForm.maxSubResellers = 0;
           this.subPolicyForm.maxResellerDepth = 1;
           this.subPolicyForm.maxDownloadMbps = 0;
@@ -1548,6 +1556,7 @@
         this.subPolicyForm.canCreateResellers = !!row.canCreateResellers;
         this.subPolicyForm.allowTrustedDevice = !!row.allowTrustedDevice;
         this.subPolicyForm.telegramAllowed = !!row.telegramAllowed;
+        this.subPolicyForm.allowClientActivity = !!row.allowClientActivity;
         this.subPolicyForm.maxSubResellers = Number(row.maxSubResellers) || 0;
         this.subPolicyForm.maxResellerDepth = Number(row.maxResellerDepth) || 0;
         this.subPolicyForm.downUnit = dUnit;
@@ -1611,6 +1620,7 @@
             canCreateResellers: !!this.subPolicyForm.canCreateResellers,
             allowTrustedDevice: !!this.subPolicyForm.allowTrustedDevice,
             telegramAllowed: !!this.subPolicyForm.telegramAllowed,
+            allowClientActivity: !!this.subPolicyForm.allowClientActivity,
             maxSubResellers: Number(this.subPolicyForm.maxSubResellers) || 0,
             maxResellerDepth: Number(this.subPolicyForm.maxResellerDepth) || 0,
             maxDownloadKbps: this.speedToKbps(this.subPolicyForm.maxDownloadMbps, this.subPolicyForm.downUnit),
@@ -1649,6 +1659,7 @@
             canCreateResellers: !!this.subCreateForm.canCreateResellers,
             allowTrustedDevice: !!this.subCreateForm.allowTrustedDevice,
             telegramAllowed: !!this.subCreateForm.telegramAllowed,
+            allowClientActivity: !!this.subCreateForm.allowClientActivity,
           };
           if (this.subCreateForm.parentUserId) {
             payload.parentUserId = Number(this.subCreateForm.parentUserId);
@@ -1662,6 +1673,7 @@
             this.subCreateForm.canCreateResellers = false;
             this.subCreateForm.allowTrustedDevice = false;
             this.subCreateForm.telegramAllowed = false;
+            this.subCreateForm.allowClientActivity = false;
             await this.loadSubResellers();
           }
         } finally {
