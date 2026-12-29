@@ -678,7 +678,7 @@
           </div>
           <a-button size="small" icon="reload" :loading="loading" @click="loadAll"></a-button>
         </div>
-        <a-table :data-source="ownerOptions" :columns="ownerOverviewColumns" row-key="id" :scroll="{ x: 1080 }" :pagination="{ pageSize: 10 }" size="small">
+        <a-table :data-source="ownerOptions" :columns="ownerOverviewColumns" row-key="id" :scroll="{ x: 1380 }" :pagination="{ pageSize: 10 }" size="small">
           <template slot="owUser" slot-scope="text, record">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <span style="font-weight:700;color:#eef3f9;">[[ record.username ]]</span>
@@ -1177,8 +1177,8 @@
         { title: '{{ i18n "pages.wallet.colQueued" }}', key: 'owQueued', scopedSlots: { customRender: 'owQueued' }, width: 105 },
         { title: '{{ i18n "pages.wallet.colSpent" }}', key: 'owSpent', scopedSlots: { customRender: 'owSpent' }, width: 105 },
         { title: '{{ i18n "pages.clients.title" }}', key: 'owClients', scopedSlots: { customRender: 'owClients' }, width: 100 },
-        { title: '{{ i18n "pages.wallet.colPlanPower" }}', key: 'owTierPowers', scopedSlots: { customRender: 'owTierPowers' }, width: 270 },
-        { title: '{{ i18n "pages.wallet.adjustBalance" }}', key: 'owActions', scopedSlots: { customRender: 'owActions' }, width: 150 }
+        { title: '{{ i18n "pages.wallet.colPlanPower" }}', key: 'owTierPowers', scopedSlots: { customRender: 'owTierPowers' }, width: 440 },
+        { title: '{{ i18n "pages.wallet.adjustBalance" }}', key: 'owActions', scopedSlots: { customRender: 'owActions' }, width: 155, align: 'center' }
       ],
       subColumns: [
         { title: '{{ i18n "pages.wallet.colUser" }}', key: 'subOwner', scopedSlots: { customRender: 'subOwner' }, width: 170 },
