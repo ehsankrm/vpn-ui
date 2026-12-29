@@ -155,7 +155,7 @@
           <span :style="{ fontWeight: 500 }">{{ i18n "pages.resellers.selectAllInbounds" }}</span>
         </a-checkbox>
         <a-divider :style="{ margin: '8px 0' }"></a-divider>
-        <div :style="{ maxHeight: '180px', overflowY: 'auto' }">
+        <div :style="{ maxHeight: '180px', overflowY: 'auto', border: '1px solid rgba(148, 163, 184, 0.35)', borderRadius: '8px', padding: '8px 10px', background: 'rgba(15, 23, 42, 0.35)' }">
           <a-checkbox-group v-model="resellerModal.reseller.groupIds" :disabled="resellerModal.rolesLoading" :style="{ width: '100%' }">
             <a-row>
               <a-col :span="24" v-for="ib in resellerModal.availableGroups" :key="ib.id">
