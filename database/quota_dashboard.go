@@ -353,7 +353,7 @@ func GetQuotaDashboard(db *gorm.DB, caller *model.User, ownerUserIDFilter int, i
 	}
 
 	var quotas []model.Quota
-	q := db.Model(&model.Quota{})
+	q := db.Model(&model.Quota{}).Where("state NOT IN ?", []string{"deleted", "archived"})
 	if ownerUserIDFilter > 0 {
 		q = q.Where("owner_user_id = ?", ownerUserIDFilter)
 	}

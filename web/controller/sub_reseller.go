@@ -133,7 +133,7 @@ func listSubResellersHandler(c *gin.Context) {
 	}
 	out := make([]subResellerRow, 0, len(rows))
 	for _, r := range rows {
-		if ownerIDs[r.OwnerUserID] {
+		if ownerIDs[r.OwnerUserID] || strings.TrimSpace(names[r.OwnerUserID]) == "" {
 			continue
 		}
 		out = append(out, subResellerRow{
@@ -425,11 +425,20 @@ func trashSubResellerHandler(c *gin.Context) {
 	var f trashSubResellerForm
 	_ = c.ShouldBind(&f)
 	caller := session.GetLoginUser(c)
+	isOwner := isWalletSuperAdmin(caller)
+	if isOwner {
+		var uCount int64
+		if qErr := db.Model(&model.User{}).Where("id = ?", childID).Count(&uCount).Error; qErr == nil && uCount == 0 {
+			_ = db.Where("owner_user_id = ?", childID).Delete(&model.OwnerWallet{}).Error
+			jsonObj(c, gin.H{"orphanDeleted": true, "childId": childID}, nil)
+			return
+		}
+	}
 	trash, err := database.TrashSubReseller(db, database.TrashSubResellerInput{
 		ParentUserID:              caller.Id,
 		ChildUserID:               childID,
 		ActorUserID:               caller.Id,
-		ActorIsOwner:              isWalletSuperAdmin(caller),
+		ActorIsOwner:              isOwner,
 		RefundFreeBalanceToParent: f.RefundFreeBalance,
 		IdempotencyKey:            f.IdempotencyKey,
 	})

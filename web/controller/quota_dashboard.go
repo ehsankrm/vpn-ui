@@ -725,19 +725,16 @@ func deleteManualQuota(c *gin.Context) {
 		if activeCount > 0 {
 			return errors.New("این سهمیه دارای کلاینت فعال است و قابل حذف نیست؛ ابتدا کلاینت‌های متصل را حذف یا منتقل کنید")
 		}
-		if err := tx.Where("quota_id = ?", quotaID).Delete(&model.QuotaLedgerEntry{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("quota_id = ?", quotaID).Delete(&model.QuotaCreditLot{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("quota_id = ?", quotaID).Delete(&model.QuotaAllocation{}).Error; err != nil {
-			return err
-		}
 		if err := tx.Where("quota_id = ?", quotaID).Delete(&model.QuotaGroupScope{}).Error; err != nil {
 			return err
 		}
-		return tx.Delete(&model.Quota{}, quotaID).Error
+		if err := tx.Model(&model.Quota{}).Where("id = ?", quotaID).Updates(map[string]any{
+			"state":      "deleted",
+			"updated_at": time.Now().Unix(),
+		}).Error; err != nil {
+			return err
+		}
+		return nil
 	})
 	if err != nil {
 		jsonObj(c, nil, err)
