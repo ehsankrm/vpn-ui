@@ -678,7 +678,7 @@
           </div>
           <a-button size="small" icon="reload" :loading="loading" @click="loadAll"></a-button>
         </div>
-        <a-table :data-source="ownerOptions" :columns="ownerOverviewColumns" row-key="id" :scroll="{ x: 1380 }" :pagination="{ pageSize: 10 }" size="small">
+        <a-table :data-source="ownerOptions" :columns="ownerOverviewColumns" row-key="id" :scroll="{ x: 1410 }" :pagination="{ pageSize: 10 }" size="small">
           <template slot="owUser" slot-scope="text, record">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <span style="font-weight:700;color:#eef3f9;">[[ record.username ]]</span>
@@ -720,7 +720,7 @@
             <span class="wl-tag wl-tag-blue" dir="ltr">[[ record.activeClients || 0 ]] / [[ record.maxClients > 0 ? record.maxClients : '∞' ]]</span>
           </template>
           <template slot="owTierPowers" slot-scope="text, record">
-            <div v-if="record.tierPowers && record.tierPowers.length" style="display:grid;grid-template-columns:repeat(3,minmax(132px,1fr));gap:4px 6px;width:100%;">
+            <div v-if="record.tierPowers && record.tierPowers.length" style="display:grid;grid-template-columns:repeat(3,minmax(144px,1fr));gap:4px 6px;width:100%;">
               <span v-for="tp in record.tierPowers" :key="'owtp-' + record.id + '-' + tp.tierId"
                 class="wl-tag"
                 :style="{ background: 'rgba(15,23,42,0.55)', borderColor: tp.colorHex || '#3ad3ba', color: '#eef3f9', fontSize: '10.5px', padding: '2px 7px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '5px', width: '100%', minWidth: 0, boxSizing: 'border-box', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }"
@@ -1208,7 +1208,7 @@
         { title: '{{ i18n "pages.wallet.colQueued" }}', key: 'owQueued', scopedSlots: { customRender: 'owQueued' }, width: 105 },
         { title: '{{ i18n "pages.wallet.colSpent" }}', key: 'owSpent', scopedSlots: { customRender: 'owSpent' }, width: 105 },
         { title: '{{ i18n "pages.clients.title" }}', key: 'owClients', scopedSlots: { customRender: 'owClients' }, width: 100 },
-        { title: '{{ i18n "pages.wallet.colPlanPower" }}', key: 'owTierPowers', scopedSlots: { customRender: 'owTierPowers' }, width: 440 },
+        { title: '{{ i18n "pages.wallet.colPlanPower" }}', key: 'owTierPowers', scopedSlots: { customRender: 'owTierPowers' }, width: 470 },
         { title: '{{ i18n "pages.wallet.adjustBalance" }}', key: 'owActions', scopedSlots: { customRender: 'owActions' }, width: 155, align: 'center' }
       ],
       subColumns: [
