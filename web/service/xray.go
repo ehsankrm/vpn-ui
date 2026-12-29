@@ -42,7 +42,7 @@ const (
 	// add is usable almost immediately.
 	xrayRestartDebounce = 2 * time.Second
 	// Ceiling on the debounce, so an unending stream of edits still gets a restart.
-	xrayRestartMaxWait = 30 * time.Second
+	xrayRestartMaxWait = 8 * time.Second
 )
 
 // XrayService provides business logic for Xray process management.

@@ -511,8 +511,8 @@ func (s *Server) startRuntimeTasks() {
 	go func() {
 		select {
 		case <-time.After(time.Second * 5):
-			// Statistics every 10 seconds, start the delay for 5 seconds for the first time, and staggered with the time to restart xray
-			s.cron.AddJob("@every 10s", cron.SkipIfStillRunning(cron.DefaultLogger)(job.NewXrayTrafficJob(&s.radiusService)))
+			// Statistics every 3 seconds (SkipIfStillRunning prevents overlap), start the delay for 5 seconds for the first time
+			s.cron.AddJob("@every 3s", cron.SkipIfStillRunning(cron.DefaultLogger)(job.NewXrayTrafficJob(&s.radiusService)))
 		case <-s.ctx.Done():
 		}
 	}()
