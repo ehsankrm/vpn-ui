@@ -554,15 +554,15 @@
             </a-col>
           </a-row>
           <a-form-item label='{{ i18n "quotaDash.groups" }}'>
-            <div v-if="quotaCreateAvailableGroups.length" style="max-height:140px;overflow-y:auto;border:1px solid var(--border,#2c3950);border-radius:8px;padding:8px;">
-              <div style="padding-bottom:6px;margin-bottom:6px;border-bottom:1px solid rgba(255,255,255,0.08);">
-                <a-checkbox :checked="quotaAllGroupsSelected" :indeterminate="quotaSomeGroupsSelected" @change="toggleQuotaSelectAllGroups">
+            <div v-if="quotaCreateAvailableGroups.length" style="max-height:160px;overflow-y:auto;border:1px solid var(--border,#2c3950);border-radius:8px;padding:10px 12px;">
+              <div style="padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid rgba(255,255,255,0.08);">
+                <a-checkbox :checked="quotaAllGroupsSelected" :indeterminate="quotaSomeGroupsSelected" @change="toggleQuotaSelectAllGroups" style="margin:0;display:inline-flex;align-items:center;">
                   {{ i18n "pages.clients.selectAll" }}
                 </a-checkbox>
               </div>
-              <a-checkbox-group v-model="quotaCreate.groupIds" style="display:flex;flex-wrap:wrap;gap:8px;">
-                <a-checkbox v-for="g in quotaCreateAvailableGroups" :key="'qc-grp-' + g.id" :value="g.id">
-                  [[ g.name ]] (#[[ g.id ]])
+              <a-checkbox-group v-model="quotaCreate.groupIds" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 16px;width:100%;">
+                <a-checkbox v-for="g in quotaCreateAvailableGroups" :key="'qc-grp-' + g.id" :value="g.id" style="margin:0;display:flex;align-items:center;min-width:0;">
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">[[ g.name ]] (#[[ g.id ]])</span>
                 </a-checkbox>
               </a-checkbox-group>
             </div>
