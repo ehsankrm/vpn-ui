@@ -197,5 +197,32 @@ func (a *XUIController) admins(c *gin.Context) {
 
 // resellers renders the Resellers management page.
 func (a *XUIController) resellers(c *gin.Context) {
-	html(c, "resellers.html", "pages.resellers.title", nil)
+	callerCanCreate := false
+	callerAllowTrusted := false
+	callerAllowTelegram := false
+	if u := session.GetLoginUser(c); u != nil {
+		if u.IsPanelOwner || u.IsSuperAdmin {
+			callerCanCreate = true
+			callerAllowTrusted = true
+			callerAllowTelegram = true
+		} else {
+			callerAllowTrusted = u.AllowTrustedDevice
+			if db := database.GetDB(); db != nil {
+				if (service.TelegramManagerFeatures(db, u) & service.TelegramFeatureLink) != 0 {
+					callerAllowTelegram = true
+				}
+				if db.Migrator().HasTable(&model.OwnerWallet{}) {
+					var w model.OwnerWallet
+					if err := db.Select("can_create_resellers").Where("owner_user_id = ?", u.Id).First(&w).Error; err == nil {
+						callerCanCreate = w.CanCreateResellers
+					}
+				}
+			}
+		}
+	}
+	html(c, "resellers.html", "pages.resellers.title", gin.H{
+		"caller_can_create_resellers":  callerCanCreate,
+		"caller_allow_trusted_device":  callerAllowTrusted,
+		"caller_allow_telegram_access": callerAllowTelegram,
+	})
 }

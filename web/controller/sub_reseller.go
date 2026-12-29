@@ -46,6 +46,7 @@ type resellerPolicyForm struct {
 	MaxUploadKbps      int64 `json:"maxUploadKbps" form:"maxUploadKbps"`
 	AllowedGroupIDs    []int `json:"allowedGroupIds" form:"allowedGroupIds"`
 	AllowTrustedDevice *bool `json:"allowTrustedDevice" form:"allowTrustedDevice"`
+	TelegramAllowed    *bool `json:"telegramAllowed" form:"telegramAllowed"`
 }
 
 func configureResellerPolicyHandler(c *gin.Context) {
@@ -76,6 +77,9 @@ func configureResellerPolicyHandler(c *gin.Context) {
 		AllowTrustedDevice: f.AllowTrustedDevice,
 		ActorUserID:        caller.Id,
 	})
+	if err == nil && f.TelegramAllowed != nil {
+		err = applySubResellerTelegram(db, caller, ownerID, *f.TelegramAllowed)
+	}
 	jsonObj(c, w, err)
 }
 
@@ -178,6 +182,7 @@ type createSubResellerForm struct {
 	MaxClients         int    `json:"maxClients" form:"maxClients"`
 	CanCreateResellers bool   `json:"canCreateResellers" form:"canCreateResellers"`
 	AllowTrustedDevice bool   `json:"allowTrustedDevice" form:"allowTrustedDevice"`
+	TelegramAllowed    *bool  `json:"telegramAllowed" form:"telegramAllowed"`
 	ParentUserID       int    `json:"parentUserId" form:"parentUserId"`
 }
 
@@ -300,6 +305,9 @@ func createSubResellerHandler(c *gin.Context) {
 			return
 		}
 	}
+	if err == nil && child != nil && f.TelegramAllowed != nil && *f.TelegramAllowed {
+		_ = applySubResellerTelegram(db, caller, child.OwnerUserID, true)
+	}
 	jsonObj(c, child, err)
 }
 
@@ -374,6 +382,30 @@ func setSubResellerTwoFactorRequiredHandler(c *gin.Context) {
 	jsonObj(c, gin.H{"childId": childID, "twoFactorRequired": req.Required}, nil)
 }
 
+func applySubResellerTelegram(db *gorm.DB, caller *model.User, childID int, allow bool) error {
+	isOwner := isWalletSuperAdmin(caller)
+	if !isOwner && allow && (service.TelegramManagerFeatures(db, caller)&service.TelegramFeatureLink) == 0 {
+		return errors.New("Telegram access is not enabled for your account")
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		var profile model.TelegramManager
+		if err := tx.FirstOrCreate(&profile, model.TelegramManager{UserID: childID}).Error; err != nil {
+			return err
+		}
+		next := profile.Features
+		if allow {
+			grant := service.TelegramFeatureLink | service.TelegramFeatureReports
+			if !isOwner {
+				grant &= service.TelegramManagerFeatures(tx, caller)
+			}
+			next |= grant
+		} else {
+			next &^= (service.TelegramFeatureLink | service.TelegramFeatureReports)
+		}
+		return tx.Model(&profile).UpdateColumn("features", next).Error
+	})
+}
+
 func setSubResellerTelegramHandler(c *gin.Context) {
 	db := database.GetDB()
 	if db == nil {
@@ -405,24 +437,7 @@ func setSubResellerTelegramHandler(c *gin.Context) {
 			return
 		}
 	}
-	err = db.Transaction(func(tx *gorm.DB) error {
-		var profile model.TelegramManager
-		if err := tx.FirstOrCreate(&profile, model.TelegramManager{UserID: childID}).Error; err != nil {
-			return err
-		}
-		next := profile.Features
-		if req.Allow {
-			grant := service.TelegramFeatureLink | service.TelegramFeatureReports
-			if !isOwner {
-				grant &= service.TelegramManagerFeatures(tx, caller)
-			}
-			next |= grant
-		} else {
-			next &^= (service.TelegramFeatureLink | service.TelegramFeatureReports)
-		}
-		return tx.Model(&profile).UpdateColumn("features", next).Error
-	})
-	if err != nil {
+	if err := applySubResellerTelegram(db, caller, childID, req.Allow); err != nil {
 		jsonObj(c, nil, err)
 		return
 	}

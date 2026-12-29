@@ -83,6 +83,7 @@
                     <div style="display:flex;flex-direction:column;gap:6px;">
                       <a-checkbox v-model="subPolicyForm.canCreateResellers" style="margin:0;">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
                       <a-checkbox v-model="subPolicyForm.allowTrustedDevice" style="margin:0;">{{ i18n "trustedDevice.title" }}</a-checkbox>
+                      <a-checkbox v-model="subPolicyForm.telegramAllowed" style="margin:0;">{{ i18n "pages.settings.TGBotSettings" }}</a-checkbox>
                     </div>
                     <a-button type="primary" block :loading="subPolicySaving" @click="saveSubResellerPolicy">{{ i18n "pages.wallet.save" }}</a-button>
                   </div>
@@ -146,8 +147,15 @@
                       </div>
                     </div>
                     <div style="display:flex;flex-direction:column;gap:6px;">
+                      {{ if .caller_can_create_resellers }}
                       <a-checkbox v-model="subCreateForm.canCreateResellers" style="margin:0;">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
+                      {{ end }}
+                      {{ if .caller_allow_trusted_device }}
                       <a-checkbox v-model="subCreateForm.allowTrustedDevice" style="margin:0;">{{ i18n "trustedDevice.title" }}</a-checkbox>
+                      {{ end }}
+                      {{ if .caller_allow_telegram_access }}
+                      <a-checkbox v-model="subCreateForm.telegramAllowed" style="margin:0;">{{ i18n "pages.settings.TGBotSettings" }}</a-checkbox>
+                      {{ end }}
                     </div>
                     <a-button type="primary" block :loading="subCreateSaving" @click="createSubReseller" style="margin-top:auto;">{{ i18n "pages.wallet.save" }}</a-button>
                   </div>
@@ -178,8 +186,12 @@
                         <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
                           <a-button size="small" icon="edit" @click="editUnifiedReseller(record)">{{ i18n "edit" }}</a-button>
                           <a-button size="small" :type="record.twoFactorRequired ? 'primary' : 'default'" icon="lock" @click="toggleSubResellerTwoFactor(record)">2FA: [[ record.twoFactorRequired ? 'ON' : 'OFF' ]]</a-button>
+                          {{ if .caller_allow_telegram_access }}
                           <a-button size="small" :type="record.telegramAllowed ? 'primary' : 'default'" icon="message" @click="toggleSubResellerTelegram(record)">TG: [[ record.telegramAllowed ? 'ON' : 'OFF' ]]</a-button>
+                          {{ end }}
+                          {{ if .caller_allow_trusted_device }}
                           <a-button size="small" :type="record.allowTrustedDevice ? 'primary' : 'default'" icon="safety" @click="toggleSubResellerTrustedDevice(record)">{{ i18n "trustedDevice.title" }}: [[ record.allowTrustedDevice ? 'ON' : 'OFF' ]]</a-button>
+                          {{ end }}
                           <a-button size="small" type="danger" ghost icon="delete" @click="removeUnifiedReseller(record)">{{ i18n "delete" }}</a-button>
                         </div>
                       </template>
@@ -213,8 +225,15 @@
                 @ok="saveSubResellerPolicy">
                 <div style="display:flex;flex-direction:column;gap:12px;">
                   <div style="display:flex;flex-direction:column;gap:6px;">
+                    {{ if .caller_can_create_resellers }}
                     <a-checkbox v-model="subPolicyForm.canCreateResellers" style="margin:0;">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
+                    {{ end }}
+                    {{ if .caller_allow_trusted_device }}
                     <a-checkbox v-model="subPolicyForm.allowTrustedDevice" style="margin:0;">{{ i18n "trustedDevice.title" }}</a-checkbox>
+                    {{ end }}
+                    {{ if .caller_allow_telegram_access }}
+                    <a-checkbox v-model="subPolicyForm.telegramAllowed" style="margin:0;">{{ i18n "pages.settings.TGBotSettings" }}</a-checkbox>
+                    {{ end }}
                   </div>
                   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
                     <div>
@@ -788,8 +807,8 @@
       subCreateSaving: false,
       subPolicyModalVisible: false,
       subPolicyModalTitle: '',
-      subPolicyForm: { ownerId: undefined, canCreateResellers: true, allowTrustedDevice: false, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', allowedGroupIds: [] },
-      subCreateForm: { parentUserId: undefined, newUsername: '', newPassword: '', maxClients: 0, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', groupIds: [], canCreateResellers: false, allowTrustedDevice: false },
+      subPolicyForm: { ownerId: undefined, canCreateResellers: true, allowTrustedDevice: false, telegramAllowed: false, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', allowedGroupIds: [] },
+      subCreateForm: { parentUserId: undefined, newUsername: '', newPassword: '', maxClients: 0, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', groupIds: [], canCreateResellers: false, allowTrustedDevice: false, telegramAllowed: false },
       subResellerColumns: [
         { title: '{{ i18n "username" }}', key: 'ownerUsername', scopedSlots: { customRender: 'srName' } },
         { title: '{{ i18n "pages.wallet.parentResellerLabel" }}', key: 'parent', scopedSlots: { customRender: 'srParent' } },
@@ -1426,6 +1445,7 @@
         if (!row) {
           this.subPolicyForm.canCreateResellers = false;
           this.subPolicyForm.allowTrustedDevice = false;
+          this.subPolicyForm.telegramAllowed = false;
           this.subPolicyForm.maxSubResellers = 0;
           this.subPolicyForm.maxResellerDepth = 1;
           this.subPolicyForm.maxDownloadMbps = 0;
@@ -1441,6 +1461,7 @@
         const uUnit = (uk > 0 && uk % 1000000 === 0) ? 'gbps' : ((uk > 0 && uk % 1000 === 0) ? 'mbps' : (uk > 0 ? 'kbps' : 'mbps'));
         this.subPolicyForm.canCreateResellers = !!row.canCreateResellers;
         this.subPolicyForm.allowTrustedDevice = !!row.allowTrustedDevice;
+        this.subPolicyForm.telegramAllowed = !!row.telegramAllowed;
         this.subPolicyForm.maxSubResellers = Number(row.maxSubResellers) || 0;
         this.subPolicyForm.maxResellerDepth = Number(row.maxResellerDepth) || 0;
         this.subPolicyForm.downUnit = dUnit;
@@ -1459,6 +1480,7 @@
           const payload = {
             canCreateResellers: !!this.subPolicyForm.canCreateResellers,
             allowTrustedDevice: !!this.subPolicyForm.allowTrustedDevice,
+            telegramAllowed: !!this.subPolicyForm.telegramAllowed,
             maxSubResellers: Number(this.subPolicyForm.maxSubResellers) || 0,
             maxResellerDepth: Number(this.subPolicyForm.maxResellerDepth) || 0,
             maxDownloadKbps: this.speedToKbps(this.subPolicyForm.maxDownloadMbps, this.subPolicyForm.downUnit),
@@ -1491,6 +1513,7 @@
             allowedGroupIds: Array.isArray(this.subCreateForm.groupIds) ? this.subCreateForm.groupIds.map(Number).filter(n => n > 0) : [],
             canCreateResellers: !!this.subCreateForm.canCreateResellers,
             allowTrustedDevice: !!this.subCreateForm.allowTrustedDevice,
+            telegramAllowed: !!this.subCreateForm.telegramAllowed,
           };
           if (this.subCreateForm.parentUserId) {
             payload.parentUserId = Number(this.subCreateForm.parentUserId);
@@ -1502,6 +1525,7 @@
             this.subCreateForm.groupIds = [];
             this.subCreateForm.canCreateResellers = false;
             this.subCreateForm.allowTrustedDevice = false;
+            this.subCreateForm.telegramAllowed = false;
             await this.loadSubResellers();
           }
         } finally {
