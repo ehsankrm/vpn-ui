@@ -228,9 +228,13 @@
                         ≈ <b>[[ Math.floor(q.unallocatedBalanceBytes / (10 * 1073741824)) ]]</b> × 10 GB available
                       </div>
                     </div>
-                    <div :style="{ marginTop: '10px', display: 'flex', justifyContent: 'flex-end', gap: '8px' }">
+                    <div :style="{ marginTop: '10px', display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: '8px' }">
                       <a-button size="small" icon="eye" @click="openQuotaDetails(q)">{{ i18n "quotaDash.details" }}</a-button>
                       <a-button size="small" icon="unordered-list" @click="openQuotaLedger(q)">{{ i18n "quotaDash.ledgerHistory" }} ([[ q.history ? q.history.totalEntries : 0 ]])</a-button>
+                      {{if .perms.superAdmin}}
+                      <a-button size="small" icon="edit" @click="openEditQuota(q)">{{ i18n "edit" }}</a-button>
+                      <a-button size="small" type="danger" ghost icon="delete" @click="deleteQuota(q)">{{ i18n "delete" }}</a-button>
+                      {{end}}
                     </div>
                   </div>
                 </div>
@@ -521,10 +525,10 @@
       </a-modal>
 
       <a-modal id="quota-create-modal"
-        title='{{ i18n "quotaDash.createQuota" }}'
+        :title="quotaCreate.editingId ? ('{{ i18n "edit" }} Quota #' + quotaCreate.editingId) : '{{ i18n "quotaDash.createQuota" }}'"
         :visible="quotaCreate.visible"
         :confirm-loading="quotaCreate.saving"
-        ok-text='{{ i18n "quotaDash.createQuota" }}'
+        :ok-text="quotaCreate.editingId ? '{{ i18n "confirm" }}' : '{{ i18n "quotaDash.createQuota" }}'"
         cancel-text='{{ i18n "cancel" }}'
         :class="themeSwitcher.currentTheme"
         :mask-closable="false"
@@ -532,7 +536,7 @@
         @cancel="quotaCreate.visible = false">
         <a-form layout="vertical">
           <a-form-item label='{{ i18n "quotaDash.owner" }}' required>
-            <a-select v-model="quotaCreate.ownerUserId" @change="onQuotaOwnerChange" placeholder='{{ i18n "quotaDash.owner" }}' style="width:100%">
+            <a-select v-model="quotaCreate.ownerUserId" :disabled="!!quotaCreate.editingId" @change="onQuotaOwnerChange" placeholder='{{ i18n "quotaDash.owner" }}' style="width:100%">
               <a-select-option v-for="r in resellers" :key="'qc-owner-' + r.id" :value="r.id">
                 [[ r.username ]] (#[[ r.id ]])
               </a-select-option>
@@ -543,7 +547,7 @@
           </a-form-item>
           <a-row :gutter="12">
             <a-col :span="12">
-              <a-form-item label='{{ i18n "quotaDash.initialCredit" }} (GiB)'>
+              <a-form-item :label="quotaCreate.editingId ? ('+ {{ i18n "quotaDash.initialCredit" }} (GiB)') : '{{ i18n "quotaDash.initialCredit" }} (GiB)'">
                 <a-input-number v-model="quotaCreate.creditGiB" :min="0" :step="10" style="width:100%"></a-input-number>
               </a-form-item>
             </a-col>
@@ -553,6 +557,12 @@
               </a-form-item>
             </a-col>
           </a-row>
+          <a-form-item v-if="quotaCreate.editingId" label='{{ i18n "pages.inbounds.enable" }}'>
+            <a-select v-model="quotaCreate.state" style="width:100%">
+              <a-select-option value="active">active</a-select-option>
+              <a-select-option value="paused">paused</a-select-option>
+            </a-select>
+          </a-form-item>
           <a-form-item label='{{ i18n "quotaDash.groups" }}'>
             <div v-if="quotaCreateAvailableGroups.length" style="max-height:160px;overflow-y:auto;border:1px solid var(--border,#2c3950);border-radius:8px;padding:10px 12px;">
               <div style="padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid rgba(255,255,255,0.08);">
@@ -631,7 +641,7 @@
       del: { visible: false, confirmLoading: false, id: 0, username: '', clientCount: 0, mode: 'keep' },
       quotaDash: { loading: false, migrating: false, ownerFilter: undefined, quotas: [], owners: [] },
       quotaCreate: {
-        visible: false, saving: false, ownerUserId: undefined, name: '',
+        visible: false, saving: false, editingId: 0, state: 'active', ownerUserId: undefined, name: '',
         creditGiB: 100, maxClients: 0, groupIds: [],
         dailyLimitGiB: 0, monthlyLimitGiB: 0, yearlyLimitGiB: 0,
         speedUpMbps: 0, speedDownMbps: 0,
@@ -789,6 +799,8 @@
         }
       },
       openCreateQuota() {
+        this.quotaCreate.editingId = 0;
+        this.quotaCreate.state = 'active';
         this.quotaCreate.ownerUserId = (this.resellers && this.resellers.length) ? this.resellers[0].id : undefined;
         this.quotaCreate.name = '';
         this.quotaCreate.creditGiB = 100;
@@ -801,16 +813,50 @@
         this.quotaCreate.speedDownMbps = 0;
         this.quotaCreate.visible = true;
       },
+      openEditQuota(q) {
+        const gib = 1073741824;
+        this.quotaCreate.editingId = Number(q.quotaId);
+        this.quotaCreate.state = q.state || 'active';
+        this.quotaCreate.ownerUserId = Number(q.ownerUserId);
+        this.quotaCreate.name = q.name || '';
+        this.quotaCreate.creditGiB = 0;
+        this.quotaCreate.maxClients = Number(q.maxClients) || 0;
+        this.quotaCreate.groupIds = Array.isArray(q.allowedGroupIds) ? q.allowedGroupIds.map(Number) : [];
+        this.quotaCreate.dailyLimitGiB = Math.round(((Number(q.dailyLimitBytes) || 0) / gib) * 100) / 100;
+        this.quotaCreate.monthlyLimitGiB = Math.round(((Number(q.monthlyLimitBytes) || 0) / gib) * 100) / 100;
+        this.quotaCreate.yearlyLimitGiB = Math.round(((Number(q.yearlyLimitBytes) || 0) / gib) * 100) / 100;
+        this.quotaCreate.speedUpMbps = Math.round((((Number(q.speedLimitUpBytesPerSecond) || 0) * 8) / 1000000) * 100) / 100;
+        this.quotaCreate.speedDownMbps = Math.round((((Number(q.speedLimitDownBytesPerSecond) || 0) * 8) / 1000000) * 100) / 100;
+        this.quotaCreate.visible = true;
+      },
+      deleteQuota(q) {
+        this.$confirm({
+          title: '{{ i18n "delete" }} Quota #' + q.quotaId,
+          content: (q.name || '') + ' (' + this.fmtBytes(q.totalBalanceBytes || 0) + ')',
+          okText: '{{ i18n "delete" }}',
+          okType: 'danger',
+          cancelText: '{{ i18n "cancel" }}',
+          class: themeSwitcher.currentTheme,
+          onOk: async () => {
+            const msg = await this.postJson('/panel/api/quota/dashboard/' + Number(q.quotaId) + '/delete', {});
+            if (msg && msg.success) {
+              await this.loadQuotaDashboard();
+            }
+          },
+        });
+      },
       async submitCreateQuota() {
         if (!this.quotaCreate.ownerUserId || !String(this.quotaCreate.name || '').trim()) {
           this.$message.warning('{{ i18n "quotaDash.createQuota" }}');
           return;
         }
         this.quotaCreate.saving = true;
-        const msg = await this.postJson('/panel/api/quota/dashboard/create', {
-          ownerUserId: Number(this.quotaCreate.ownerUserId),
+        const isEdit = Number(this.quotaCreate.editingId) > 0;
+        const url = isEdit
+          ? ('/panel/api/quota/dashboard/' + Number(this.quotaCreate.editingId) + '/update')
+          : '/panel/api/quota/dashboard/create';
+        const payload = {
           name: String(this.quotaCreate.name).trim(),
-          creditGiB: Number(this.quotaCreate.creditGiB) || 0,
           maxClients: Number(this.quotaCreate.maxClients) || 0,
           groupIds: Array.isArray(this.quotaCreate.groupIds) ? this.quotaCreate.groupIds.map(Number) : [],
           dailyLimitGiB: Number(this.quotaCreate.dailyLimitGiB) || 0,
@@ -818,7 +864,15 @@
           yearlyLimitGiB: Number(this.quotaCreate.yearlyLimitGiB) || 0,
           speedUpMbps: Number(this.quotaCreate.speedUpMbps) || 0,
           speedDownMbps: Number(this.quotaCreate.speedDownMbps) || 0,
-        });
+        };
+        if (isEdit) {
+          payload.addCreditGiB = Number(this.quotaCreate.creditGiB) || 0;
+          payload.state = this.quotaCreate.state || 'active';
+        } else {
+          payload.ownerUserId = Number(this.quotaCreate.ownerUserId);
+          payload.creditGiB = Number(this.quotaCreate.creditGiB) || 0;
+        }
+        const msg = await this.postJson(url, payload);
         this.quotaCreate.saving = false;
         if (msg && msg.success) {
           this.quotaCreate.visible = false;
