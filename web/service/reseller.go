@@ -1103,8 +1103,9 @@ type ResellerView struct {
 	AllowOverview       bool `json:"allowOverview"`
 	AllowOverviewManage bool `json:"allowOverviewManage"`
 	AllowFreezeClient    bool `json:"allowFreezeClient"`
-	AllowActivity        bool `json:"allowActivity"`
-	AllowClientActivity  bool `json:"allowClientActivity"`
+	AllowActivity         bool `json:"allowActivity"`
+	AllowResellerActivity bool `json:"allowResellerActivity"`
+	AllowClientActivity   bool `json:"allowClientActivity"`
 	AllowTrustedDevice   bool `json:"allowTrustedDevice"`
 	AllowServerResources bool `json:"allowServerResources"`
 
@@ -1253,8 +1254,9 @@ func (s *ResellerService) GetResellers(caller *model.User) ([]ResellerView, erro
 			AllowOverview:        p.AllowOverview,
 			AllowOverviewManage:  p.AllowOverviewManage,
 			AllowFreezeClient:    u.AllowFreezeClient,
-			AllowActivity:        u.AllowActivity,
-			AllowClientActivity:  u.AllowClientActivity,
+			AllowActivity:         u.AllowActivity,
+			AllowResellerActivity: u.AllowResellerActivity,
+			AllowClientActivity:   u.AllowClientActivity,
 			AllowTrustedDevice:   u.AllowTrustedDevice,
 			AllowServerResources: u.AllowServerResources,
 			InboundIds:           gs,
