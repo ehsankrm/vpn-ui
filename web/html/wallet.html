@@ -968,6 +968,7 @@
               </template>
               <template slot="subActions" slot-scope="text, record">
                 <a-button size="small" icon="swap" style="margin-inline-end:6px;" @click="openAdjustModal(record.ownerUserId, record.ownerUsername || userNameById(record.ownerUserId), record.currency || globalCurrency, record.availableBalance, !isPanelOwner && !canManageCredits)">{{ i18n "pages.wallet.adjustBalance" }}</a-button>
+                <a-button size="small" :type="record.allowTrustedDevice ? 'primary' : 'default'" icon="safety" style="margin-inline-end:6px;" @click="toggleSubResellerTrustedDevice(record)">{{ i18n "trustedDevice.title" }}: [[ record.allowTrustedDevice ? 'ON' : 'OFF' ]]</a-button>
                 <a-checkbox v-model="trashRefundMap[record.ownerUserId]" style="margin-inline-end:6px;">{{ i18n "pages.subReseller.refundToParent" }}</a-checkbox>
                 <a-button size="small" type="danger" @click="trashSubReseller(record.ownerUserId)">{{ i18n "pages.subReseller.trash" }}</a-button>
               </template>
@@ -2032,6 +2033,17 @@
           this.$message.error('Save failed');
         } finally {
           this.policySaving = false;
+        }
+      },
+      async toggleSubResellerTrustedDevice(record) {
+        if (!record || !record.ownerUserId) return;
+        const nextAllow = !record.allowTrustedDevice;
+        const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/' + Number(record.ownerUserId) + '/trusted-device', { allow: nextAllow });
+        if (res && res.success) {
+          this.$message.success('{{ i18n "trustedDevice.title" }}: ' + (nextAllow ? 'ON' : 'OFF'));
+          await this.loadAll();
+        } else if (res && res.msg) {
+          this.$message.error(res.msg);
         }
       },
       async trashSubReseller(childId) {
