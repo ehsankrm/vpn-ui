@@ -205,7 +205,7 @@
                       <div>{{ i18n "quotaDash.consumed" }}: <b>[[ fmtBytes(q.consumedBytes) ]]</b> | {{ i18n "quotaDash.refunded" }}: <b>[[ fmtBytes(q.refundedBytes) ]]</b> | {{ i18n "quotaDash.adjustments" }}: <b>[[ fmtBytes(q.adjustmentBytes) ]]</b></div>
                       <div>{{ i18n "quotaDash.totalBalance" }}: <b>[[ fmtBytes(q.totalBalanceBytes) ]]</b> | {{ i18n "quotaDash.unallocatedFree" }}: <b>[[ fmtBytes(q.unallocatedBalanceBytes) ]]</b></div>
                       <div>{{ i18n "quotaDash.clientRealRemaining" }}: <b>[[ fmtBytes(q.clientRealRemainingBytes) ]]</b> | {{ i18n "quotaDash.reserved" }}: <b>[[ fmtBytes(q.reservedBytes) ]]</b></div>
-                      <div>{{ i18n "quotaDash.clients" }}: <b>[[ q.clientCount ]]</b><span v-if="q.maxClients > 0"> / <b>[[ q.maxClients ]]</b> | {{ i18n "quotaDash.capacityLeft" }}: <b>[[ q.remainingClientCapacity ]]</b></span> | {{ i18n "quotaDash.groups" }}: <b>[[ (q.allowedGroupIds || []).join(', ') || '-' ]]</b></div>
+                      <div>{{ i18n "quotaDash.clients" }}: <b>[[ q.clientCount ]]</b><span v-if="q.maxClients > 0"> / <b>[[ q.maxClients ]]</b> | {{ i18n "quotaDash.capacityLeft" }}: <b>[[ q.remainingClientCapacity ]]</b></span> | {{ i18n "quotaDash.groups" }}: <b>[[ quotaGroupNames(q.allowedGroupIds) ]]</b></div>
                       <div>{{ i18n "quotaDash.limitsDMY" }}: [[ fmtBytes(q.dailyLimitBytes) ]] / [[ fmtBytes(q.monthlyLimitBytes) ]] / [[ fmtBytes(q.yearlyLimitBytes) ]]</div>
                       <div v-if="q.speedLimitUpBytesPerSecond > 0 || q.speedLimitDownBytesPerSecond > 0">{{ i18n "quotaDash.speedUpDown" }}: <b>[[ fmtMbps(q.speedLimitUpBytesPerSecond) ]]</b> / <b>[[ fmtMbps(q.speedLimitDownBytesPerSecond) ]]</b> <span class="bo-muted">([[ fmtBytes(q.speedLimitUpBytesPerSecond) ]]/s / [[ fmtBytes(q.speedLimitDownBytesPerSecond) ]]/s)</span></div>
                       <div>{{ i18n "quotaDash.autoRenew" }}: <b>[[ q.autoRenewEnabled ? ('{{ i18n "quotaDash.on" }} (' + q.autoRenewCount + '/' + (q.autoRenewLimit || '∞') + ')') : '{{ i18n "quotaDash.off" }}' ]]</b></div>
@@ -532,7 +532,7 @@
         @cancel="quotaCreate.visible = false">
         <a-form layout="vertical">
           <a-form-item label='{{ i18n "quotaDash.owner" }}' required>
-            <a-select v-model="quotaCreate.ownerUserId" placeholder='{{ i18n "quotaDash.owner" }}' style="width:100%">
+            <a-select v-model="quotaCreate.ownerUserId" @change="onQuotaOwnerChange" placeholder='{{ i18n "quotaDash.owner" }}' style="width:100%">
               <a-select-option v-for="r in resellers" :key="'qc-owner-' + r.id" :value="r.id">
                 [[ r.username ]] (#[[ r.id ]])
               </a-select-option>
@@ -554,11 +554,14 @@
             </a-col>
           </a-row>
           <a-form-item label='{{ i18n "quotaDash.groups" }}'>
-            <a-select v-model="quotaCreate.groupIds" mode="multiple" allow-clear style="width:100%">
-              <a-select-option v-for="g in allGroups" :key="'qc-grp-' + g.id" :value="g.id">
-                [[ g.name ]] (#[[ g.id ]])
-              </a-select-option>
-            </a-select>
+            <div v-if="quotaCreateAvailableGroups.length" style="max-height:140px;overflow-y:auto;border:1px solid var(--border,#2c3950);border-radius:8px;padding:8px;">
+              <a-checkbox-group v-model="quotaCreate.groupIds" style="display:flex;flex-wrap:wrap;gap:8px;">
+                <a-checkbox v-for="g in quotaCreateAvailableGroups" :key="'qc-grp-' + g.id" :value="g.id">
+                  [[ g.name ]] (#[[ g.id ]])
+                </a-checkbox>
+              </a-checkbox-group>
+            </div>
+            <div v-else class="bo-muted" style="font-size:12px;padding:6px 0;">—</div>
           </a-form-item>
           <a-row :gutter="12">
             <a-col :span="8">
@@ -654,6 +657,14 @@
       delTitle() {
         return '{{ i18n "pages.resellers.del" }}' + ': ' + this.del.username;
       },
+      quotaCreateAvailableGroups() {
+        const owner = (this.resellers || []).find(r => Number(r.id) === Number(this.quotaCreate.ownerUserId));
+        if (!owner || !Array.isArray(owner.groupIds) || !owner.groupIds.length) {
+          return [];
+        }
+        const allowed = new Set(owner.groupIds.map(Number));
+        return (this.allGroups || []).filter(g => allowed.has(Number(g.id)));
+      },
     },
     methods: {
  async deleteRole(role) { const msg = await HttpUtil.post("/panel/resellers/roles/delete/" + role.id); if (msg && msg.success) await resellerModal.loadRoles(); },
@@ -712,12 +723,26 @@
           },
         });
       },
+      quotaGroupNames(ids) {
+        if (!Array.isArray(ids) || !ids.length) return '-';
+        const byId = {};
+        (this.allGroups || []).forEach(g => { byId[Number(g.id)] = g.name; });
+        return ids.map(id => byId[Number(id)] || ('#' + id)).join(', ');
+      },
+      onQuotaOwnerChange() {
+        const owner = (this.resellers || []).find(r => Number(r.id) === Number(this.quotaCreate.ownerUserId));
+        if (!owner || !Array.isArray(owner.groupIds) || !owner.groupIds.length) {
+          this.quotaCreate.groupIds = [];
+          return;
+        }
+        this.quotaCreate.groupIds = owner.groupIds.map(Number);
+      },
       openCreateQuota() {
         this.quotaCreate.ownerUserId = (this.resellers && this.resellers.length) ? this.resellers[0].id : undefined;
         this.quotaCreate.name = '';
         this.quotaCreate.creditGiB = 100;
         this.quotaCreate.maxClients = 0;
-        this.quotaCreate.groupIds = [];
+        this.onQuotaOwnerChange();
         this.quotaCreate.dailyLimitGiB = 0;
         this.quotaCreate.monthlyLimitGiB = 0;
         this.quotaCreate.yearlyLimitGiB = 0;
