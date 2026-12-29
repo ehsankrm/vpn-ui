@@ -177,25 +177,38 @@
                   <a-tab-pane key="tree" tab="{{ i18n "pages.resellers.title" }}">
                     <a-table :data-source="unifiedResellerRows" :columns="subResellerColumns" row-key="ownerUserId" size="small" :pagination="{ pageSize: 15 }" :scroll="{ x: 760 }">
                       <template slot="srName" slot-scope="text, record">
-                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                        <div style="display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;">
                           <strong>[[ record.ownerUsername ]]</strong>
                           <a-tag v-if="record.legacy && record.legacy.enable === false" color="red" style="margin:0;">{{ i18n "disabled" }}</a-tag>
                           <a-tag v-if="record.legacy && record.legacy.twoFactorRequired" :color="record.legacy.twoFactorEnable ? 'green' : 'orange'" style="margin:0;">2FA</a-tag>
                         </div>
-                        <div v-if="record.ownerNickname || (record.legacy && record.legacy.nickname)" class="bo-muted" style="font-size:11.5px;">[[ record.ownerNickname || record.legacy.nickname ]]</div>
+                        <div v-if="record.ownerNickname || (record.legacy && record.legacy.nickname)" class="bo-muted" style="font-size:11.5px;text-align:center;">[[ record.ownerNickname || record.legacy.nickname ]]</div>
                       </template>
                       <template slot="srParent" slot-scope="text, record">
-                        <a-tag v-if="record.parentUserId > 0" color="blue">[[ record.parentUsername || ('#' + record.parentUserId) ]]</a-tag>
-                        <a-tag v-else color="green">{{ i18n "pages.admins.owner" }}</a-tag>
+                        <a-tag v-if="record.parentUserId > 0" color="blue" style="margin:0;">[[ record.parentUsername || ('#' + record.parentUserId) ]]</a-tag>
+                        <a-tag v-else color="green" style="margin:0;">{{ i18n "pages.admins.owner" }}</a-tag>
                       </template>
                       <template slot="srAccounts" slot-scope="text, record">
-                        <span>[[ record.legacy ? (record.legacy.clientCount || 0) : 0 ]]</span>
+                        <span style="font-variant-numeric:tabular-nums;">[[ record.legacy ? (record.legacy.clientCount || 0) : 0 ]]</span>
                       </template>
                       <template slot="srGroups" slot-scope="text, record">
-                        <span>[[ quotaGroupNames(record.displayGroupIds) ]]</span>
+                        <template v-if="groupNamesList(record.displayGroupIds).length">
+                          <div style="display:inline-flex;align-items:center;justify-content:center;gap:4px;flex-wrap:wrap;">
+                            <a-tag v-for="(gn, idx) in groupNamesList(record.displayGroupIds).slice(0, 2)" :key="'srg-' + record.ownerUserId + '-' + idx" style="margin:0;font-size:11px;">[[ gn ]]</a-tag>
+                            <a-popover v-if="groupNamesList(record.displayGroupIds).length > 2" trigger="click" placement="bottom">
+                              <template slot="content">
+                                <div style="max-width:260px;max-height:220px;overflow-y:auto;display:flex;flex-wrap:wrap;gap:4px;">
+                                  <a-tag v-for="(gn, idx) in groupNamesList(record.displayGroupIds)" :key="'srgp-' + record.ownerUserId + '-' + idx" style="margin:0;font-size:11px;">[[ gn ]]</a-tag>
+                                </div>
+                              </template>
+                              <a-tag color="cyan" style="margin:0;cursor:pointer;font-size:11px;font-weight:700;">+[[ groupNamesList(record.displayGroupIds).length - 2 ]]</a-tag>
+                            </a-popover>
+                          </div>
+                        </template>
+                        <span v-else style="opacity:.6;">—</span>
                       </template>
                       <template slot="srActions" slot-scope="text, record">
-                        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;">
                           <a-button size="small" icon="edit" @click="editUnifiedReseller(record)">{{ i18n "edit" }}</a-button>
                           <a-button size="small" :type="record.twoFactorRequired ? 'primary' : 'default'" icon="lock" @click="toggleSubResellerTwoFactor(record)">2FA: [[ record.twoFactorRequired ? 'ON' : 'OFF' ]]</a-button>
                           {{ if .caller_allow_telegram_access }}
@@ -842,11 +855,11 @@
       subPolicyForm: { ownerId: undefined, nickname: '', newPassword: '', canCreateResellers: true, allowTrustedDevice: false, telegramAllowed: false, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', allowedGroupIds: [] },
       subCreateForm: { parentUserId: undefined, newUsername: '', newNickname: '', newPassword: '', maxClients: 0, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', groupIds: [], canCreateResellers: false, allowTrustedDevice: false, telegramAllowed: false },
       subResellerColumns: [
-        { title: '{{ i18n "username" }}', key: 'ownerUsername', scopedSlots: { customRender: 'srName' } },
-        { title: '{{ i18n "pages.wallet.parentResellerLabel" }}', key: 'parent', scopedSlots: { customRender: 'srParent' } },
-        { title: 'Depth', dataIndex: 'resellerDepth', key: 'resellerDepth' },
-        { title: '{{ i18n "pages.resellers.accounts" }}', key: 'accounts', scopedSlots: { customRender: 'srAccounts' } },
-        { title: '{{ i18n "pages.groups.title" }}', key: 'groups', scopedSlots: { customRender: 'srGroups' } },
+        { title: '{{ i18n "username" }}', key: 'ownerUsername', align: 'center', scopedSlots: { customRender: 'srName' } },
+        { title: '{{ i18n "pages.wallet.parentResellerLabel" }}', key: 'parent', align: 'center', scopedSlots: { customRender: 'srParent' } },
+        { title: 'Depth', dataIndex: 'resellerDepth', key: 'resellerDepth', align: 'center' },
+        { title: '{{ i18n "pages.resellers.accounts" }}', key: 'accounts', align: 'center', scopedSlots: { customRender: 'srAccounts' } },
+        { title: '{{ i18n "pages.groups.title" }}', key: 'groups', align: 'center', scopedSlots: { customRender: 'srGroups' } },
         { title: '{{ i18n "pages.core.actions" }}', key: 'actions', align: 'center', scopedSlots: { customRender: 'srActions' } },
       ],
       subTrashColumns: [
@@ -1048,11 +1061,15 @@
           },
         });
       },
-      quotaGroupNames(ids) {
-        if (!Array.isArray(ids) || !ids.length) return '-';
+      groupNamesList(ids) {
+        if (!Array.isArray(ids) || !ids.length) return [];
         const byId = {};
         (this.allGroups || []).forEach(g => { byId[Number(g.id)] = g.name; });
-        return ids.map(id => byId[Number(id)] || ('#' + id)).join(', ');
+        return ids.map(id => byId[Number(id)] || ('#' + id));
+      },
+      quotaGroupNames(ids) {
+        const list = this.groupNamesList(ids);
+        return list.length ? list.join(', ') : '-';
       },
       onQuotaOwnerChange() {
         this.quotaCreate.groupIds = [];
