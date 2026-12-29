@@ -48,6 +48,7 @@ type resellerPolicyForm struct {
 	AllowTrustedDevice *bool   `json:"allowTrustedDevice" form:"allowTrustedDevice"`
 	TelegramAllowed    *bool   `json:"telegramAllowed" form:"telegramAllowed"`
 	Nickname           *string `json:"nickname" form:"nickname"`
+	NewPassword        *string `json:"newPassword" form:"newPassword"`
 }
 
 func configureResellerPolicyHandler(c *gin.Context) {
@@ -83,6 +84,31 @@ func configureResellerPolicyHandler(c *gin.Context) {
 	}
 	if err == nil && f.Nickname != nil {
 		err = db.Model(&model.User{}).Where("id = ?", ownerID).Update("nickname", strings.TrimSpace(*f.Nickname)).Error
+	}
+	if err == nil && f.NewPassword != nil && strings.TrimSpace(*f.NewPassword) != "" {
+		pw := *f.NewPassword
+		if len(pw) < 4 {
+			jsonObj(c, nil, errors.New("رمز عبور باید حداقل ۴ کاراکتر باشد (Password must be at least 4 characters)"))
+			return
+		}
+		if !isWalletSuperAdmin(caller) {
+			var childWallet model.OwnerWallet
+			if qErr := db.Select("parent_user_id").Where("owner_user_id = ?", ownerID).First(&childWallet).Error; qErr != nil || childWallet.ParentUserID != caller.Id {
+				c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: I18nWeb(c, "pages.admins.ownerOnly")})
+				return
+			}
+		}
+		pwHash, hErr := crypto.HashPasswordAsBcrypt(pw)
+		if hErr != nil {
+			jsonObj(c, nil, hErr)
+			return
+		}
+		err = db.Model(&model.User{}).Where("id = ?", ownerID).Updates(map[string]any{
+			"password":          pwHash,
+			"session_version":   gorm.Expr("COALESCE(session_version, 0) + 1"),
+			"two_factor_enable": false,
+			"two_factor_token":  "",
+		}).Error
 	}
 	jsonObj(c, w, err)
 }

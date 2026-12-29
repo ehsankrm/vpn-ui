@@ -40,6 +40,10 @@
                       <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.admins.nickname" }}</div>
                       <a-input v-model.trim="subPolicyForm.nickname" placeholder="Real name / display name"></a-input>
                     </div>
+                    <div>
+                      <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "password" }}</div>
+                      <a-input-password v-model="subPolicyForm.newPassword" placeholder="Optional — resets 2FA if changed"></a-input-password>
+                    </div>
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
                       <div>
                         <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">{{ i18n "pages.subReseller.maxSubResellers" }} (0=∞)</div>
@@ -235,6 +239,10 @@
                   <div>
                     <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.admins.nickname" }}</div>
                     <a-input v-model.trim="subPolicyForm.nickname" placeholder="Real name / display name"></a-input>
+                  </div>
+                  <div>
+                    <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "password" }}</div>
+                    <a-input-password v-model="subPolicyForm.newPassword" placeholder="Optional — resets 2FA if changed"></a-input-password>
                   </div>
                   <div style="display:flex;flex-direction:column;gap:6px;">
                     {{ if .caller_can_create_resellers }}
@@ -819,7 +827,7 @@
       subCreateSaving: false,
       subPolicyModalVisible: false,
       subPolicyModalTitle: '',
-      subPolicyForm: { ownerId: undefined, nickname: '', canCreateResellers: true, allowTrustedDevice: false, telegramAllowed: false, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', allowedGroupIds: [] },
+      subPolicyForm: { ownerId: undefined, nickname: '', newPassword: '', canCreateResellers: true, allowTrustedDevice: false, telegramAllowed: false, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', allowedGroupIds: [] },
       subCreateForm: { parentUserId: undefined, newUsername: '', newNickname: '', newPassword: '', maxClients: 0, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', groupIds: [], canCreateResellers: false, allowTrustedDevice: false, telegramAllowed: false },
       subResellerColumns: [
         { title: '{{ i18n "username" }}', key: 'ownerUsername', scopedSlots: { customRender: 'srName' } },
@@ -1456,6 +1464,7 @@
       },
       onSubPolicyOwnerChange(uid) {
         const row = (this.subResellers || []).find(x => Number(x.ownerUserId) === Number(uid));
+        this.subPolicyForm.newPassword = '';
         if (!row) {
           this.subPolicyForm.nickname = '';
           this.subPolicyForm.canCreateResellers = false;
@@ -1504,9 +1513,13 @@
             maxUploadKbps: this.speedToKbps(this.subPolicyForm.maxUploadMbps, this.subPolicyForm.upUnit),
             allowedGroupIds: Array.isArray(this.subPolicyForm.allowedGroupIds) ? this.subPolicyForm.allowedGroupIds.map(Number).filter(n => n > 0) : [],
           };
+          if (this.subPolicyForm.newPassword && String(this.subPolicyForm.newPassword).trim() !== '') {
+            payload.newPassword = String(this.subPolicyForm.newPassword);
+          }
           const res = await this.postJson('/panel/api/wallet/resellers/' + Number(this.subPolicyForm.ownerId) + '/policy', payload);
           if (res && res.success) {
             this.$message.success('{{ i18n "pages.wallet.delegationPolicySaved" }}');
+            this.subPolicyForm.newPassword = '';
             this.subPolicyModalVisible = false;
             await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
           }
