@@ -231,6 +231,7 @@
           <span class="bo-person-key">{{ i18n "disabled" }}</span>
         </div>
       </div>
+      {{ if .reseller.isReseller }}
       <div class="bo-divider" style="margin:2px 0;"></div>
       <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;">
         <div style="display:flex;align-items:center;justify-content:space-between;border:1px solid rgba(58,211,186,0.22);border-radius:8px;padding:6px 10px;background:rgba(15,23,42,0.35);font-size:11.5px;">
@@ -242,6 +243,7 @@
           <b class="num" style="color:var(--text,#eef3f9);">[[ (userStats.total || 0) > 0 ? Math.round(((userStats.online || 0) / userStats.total) * 100) : 0 ]]%</b>
         </div>
       </div>
+      {{ end }}
     </article>
 
     <!-- ===== vitals ===== -->
@@ -389,6 +391,7 @@
         <span class="bo-kv-label">{{ i18n "pages.index.operationHours" }}</span>
         <span class="bo-kv-value num">[[ TimeFormatter.formatUptime(status.appStats.uptime) ]]</span>
       </div>
+      {{ if .reseller.isReseller }}
       <div class="bo-kv-row">
         <span class="bo-kv-label">TCP / UDP</span>
         <span class="bo-kv-value num">[[ (status.tcpCount || 0) + ' / ' + (status.udpCount || 0) ]]</span>
@@ -397,6 +400,7 @@
         <span class="bo-kv-label">{{ i18n "pages.index.serverUptime" }}</span>
         <span class="bo-kv-value num">[[ TimeFormatter.formatUptime(status.uptime) ]]</span>
       </div>
+      {{ end }}
       <div class="bo-divider"></div>
       <div class="bo-btn-row">
         <!-- Xray's own output, the same source Core Settings reads. This tile's log
@@ -457,7 +461,7 @@
         </button>
       </div>
     </article>
-    {{ else if or .reseller.isReseller .perms.viewResellerActivity }}
+    {{ else if or .perms.viewResellerActivity (and .reseller.isReseller .reseller.allowResellerActivity) }}
     <article class="bo-tile bo-t-manage" aria-label='{{ i18n "pages.wallet.pendingRequests" }}'>
       <div class="bo-tile-head">
         <h3 class="bo-tile-title" style="display:flex;align-items:center;gap:6px;">

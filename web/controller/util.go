@@ -275,6 +275,8 @@ func templateReseller(c *gin.Context) map[string]any {
 	if !isRepresentative(user) {
 		return out
 	}
+	out["allowActivity"] = user.AllowActivity
+	out["allowResellerActivity"] = user.AllowResellerActivity
 	p := templateRepresentativeProfile(c, user)
 	if p == nil {
 		// A reseller with no profile row is a broken account, not a privileged
