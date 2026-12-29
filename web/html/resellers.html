@@ -219,6 +219,67 @@
                 </a-tabs>
               </a-card>
 
+              <!-- Edit Sub-Reseller / Policy Modal (used when clicking Edit on unified table rows without a legacy profile) -->
+              <a-modal id="sub-reseller-edit-modal"
+                v-model="subPolicyModalVisible"
+                :title="subPolicyModalTitle || '{{ i18n "edit" }}'"
+                :confirm-loading="subPolicySaving"
+                :mask-closable="false"
+                ok-text='{{ i18n "pages.wallet.save" }}'
+                cancel-text='{{ i18n "cancel" }}'
+                @ok="saveSubResellerPolicy">
+                <div style="display:flex;flex-direction:column;gap:12px;">
+                  <div style="display:flex;flex-direction:column;gap:6px;">
+                    <a-checkbox v-model="subPolicyForm.canCreateResellers" style="margin:0;">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
+                    <a-checkbox v-model="subPolicyForm.allowTrustedDevice" style="margin:0;">{{ i18n "trustedDevice.title" }}</a-checkbox>
+                  </div>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                    <div>
+                      <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">{{ i18n "pages.subReseller.maxSubResellers" }} (0=∞)</div>
+                      <a-input-number v-model="subPolicyForm.maxSubResellers" :min="0" style="width:100%;"></a-input-number>
+                    </div>
+                    <div>
+                      <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">{{ i18n "pages.subReseller.maxResellerDepth" }} (0=∞)</div>
+                      <a-input-number v-model="subPolicyForm.maxResellerDepth" :min="0" style="width:100%;"></a-input-number>
+                    </div>
+                  </div>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                    <div>
+                      <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">↓ Max Download</div>
+                      <div style="display:flex;gap:6px;">
+                        <a-input-number v-model="subPolicyForm.maxDownloadMbps" :min="0" style="flex:1;"></a-input-number>
+                        <a-select v-model="subPolicyForm.downUnit" style="width:80px;">
+                          <a-select-option value="kbps">Kbps</a-select-option>
+                          <a-select-option value="mbps">Mbps</a-select-option>
+                          <a-select-option value="gbps">Gbps</a-select-option>
+                        </a-select>
+                      </div>
+                    </div>
+                    <div>
+                      <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">↑ Max Upload</div>
+                      <div style="display:flex;gap:6px;">
+                        <a-input-number v-model="subPolicyForm.maxUploadMbps" :min="0" style="flex:1;"></a-input-number>
+                        <a-select v-model="subPolicyForm.upUnit" style="width:80px;">
+                          <a-select-option value="kbps">Kbps</a-select-option>
+                          <a-select-option value="mbps">Mbps</a-select-option>
+                          <a-select-option value="gbps">Gbps</a-select-option>
+                        </a-select>
+                      </div>
+                    </div>
+                  </div>
+                  <div>
+                    <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.groups.title" }}</div>
+                    <div style="max-height:160px;overflow-y:auto;border:1px solid var(--border,#2c3950);border-radius:8px;padding:8px 10px;">
+                      <a-checkbox-group v-model="subPolicyForm.allowedGroupIds" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;width:100%;">
+                        <a-checkbox v-for="g in allGroups" :key="'rsmedg-' + g.id" :value="g.id" style="margin:0;display:flex;align-items:center;min-width:0;">
+                          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">[[ g.name ]]</span>
+                        </a-checkbox>
+                      </a-checkbox-group>
+                    </div>
+                  </div>
+                </div>
+              </a-modal>
+
               <a-card hoverable :style="{ marginTop: '16px', marginBottom: '16px' }">
                 <template slot="title">
                   <span>{{ i18n "quotaDash.title" }}</span>
@@ -723,6 +784,8 @@
       subAuditRows: [],
       subPolicySaving: false,
       subCreateSaving: false,
+      subPolicyModalVisible: false,
+      subPolicyModalTitle: '',
       subPolicyForm: { ownerId: undefined, canCreateResellers: true, allowTrustedDevice: false, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', allowedGroupIds: [] },
       subCreateForm: { parentUserId: undefined, newUsername: '', newPassword: '', maxClients: 0, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', groupIds: [], canCreateResellers: false, allowTrustedDevice: false },
       subResellerColumns: [
@@ -731,7 +794,7 @@
         { title: 'Depth', dataIndex: 'resellerDepth', key: 'resellerDepth' },
         { title: '{{ i18n "pages.resellers.accounts" }}', key: 'accounts', scopedSlots: { customRender: 'srAccounts' } },
         { title: '{{ i18n "pages.groups.title" }}', key: 'groups', scopedSlots: { customRender: 'srGroups' } },
-        { title: '', key: 'actions', scopedSlots: { customRender: 'srActions' } },
+        { title: '{{ i18n "pages.core.actions" }}', key: 'actions', align: 'center', scopedSlots: { customRender: 'srActions' } },
       ],
       subTrashColumns: [
         { title: 'ID', dataIndex: 'id', key: 'id' },
@@ -1403,6 +1466,7 @@
           const res = await this.postJson('/panel/api/wallet/resellers/' + Number(this.subPolicyForm.ownerId) + '/policy', payload);
           if (res && res.success) {
             this.$message.success('{{ i18n "pages.wallet.delegationPolicySaved" }}');
+            this.subPolicyModalVisible = false;
             await this.loadSubResellers();
           }
         } finally {
@@ -1450,7 +1514,8 @@
         }
         this.subPolicyForm.ownerId = Number(record.ownerUserId);
         this.onSubPolicyOwnerChange(record.ownerUserId);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        this.subPolicyModalTitle = '{{ i18n "edit" }}: ' + (record.ownerUsername || ('#' + record.ownerUserId));
+        this.subPolicyModalVisible = true;
       },
       removeUnifiedReseller(record) {
         if (!record) return;
