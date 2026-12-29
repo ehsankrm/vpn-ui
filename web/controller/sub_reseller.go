@@ -33,6 +33,7 @@ func registerSubResellerRoutes(w *gin.RouterGroup) {
 	v.POST("/:childId/trusted-device", setSubResellerTrustedDeviceHandler)
 	v.POST("/:childId/two-factor-required", setSubResellerTwoFactorRequiredHandler)
 	v.POST("/:childId/telegram", setSubResellerTelegramHandler)
+	v.POST("/:childId/username", setSubResellerUsernameHandler)
 	v.POST("/:childId/trash", trashSubResellerHandler)
 	v.GET("/trash", listTrashedSubResellersHandler)
 	v.POST("/trash/:trashId/restore", restoreSubResellerHandler)
@@ -479,6 +480,57 @@ func setSubResellerTelegramHandler(c *gin.Context) {
 		return
 	}
 	jsonObj(c, gin.H{"childId": childID, "telegramAllowed": req.Allow}, nil)
+}
+
+func setSubResellerUsernameHandler(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	childID, err := strconv.Atoi(c.Param("childId"))
+	if err != nil || childID <= 0 {
+		jsonObj(c, nil, database.ErrWalletInvalidInput)
+		return
+	}
+	var req struct {
+		Username string `json:"username" form:"username"`
+	}
+	if err := c.ShouldBind(&req); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	newName := strings.TrimSpace(req.Username)
+	if len(newName) < 2 {
+		jsonObj(c, nil, errors.New("نام کاربری باید حداقل ۲ کاراکتر باشد (Username must be at least 2 characters)"))
+		return
+	}
+	caller := session.GetLoginUser(c)
+	isOwner := isWalletSuperAdmin(caller)
+	if !isOwner {
+		var childWallet model.OwnerWallet
+		if err := db.Select("parent_user_id").Where("owner_user_id = ?", childID).First(&childWallet).Error; err != nil || childWallet.ParentUserID != caller.Id {
+			c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: I18nWeb(c, "pages.admins.ownerOnly")})
+			return
+		}
+	}
+	var dupCount int64
+	if err := db.Model(&model.User{}).Where("LOWER(username) = LOWER(?) AND id != ?", newName, childID).Count(&dupCount).Error; err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	if dupCount > 0 {
+		jsonObj(c, nil, errors.New("این نام کاربری قبلاً ثبت شده است (Username already exists)"))
+		return
+	}
+	if err := db.Model(&model.User{}).Where("id = ?", childID).Updates(map[string]any{
+		"username":        newName,
+		"session_version": gorm.Expr("COALESCE(session_version, 0) + 1"),
+	}).Error; err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	jsonObj(c, gin.H{"childId": childID, "username": newName}, nil)
 }
 
 type transferCreditForm struct {

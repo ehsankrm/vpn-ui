@@ -32,9 +32,12 @@
                     <h4 style="margin:0;font-size:14px;font-weight:700;color:var(--text,#eef3f9);">1. {{ i18n "pages.subReseller.policyTitle" }}</h4>
                     <div>
                       <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.wallet.resellerLabel" }}</div>
-                      <a-select v-model="subPolicyForm.ownerId" @change="onSubPolicyOwnerChange" allow-clear show-search option-filter-prop="children" style="width:100%;">
-                        <a-select-option v-for="u in subOwnerOptions" :key="'rspol-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
-                      </a-select>
+                      <div style="display:flex;gap:8px;align-items:center;">
+                        <a-select v-model="subPolicyForm.ownerId" @change="onSubPolicyOwnerChange" allow-clear show-search option-filter-prop="children" style="flex:1;">
+                          <a-select-option v-for="u in subOwnerOptions" :key="'rspol-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
+                        </a-select>
+                        <a-button icon="edit" :disabled="!subPolicyForm.ownerId" @click="openRenameSubReseller">{{ i18n "edit" }}</a-button>
+                      </div>
                     </div>
                     <div>
                       <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.admins.nickname" }}</div>
@@ -262,6 +265,13 @@
                 @ok="saveSubResellerPolicy">
                 <div style="display:flex;flex-direction:column;gap:12px;">
                   <div>
+                    <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "username" }}</div>
+                    <div style="display:flex;gap:8px;align-items:center;">
+                      <a-input :value="subPolicyForm.username" disabled style="flex:1;"></a-input>
+                      <a-button icon="edit" @click="openRenameSubReseller">{{ i18n "edit" }}</a-button>
+                    </div>
+                  </div>
+                  <div>
                     <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.admins.nickname" }}</div>
                     <a-input v-model.trim="subPolicyForm.nickname" placeholder="Real name / display name"></a-input>
                   </div>
@@ -323,6 +333,25 @@
                         </a-checkbox>
                       </a-checkbox-group>
                     </div>
+                  </div>
+                </div>
+              </a-modal>
+
+              <a-modal id="sub-reseller-rename-modal"
+                v-model="renameModal.visible"
+                title='{{ i18n "edit" }} {{ i18n "username" }}'
+                :confirm-loading="renameModal.saving"
+                :mask-closable="false"
+                ok-text='{{ i18n "confirm" }}'
+                cancel-text='{{ i18n "cancel" }}'
+                @ok="confirmRenameSubReseller">
+                <div style="display:flex;flex-direction:column;gap:10px;">
+                  <div class="bo-muted" style="font-size:12px;">
+                    Current: <b style="color:var(--text,#eef3f9);">[[ renameModal.oldUsername ]]</b>
+                  </div>
+                  <div>
+                    <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "username" }}</div>
+                    <a-input v-model.trim="renameModal.newUsername" placeholder="Enter new username"></a-input>
                   </div>
                 </div>
               </a-modal>
@@ -852,7 +881,8 @@
       subCreateSaving: false,
       subPolicyModalVisible: false,
       subPolicyModalTitle: '',
-      subPolicyForm: { ownerId: undefined, nickname: '', newPassword: '', canCreateResellers: true, allowTrustedDevice: false, telegramAllowed: false, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', allowedGroupIds: [] },
+      renameModal: { visible: false, saving: false, ownerId: 0, oldUsername: '', newUsername: '' },
+      subPolicyForm: { ownerId: undefined, username: '', nickname: '', newPassword: '', canCreateResellers: true, allowTrustedDevice: false, telegramAllowed: false, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', allowedGroupIds: [] },
       subCreateForm: { parentUserId: undefined, newUsername: '', newNickname: '', newPassword: '', maxClients: 0, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', groupIds: [], canCreateResellers: false, allowTrustedDevice: false, telegramAllowed: false },
       subResellerColumns: [
         { title: '{{ i18n "username" }}', key: 'ownerUsername', align: 'center', scopedSlots: { customRender: 'srName' } },
@@ -1495,6 +1525,7 @@
         const row = (this.subResellers || []).find(x => Number(x.ownerUserId) === Number(uid));
         this.subPolicyForm.newPassword = '';
         if (!row) {
+          this.subPolicyForm.username = '';
           this.subPolicyForm.nickname = '';
           this.subPolicyForm.canCreateResellers = false;
           this.subPolicyForm.allowTrustedDevice = false;
@@ -1512,6 +1543,7 @@
         const uk = Number(row.maxUploadKbps) || 0;
         const dUnit = (dk > 0 && dk % 1000000 === 0) ? 'gbps' : ((dk > 0 && dk % 1000 === 0) ? 'mbps' : (dk > 0 ? 'kbps' : 'mbps'));
         const uUnit = (uk > 0 && uk % 1000000 === 0) ? 'gbps' : ((uk > 0 && uk % 1000 === 0) ? 'mbps' : (uk > 0 ? 'kbps' : 'mbps'));
+        this.subPolicyForm.username = row.ownerUsername || '';
         this.subPolicyForm.nickname = row.ownerNickname || '';
         this.subPolicyForm.canCreateResellers = !!row.canCreateResellers;
         this.subPolicyForm.allowTrustedDevice = !!row.allowTrustedDevice;
@@ -1523,6 +1555,49 @@
         this.subPolicyForm.maxDownloadMbps = dUnit === 'gbps' ? dk / 1000000 : (dUnit === 'mbps' ? dk / 1000 : dk);
         this.subPolicyForm.maxUploadMbps = uUnit === 'gbps' ? uk / 1000000 : (uUnit === 'mbps' ? uk / 1000 : uk);
         this.subPolicyForm.allowedGroupIds = Array.isArray(row.allowedGroupIds) ? row.allowedGroupIds.map(Number) : [];
+      },
+      openRenameSubReseller() {
+        const oid = Number(this.subPolicyForm.ownerId);
+        if (!oid) return;
+        const row = (this.subResellers || []).find(x => Number(x.ownerUserId) === oid);
+        const cur = this.subPolicyForm.username || (row && row.ownerUsername) || '';
+        this.renameModal = { visible: true, saving: false, ownerId: oid, oldUsername: cur, newUsername: cur };
+      },
+      confirmRenameSubReseller() {
+        const rm = this.renameModal;
+        const nextName = String(rm.newUsername || '').trim();
+        if (nextName.length < 2) {
+          this.$message.warning('Username must be at least 2 characters.');
+          return;
+        }
+        if (nextName === rm.oldUsername) {
+          rm.visible = false;
+          return;
+        }
+        this.$confirm({
+          title: '{{ i18n "confirm" }}',
+          content: 'Change username from "' + rm.oldUsername + '" to "' + nextName + '"?',
+          okText: '{{ i18n "confirm" }}',
+          cancelText: '{{ i18n "cancel" }}',
+          class: themeSwitcher.currentTheme,
+          onOk: async () => {
+            rm.saving = true;
+            try {
+              const res = await this.postJson('/panel/api/wallet/sub-resellers/' + Number(rm.ownerId) + '/username', { username: nextName });
+              if (res && res.success) {
+                this.subPolicyForm.username = nextName;
+                if (this.subPolicyModalVisible) {
+                  this.subPolicyModalTitle = '{{ i18n "edit" }}: ' + nextName;
+                }
+                rm.visible = false;
+                this.$message.success('Username updated to ' + nextName);
+                await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
+              }
+            } finally {
+              rm.saving = false;
+            }
+          },
+        });
       },
       async saveSubResellerPolicy() {
         if (!this.subPolicyForm.ownerId) {
