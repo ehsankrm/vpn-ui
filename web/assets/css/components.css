@@ -1367,8 +1367,10 @@ html[data-theme-animations='off'] .log-live-dot { animation:none; }
 .bo-cf-withicon > *:first-child .ant-input {
   border-start-end-radius:0; border-end-end-radius:0;
 }
-.bo-cf-withicon > .bo-cf-duration-unit { flex:0 0 min(48%, 6rem); min-width:0; }
-.bo-cf-duration-unit .ant-select-selection { border-start-start-radius:0; border-end-start-radius:0; margin-inline-start:-1px; }
+.bo-cf-withicon > .bo-cf-duration-unit,
+.bo-cf-withicon > .bo-cf-quota-unit { flex:0 0 min(48%, 6rem); min-width:0; }
+.bo-cf-duration-unit .ant-select-selection,
+.bo-cf-quota-unit .ant-select-selection { border-start-start-radius:0; border-end-start-radius:0; margin-inline-start:-1px; }
 .bo-cf-iconbtn {
   flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center;
   width:34px; font:inherit; cursor:pointer; color:var(--text-2);
