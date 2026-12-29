@@ -154,6 +154,7 @@ type createSubResellerForm struct {
 	MaxDownloadKbps    int64  `json:"maxDownloadKbps" form:"maxDownloadKbps"`
 	MaxUploadKbps      int64  `json:"maxUploadKbps" form:"maxUploadKbps"`
 	MaxClients         int    `json:"maxClients" form:"maxClients"`
+	CanCreateResellers bool   `json:"canCreateResellers" form:"canCreateResellers"`
 	AllowTrustedDevice bool   `json:"allowTrustedDevice" form:"allowTrustedDevice"`
 	ParentUserID       int    `json:"parentUserId" form:"parentUserId"`
 }
@@ -263,6 +264,7 @@ func createSubResellerHandler(c *gin.Context) {
 		MaxDownloadKbps:    f.MaxDownloadKbps,
 		MaxUploadKbps:      f.MaxUploadKbps,
 		MaxClients:         f.MaxClients,
+		CanCreateResellers: f.CanCreateResellers,
 		AllowTrustedDevice: f.AllowTrustedDevice,
 		ActorUserID:        caller.Id,
 		ActorIsOwner:       isWalletSuperAdmin(caller),

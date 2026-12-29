@@ -189,6 +189,7 @@ type CreateSubResellerInput struct {
 	MaxDownloadKbps    int64
 	MaxUploadKbps      int64
 	MaxClients         int
+	CanCreateResellers bool
 	AllowTrustedDevice bool
 	ActorUserID        int
 	ActorIsOwner       bool
@@ -251,7 +252,14 @@ func CreateSubReseller(db *gorm.DB, in CreateSubResellerInput) (*model.OwnerWall
 		child.MaxDownloadKbps = in.MaxDownloadKbps
 		child.MaxUploadKbps = in.MaxUploadKbps
 		child.MaxClients = in.MaxClients
-		child.CanCreateResellers = false // Only Super Admin can grant further delegation.
+		child.CanCreateResellers = false
+		if in.CanCreateResellers {
+			if in.ActorIsOwner {
+				child.CanCreateResellers = true
+			} else if parent.CanCreateResellers && (parent.MaxResellerDepth == 0 || newDepth < parent.MaxResellerDepth) {
+				child.CanCreateResellers = true
+			}
+		}
 		if err := tx.Save(child).Error; err != nil {
 			return err
 		}

@@ -46,7 +46,7 @@
                   {{if .perms.superAdmin}}
                   <!-- 1. Delegation Policy (Super Admin ONLY) -->
                   <div :style="{ border: '1px solid var(--border, #2c3950)', borderRadius: '10px', padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }">
-                    <h4 style="margin:0;font-size:14px;font-weight:700;">1. {{ i18n "pages.subReseller.policyTitle" }}</h4>
+                    <h4 style="margin:0;font-size:14px;font-weight:700;color:var(--text,#eef3f9);">1. {{ i18n "pages.subReseller.policyTitle" }}</h4>
                     <div>
                       <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.wallet.resellerLabel" }}</div>
                       <a-select v-model="subPolicyForm.ownerId" @change="onSubPolicyOwnerChange" allow-clear show-search option-filter-prop="children" style="width:100%;">
@@ -69,12 +69,26 @@
                     </div>
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
                       <div>
-                        <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">↓ Max Download (Mbps)</div>
-                        <a-input-number v-model="subPolicyForm.maxDownloadMbps" :min="0" style="width:100%;"></a-input-number>
+                        <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">↓ Max Download</div>
+                        <div style="display:flex;gap:6px;">
+                          <a-input-number v-model="subPolicyForm.maxDownloadMbps" :min="0" style="flex:1;"></a-input-number>
+                          <a-select v-model="subPolicyForm.downUnit" style="width:80px;">
+                            <a-select-option value="kbps">Kbps</a-select-option>
+                            <a-select-option value="mbps">Mbps</a-select-option>
+                            <a-select-option value="gbps">Gbps</a-select-option>
+                          </a-select>
+                        </div>
                       </div>
                       <div>
-                        <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">↑ Max Upload (Mbps)</div>
-                        <a-input-number v-model="subPolicyForm.maxUploadMbps" :min="0" style="width:100%;"></a-input-number>
+                        <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">↑ Max Upload</div>
+                        <div style="display:flex;gap:6px;">
+                          <a-input-number v-model="subPolicyForm.maxUploadMbps" :min="0" style="flex:1;"></a-input-number>
+                          <a-select v-model="subPolicyForm.upUnit" style="width:80px;">
+                            <a-select-option value="kbps">Kbps</a-select-option>
+                            <a-select-option value="mbps">Mbps</a-select-option>
+                            <a-select-option value="gbps">Gbps</a-select-option>
+                          </a-select>
+                        </div>
                       </div>
                     </div>
                     <div>
@@ -93,7 +107,7 @@
 
                   <!-- 2. Create Sub-Reseller -->
                   <div :style="{ border: '1px solid var(--border, #2c3950)', borderRadius: '10px', padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }">
-                    <h4 style="margin:0;font-size:14px;font-weight:700;">{{if .perms.superAdmin}}2. {{end}}{{ i18n "pages.subReseller.createSubReseller" }}</h4>
+                    <h4 style="margin:0;font-size:14px;font-weight:700;color:var(--text,#eef3f9);">{{if .perms.superAdmin}}2. {{end}}{{ i18n "pages.subReseller.createSubReseller" }}</h4>
                     {{if .perms.superAdmin}}
                     <div>
                       <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.wallet.parentResellerLabel" }}</div>
@@ -110,18 +124,32 @@
                       <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "password" }}</div>
                       <a-input-password v-model="subCreateForm.newPassword" placeholder="min 4 chars"></a-input-password>
                     </div>
-                    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+                    <div>
+                      <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">Max Clients</div>
+                      <a-input-number v-model="subCreateForm.maxClients" :min="0" style="width:100%;"></a-input-number>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
                       <div>
-                        <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">Max Clients</div>
-                        <a-input-number v-model="subCreateForm.maxClients" :min="0" style="width:100%;"></a-input-number>
+                        <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">↓ Max Download</div>
+                        <div style="display:flex;gap:6px;">
+                          <a-input-number v-model="subCreateForm.maxDownloadMbps" :min="0" style="flex:1;"></a-input-number>
+                          <a-select v-model="subCreateForm.downUnit" style="width:80px;">
+                            <a-select-option value="kbps">Kbps</a-select-option>
+                            <a-select-option value="mbps">Mbps</a-select-option>
+                            <a-select-option value="gbps">Gbps</a-select-option>
+                          </a-select>
+                        </div>
                       </div>
                       <div>
-                        <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">↓ Mbps</div>
-                        <a-input-number v-model="subCreateForm.maxDownloadMbps" :min="0" style="width:100%;"></a-input-number>
-                      </div>
-                      <div>
-                        <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">↑ Mbps</div>
-                        <a-input-number v-model="subCreateForm.maxUploadMbps" :min="0" style="width:100%;"></a-input-number>
+                        <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">↑ Max Upload</div>
+                        <div style="display:flex;gap:6px;">
+                          <a-input-number v-model="subCreateForm.maxUploadMbps" :min="0" style="flex:1;"></a-input-number>
+                          <a-select v-model="subCreateForm.upUnit" style="width:80px;">
+                            <a-select-option value="kbps">Kbps</a-select-option>
+                            <a-select-option value="mbps">Mbps</a-select-option>
+                            <a-select-option value="gbps">Gbps</a-select-option>
+                          </a-select>
+                        </div>
                       </div>
                     </div>
                     <div>
@@ -134,7 +162,10 @@
                         </a-checkbox-group>
                       </div>
                     </div>
-                    <a-checkbox v-model="subCreateForm.allowTrustedDevice" style="margin:0;">{{ i18n "trustedDevice.title" }}</a-checkbox>
+                    <div style="display:flex;flex-direction:column;gap:6px;">
+                      <a-checkbox v-model="subCreateForm.canCreateResellers" style="margin:0;">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
+                      <a-checkbox v-model="subCreateForm.allowTrustedDevice" style="margin:0;">{{ i18n "trustedDevice.title" }}</a-checkbox>
+                    </div>
                     <a-button type="primary" block :loading="subCreateSaving" @click="createSubReseller" style="margin-top:auto;">{{ i18n "pages.wallet.save" }}</a-button>
                   </div>
                 </div>
@@ -688,8 +719,8 @@
       subAuditRows: [],
       subPolicySaving: false,
       subCreateSaving: false,
-      subPolicyForm: { ownerId: undefined, canCreateResellers: true, allowTrustedDevice: false, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadMbps: 0, maxUploadMbps: 0, allowedGroupIds: [] },
-      subCreateForm: { parentUserId: undefined, newUsername: '', newPassword: '', maxClients: 0, maxDownloadMbps: 0, maxUploadMbps: 0, groupIds: [], allowTrustedDevice: false },
+      subPolicyForm: { ownerId: undefined, canCreateResellers: true, allowTrustedDevice: false, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', allowedGroupIds: [] },
+      subCreateForm: { parentUserId: undefined, newUsername: '', newPassword: '', maxClients: 0, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', groupIds: [], canCreateResellers: false, allowTrustedDevice: false },
       subResellerColumns: [
         { title: '{{ i18n "username" }}', key: 'ownerUsername', scopedSlots: { customRender: 'srName' } },
         { title: '{{ i18n "pages.wallet.parentResellerLabel" }}', key: 'parent', scopedSlots: { customRender: 'srParent' } },
@@ -1310,6 +1341,13 @@
           this.subResellerEnabled = !enabled;
         }
       },
+      speedToKbps(val, unit) {
+        const n = Number(val) || 0;
+        if (n <= 0) return 0;
+        if (unit === 'gbps') return Math.round(n * 1000000);
+        if (unit === 'mbps') return Math.round(n * 1000);
+        return Math.round(n);
+      },
       onSubPolicyOwnerChange(uid) {
         const row = (this.subResellers || []).find(x => Number(x.ownerUserId) === Number(uid));
         if (!row) {
@@ -1318,16 +1356,24 @@
           this.subPolicyForm.maxSubResellers = 0;
           this.subPolicyForm.maxResellerDepth = 1;
           this.subPolicyForm.maxDownloadMbps = 0;
+          this.subPolicyForm.downUnit = 'mbps';
           this.subPolicyForm.maxUploadMbps = 0;
+          this.subPolicyForm.upUnit = 'mbps';
           this.subPolicyForm.allowedGroupIds = [];
           return;
         }
+        const dk = Number(row.maxDownloadKbps) || 0;
+        const uk = Number(row.maxUploadKbps) || 0;
+        const dUnit = (dk > 0 && dk % 1000000 === 0) ? 'gbps' : ((dk > 0 && dk % 1000 === 0) ? 'mbps' : (dk > 0 ? 'kbps' : 'mbps'));
+        const uUnit = (uk > 0 && uk % 1000000 === 0) ? 'gbps' : ((uk > 0 && uk % 1000 === 0) ? 'mbps' : (uk > 0 ? 'kbps' : 'mbps'));
         this.subPolicyForm.canCreateResellers = !!row.canCreateResellers;
         this.subPolicyForm.allowTrustedDevice = !!row.allowTrustedDevice;
         this.subPolicyForm.maxSubResellers = Number(row.maxSubResellers) || 0;
         this.subPolicyForm.maxResellerDepth = Number(row.maxResellerDepth) || 0;
-        this.subPolicyForm.maxDownloadMbps = Math.round(((Number(row.maxDownloadKbps) || 0) / 1000) * 100) / 100;
-        this.subPolicyForm.maxUploadMbps = Math.round(((Number(row.maxUploadKbps) || 0) / 1000) * 100) / 100;
+        this.subPolicyForm.downUnit = dUnit;
+        this.subPolicyForm.upUnit = uUnit;
+        this.subPolicyForm.maxDownloadMbps = dUnit === 'gbps' ? dk / 1000000 : (dUnit === 'mbps' ? dk / 1000 : dk);
+        this.subPolicyForm.maxUploadMbps = uUnit === 'gbps' ? uk / 1000000 : (uUnit === 'mbps' ? uk / 1000 : uk);
         this.subPolicyForm.allowedGroupIds = Array.isArray(row.allowedGroupIds) ? row.allowedGroupIds.map(Number) : [];
       },
       async saveSubResellerPolicy() {
@@ -1342,8 +1388,8 @@
             allowTrustedDevice: !!this.subPolicyForm.allowTrustedDevice,
             maxSubResellers: Number(this.subPolicyForm.maxSubResellers) || 0,
             maxResellerDepth: Number(this.subPolicyForm.maxResellerDepth) || 0,
-            maxDownloadKbps: Math.round((Number(this.subPolicyForm.maxDownloadMbps) || 0) * 1000),
-            maxUploadKbps: Math.round((Number(this.subPolicyForm.maxUploadMbps) || 0) * 1000),
+            maxDownloadKbps: this.speedToKbps(this.subPolicyForm.maxDownloadMbps, this.subPolicyForm.downUnit),
+            maxUploadKbps: this.speedToKbps(this.subPolicyForm.maxUploadMbps, this.subPolicyForm.upUnit),
             allowedGroupIds: Array.isArray(this.subPolicyForm.allowedGroupIds) ? this.subPolicyForm.allowedGroupIds.map(Number).filter(n => n > 0) : [],
           };
           const res = await this.postJson('/panel/api/wallet/resellers/' + Number(this.subPolicyForm.ownerId) + '/policy', payload);
@@ -1366,9 +1412,10 @@
             newUsername: String(this.subCreateForm.newUsername).trim(),
             newPassword: String(this.subCreateForm.newPassword),
             maxClients: Number(this.subCreateForm.maxClients) || 0,
-            maxDownloadKbps: Math.round((Number(this.subCreateForm.maxDownloadMbps) || 0) * 1000),
-            maxUploadKbps: Math.round((Number(this.subCreateForm.maxUploadMbps) || 0) * 1000),
+            maxDownloadKbps: this.speedToKbps(this.subCreateForm.maxDownloadMbps, this.subCreateForm.downUnit),
+            maxUploadKbps: this.speedToKbps(this.subCreateForm.maxUploadMbps, this.subCreateForm.upUnit),
             allowedGroupIds: Array.isArray(this.subCreateForm.groupIds) ? this.subCreateForm.groupIds.map(Number).filter(n => n > 0) : [],
+            canCreateResellers: !!this.subCreateForm.canCreateResellers,
             allowTrustedDevice: !!this.subCreateForm.allowTrustedDevice,
           };
           if (this.subCreateForm.parentUserId) {
@@ -1379,6 +1426,7 @@
             this.subCreateForm.newUsername = '';
             this.subCreateForm.newPassword = '';
             this.subCreateForm.groupIds = [];
+            this.subCreateForm.canCreateResellers = false;
             this.subCreateForm.allowTrustedDevice = false;
             await this.loadSubResellers();
           }
