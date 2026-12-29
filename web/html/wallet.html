@@ -1150,14 +1150,13 @@
       ledgerFilter: 'all',
       ledgerRows: [],
       ledgerColumns: [
-        { title: 'ID', dataIndex: 'id', width: 65 },
-        { title: 'Event', dataIndex: 'eventType', width: 160 },
-        { title: 'Client', dataIndex: 'clientName', width: 150, customRender: v => v || '—' },
-        { title: 'Admin / Actor', dataIndex: 'actorName', width: 140, customRender: v => v || '—' },
-        { title: 'Amount', dataIndex: 'amount', width: 120, customRender: v => String(Math.trunc(Number(v || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, '.') },
-        { title: 'Balance After', dataIndex: 'balanceAfter', width: 125, customRender: v => String(Math.trunc(Number(v || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, '.') },
-        { title: 'Held After', dataIndex: 'heldAfter', width: 115, customRender: v => String(Math.trunc(Number(v || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, '.') },
-        { title: 'Time', dataIndex: 'createdAt', width: 170 }
+        { title: 'Event', dataIndex: 'eventType', width: 170, align: 'center' },
+        { title: 'Client', dataIndex: 'clientName', width: 155, align: 'center', customRender: v => v || '—' },
+        { title: 'Admin / Actor', dataIndex: 'actorName', width: 145, align: 'center', customRender: v => v || '—' },
+        { title: 'Amount', dataIndex: 'amount', width: 125, align: 'center', customRender: v => String(Math.trunc(Number(v || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, '.') },
+        { title: 'Balance After', dataIndex: 'balanceAfter', width: 130, align: 'center', customRender: v => String(Math.trunc(Number(v || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, '.') },
+        { title: 'Held After', dataIndex: 'heldAfter', width: 120, align: 'center', customRender: v => String(Math.trunc(Number(v || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, '.') },
+        { title: 'Time', dataIndex: 'createdAt', width: 170, align: 'center' }
       ],
       previewForm: { groupIds: [], groupIdsText: '', volumeGib: 10 },
       previewTierVolumes: {},
