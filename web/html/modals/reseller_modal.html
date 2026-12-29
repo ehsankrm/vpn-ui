@@ -1,5 +1,6 @@
 {{define "modals/resellerModal"}}
 <a-modal id="reseller-modal" v-model="resellerModal.visible" :title="resellerModal.title" @ok="resellerModal.ok"
+  :width="580"
   :confirm-loading="resellerModal.confirmLoading" :closable="!resellerModal.confirmLoading" :mask-closable="false"
   :cancel-button-props="{ props: { disabled: resellerModal.confirmLoading } }"
   :ok-text="resellerModal.okText" cancel-text='{{ i18n "close" }}' :class="themeSwitcher.currentTheme">
@@ -48,9 +49,12 @@
       <a-switch v-model="resellerModal.reseller.enable"></a-switch>
     </a-form-item>
 
-    <a-form-item label='{{ i18n "pages.accountSecurity.requireTwoFactor" }}'>
+    <a-form-item :label-col="{ md: { span: 10 } }" :wrapper-col="{ md: { span: 14 } }">
+      <template slot="label">
+        <span style="white-space:normal;line-height:1.35;display:inline-block;">{{ i18n "pages.accountSecurity.requireTwoFactor" }}</span>
+      </template>
       <a-switch v-model="resellerModal.reseller.twoFactorRequired"></a-switch>
-      <p class="bo-muted">{{ i18n "pages.accountSecurity.requireDesc" }}</p>
+      <p class="bo-muted" style="margin:6px 0 0;line-height:1.45;">{{ i18n "pages.accountSecurity.requireDesc" }}</p>
     </a-form-item>
 
     <!-- Off by default: the overview reports the whole server (every inbound, total
@@ -83,19 +87,19 @@
       <a-switch v-model="resellerModal.reseller.allowOverviewManage"
         :disabled="!resellerModal.reseller.allowOverview"></a-switch>
     </a-form-item>
-    <a-form-item v-if="resellerModal.panelOwner">
+    <a-form-item v-if="resellerModal.panelOwner" :wrapper-col="{ span: 24 }">
       <div class="bo-freeze-permission" data-testid="allow-client-freeze">
         <a-checkbox v-model="resellerModal.reseller.allowFreezeClient">{{ i18n "pages.admins.freezeClient" }}</a-checkbox>
       </div>
     </a-form-item>
-    <a-form-item v-if="resellerModal.panelOwner">
+    <a-form-item v-if="resellerModal.panelOwner" :wrapper-col="{ span: 24 }">
       <div class="bo-freeze-permission" data-testid="allow-client-activity">
         <a-checkbox v-model="resellerModal.reseller.allowClientActivity">{{ i18n "pages.activity.clientConnections" }}</a-checkbox>
       </div>
     </a-form-item>
-    <a-form-item v-if="resellerModal.panelOwner">
+    <a-form-item v-if="resellerModal.panelOwner" :wrapper-col="{ span: 24 }">
       <div class="bo-freeze-permission" data-testid="allow-server-resources">
-        <a-checkbox v-model="resellerModal.reseller.allowServerResources">{{ i18n "pages.resellers.allowServerResources" }}</a-checkbox>
+        <a-checkbox v-model="resellerModal.reseller.allowServerResources" style="white-space:nowrap;">{{ i18n "pages.resellers.allowServerResources" }}</a-checkbox>
       </div>
     </a-form-item>
 
