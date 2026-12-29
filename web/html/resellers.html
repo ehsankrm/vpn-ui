@@ -7,15 +7,6 @@
         <transition name="list" appear>
           <a-row :gutter="[16, 16]" :style="{ margin: 0 }">
             <a-col :span="24">
-              <a-card hoverable :style="{ marginBottom: '16px' }">
-                <div :style="{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }">
-                  <a-button type="primary" icon="plus" @click="openAdd()">
-                    {{ i18n "pages.resellers.add" }}
-                  </a-button>
-                  <a-button icon="reload" @click="loadResellers(true)"></a-button>
-                </div>
-              </a-card>
-
               {{if .perms.superAdmin}}
               <a-card title='{{ i18n "pages.roles.title" }}' style="margin-bottom:16px">
                 <a-button type="primary" icon="plus" @click="pgRole.show(null)">{{ i18n "pages.roles.add" }}</a-button>
@@ -33,140 +24,21 @@
               </a-card>
               {{end}}
 
-              <!-- One card per reseller, not a row. Eleven columns of levers in a
-                   fixed-width table had nowhere to put the status tag, so it broke
-                   into the balance cell; and the balance, which is the whole point
-                   of the page, read as just another narrow column. The card leads
-                   with what is left to sell and demotes the levers to spec rows,
-                   borrowing the Overview's vocabulary rather than inventing one. -->
-              <div class="bo-cards" v-if="resellers.length">
-                <article class="bo-tile bo-rs" v-for="reseller in resellers" :key="reseller.id">
-                  <div class="bo-rs-head">
-                    <div :style="{ minWidth: 0 }">
-                      <div class="bo-rs-name">
-                        [[ reseller.username ]]
-                        <a-tooltip v-if="reseller.twoFactorEnable">
-                          <template slot="title">{{ i18n "pages.admins.twoFactor" }}</template>
-                          <a-icon type="lock" :style="{ marginInlineStart: '6px', color: 'var(--ok)' }"></a-icon>
-                        </a-tooltip>
-                      </div>
-                      <div class="bo-rs-sub" v-if="reseller.nickname">[[ reseller.nickname ]]</div>
-                      <a-tag v-if="reseller.twoFactorRequired" :color="reseller.twoFactorEnable ? 'green' : 'orange'">
-                        {{ i18n "pages.accountSecurity.requireTwoFactor" }}
-                        <span v-if="!reseller.twoFactorEnable"> — {{ i18n "pages.accountSecurity.pending" }}</span>
-                      </a-tag>
-                    </div>
-                    <div :style="{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }">
-                      <a-tag :color="reseller.enable ? 'green' : 'red'" :style="{ marginInlineEnd: 0 }">
-                        [[ reseller.enable ? '{{ i18n "enabled" }}' : '{{ i18n "disabled" }}' ]]
-                      </a-tag>
-                      <a-dropdown :trigger="['click']">
-                        <a-icon @click="e => e.preventDefault()" type="more"
-                          :style="{ fontSize: '16px', cursor: 'pointer' }"></a-icon>
-                        <a-menu slot="overlay" :theme="themeSwitcher.currentTheme">
-                          <a-menu-item @click="openEdit(reseller)">
-                            <a-icon type="edit"></a-icon>
-                            <span>{{ i18n "edit" }}</span>
-                          </a-menu-item>
-                          <a-menu-item @click="openRecharge(reseller)">
-                            <a-icon type="plus-circle"></a-icon>
-                            <span>{{ i18n "pages.resellers.recharge" }}</span>
-                          </a-menu-item>
-                          <a-menu-item @click="openQuotaRenewal(reseller)">
-                            <a-icon type="wallet"></a-icon>
-                            <span>{{ i18n "pages.resellers.quotaRenewal" }}</span>
-                          </a-menu-item>
-                          <!-- A reseller that still owns accounts opens a modal asking whether to
-                               delete the accounts too or hand them to the admin; a childless one
-                               deletes straight away. -->
-                          <a-menu-item @click="delReseller(reseller)">
-                            <span :style="{ color: 'var(--error)' }">
-                              <a-icon type="delete"></a-icon>
-                              <span>{{ i18n "delete" }}</span>
-                            </span>
-                          </a-menu-item>
-                        </a-menu>
-                      </a-dropdown>
-                    </div>
-                  </div>
-
-                  <!-- Balance is read-only everywhere it appears. Editing it in place would
-                       rewrite a ledger the outstanding accounts were sold out of, so the only
-                       way to move it is Recharge, which posts a delta. -->
-                  <div class="bo-rs-bal">
-                    <template v-if="reseller.unlimited">
-                      <div class="bo-rs-bal-val">{{ i18n "pages.resellers.unlimited" }}</div>
-                      <div class="bo-rs-bal-label">
-                        {{ i18n "pages.resellers.used" }}: [[ fmtBytes(reseller.spentBytes) ]]
-                      </div>
-                    </template>
-                    <template v-else>
-                      <div class="bo-rs-bal-val" :class="reseller.availableBytes > 0 ? 'bo-ok' : 'bo-warn'">
-                        [[ fmtBytes(reseller.availableBytes) ]]
-                      </div>
-                      <div class="bo-rs-bal-label">{{ i18n "pages.resellers.available" }}</div>
-                      <a-progress :percent="usedPercent(reseller)" :show-info="false" size="small"
-                        :status="usedPercent(reseller) >= 100 ? 'exception' : 'normal'"
-                        :style="{ marginTop: '6px' }"></a-progress>
-                      <div class="bo-rs-bal-label">
-                        [[ fmtBytes(reseller.spentBytes) ]] / [[ fmtBytes(reseller.allowanceBytes) ]]
-                      </div>
-                    </template>
-                  </div>
-
-                  <dl class="bo-spec">
-                    <div class="bo-spec-row">
-                      <span class="bo-spec-ico bo-spec-ico--panel"><svg class="bo-icon bo-icon-14" aria-hidden="true"><use href="#bo-i-list"></use></svg></span>
-                      <dt class="bo-spec-key">{{ i18n "pages.resellers.accounts" }}</dt>
-                      <dd class="bo-spec-val num">[[ reseller.clientCount || 0 ]]</dd>
-                    </div>
-                    <div class="bo-spec-row">
-                      <span class="bo-spec-ico bo-spec-ico--loc"><svg class="bo-icon bo-icon-14" aria-hidden="true"><use href="#bo-i-grid"></use></svg></span>
-                      <dt class="bo-spec-key">{{ i18n "pages.groups.title" }}</dt>
-                      <dd class="bo-spec-val num">[[ (reseller.groupIds || []).length ]]</dd>
-                    </div>
-                    <!-- Whether this reseller may open the panel overview, which reports the
-                         whole server rather than only what they sold. Off for a new reseller. -->
-                    <div class="bo-spec-row">
-                      <span class="bo-spec-ico bo-spec-ico--os"><svg class="bo-icon bo-icon-14" aria-hidden="true"><use href="#bo-i-eye"></use></svg></span>
-                      <dt class="bo-spec-key">{{ i18n "pages.resellers.allowOverview" }}</dt>
-                      <dd class="bo-spec-val" :class="reseller.allowOverview ? 'bo-ok' : 'bo-muted'">
-                        [[ reseller.allowOverview ? '{{ i18n "enabled" }}' : '{{ i18n "disabled" }}' ]]
-                      </dd>
-                    </div>
-                    <!-- Reported as the AND the server resolves it by, not as the stored
-                         column: the manage flag scopes the page above it, so with the
-                         overview withheld it grants nothing and reading "Enabled" here
-                         would describe a reseller who has it. -->
-                    <div class="bo-spec-row">
-                      <span class="bo-spec-ico bo-spec-ico--os"><svg class="bo-icon bo-icon-14" aria-hidden="true"><use href="#bo-i-pencil"></use></svg></span>
-                      <dt class="bo-spec-key">{{ i18n "pages.resellers.allowOverviewManage" }}</dt>
-                      <dd class="bo-spec-val"
-                        :class="reseller.allowOverview && reseller.allowOverviewManage ? 'bo-ok' : 'bo-muted'">
-                        [[ reseller.allowOverview && reseller.allowOverviewManage ? '{{ i18n "enabled" }}' : '{{ i18n "disabled" }}' ]]
-                      </dd>
-                    </div>
-                  </dl>
-                </article>
-              </div>
-              <a-card hoverable v-else>
-                <a-empty :description="`{{ i18n "noData" }}`"></a-empty>
-              </a-card>
-
-              <!-- Sub-Resellers & Delegation Management (moved from Wallet so all reseller setup/permissions live here) -->
-              <a-card hoverable :style="{ marginTop: '16px', marginBottom: '16px' }">
+              <!-- Unified Resellers & Sub-Resellers Management (single source of truth in UI) -->
+              <a-card hoverable :style="{ marginBottom: '16px' }">
                 <template slot="title">
-                  <span>{{ i18n "pages.subReseller.title" }}</span>
+                  <span>{{ i18n "pages.resellers.title" }} &amp; {{ i18n "pages.subReseller.title" }}</span>
                 </template>
                 <template slot="extra">
                   <div :style="{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }">
+                    <a-button size="small" type="primary" icon="plus" @click="openAdd()">{{ i18n "pages.resellers.add" }}</a-button>
                     {{if .perms.superAdmin}}
                     <div :style="{ display: 'flex', alignItems: 'center', gap: '6px' }">
                       <span style="font-size:12px;color:var(--text-2,#9db0ca);">Sub-Reseller Creation:</span>
                       <a-switch size="small" v-model="subResellerEnabled" @change="saveSubResellerToggle"></a-switch>
                     </div>
                     {{end}}
-                    <a-button size="small" icon="reload" @click="loadSubResellers()"></a-button>
+                    <a-button size="small" icon="reload" @click="loadResellers(true); loadSubResellers()"></a-button>
                   </div>
                 </template>
 
@@ -268,18 +140,30 @@
                 </div>
 
                 <a-tabs size="small" default-active-key="tree">
-                  <a-tab-pane key="tree" tab="{{ i18n "pages.subReseller.title" }}">
-                    <a-table :data-source="subResellers" :columns="subResellerColumns" row-key="ownerUserId" size="small" :pagination="{ pageSize: 10 }" :scroll="{ x: 640 }">
+                  <a-tab-pane key="tree" tab="{{ i18n "pages.resellers.title" }}">
+                    <a-table :data-source="unifiedResellerRows" :columns="subResellerColumns" row-key="ownerUserId" size="small" :pagination="{ pageSize: 15 }" :scroll="{ x: 760 }">
+                      <template slot="srName" slot-scope="text, record">
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                          <strong>[[ record.ownerUsername ]]</strong>
+                          <a-tag v-if="record.legacy && record.legacy.enable === false" color="red" style="margin:0;">{{ i18n "disabled" }}</a-tag>
+                          <a-tag v-if="record.legacy && record.legacy.twoFactorRequired" :color="record.legacy.twoFactorEnable ? 'green' : 'orange'" style="margin:0;">2FA</a-tag>
+                        </div>
+                        <div v-if="record.legacy && record.legacy.nickname" class="bo-muted" style="font-size:11.5px;">[[ record.legacy.nickname ]]</div>
+                      </template>
                       <template slot="srParent" slot-scope="text, record">
                         <a-tag v-if="record.parentUserId > 0" color="blue">[[ record.parentUsername || ('#' + record.parentUserId) ]]</a-tag>
-                        <span v-else class="bo-muted">—</span>
+                        <a-tag v-else color="green">{{ i18n "pages.admins.owner" }}</a-tag>
+                      </template>
+                      <template slot="srAccounts" slot-scope="text, record">
+                        <span>[[ record.legacy ? (record.legacy.clientCount || 0) : 0 ]]</span>
                       </template>
                       <template slot="srGroups" slot-scope="text, record">
-                        <span>[[ quotaGroupNames(record.allowedGroupIds) ]]</span>
+                        <span>[[ quotaGroupNames(record.displayGroupIds) ]]</span>
                       </template>
                       <template slot="srActions" slot-scope="text, record">
+                        <a-button size="small" icon="edit" style="margin-inline-end:6px;" @click="editUnifiedReseller(record)">{{ i18n "edit" }}</a-button>
                         <a-button size="small" :type="record.allowTrustedDevice ? 'primary' : 'default'" icon="safety" style="margin-inline-end:6px;" @click="toggleSubResellerTrustedDevice(record)">{{ i18n "trustedDevice.title" }}: [[ record.allowTrustedDevice ? 'ON' : 'OFF' ]]</a-button>
-                        <a-button size="small" type="danger" ghost icon="delete" @click="trashSubReseller(record.ownerUserId)">{{ i18n "pages.subReseller.trash" }}</a-button>
+                        <a-button size="small" type="danger" ghost icon="delete" @click="removeUnifiedReseller(record)">{{ i18n "delete" }}</a-button>
                       </template>
                     </a-table>
                   </a-tab-pane>
@@ -807,9 +691,10 @@
       subPolicyForm: { ownerId: undefined, canCreateResellers: true, allowTrustedDevice: false, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadMbps: 0, maxUploadMbps: 0, allowedGroupIds: [] },
       subCreateForm: { parentUserId: undefined, newUsername: '', newPassword: '', maxClients: 0, maxDownloadMbps: 0, maxUploadMbps: 0, groupIds: [], allowTrustedDevice: false },
       subResellerColumns: [
-        { title: '{{ i18n "username" }}', dataIndex: 'ownerUsername', key: 'ownerUsername' },
+        { title: '{{ i18n "username" }}', key: 'ownerUsername', scopedSlots: { customRender: 'srName' } },
         { title: '{{ i18n "pages.wallet.parentResellerLabel" }}', key: 'parent', scopedSlots: { customRender: 'srParent' } },
         { title: 'Depth', dataIndex: 'resellerDepth', key: 'resellerDepth' },
+        { title: '{{ i18n "pages.resellers.accounts" }}', key: 'accounts', scopedSlots: { customRender: 'srAccounts' } },
         { title: '{{ i18n "pages.groups.title" }}', key: 'groups', scopedSlots: { customRender: 'srGroups' } },
         { title: '', key: 'actions', scopedSlots: { customRender: 'srActions' } },
       ],
@@ -877,6 +762,45 @@
           if (!byId[id]) byId[id] = { id, username: sr.ownerUsername || ('#' + id) };
         });
         return Object.values(byId).sort((a, b) => a.id - b.id);
+      },
+      unifiedResellerRows() {
+        const map = {};
+        (this.resellers || []).forEach(r => {
+          const id = Number(r.id);
+          map[id] = {
+            ownerUserId: id,
+            ownerUsername: r.username,
+            parentUserId: 0,
+            parentUsername: '',
+            resellerDepth: 0,
+            allowTrustedDevice: !!r.allowTrustedDevice,
+            allowedGroupIds: Array.isArray(r.groupIds) ? r.groupIds.map(Number) : [],
+            displayGroupIds: Array.isArray(r.groupIds) ? r.groupIds.map(Number) : [],
+            legacy: r,
+          };
+        });
+        (this.subResellers || []).forEach(sr => {
+          const id = Number(sr.ownerUserId);
+          const existing = map[id];
+          const srGroups = Array.isArray(sr.allowedGroupIds) ? sr.allowedGroupIds.map(Number) : [];
+          if (existing) {
+            existing.parentUserId = Number(sr.parentUserId) || 0;
+            existing.parentUsername = sr.parentUsername || '';
+            existing.resellerDepth = Number(sr.resellerDepth) || 0;
+            existing.allowTrustedDevice = !!sr.allowTrustedDevice;
+            if (srGroups.length > 0) {
+              existing.allowedGroupIds = srGroups;
+              existing.displayGroupIds = srGroups;
+            }
+          } else {
+            map[id] = Object.assign({}, sr, {
+              ownerUserId: id,
+              displayGroupIds: srGroups,
+              legacy: null,
+            });
+          }
+        });
+        return Object.values(map).sort((a, b) => (a.resellerDepth - b.resellerDepth) || (a.ownerUserId - b.ownerUserId));
       },
     },
     methods: {
@@ -1462,13 +1386,31 @@
           this.subCreateSaving = false;
         }
       },
+      editUnifiedReseller(record) {
+        if (!record) return;
+        if (record.legacy) {
+          this.openEdit(record.legacy);
+          return;
+        }
+        this.subPolicyForm.ownerId = Number(record.ownerUserId);
+        this.onSubPolicyOwnerChange(record.ownerUserId);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      },
+      removeUnifiedReseller(record) {
+        if (!record) return;
+        if (record.legacy) {
+          this.delReseller(record.legacy);
+          return;
+        }
+        this.trashSubReseller(record.ownerUserId);
+      },
       async toggleSubResellerTrustedDevice(record) {
         if (!record || !record.ownerUserId) return;
         const nextAllow = !record.allowTrustedDevice;
         const res = await this.postJson('/panel/api/wallet/sub-resellers/' + Number(record.ownerUserId) + '/trusted-device', { allow: nextAllow });
         if (res && res.success) {
           this.$message.success('{{ i18n "trustedDevice.title" }}: ' + (nextAllow ? 'ON' : 'OFF'));
-          await this.loadSubResellers();
+          await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
         }
       },
       trashSubReseller(childId) {
