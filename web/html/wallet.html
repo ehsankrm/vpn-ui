@@ -309,7 +309,15 @@
           <div v-for="tier in activeTiers" :key="'ow-t-' + tier.id"
             @click="toggleTier(tier.id)"
             style="cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:8px;padding:18px 12px;border:1px solid #2c3950;border-radius:14px;background:rgba(10,18,34,0.45);transition:border-color .15s ease;">
-            <svg v-if="tier.badgeKey === 'gold'" width="48" height="48" viewBox="0 0 36 36" aria-hidden="true">
+            <svg v-if="tier.badgeKey === 'diamond'" width="48" height="48" viewBox="0 0 36 36" aria-hidden="true">
+              <defs><linearGradient id="wlDiamondOw" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#9beeff"/><stop offset="50%" stop-color="#22d3ee"/><stop offset="100%" stop-color="#0284c7"/></linearGradient></defs>
+              <circle cx="18" cy="18" r="17" fill="url(#wlDiamondOw)" stroke="#e0f9ff" stroke-width="1"/>
+              <polygon points="18,26 9,15 13,10 23,10 27,15" fill="#e0f9ff" opacity="0.95"/>
+              <polygon points="18,26 13.5,15 22.5,15" fill="#0369a1" opacity="0.35"/>
+              <line x1="9" y1="15" x2="27" y2="15" stroke="#0369a1" stroke-width="1.1"/>
+              <polyline points="13,10 13.5,15 18,10 22.5,15 23,10" fill="none" stroke="#0369a1" stroke-width="0.9" opacity="0.7"/>
+            </svg>
+            <svg v-else-if="tier.badgeKey === 'gold'" width="48" height="48" viewBox="0 0 36 36" aria-hidden="true">
               <defs><linearGradient id="wlGoldOw" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ffd76a"/><stop offset="100%" stop-color="#d48806"/></linearGradient></defs>
               <circle cx="18" cy="18" r="17" fill="url(#wlGoldOw)" stroke="#fff3c4" stroke-width="1"/>
               <path d="M10 23l1.5-9 4.5 4 2-5 2 5 4.5-4L26 23H10z" fill="#3b2600"/>
@@ -323,6 +331,13 @@
               <defs><linearGradient id="wlBronzeOw" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f0a875"/><stop offset="100%" stop-color="#9a5023"/></linearGradient></defs>
               <circle cx="18" cy="18" r="17" fill="url(#wlBronzeOw)" stroke="#ffd8bc" stroke-width="1"/>
               <path d="M18 9l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9v-6l7-3z" fill="#3e1d08"/>
+            </svg>
+            <svg v-else-if="tier.badgeKey === 'eco_plus'" width="48" height="48" viewBox="0 0 36 36" aria-hidden="true">
+              <defs><linearGradient id="wlEcoPlusOw" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#a3e635"/><stop offset="100%" stop-color="#15803d"/></linearGradient></defs>
+              <circle cx="18" cy="18" r="17" fill="url(#wlEcoPlusOw)" stroke="#dcfce7" stroke-width="1"/>
+              <path d="M10.5 24c0-6.5 4.5-11 11.5-11 0 7-4.5 11.5-11 11.5l-.5-.5z" fill="#052e16"/>
+              <circle cx="24.5" cy="12" r="5" fill="#ecfccb"/>
+              <path d="M24.5 9.4v5.2M21.9 12h5.2" stroke="#15803d" stroke-width="1.8" stroke-linecap="round"/>
             </svg>
             <svg v-else width="48" height="48" viewBox="0 0 36 36" aria-hidden="true">
               <defs><linearGradient id="wlEcoOw" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3ad3ba"/><stop offset="100%" stop-color="#008771"/></linearGradient></defs>
@@ -352,7 +367,15 @@
           <div class="wl-tier-head" @click="toggleTier(tier.id)">
             <div class="wl-tier-left">
               <!-- Ornate circular SVG badge by tier -->
-              <svg v-if="tier.badgeKey === 'gold'" width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
+              <svg v-if="tier.badgeKey === 'diamond'" width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
+                <defs><linearGradient id="wlDiamond" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#9beeff"/><stop offset="50%" stop-color="#22d3ee"/><stop offset="100%" stop-color="#0284c7"/></linearGradient></defs>
+                <circle cx="18" cy="18" r="17" fill="url(#wlDiamond)" stroke="#e0f9ff" stroke-width="1"/>
+                <polygon points="18,26 9,15 13,10 23,10 27,15" fill="#e0f9ff" opacity="0.95"/>
+                <polygon points="18,26 13.5,15 22.5,15" fill="#0369a1" opacity="0.35"/>
+                <line x1="9" y1="15" x2="27" y2="15" stroke="#0369a1" stroke-width="1.1"/>
+                <polyline points="13,10 13.5,15 18,10 22.5,15 23,10" fill="none" stroke="#0369a1" stroke-width="0.9" opacity="0.7"/>
+              </svg>
+              <svg v-else-if="tier.badgeKey === 'gold'" width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
                 <defs><linearGradient id="wlGold" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ffd76a"/><stop offset="100%" stop-color="#d48806"/></linearGradient></defs>
                 <circle cx="18" cy="18" r="17" fill="url(#wlGold)" stroke="#fff3c4" stroke-width="1"/>
                 <path d="M10 23l1.5-9 4.5 4 2-5 2 5 4.5-4L26 23H10z" fill="#3b2600"/>
@@ -366,6 +389,13 @@
                 <defs><linearGradient id="wlBronze" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f0a875"/><stop offset="100%" stop-color="#9a5023"/></linearGradient></defs>
                 <circle cx="18" cy="18" r="17" fill="url(#wlBronze)" stroke="#ffd8bc" stroke-width="1"/>
                 <path d="M18 9l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9v-6l7-3z" fill="#3e1d08"/>
+              </svg>
+              <svg v-else-if="tier.badgeKey === 'eco_plus'" width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
+                <defs><linearGradient id="wlEcoPlus" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#a3e635"/><stop offset="100%" stop-color="#15803d"/></linearGradient></defs>
+                <circle cx="18" cy="18" r="17" fill="url(#wlEcoPlus)" stroke="#dcfce7" stroke-width="1"/>
+                <path d="M10.5 24c0-6.5 4.5-11 11.5-11 0 7-4.5 11.5-11 11.5l-.5-.5z" fill="#052e16"/>
+                <circle cx="24.5" cy="12" r="5" fill="#ecfccb"/>
+                <path d="M24.5 9.4v5.2M21.9 12h5.2" stroke="#15803d" stroke-width="1.8" stroke-linecap="round"/>
               </svg>
               <svg v-else width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
                 <defs><linearGradient id="wlEco" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3ad3ba"/><stop offset="100%" stop-color="#008771"/></linearGradient></defs>
@@ -421,10 +451,12 @@
               <div class="wl-field">
                 <label class="wl-label">Badge</label>
                 <a-select v-model="newTier.badgeKey" style="width:100%;">
+                  <a-select-option value="diamond">💎 Diamond (الماس)</a-select-option>
                   <a-select-option value="gold">Gold</a-select-option>
                   <a-select-option value="silver">Silver</a-select-option>
                   <a-select-option value="bronze">Bronze</a-select-option>
                   <a-select-option value="eco">Eco</a-select-option>
+                  <a-select-option value="eco_plus">🌱 ECO+</a-select-option>
                   <a-select-option value="custom">Custom</a-select-option>
                 </a-select>
               </div>
@@ -648,8 +680,29 @@
         </div>
         <a-table :data-source="ownerOptions" :columns="ownerOverviewColumns" row-key="id" :scroll="{ x: 920 }" :pagination="{ pageSize: 10 }" size="small">
           <template slot="owUser" slot-scope="text, record">
-            <span style="font-weight:700;color:#eef3f9;">[[ record.username ]]</span>
-            <span v-if="record.parentUserId > 0" class="wl-tag wl-tag-blue" style="margin-inline-start:6px;font-size:10px;">Sub of [[ userNameById(record.parentUserId) ]]</span>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span style="font-weight:700;color:#eef3f9;">[[ record.username ]]</span>
+              <span v-if="parentChainOf(record).length" class="wl-tag wl-tag-blue" style="font-size:10px;white-space:nowrap;">
+                Sub of [[ parentChainOf(record).slice(0, 2).join(' → ') ]]
+              </span>
+              <a-popover v-if="parentChainOf(record).length > 2" trigger="click" placement="top">
+                <template slot="title">
+                  <span style="font-size:12px;">[[ record.username ]]</span>
+                </template>
+                <template slot="content">
+                  <div style="font-size:12px;line-height:1.8;max-width:260px;word-break:break-word;">
+                    <b>[[ record.username ]]</b>
+                    <span v-for="(pname, idx) in parentChainOf(record)" :key="'pc-' + record.id + '-' + idx">
+                      <span style="opacity:.6;margin:0 4px;">→</span>
+                      <span>[[ pname ]]</span>
+                    </span>
+                  </div>
+                </template>
+                <button type="button" class="wl-tag wl-tag-teal" style="cursor:pointer;font-size:10px;padding:1px 6px;border:1px solid rgba(58,211,186,0.45);background:rgba(58,211,186,0.12);line-height:1.4;">
+                  +[[ parentChainOf(record).length - 2 ]]
+                </button>
+              </a-popover>
+            </div>
           </template>
           <template slot="owAvail" slot-scope="text, record">
             <span style="color:#3ad3ba;font-weight:700;direction:ltr;display:inline-block;">[[ fmtAmount(record.availableBalance, record.currency || globalCurrency) ]] [[ currencyLabel(record.currency || globalCurrency) ]]</span>
@@ -971,10 +1024,12 @@
             <a-col :span="12">
               <a-form-item label='Badge'>
                 <a-select v-model="editTier.badgeKey" style="width:100%;">
+                  <a-select-option value="diamond">💎 Diamond (الماس)</a-select-option>
                   <a-select-option value="gold">Gold</a-select-option>
                   <a-select-option value="silver">Silver</a-select-option>
                   <a-select-option value="bronze">Bronze</a-select-option>
                   <a-select-option value="eco">Eco</a-select-option>
+                  <a-select-option value="eco_plus">🌱 ECO+</a-select-option>
                   <a-select-option value="custom">Custom</a-select-option>
                 </a-select>
               </a-form-item>
@@ -1460,6 +1515,25 @@
         const sr = (this.subResellers || []).find(x => Number(x.ownerUserId) === id);
         if (sr && sr.ownerUsername) return sr.ownerUsername;
         return '#' + id;
+      },
+      parentChainOf(record) {
+        if (!record) return [];
+        const chain = [];
+        const visited = new Set([Number(record.id || record.ownerUserId || 0)]);
+        let curParentId = Number(record.parentUserId || 0);
+        const byOwner = {};
+        (this.ownerOptions || []).forEach(u => { byOwner[Number(u.id)] = u; });
+        const bySub = {};
+        (this.subResellers || []).forEach(sr => { bySub[Number(sr.ownerUserId)] = sr; });
+        while (curParentId > 0 && !visited.has(curParentId)) {
+          visited.add(curParentId);
+          const ownerNode = byOwner[curParentId];
+          const subNode = bySub[curParentId];
+          const name = (ownerNode && ownerNode.username) || (subNode && subNode.ownerUsername) || ('#' + curParentId);
+          chain.push(name);
+          curParentId = Number((ownerNode && ownerNode.parentUserId) || (subNode && subNode.parentUserId) || 0);
+        }
+        return chain;
       },
       toggleTier(id) {
         this.$set(this.expandedTiers, id, !this.expandedTiers[id]);
@@ -1955,7 +2029,7 @@
         const upKbps = Number(tier.maxUploadKbps) || 0;
         const downMbps = downKbps > 0 && downKbps % 1000 === 0;
         const upMbps = upKbps > 0 && upKbps % 1000 === 0;
-        const presetBadges = ['gold', 'silver', 'bronze', 'eco'];
+        const presetBadges = ['diamond', 'gold', 'silver', 'bronze', 'eco', 'eco_plus'];
         const rawBadge = String(tier.badgeKey || 'custom').trim();
         const isPreset = presetBadges.includes(rawBadge.toLowerCase());
         this.editTier = {
