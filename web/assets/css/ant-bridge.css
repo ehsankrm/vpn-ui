@@ -253,6 +253,14 @@ body.dark #group-modal .ant-form-item-label > label { color:var(--text-2); }
   border:1px solid var(--border);
   color:var(--text-2);
 }
+:is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-input-password-icon,
+:is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-input-suffix .anticon {
+  color:var(--text-2);
+  transition:color var(--dur-fast) var(--ease);
+}
+:is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-input-password-icon:hover {
+  color:var(--text);
+}
 
 :is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-form-item-label > label { color:var(--text-2); font-weight:var(--fw-medium); }
 :is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-form-item { margin-bottom:14px; }

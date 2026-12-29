@@ -117,6 +117,7 @@ type User struct {
 	LowQuotaNoticesDisabled      bool  `json:"-" gorm:"not null;default:false"`
 	LowValidityNoticesDisabled   bool  `json:"-" gorm:"not null;default:false"`
 	RenewalNoticesDisabled       bool  `json:"-" gorm:"not null;default:false"`
+	AllowActivity                bool  `json:"-" gorm:"not null;default:false"`
 	AllowClientActivity          bool  `json:"-" gorm:"not null;default:false"`
 	AllowFreezeClient            bool  `json:"-" gorm:"not null;default:false"`
 	AllowServerResources         bool  `json:"-" gorm:"not null;default:false"`

@@ -49,6 +49,7 @@ type resellerPolicyForm struct {
 	AllowedGroupIDs     []int   `json:"allowedGroupIds" form:"allowedGroupIds"`
 	AllowTrustedDevice  *bool   `json:"allowTrustedDevice" form:"allowTrustedDevice"`
 	TelegramAllowed     *bool   `json:"telegramAllowed" form:"telegramAllowed"`
+	AllowActivity       *bool   `json:"allowActivity" form:"allowActivity"`
 	AllowClientActivity *bool   `json:"allowClientActivity" form:"allowClientActivity"`
 	Nickname            *string `json:"nickname" form:"nickname"`
 	NewPassword         *string `json:"newPassword" form:"newPassword"`
@@ -84,6 +85,13 @@ func configureResellerPolicyHandler(c *gin.Context) {
 	})
 	if err == nil && f.TelegramAllowed != nil {
 		err = applySubResellerTelegram(db, caller, ownerID, *f.TelegramAllowed)
+	}
+	if err == nil && f.AllowActivity != nil {
+		if !isWalletSuperAdmin(caller) && *f.AllowActivity && !caller.AllowActivity {
+			err = errors.New("Activity access is not enabled for your account")
+		} else {
+			err = db.Model(&model.User{}).Where("id = ?", ownerID).Update("allow_activity", *f.AllowActivity).Error
+		}
 	}
 	if err == nil && f.AllowClientActivity != nil {
 		if !isWalletSuperAdmin(caller) && *f.AllowClientActivity && !caller.AllowClientActivity {
@@ -166,13 +174,15 @@ func listSubResellersHandler(c *gin.Context) {
 	trustedMap := map[int]bool{}
 	twoFactorReqMap := map[int]bool{}
 	twoFactorEnableMap := map[int]bool{}
+	activityMap := map[int]bool{}
 	clientActivityMap := map[int]bool{}
 	nicknameMap := map[int]string{}
 	if db.Migrator().HasTable(&model.User{}) {
 		var tUsers []model.User
-		if err := db.Select("id, nickname, allow_trusted_device, allow_client_activity, two_factor_required, two_factor_enable").Find(&tUsers).Error; err == nil {
+		if err := db.Select("id, nickname, allow_trusted_device, allow_activity, allow_client_activity, two_factor_required, two_factor_enable").Find(&tUsers).Error; err == nil {
 			for _, u := range tUsers {
 				trustedMap[u.Id] = u.AllowTrustedDevice
+				activityMap[u.Id] = u.AllowActivity
 				clientActivityMap[u.Id] = u.AllowClientActivity
 				twoFactorReqMap[u.Id] = u.TwoFactorRequired
 				twoFactorEnableMap[u.Id] = u.TwoFactorEnable
@@ -195,6 +205,7 @@ func listSubResellersHandler(c *gin.Context) {
 		OwnerNickname       string `json:"ownerNickname"`
 		ParentUsername      string `json:"parentUsername"`
 		AllowTrustedDevice  bool   `json:"allowTrustedDevice"`
+		AllowActivity       bool   `json:"allowActivity"`
 		AllowClientActivity bool   `json:"allowClientActivity"`
 		TwoFactorRequired   bool   `json:"twoFactorRequired"`
 		TwoFactorEnable     bool   `json:"twoFactorEnable"`
@@ -211,6 +222,7 @@ func listSubResellersHandler(c *gin.Context) {
 			OwnerNickname:       nicknameMap[r.OwnerUserID],
 			ParentUsername:      names[r.ParentUserID],
 			AllowTrustedDevice:  trustedMap[r.OwnerUserID],
+			AllowActivity:       activityMap[r.OwnerUserID],
 			AllowClientActivity: clientActivityMap[r.OwnerUserID],
 			TwoFactorRequired:   twoFactorReqMap[r.OwnerUserID],
 			TwoFactorEnable:     twoFactorEnableMap[r.OwnerUserID],
@@ -221,17 +233,18 @@ func listSubResellersHandler(c *gin.Context) {
 }
 
 type createSubResellerForm struct {
-	ChildUserID        int    `json:"childUserId" form:"childUserId"`
-	NewUsername        string `json:"newUsername" form:"newUsername"`
-	NewPassword        string `json:"newPassword" form:"newPassword"`
-	NewNickname        string `json:"newNickname" form:"newNickname"`
-	AllowedGroupIDs    []int  `json:"allowedGroupIds" form:"allowedGroupIds"`
-	MaxDownloadKbps    int64  `json:"maxDownloadKbps" form:"maxDownloadKbps"`
-	MaxUploadKbps      int64  `json:"maxUploadKbps" form:"maxUploadKbps"`
-	MaxClients         int    `json:"maxClients" form:"maxClients"`
-	CanCreateResellers bool   `json:"canCreateResellers" form:"canCreateResellers"`
+	ChildUserID         int    `json:"childUserId" form:"childUserId"`
+	NewUsername         string `json:"newUsername" form:"newUsername"`
+	NewPassword         string `json:"newPassword" form:"newPassword"`
+	NewNickname         string `json:"newNickname" form:"newNickname"`
+	AllowedGroupIDs     []int  `json:"allowedGroupIds" form:"allowedGroupIds"`
+	MaxDownloadKbps     int64  `json:"maxDownloadKbps" form:"maxDownloadKbps"`
+	MaxUploadKbps       int64  `json:"maxUploadKbps" form:"maxUploadKbps"`
+	MaxClients          int    `json:"maxClients" form:"maxClients"`
+	CanCreateResellers  bool   `json:"canCreateResellers" form:"canCreateResellers"`
 	AllowTrustedDevice  bool   `json:"allowTrustedDevice" form:"allowTrustedDevice"`
 	TelegramAllowed     *bool  `json:"telegramAllowed" form:"telegramAllowed"`
+	AllowActivity       *bool  `json:"allowActivity" form:"allowActivity"`
 	AllowClientActivity *bool  `json:"allowClientActivity" form:"allowClientActivity"`
 	ParentUserID        int    `json:"parentUserId" form:"parentUserId"`
 }
@@ -358,6 +371,11 @@ func createSubResellerHandler(c *gin.Context) {
 	}
 	if err == nil && child != nil && f.TelegramAllowed != nil && *f.TelegramAllowed {
 		_ = applySubResellerTelegram(db, caller, child.OwnerUserID, true)
+	}
+	if err == nil && child != nil && f.AllowActivity != nil && *f.AllowActivity {
+		if isWalletSuperAdmin(caller) || caller.AllowActivity {
+			_ = db.Model(&model.User{}).Where("id = ?", child.OwnerUserID).Update("allow_activity", true).Error
+		}
 	}
 	if err == nil && child != nil && f.AllowClientActivity != nil && *f.AllowClientActivity {
 		if isWalletSuperAdmin(caller) || caller.AllowClientActivity {
