@@ -224,8 +224,9 @@
             <span style="font-size:11px;color:#ffa031;">⚠ Label only — does NOT convert existing numeric prices/balances.</span>
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
-            <span class="wl-label">Sub-Reseller Creation (Default: OFF):</span>
-            <a-switch v-model="subResellerEnabled" @change="saveSubResellerToggle"></a-switch>
+            <a :href="(typeof basePath === 'string' && basePath ? basePath : '/') + 'panel/resellers'" style="font-size:12px;color:#3ad3ba;text-decoration:none;font-weight:600;">
+              {{ i18n "pages.resellers.title" }} / {{ i18n "pages.subReseller.title" }} →
+            </a>
           </div>
         </div>
       </div>
@@ -703,198 +704,21 @@
         <a-table :data-source="ledgerRows" :columns="ledgerColumns" row-key="id" :scroll="{ x: 760 }" :pagination="{ pageSize: 15 }" size="small"></a-table>
       </div>
 
-      <!-- Sub-Reseller Management, Atomic Transfers, Trash/Restore & Audit -->
+      <!-- Credit Transfers (reseller creation, permissions & delegation moved to Resellers page) -->
       <div class="bo-tile wl-card" style="margin-top:16px;margin-bottom:16px;">
         <div class="wl-header" style="margin-bottom:12px;">
-          <h2 style="margin:0;font-size:16px;font-weight:700;">{{ i18n "pages.subReseller.title" }}</h2>
-          <a-button size="small" icon="reload" @click="loadSubResellers"></a-button>
+          <h2 style="margin:0;font-size:16px;font-weight:700;">{{ i18n "pages.subReseller.transferCredit" }}</h2>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <a :href="(typeof basePath === 'string' && basePath ? basePath : '/') + 'panel/resellers'" style="font-size:12px;color:#3ad3ba;text-decoration:none;font-weight:600;">
+              {{ i18n "pages.subReseller.title" }} →
+            </a>
+            <a-button size="small" icon="reload" @click="loadSubResellers"></a-button>
+          </div>
         </div>
-        <div class="wl-section-grid" style="grid-template-columns:repeat(auto-fit,minmax(270px,1fr));margin-bottom:14px;align-items:stretch;">
-          <!-- 1. Delegation Policy (Super Admin ONLY — first/right card in RTL) -->
-          <div v-if="isPanelOwner" class="wl-subcard" style="height:100%;">
-            <h4>1. {{ i18n "pages.subReseller.policyTitle" }}</h4>
-            <div class="wl-field">
-              <label class="wl-label">{{ i18n "pages.wallet.resellerLabel" }}</label>
-              <a-select v-model="policyForm.ownerId" @change="onPolicyOwnerChange" allow-clear show-search option-filter-prop="children" :placeholder="selectPlaceholder" style="width:100%;">
-                <a-select-option v-for="u in ownerOptions" :key="'pol-u-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
-              </a-select>
-            </div>
-            <div class="wl-field">
-              <a-checkbox v-model="policyForm.canCreateResellers">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
-            </div>
-            <div class="wl-field">
-              <a-checkbox v-model="policyForm.allowTrustedDevice">{{ i18n "trustedDevice.title" }}</a-checkbox>
-            </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-              <div class="wl-field">
-                <label class="wl-label">{{ i18n "pages.subReseller.maxSubResellers" }} (0 = ∞)</label>
-                <a-input-number v-model="policyForm.maxSubResellers" :min="0" style="width:100%;"></a-input-number>
-              </div>
-              <div class="wl-field">
-                <label class="wl-label">{{ i18n "pages.subReseller.maxResellerDepth" }} (0 = ∞)</label>
-                <a-input-number v-model="policyForm.maxResellerDepth" :min="0" style="width:100%;"></a-input-number>
-              </div>
-            </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-              <div class="wl-field">
-                <label class="wl-label">Max Download (0 = ∞)</label>
-                <div style="display:flex;gap:4px;">
-                  <a-input-number v-model="policyForm.maxDownloadValue" :min="0" style="flex:1;"></a-input-number>
-                  <a-select v-model="policyForm.downUnit" style="width:76px;">
-                    <a-select-option value="kbps">Kbps</a-select-option>
-                    <a-select-option value="mbps">Mbps</a-select-option>
-                    <a-select-option value="gbps">Gbps</a-select-option>
-                    <a-select-option value="kbs">KB/s</a-select-option>
-                    <a-select-option value="mbs">MB/s</a-select-option>
-                  </a-select>
-                </div>
-              </div>
-              <div class="wl-field">
-                <label class="wl-label">Max Upload (0 = ∞)</label>
-                <div style="display:flex;gap:4px;">
-                  <a-input-number v-model="policyForm.maxUploadValue" :min="0" style="flex:1;"></a-input-number>
-                  <a-select v-model="policyForm.upUnit" style="width:76px;">
-                    <a-select-option value="kbps">Kbps</a-select-option>
-                    <a-select-option value="mbps">Mbps</a-select-option>
-                    <a-select-option value="gbps">Gbps</a-select-option>
-                    <a-select-option value="kbs">KB/s</a-select-option>
-                    <a-select-option value="mbs">MB/s</a-select-option>
-                  </a-select>
-                </div>
-              </div>
-            </div>
-            <div class="wl-field">
-              <label class="wl-label">{{ i18n "pages.wallet.allowedGroupsLabel" }}</label>
-              <div v-if="walletGroups && walletGroups.length > 0" style="max-height:110px;overflow-y:auto;border:1px solid #2c3950;border-radius:8px;padding:6px 8px;">
-                <a-checkbox-group v-model="policyForm.allowedGroupIds" style="display:flex;flex-direction:column;gap:6px;width:100%;">
-                  <a-checkbox v-for="g in walletGroups" :key="'pol-g-' + g.id" :value="g.id" style="margin:0;width:100%;">[[ g.name ]]</a-checkbox>
-                </a-checkbox-group>
-              </div>
-              <div v-else style="font-size:11.5px;color:#9db0ca;">No groups found.</div>
-            </div>
-            <div v-if="selectedPolicyOwnerObj" style="padding:8px 10px;border-radius:9px;border:1px solid rgba(148,163,184,0.22);background:rgba(15,23,42,0.38);font-size:11.5px;display:flex;flex-direction:column;gap:4px;">
-              <div style="display:flex;align-items:center;justify-content:space-between;font-weight:700;color:#cbd5e1;">
-                <span>{{ i18n "pages.wallet.savedPolicyTitle" }}</span>
-                <span :style="{ color: selectedPolicyOwnerObj.canCreateResellers ? '#3ad3ba' : '#ffa031' }">[[ selectedPolicyOwnerObj.canCreateResellers ? 'ON' : 'OFF' ]]</span>
-              </div>
-              <div style="color:#9db0ca;">
-                Max Subs: <b style="color:#eef3f9;">[[ selectedPolicyOwnerObj.maxSubResellers || '∞' ]]</b>
-                &middot; Depth: <b style="color:#eef3f9;">[[ selectedPolicyOwnerObj.maxResellerDepth || '∞' ]]</b>
-                &middot; ↓/↑: <b style="color:#eef3f9;">[[ fmtKbps(selectedPolicyOwnerObj.maxDownloadKbps) ]] / [[ fmtKbps(selectedPolicyOwnerObj.maxUploadKbps) ]]</b>
-              </div>
-              <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:2px;">
-                <span v-if="!selectedPolicyOwnerObj.allowedGroupIds || !selectedPolicyOwnerObj.allowedGroupIds.length" style="color:#9db0ca;">{{ i18n "pages.wallet.allGroupsUnrestricted" }}</span>
-                <span v-else v-for="gid in selectedPolicyOwnerObj.allowedGroupIds" :key="'pols-' + gid" class="wl-tag wl-tag-blue" style="font-size:10.5px;padding:1px 7px;">[[ groupNameById(gid) ]]</span>
-              </div>
-            </div>
-            <div v-if="policySavedMsg" style="padding:6px 10px;border-radius:8px;background:rgba(58,211,186,0.14);border:1px solid rgba(58,211,186,0.45);color:#3ad3ba;font-size:12px;font-weight:600;text-align:center;">
-              <a-icon type="check-circle" style="margin-inline-end:4px;"></a-icon>[[ policySavedMsg ]]
-            </div>
-            <a-button type="primary" block style="margin-top:auto;" :loading="policySaving" @click="saveResellerPolicy">{{ i18n "pages.wallet.save" }}</a-button>
-          </div>
-
-          <!-- 2. Create Sub-Reseller -->
+        <div class="wl-section-grid" style="grid-template-columns:minmax(280px,520px);margin-bottom:4px;align-items:stretch;">
+          <!-- Transfer Credit -->
           <div class="wl-subcard" style="height:100%;">
-            <h4><span v-if="isPanelOwner">2. </span>{{ i18n "pages.subReseller.createSubReseller" }}</h4>
-            <div v-if="isPanelOwner" class="wl-field">
-              <label class="wl-label">{{ i18n "pages.wallet.parentResellerLabel" }}</label>
-              <a-select v-model="subForm.parentUserId" @change="onSubParentChange" allow-clear show-search option-filter-prop="children" :placeholder="selectPlaceholder" style="width:100%;">
-                <a-select-option v-for="u in ownerOptions" :key="'srp-u-' + u.id" :value="u.id">[[ u.username ]] — [[ fmtAmount(u.availableBalance, u.currency || globalCurrency) ]] [[ currencyLabel(u.currency || globalCurrency) ]]</a-select-option>
-              </a-select>
-            </div>
-            <div class="wl-field">
-              <label class="wl-label">{{ i18n "pages.wallet.subResellerUserLabel" }}</label>
-              <a-select v-model="subForm.childUserId" show-search option-filter-prop="children" :placeholder="selectPlaceholder" style="width:100%;">
-                <a-select-option value="__new__">➕ {{ i18n "pages.wallet.createSubResellerOption" }}</a-select-option>
-                <a-select-option v-for="u in subChildOptions" :key="'src-u-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
-              </a-select>
-            </div>
-            <div v-if="subForm.childUserId === '__new__'" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px;border-radius:8px;border:1px dashed rgba(58,211,186,0.45);background:rgba(0,135,113,0.08);">
-              <div class="wl-field" style="margin-bottom:0;">
-                <label class="wl-label">{{ i18n "username" }}</label>
-                <a-input v-model="subForm.newUsername" placeholder="sub_ali"></a-input>
-              </div>
-              <div class="wl-field" style="margin-bottom:0;">
-                <label class="wl-label">{{ i18n "password" }}</label>
-                <a-input-password v-model="subForm.newPassword" placeholder="Min 4 chars"></a-input-password>
-              </div>
-            </div>
-            <div class="wl-field">
-              <label class="wl-label">{{ i18n "pages.wallet.allowedGroupsLabel" }}</label>
-              <div v-if="subFormAvailableGroups && subFormAvailableGroups.length > 0" style="max-height:110px;overflow-y:auto;border:1px solid #2c3950;border-radius:8px;padding:6px 8px;">
-                <a-checkbox-group v-model="subForm.groupIds" style="display:flex;flex-direction:column;gap:6px;width:100%;">
-                  <a-checkbox v-for="g in subFormAvailableGroups" :key="'sr-g-' + g.id" :value="g.id" style="margin:0;width:100%;">
-                    [[ g.name ]]
-                    <span v-if="subParentAllowedSet[g.id]" style="color:#3ad3ba;font-size:10.5px;margin-inline-start:4px;">✓ {{ i18n "pages.wallet.allowedBadge" }}</span>
-                  </a-checkbox>
-                </a-checkbox-group>
-              </div>
-              <div v-else style="font-size:11.5px;color:#9db0ca;padding:6px 8px;border:1px dashed #2c3950;border-radius:8px;">
-                {{ i18n "pages.wallet.noAllowedGroups" }}
-              </div>
-            </div>
-            <div class="wl-field">
-              <label class="wl-label">{{ i18n "pages.wallet.maxClients" }} (0 = Unlimited)</label>
-              <a-input-number v-model="subForm.maxClients" :min="0" style="width:100%;"></a-input-number>
-            </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-              <div class="wl-field">
-                <label class="wl-label">Download Limit (0 = ∞)</label>
-                <div style="display:flex;gap:4px;">
-                  <a-input-number v-model="subForm.maxDownloadValue" :min="0" style="flex:1;"></a-input-number>
-                  <a-select v-model="subForm.downUnit" style="width:76px;">
-                    <a-select-option value="kbps">Kbps</a-select-option>
-                    <a-select-option value="mbps">Mbps</a-select-option>
-                    <a-select-option value="gbps">Gbps</a-select-option>
-                    <a-select-option value="kbs">KB/s</a-select-option>
-                    <a-select-option value="mbs">MB/s</a-select-option>
-                  </a-select>
-                </div>
-              </div>
-              <div class="wl-field">
-                <label class="wl-label">Upload Limit (0 = ∞)</label>
-                <div style="display:flex;gap:4px;">
-                  <a-input-number v-model="subForm.maxUploadValue" :min="0" style="flex:1;"></a-input-number>
-                  <a-select v-model="subForm.upUnit" style="width:76px;">
-                    <a-select-option value="kbps">Kbps</a-select-option>
-                    <a-select-option value="mbps">Mbps</a-select-option>
-                    <a-select-option value="gbps">Gbps</a-select-option>
-                    <a-select-option value="kbs">KB/s</a-select-option>
-                    <a-select-option value="mbs">MB/s</a-select-option>
-                  </a-select>
-                </div>
-              </div>
-            </div>
-            <div v-if="subParentMaxDownKbps > 0 || subParentMaxUpKbps > 0" style="font-size:11px;margin-top:-2px;" :style="{ color: subSpeedError ? '#ff5f56' : '#9db0ca' }">
-              {{ i18n "pages.wallet.parentSpeedCapLabel" }}: ↓ <b dir="ltr">[[ fmtKbps(subParentMaxDownKbps) ]]</b> / ↑ <b dir="ltr">[[ fmtKbps(subParentMaxUpKbps) ]]</b>
-              <span v-if="subSpeedError"> — [[ subSpeedError ]]</span>
-            </div>
-            <div class="wl-field">
-              <label class="wl-label">Initial Credit (optional)</label>
-              <div style="display:flex;gap:6px;">
-                <a-input-number v-model="subForm.initialAmount" :min="0" :step="currencyDecimals(subFormCurrency) > 0 ? 0.01 : 1" :formatter="currencyDecimals(subFormCurrency) > 0 ? undefined : numFormatter" :parser="currencyDecimals(subFormCurrency) > 0 ? undefined : numParser" style="flex:1;"></a-input-number>
-                <a-select v-if="isPanelOwner" v-model="subForm.initialCurrency" style="width:94px;">
-                  <a-select-option v-for="cur in supportedCurrencies" :key="'sr-cur-' + cur" :value="cur">[[ cur ]]</a-select-option>
-                </a-select>
-                <span v-else class="wl-tag wl-tag-teal" style="height:32px;padding:0 10px;flex:none;">[[ currencyLabel(globalCurrency) ]]</span>
-              </div>
-              <div v-if="subFormParentObj && subFormParentObj.maxTransferDays > 0" style="font-size:11px;color:#9db0ca;margin-top:2px;">
-                {{ i18n "pages.wallet.initialExpiryAutoPrefix" }} ([[ subFormParentObj.maxTransferDays ]] {{ i18n "pages.wallet.daysUnit" }}).
-              </div>
-              <div v-if="subForm.initialAmount > 0" style="font-size:11.5px;margin-top:2px;" :style="{ color: subFormExceedsParent ? '#ff5f56' : '#3ad3ba' }">
-                [[ fmtShortWithCur(toMinorUnits(subForm.initialAmount, subFormCurrency), subFormCurrency) ]]
-                <span v-if="subFormExceedsParent"> — {{ i18n "pages.wallet.insufficientResellerBalance" }} ([[ fmtShortWithCur(subParentBalance, subFormCurrency) ]])</span>
-              </div>
-            </div>
-            <div class="wl-field">
-              <a-checkbox v-model="subForm.allowTrustedDevice">{{ i18n "trustedDevice.title" }}</a-checkbox>
-            </div>
-            <a-button type="primary" block style="margin-top:auto;" @click="createSubReseller">{{ i18n "pages.wallet.save" }}</a-button>
-          </div>
-
-          <!-- 3. Transfer Credit -->
-          <div class="wl-subcard" style="height:100%;">
-            <h4><span v-if="isPanelOwner">3. </span>{{ i18n "pages.subReseller.transferCredit" }}</h4>
+            <h4>{{ i18n "pages.subReseller.transferCredit" }}</h4>
             <div v-if="isPanelOwner" class="wl-field">
               <label class="wl-label">{{ i18n "pages.wallet.fromResellerLabel" }}</label>
               <a-select v-model="transferForm.parentUserId" @change="onTransferParentChange" allow-clear show-search option-filter-prop="children" :placeholder="selectPlaceholder" style="width:100%;">
@@ -950,59 +774,6 @@
             <a-button type="primary" block style="margin-top:auto;" :disabled="transferExceedsBalance || !!transferCurrencyMismatch" @click="transferSubCredit">{{ i18n "pages.subReseller.transferCredit" }}</a-button>
           </div>
         </div>
-        <a-tabs default-active-key="tree">
-          <a-tab-pane key="tree" tab="{{ i18n "pages.subReseller.title" }}">
-            <a-table :data-source="subResellers" :columns="subColumns" row-key="ownerUserId" size="small" :pagination="{ pageSize: 10 }" :scroll="{ x: 700 }">
-              <template slot="subOwner" slot-scope="text, record">
-                <span style="font-weight:700;color:#eef3f9;">[[ record.ownerUsername || userNameById(record.ownerUserId) ]]</span>
-              </template>
-              <template slot="subParent" slot-scope="text, record">
-                <span v-if="record.parentUserId > 0" class="wl-tag wl-tag-blue" style="font-size:11px;">[[ record.parentUsername || userNameById(record.parentUserId) ]]</span>
-                <span v-else style="opacity:.5;">—</span>
-              </template>
-              <template slot="subAvail" slot-scope="text, record">
-                <span style="color:#3ad3ba;font-weight:700;direction:ltr;display:inline-block;">[[ fmtAmount(record.availableBalance, record.currency || globalCurrency) ]] [[ currencyLabel(record.currency || globalCurrency) ]]</span>
-              </template>
-              <template slot="subHeld" slot-scope="text, record">
-                <span style="color:#ffa031;direction:ltr;display:inline-block;">[[ fmtNum(record.heldBalance) ]]</span>
-              </template>
-              <template slot="subActions" slot-scope="text, record">
-                <a-button size="small" icon="swap" style="margin-inline-end:6px;" @click="openAdjustModal(record.ownerUserId, record.ownerUsername || userNameById(record.ownerUserId), record.currency || globalCurrency, record.availableBalance, !isPanelOwner && !canManageCredits)">{{ i18n "pages.wallet.adjustBalance" }}</a-button>
-                <a-button size="small" :type="record.allowTrustedDevice ? 'primary' : 'default'" icon="safety" style="margin-inline-end:6px;" @click="toggleSubResellerTrustedDevice(record)">{{ i18n "trustedDevice.title" }}: [[ record.allowTrustedDevice ? 'ON' : 'OFF' ]]</a-button>
-                <a-checkbox v-model="trashRefundMap[record.ownerUserId]" style="margin-inline-end:6px;">{{ i18n "pages.subReseller.refundToParent" }}</a-checkbox>
-                <a-button size="small" type="danger" @click="trashSubReseller(record.ownerUserId)">{{ i18n "pages.subReseller.trash" }}</a-button>
-              </template>
-            </a-table>
-          </a-tab-pane>
-          <a-tab-pane key="trash" tab="{{ i18n "pages.subReseller.trash" }}">
-            <a-table :data-source="trashedSubResellers" :columns="trashColumns" row-key="id" size="small" :pagination="{ pageSize: 10 }" :scroll="{ x: 520 }">
-              <template slot="trashActions" slot-scope="text, record">
-                <a-button size="small" type="primary" @click="restoreSubReseller(record.id)">{{ i18n "pages.subReseller.restore" }}</a-button>
-              </template>
-            </a-table>
-          </a-tab-pane>
-          <a-tab-pane key="audit" tab="{{ i18n "pages.subReseller.auditLog" }}">
-            <a-table :data-source="subAuditRows" :columns="auditColumns" row-key="id" size="small" :pagination="{ pageSize: 15 }" :scroll="{ x: 760 }">
-              <template slot="auditActor" slot-scope="text, record">
-                <span>[[ record.actorUsername || userNameById(record.actorUserId) ]]</span>
-              </template>
-              <template slot="auditParent" slot-scope="text, record">
-                <span v-if="record.parentUserId > 0" class="wl-tag wl-tag-blue" style="font-size:11px;">[[ record.parentUsername || userNameById(record.parentUserId) ]]</span>
-                <span v-else style="opacity:.5;">—</span>
-              </template>
-              <template slot="auditTarget" slot-scope="text, record">
-                <span style="font-weight:600;color:#eef3f9;">[[ record.targetUsername || userNameById(record.targetUserId) ]]</span>
-              </template>
-              <template slot="auditAmount" slot-scope="text, record">
-                <span v-if="record.amount > 0" style="color:#3ad3ba;direction:ltr;display:inline-block;">[[ fmtNum(record.amount) ]]</span>
-                <span v-else style="opacity:.5;">—</span>
-              </template>
-              <template slot="auditTime" slot-scope="text, record">
-                <span style="font-size:11.5px;direction:ltr;display:inline-block;">[[ fmtDateTime(record.createdAt) ]]</span>
-              </template>
-            </a-table>
-          </a-tab-pane>
-        </a-tabs>
       </div>
 
       <!-- Sale Presets + Quick Estimate Strip -->

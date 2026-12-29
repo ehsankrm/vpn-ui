@@ -153,6 +153,153 @@
                 <a-empty :description="`{{ i18n "noData" }}`"></a-empty>
               </a-card>
 
+              <!-- Sub-Resellers & Delegation Management (moved from Wallet so all reseller setup/permissions live here) -->
+              <a-card hoverable :style="{ marginTop: '16px', marginBottom: '16px' }">
+                <template slot="title">
+                  <span>{{ i18n "pages.subReseller.title" }}</span>
+                </template>
+                <template slot="extra">
+                  <div :style="{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }">
+                    {{if .perms.superAdmin}}
+                    <div :style="{ display: 'flex', alignItems: 'center', gap: '6px' }">
+                      <span style="font-size:12px;color:var(--text-2,#9db0ca);">Sub-Reseller Creation:</span>
+                      <a-switch size="small" v-model="subResellerEnabled" @change="saveSubResellerToggle"></a-switch>
+                    </div>
+                    {{end}}
+                    <a-button size="small" icon="reload" @click="loadSubResellers()"></a-button>
+                  </div>
+                </template>
+
+                <div :style="{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '14px', marginBottom: '14px' }">
+                  {{if .perms.superAdmin}}
+                  <!-- 1. Delegation Policy (Super Admin ONLY) -->
+                  <div :style="{ border: '1px solid var(--border, #2c3950)', borderRadius: '10px', padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }">
+                    <h4 style="margin:0;font-size:14px;font-weight:700;">1. {{ i18n "pages.subReseller.policyTitle" }}</h4>
+                    <div>
+                      <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.wallet.resellerLabel" }}</div>
+                      <a-select v-model="subPolicyForm.ownerId" @change="onSubPolicyOwnerChange" allow-clear show-search option-filter-prop="children" style="width:100%;">
+                        <a-select-option v-for="u in subOwnerOptions" :key="'rspol-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
+                      </a-select>
+                    </div>
+                    <div style="display:flex;flex-direction:column;gap:6px;">
+                      <a-checkbox v-model="subPolicyForm.canCreateResellers" style="margin:0;">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
+                      <a-checkbox v-model="subPolicyForm.allowTrustedDevice" style="margin:0;">{{ i18n "trustedDevice.title" }}</a-checkbox>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                      <div>
+                        <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">{{ i18n "pages.subReseller.maxSubResellers" }} (0=∞)</div>
+                        <a-input-number v-model="subPolicyForm.maxSubResellers" :min="0" style="width:100%;"></a-input-number>
+                      </div>
+                      <div>
+                        <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">{{ i18n "pages.subReseller.maxResellerDepth" }} (0=∞)</div>
+                        <a-input-number v-model="subPolicyForm.maxResellerDepth" :min="0" style="width:100%;"></a-input-number>
+                      </div>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                      <div>
+                        <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">↓ Max Download (Mbps)</div>
+                        <a-input-number v-model="subPolicyForm.maxDownloadMbps" :min="0" style="width:100%;"></a-input-number>
+                      </div>
+                      <div>
+                        <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">↑ Max Upload (Mbps)</div>
+                        <a-input-number v-model="subPolicyForm.maxUploadMbps" :min="0" style="width:100%;"></a-input-number>
+                      </div>
+                    </div>
+                    <div>
+                      <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.groups.title" }}</div>
+                      <div style="max-height:130px;overflow-y:auto;border:1px solid var(--border,#2c3950);border-radius:8px;padding:8px 10px;">
+                        <a-checkbox-group v-model="subPolicyForm.allowedGroupIds" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;width:100%;">
+                          <a-checkbox v-for="g in allGroups" :key="'rspg-' + g.id" :value="g.id" style="margin:0;display:flex;align-items:center;min-width:0;">
+                            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">[[ g.name ]]</span>
+                          </a-checkbox>
+                        </a-checkbox-group>
+                      </div>
+                    </div>
+                    <a-button type="primary" block :loading="subPolicySaving" @click="saveSubResellerPolicy" style="margin-top:auto;">{{ i18n "pages.wallet.save" }}</a-button>
+                  </div>
+                  {{end}}
+
+                  <!-- 2. Create Sub-Reseller -->
+                  <div :style="{ border: '1px solid var(--border, #2c3950)', borderRadius: '10px', padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }">
+                    <h4 style="margin:0;font-size:14px;font-weight:700;">{{if .perms.superAdmin}}2. {{end}}{{ i18n "pages.subReseller.createSubReseller" }}</h4>
+                    {{if .perms.superAdmin}}
+                    <div>
+                      <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.wallet.parentResellerLabel" }}</div>
+                      <a-select v-model="subCreateForm.parentUserId" allow-clear show-search option-filter-prop="children" style="width:100%;">
+                        <a-select-option v-for="u in subOwnerOptions" :key="'rspr-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
+                      </a-select>
+                    </div>
+                    {{end}}
+                    <div>
+                      <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "username" }}</div>
+                      <a-input v-model="subCreateForm.newUsername" placeholder="sub_reseller"></a-input>
+                    </div>
+                    <div>
+                      <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "password" }}</div>
+                      <a-input-password v-model="subCreateForm.newPassword" placeholder="min 4 chars"></a-input-password>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+                      <div>
+                        <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">Max Clients</div>
+                        <a-input-number v-model="subCreateForm.maxClients" :min="0" style="width:100%;"></a-input-number>
+                      </div>
+                      <div>
+                        <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">↓ Mbps</div>
+                        <a-input-number v-model="subCreateForm.maxDownloadMbps" :min="0" style="width:100%;"></a-input-number>
+                      </div>
+                      <div>
+                        <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">↑ Mbps</div>
+                        <a-input-number v-model="subCreateForm.maxUploadMbps" :min="0" style="width:100%;"></a-input-number>
+                      </div>
+                    </div>
+                    <div>
+                      <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.groups.title" }}</div>
+                      <div style="max-height:130px;overflow-y:auto;border:1px solid var(--border,#2c3950);border-radius:8px;padding:8px 10px;">
+                        <a-checkbox-group v-model="subCreateForm.groupIds" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;width:100%;">
+                          <a-checkbox v-for="g in allGroups" :key="'rscg-' + g.id" :value="g.id" style="margin:0;display:flex;align-items:center;min-width:0;">
+                            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">[[ g.name ]]</span>
+                          </a-checkbox>
+                        </a-checkbox-group>
+                      </div>
+                    </div>
+                    <a-checkbox v-model="subCreateForm.allowTrustedDevice" style="margin:0;">{{ i18n "trustedDevice.title" }}</a-checkbox>
+                    <a-button type="primary" block :loading="subCreateSaving" @click="createSubReseller" style="margin-top:auto;">{{ i18n "pages.wallet.save" }}</a-button>
+                  </div>
+                </div>
+
+                <a-tabs size="small" default-active-key="tree">
+                  <a-tab-pane key="tree" tab="{{ i18n "pages.subReseller.title" }}">
+                    <a-table :data-source="subResellers" :columns="subResellerColumns" row-key="ownerUserId" size="small" :pagination="{ pageSize: 10 }" :scroll="{ x: 640 }">
+                      <template slot="srParent" slot-scope="text, record">
+                        <a-tag v-if="record.parentUserId > 0" color="blue">[[ record.parentUsername || ('#' + record.parentUserId) ]]</a-tag>
+                        <span v-else class="bo-muted">—</span>
+                      </template>
+                      <template slot="srGroups" slot-scope="text, record">
+                        <span>[[ quotaGroupNames(record.allowedGroupIds) ]]</span>
+                      </template>
+                      <template slot="srActions" slot-scope="text, record">
+                        <a-button size="small" :type="record.allowTrustedDevice ? 'primary' : 'default'" icon="safety" style="margin-inline-end:6px;" @click="toggleSubResellerTrustedDevice(record)">{{ i18n "trustedDevice.title" }}: [[ record.allowTrustedDevice ? 'ON' : 'OFF' ]]</a-button>
+                        <a-button size="small" type="danger" ghost icon="delete" @click="trashSubReseller(record.ownerUserId)">{{ i18n "pages.subReseller.trash" }}</a-button>
+                      </template>
+                    </a-table>
+                  </a-tab-pane>
+                  <a-tab-pane key="trash" tab="{{ i18n "pages.subReseller.trash" }}">
+                    <a-table :data-source="trashedSubResellers" :columns="subTrashColumns" row-key="id" size="small" :pagination="{ pageSize: 10 }" :scroll="{ x: 520 }">
+                      <template slot="srTrashActions" slot-scope="text, record">
+                        <a-button size="small" type="primary" @click="restoreSubReseller(record.id)">{{ i18n "pages.subReseller.restore" }}</a-button>
+                      </template>
+                    </a-table>
+                  </a-tab-pane>
+                  <a-tab-pane key="audit" tab="{{ i18n "pages.subReseller.auditLog" }}">
+                    <a-table :data-source="subAuditRows" :columns="subAuditColumns" row-key="id" size="small" :pagination="{ pageSize: 10 }" :scroll="{ x: 640 }">
+                      <template slot="srAuditTime" slot-scope="text, record">
+                        <span dir="ltr">[[ fmtUnix(record.createdAt) ]]</span>
+                      </template>
+                    </a-table>
+                  </a-tab-pane>
+                </a-tabs>
+              </a-card>
+
               <a-card hoverable :style="{ marginTop: '16px', marginBottom: '16px' }">
                 <template slot="title">
                   <span>{{ i18n "quotaDash.title" }}</span>
@@ -651,6 +798,33 @@
       allocationRenewal: { visible: false, saving: false, quotaId: 0, allocationId: 0, quotaName: '', accountEmail: '', enabled: false, limit: 0, quotaGiB: 0, durationDays: 0, inheritPackage: true },
       quotaAlertForm: { ownerUserId: 0, volumeAlertEnabled: true, volumeThresholdGiB: 10, expiryAlertEnabled: true, expiryThresholdHours: 24, saving: false },
       quotaAlerts: { loading: false, evaluating: false, rows: [] },
+      subResellerEnabled: false,
+      subResellers: [],
+      trashedSubResellers: [],
+      subAuditRows: [],
+      subPolicySaving: false,
+      subCreateSaving: false,
+      subPolicyForm: { ownerId: undefined, canCreateResellers: true, allowTrustedDevice: false, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadMbps: 0, maxUploadMbps: 0, allowedGroupIds: [] },
+      subCreateForm: { parentUserId: undefined, newUsername: '', newPassword: '', maxClients: 0, maxDownloadMbps: 0, maxUploadMbps: 0, groupIds: [], allowTrustedDevice: false },
+      subResellerColumns: [
+        { title: '{{ i18n "username" }}', dataIndex: 'ownerUsername', key: 'ownerUsername' },
+        { title: '{{ i18n "pages.wallet.parentResellerLabel" }}', key: 'parent', scopedSlots: { customRender: 'srParent' } },
+        { title: 'Depth', dataIndex: 'resellerDepth', key: 'resellerDepth' },
+        { title: '{{ i18n "pages.groups.title" }}', key: 'groups', scopedSlots: { customRender: 'srGroups' } },
+        { title: '', key: 'actions', scopedSlots: { customRender: 'srActions' } },
+      ],
+      subTrashColumns: [
+        { title: 'ID', dataIndex: 'id', key: 'id' },
+        { title: '{{ i18n "username" }}', dataIndex: 'ownerUsername', key: 'ownerUsername' },
+        { title: '{{ i18n "pages.wallet.parentResellerLabel" }}', dataIndex: 'parentUsername', key: 'parentUsername' },
+        { title: '', key: 'actions', scopedSlots: { customRender: 'srTrashActions' } },
+      ],
+      subAuditColumns: [
+        { title: 'Event', dataIndex: 'eventType', key: 'eventType' },
+        { title: 'Actor', dataIndex: 'actorUsername', key: 'actorUsername' },
+        { title: 'Target', dataIndex: 'targetUsername', key: 'targetUsername' },
+        { title: 'Time', key: 'createdAt', scopedSlots: { customRender: 'srAuditTime' } },
+      ],
     },
     computed: {
       renewalSource() {
@@ -692,6 +866,17 @@
         const selected = new Set((this.quotaCreate.groupIds || []).map(Number));
         const count = avail.filter(g => selected.has(Number(g.id))).length;
         return count > 0 && count < avail.length;
+      },
+      subOwnerOptions() {
+        const byId = {};
+        (this.resellers || []).forEach(r => {
+          byId[Number(r.id)] = { id: Number(r.id), username: r.username };
+        });
+        (this.subResellers || []).forEach(sr => {
+          const id = Number(sr.ownerUserId);
+          if (!byId[id]) byId[id] = { id, username: sr.ownerUsername || ('#' + id) };
+        });
+        return Object.values(byId).sort((a, b) => a.id - b.id);
       },
     },
     methods: {
@@ -1171,11 +1356,147 @@
           await this.loadResellers();
         }
       },
+      async loadSubResellers() {
+        try {
+          const [setRes, listRes, trashRes, auditRes] = await Promise.all([
+            HttpUtil.get('/panel/api/wallet/sub-resellers/settings'),
+            HttpUtil.get('/panel/api/wallet/sub-resellers'),
+            HttpUtil.get('/panel/api/wallet/sub-resellers/trash'),
+            HttpUtil.get('/panel/api/wallet/sub-resellers/audit'),
+          ]);
+          if (setRes && setRes.success && setRes.obj) {
+            this.subResellerEnabled = !!setRes.obj.enabled;
+          }
+          if (listRes && listRes.success && Array.isArray(listRes.obj)) {
+            this.subResellers = listRes.obj;
+          }
+          if (trashRes && trashRes.success && Array.isArray(trashRes.obj)) {
+            this.trashedSubResellers = trashRes.obj;
+          }
+          if (auditRes && auditRes.success && Array.isArray(auditRes.obj)) {
+            this.subAuditRows = auditRes.obj;
+          }
+        } catch (e) {}
+      },
+      async saveSubResellerToggle(enabled) {
+        const res = await this.postJson('/panel/api/wallet/sub-resellers/settings', { enabled: !!enabled });
+        if (res && res.success) {
+          this.subResellerEnabled = !!enabled;
+        } else {
+          this.subResellerEnabled = !enabled;
+        }
+      },
+      onSubPolicyOwnerChange(uid) {
+        const row = (this.subResellers || []).find(x => Number(x.ownerUserId) === Number(uid));
+        if (!row) {
+          this.subPolicyForm.canCreateResellers = false;
+          this.subPolicyForm.allowTrustedDevice = false;
+          this.subPolicyForm.maxSubResellers = 0;
+          this.subPolicyForm.maxResellerDepth = 1;
+          this.subPolicyForm.maxDownloadMbps = 0;
+          this.subPolicyForm.maxUploadMbps = 0;
+          this.subPolicyForm.allowedGroupIds = [];
+          return;
+        }
+        this.subPolicyForm.canCreateResellers = !!row.canCreateResellers;
+        this.subPolicyForm.allowTrustedDevice = !!row.allowTrustedDevice;
+        this.subPolicyForm.maxSubResellers = Number(row.maxSubResellers) || 0;
+        this.subPolicyForm.maxResellerDepth = Number(row.maxResellerDepth) || 0;
+        this.subPolicyForm.maxDownloadMbps = Math.round(((Number(row.maxDownloadKbps) || 0) / 1000) * 100) / 100;
+        this.subPolicyForm.maxUploadMbps = Math.round(((Number(row.maxUploadKbps) || 0) / 1000) * 100) / 100;
+        this.subPolicyForm.allowedGroupIds = Array.isArray(row.allowedGroupIds) ? row.allowedGroupIds.map(Number) : [];
+      },
+      async saveSubResellerPolicy() {
+        if (!this.subPolicyForm.ownerId) {
+          this.$message.warning('Select a reseller first.');
+          return;
+        }
+        this.subPolicySaving = true;
+        try {
+          const payload = {
+            canCreateResellers: !!this.subPolicyForm.canCreateResellers,
+            allowTrustedDevice: !!this.subPolicyForm.allowTrustedDevice,
+            maxSubResellers: Number(this.subPolicyForm.maxSubResellers) || 0,
+            maxResellerDepth: Number(this.subPolicyForm.maxResellerDepth) || 0,
+            maxDownloadKbps: Math.round((Number(this.subPolicyForm.maxDownloadMbps) || 0) * 1000),
+            maxUploadKbps: Math.round((Number(this.subPolicyForm.maxUploadMbps) || 0) * 1000),
+            allowedGroupIds: Array.isArray(this.subPolicyForm.allowedGroupIds) ? this.subPolicyForm.allowedGroupIds.map(Number).filter(n => n > 0) : [],
+          };
+          const res = await this.postJson('/panel/api/wallet/resellers/' + Number(this.subPolicyForm.ownerId) + '/policy', payload);
+          if (res && res.success) {
+            this.$message.success('{{ i18n "pages.wallet.delegationPolicySaved" }}');
+            await this.loadSubResellers();
+          }
+        } finally {
+          this.subPolicySaving = false;
+        }
+      },
+      async createSubReseller() {
+        if (!String(this.subCreateForm.newUsername || '').trim() || String(this.subCreateForm.newPassword || '').length < 4) {
+          this.$message.warning('Enter username and password (min 4 chars).');
+          return;
+        }
+        this.subCreateSaving = true;
+        try {
+          const payload = {
+            newUsername: String(this.subCreateForm.newUsername).trim(),
+            newPassword: String(this.subCreateForm.newPassword),
+            maxClients: Number(this.subCreateForm.maxClients) || 0,
+            maxDownloadKbps: Math.round((Number(this.subCreateForm.maxDownloadMbps) || 0) * 1000),
+            maxUploadKbps: Math.round((Number(this.subCreateForm.maxUploadMbps) || 0) * 1000),
+            allowedGroupIds: Array.isArray(this.subCreateForm.groupIds) ? this.subCreateForm.groupIds.map(Number).filter(n => n > 0) : [],
+            allowTrustedDevice: !!this.subCreateForm.allowTrustedDevice,
+          };
+          if (this.subCreateForm.parentUserId) {
+            payload.parentUserId = Number(this.subCreateForm.parentUserId);
+          }
+          const res = await this.postJson('/panel/api/wallet/sub-resellers', payload);
+          if (res && res.success) {
+            this.subCreateForm.newUsername = '';
+            this.subCreateForm.newPassword = '';
+            this.subCreateForm.groupIds = [];
+            this.subCreateForm.allowTrustedDevice = false;
+            await this.loadSubResellers();
+          }
+        } finally {
+          this.subCreateSaving = false;
+        }
+      },
+      async toggleSubResellerTrustedDevice(record) {
+        if (!record || !record.ownerUserId) return;
+        const nextAllow = !record.allowTrustedDevice;
+        const res = await this.postJson('/panel/api/wallet/sub-resellers/' + Number(record.ownerUserId) + '/trusted-device', { allow: nextAllow });
+        if (res && res.success) {
+          this.$message.success('{{ i18n "trustedDevice.title" }}: ' + (nextAllow ? 'ON' : 'OFF'));
+          await this.loadSubResellers();
+        }
+      },
+      trashSubReseller(childId) {
+        this.$confirm({
+          title: '{{ i18n "pages.subReseller.trash" }}',
+          content: 'Move sub-reseller #' + childId + ' to trash?',
+          okType: 'danger',
+          class: themeSwitcher.currentTheme,
+          onOk: async () => {
+            const res = await this.postJson('/panel/api/wallet/sub-resellers/' + Number(childId) + '/trash', { refundFreeBalance: false });
+            if (res && res.success) {
+              await this.loadSubResellers();
+            }
+          },
+        });
+      },
+      async restoreSubReseller(trashId) {
+        const res = await this.postJson('/panel/api/wallet/sub-resellers/trash/' + Number(trashId) + '/restore', {});
+        if (res && res.success) {
+          await this.loadSubResellers();
+        }
+      },
     },
     async mounted() {
       await resellerModal.loadRoles();
       await this.loadGroups();
       await this.loadResellers(true);
+      await this.loadSubResellers();
       await this.loadQuotaDashboard();
       await this.loadQuotaAlertSettings();
       await this.loadQuotaNotifications();
