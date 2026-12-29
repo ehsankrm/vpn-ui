@@ -13,6 +13,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"github.com/mhsanaei/3x-ui/v2/util/crypto"
 	"github.com/mhsanaei/3x-ui/v2/web/entity"
+	"github.com/mhsanaei/3x-ui/v2/web/service"
 	"github.com/mhsanaei/3x-ui/v2/web/session"
 	"gorm.io/gorm"
 )
@@ -29,6 +30,8 @@ func registerSubResellerRoutes(w *gin.RouterGroup) {
 	v.POST("", createSubResellerHandler)
 	v.POST("/:childId/transfer", transferSubResellerCreditHandler)
 	v.POST("/:childId/trusted-device", setSubResellerTrustedDeviceHandler)
+	v.POST("/:childId/two-factor-required", setSubResellerTwoFactorRequiredHandler)
+	v.POST("/:childId/telegram", setSubResellerTelegramHandler)
 	v.POST("/:childId/trash", trashSubResellerHandler)
 	v.GET("/trash", listTrashedSubResellersHandler)
 	v.POST("/trash/:trashId/restore", restoreSubResellerHandler)
@@ -117,11 +120,24 @@ func listSubResellersHandler(c *gin.Context) {
 	names := loadUsernamesMap(db)
 	ownerIDs := loadPanelOwnerIDs(db)
 	trustedMap := map[int]bool{}
-	if db.Migrator().HasColumn(&model.User{}, "allow_trusted_device") {
+	twoFactorReqMap := map[int]bool{}
+	twoFactorEnableMap := map[int]bool{}
+	if db.Migrator().HasTable(&model.User{}) {
 		var tUsers []model.User
-		if err := db.Select("id, allow_trusted_device").Find(&tUsers).Error; err == nil {
+		if err := db.Select("id, allow_trusted_device, two_factor_required, two_factor_enable").Find(&tUsers).Error; err == nil {
 			for _, u := range tUsers {
 				trustedMap[u.Id] = u.AllowTrustedDevice
+				twoFactorReqMap[u.Id] = u.TwoFactorRequired
+				twoFactorEnableMap[u.Id] = u.TwoFactorEnable
+			}
+		}
+	}
+	telegramMap := map[int]bool{}
+	if db.Migrator().HasTable(&model.TelegramManager{}) {
+		var tMgrs []model.TelegramManager
+		if err := db.Select("user_id, features").Find(&tMgrs).Error; err == nil {
+			for _, m := range tMgrs {
+				telegramMap[m.UserID] = (m.Features & service.TelegramFeatureLink) != 0
 			}
 		}
 	}
@@ -130,6 +146,9 @@ func listSubResellersHandler(c *gin.Context) {
 		OwnerUsername      string `json:"ownerUsername"`
 		ParentUsername     string `json:"parentUsername"`
 		AllowTrustedDevice bool   `json:"allowTrustedDevice"`
+		TwoFactorRequired  bool   `json:"twoFactorRequired"`
+		TwoFactorEnable    bool   `json:"twoFactorEnable"`
+		TelegramAllowed    bool   `json:"telegramAllowed"`
 	}
 	out := make([]subResellerRow, 0, len(rows))
 	for _, r := range rows {
@@ -141,6 +160,9 @@ func listSubResellersHandler(c *gin.Context) {
 			OwnerUsername:      names[r.OwnerUserID],
 			ParentUsername:     names[r.ParentUserID],
 			AllowTrustedDevice: trustedMap[r.OwnerUserID],
+			TwoFactorRequired:  twoFactorReqMap[r.OwnerUserID],
+			TwoFactorEnable:    twoFactorEnableMap[r.OwnerUserID],
+			TelegramAllowed:    telegramMap[r.OwnerUserID],
 		})
 	}
 	jsonObj(c, out, nil)
@@ -317,6 +339,94 @@ func setSubResellerTrustedDeviceHandler(c *gin.Context) {
 		return
 	}
 	jsonObj(c, gin.H{"childId": childID, "allowTrustedDevice": req.Allow}, nil)
+}
+
+func setSubResellerTwoFactorRequiredHandler(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	childID, err := strconv.Atoi(c.Param("childId"))
+	if err != nil || childID <= 0 {
+		jsonObj(c, nil, database.ErrWalletInvalidInput)
+		return
+	}
+	var req struct {
+		Required bool `json:"required" form:"required"`
+	}
+	if err := c.ShouldBind(&req); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	caller := session.GetLoginUser(c)
+	if !isWalletSuperAdmin(caller) {
+		var childWallet model.OwnerWallet
+		if err := db.Select("parent_user_id").Where("owner_user_id = ?", childID).First(&childWallet).Error; err != nil || childWallet.ParentUserID != caller.Id {
+			c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: I18nWeb(c, "pages.admins.ownerOnly")})
+			return
+		}
+	}
+	if err := db.Model(&model.User{}).Where("id = ?", childID).Update("two_factor_required", req.Required).Error; err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	jsonObj(c, gin.H{"childId": childID, "twoFactorRequired": req.Required}, nil)
+}
+
+func setSubResellerTelegramHandler(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	childID, err := strconv.Atoi(c.Param("childId"))
+	if err != nil || childID <= 0 {
+		jsonObj(c, nil, database.ErrWalletInvalidInput)
+		return
+	}
+	var req struct {
+		Allow bool `json:"allow" form:"allow"`
+	}
+	if err := c.ShouldBind(&req); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	caller := session.GetLoginUser(c)
+	isOwner := isWalletSuperAdmin(caller)
+	if !isOwner {
+		var childWallet model.OwnerWallet
+		if err := db.Select("parent_user_id").Where("owner_user_id = ?", childID).First(&childWallet).Error; err != nil || childWallet.ParentUserID != caller.Id {
+			c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: I18nWeb(c, "pages.admins.ownerOnly")})
+			return
+		}
+		if req.Allow && (service.TelegramManagerFeatures(db, caller)&service.TelegramFeatureLink) == 0 {
+			c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: "Telegram access is not enabled for your account"})
+			return
+		}
+	}
+	err = db.Transaction(func(tx *gorm.DB) error {
+		var profile model.TelegramManager
+		if err := tx.FirstOrCreate(&profile, model.TelegramManager{UserID: childID}).Error; err != nil {
+			return err
+		}
+		next := profile.Features
+		if req.Allow {
+			grant := service.TelegramFeatureLink | service.TelegramFeatureReports
+			if !isOwner {
+				grant &= service.TelegramManagerFeatures(tx, caller)
+			}
+			next |= grant
+		} else {
+			next &^= (service.TelegramFeatureLink | service.TelegramFeatureReports)
+		}
+		return tx.Model(&profile).UpdateColumn("features", next).Error
+	})
+	if err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	jsonObj(c, gin.H{"childId": childID, "telegramAllowed": req.Allow}, nil)
 }
 
 type transferCreditForm struct {

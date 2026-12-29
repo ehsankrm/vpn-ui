@@ -192,9 +192,13 @@
                         <span>[[ quotaGroupNames(record.displayGroupIds) ]]</span>
                       </template>
                       <template slot="srActions" slot-scope="text, record">
-                        <a-button size="small" icon="edit" style="margin-inline-end:6px;" @click="editUnifiedReseller(record)">{{ i18n "edit" }}</a-button>
-                        <a-button size="small" :type="record.allowTrustedDevice ? 'primary' : 'default'" icon="safety" style="margin-inline-end:6px;" @click="toggleSubResellerTrustedDevice(record)">{{ i18n "trustedDevice.title" }}: [[ record.allowTrustedDevice ? 'ON' : 'OFF' ]]</a-button>
-                        <a-button size="small" type="danger" ghost icon="delete" @click="removeUnifiedReseller(record)">{{ i18n "delete" }}</a-button>
+                        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                          <a-button size="small" icon="edit" @click="editUnifiedReseller(record)">{{ i18n "edit" }}</a-button>
+                          <a-button size="small" :type="record.twoFactorRequired ? 'primary' : 'default'" icon="lock" @click="toggleSubResellerTwoFactor(record)">2FA: [[ record.twoFactorRequired ? 'ON' : 'OFF' ]]</a-button>
+                          <a-button size="small" :type="record.telegramAllowed ? 'primary' : 'default'" icon="message" @click="toggleSubResellerTelegram(record)">TG: [[ record.telegramAllowed ? 'ON' : 'OFF' ]]</a-button>
+                          <a-button size="small" :type="record.allowTrustedDevice ? 'primary' : 'default'" icon="safety" @click="toggleSubResellerTrustedDevice(record)">{{ i18n "trustedDevice.title" }}: [[ record.allowTrustedDevice ? 'ON' : 'OFF' ]]</a-button>
+                          <a-button size="small" type="danger" ghost icon="delete" @click="removeUnifiedReseller(record)">{{ i18n "delete" }}</a-button>
+                        </div>
                       </template>
                     </a-table>
                   </a-tab-pane>
@@ -805,6 +809,8 @@
             parentUsername: '',
             resellerDepth: 0,
             allowTrustedDevice: !!r.allowTrustedDevice,
+            twoFactorRequired: !!r.twoFactorRequired,
+            telegramAllowed: false,
             allowedGroupIds: Array.isArray(r.groupIds) ? r.groupIds.map(Number) : [],
             displayGroupIds: Array.isArray(r.groupIds) ? r.groupIds.map(Number) : [],
             legacy: r,
@@ -819,6 +825,8 @@
             existing.parentUsername = sr.parentUsername || '';
             existing.resellerDepth = Number(sr.resellerDepth) || 0;
             existing.allowTrustedDevice = !!sr.allowTrustedDevice;
+            existing.twoFactorRequired = !!sr.twoFactorRequired;
+            existing.telegramAllowed = !!sr.telegramAllowed;
             if (srGroups.length > 0) {
               existing.allowedGroupIds = srGroups;
               existing.displayGroupIds = srGroups;
@@ -1458,6 +1466,24 @@
         const res = await this.postJson('/panel/api/wallet/sub-resellers/' + Number(record.ownerUserId) + '/trusted-device', { allow: nextAllow });
         if (res && res.success) {
           this.$message.success('{{ i18n "trustedDevice.title" }}: ' + (nextAllow ? 'ON' : 'OFF'));
+          await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
+        }
+      },
+      async toggleSubResellerTwoFactor(record) {
+        if (!record || !record.ownerUserId) return;
+        const nextReq = !record.twoFactorRequired;
+        const res = await this.postJson('/panel/api/wallet/sub-resellers/' + Number(record.ownerUserId) + '/two-factor-required', { required: nextReq });
+        if (res && res.success) {
+          this.$message.success('2FA Required: ' + (nextReq ? 'ON' : 'OFF'));
+          await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
+        }
+      },
+      async toggleSubResellerTelegram(record) {
+        if (!record || !record.ownerUserId) return;
+        const nextAllow = !record.telegramAllowed;
+        const res = await this.postJson('/panel/api/wallet/sub-resellers/' + Number(record.ownerUserId) + '/telegram', { allow: nextAllow });
+        if (res && res.success) {
+          this.$message.success('Telegram: ' + (nextAllow ? 'ON' : 'OFF'));
           await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
         }
       },
