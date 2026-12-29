@@ -722,6 +722,9 @@
             <div class="wl-field">
               <a-checkbox v-model="policyForm.canCreateResellers">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
             </div>
+            <div class="wl-field">
+              <a-checkbox v-model="policyForm.allowTrustedDevice">{{ i18n "trustedDevice.title" }}</a-checkbox>
+            </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
               <div class="wl-field">
                 <label class="wl-label">{{ i18n "pages.subReseller.maxSubResellers" }} (0 = ∞)</label>
@@ -882,6 +885,9 @@
                 [[ fmtShortWithCur(toMinorUnits(subForm.initialAmount, subFormCurrency), subFormCurrency) ]]
                 <span v-if="subFormExceedsParent"> — {{ i18n "pages.wallet.insufficientResellerBalance" }} ([[ fmtShortWithCur(subParentBalance, subFormCurrency) ]])</span>
               </div>
+            </div>
+            <div class="wl-field">
+              <a-checkbox v-model="subForm.allowTrustedDevice">{{ i18n "trustedDevice.title" }}</a-checkbox>
             </div>
             <a-button type="primary" block style="margin-top:auto;" @click="createSubReseller">{{ i18n "pages.wallet.save" }}</a-button>
           </div>
@@ -1328,10 +1334,10 @@
       trashedSubResellers: [],
       subAuditRows: [],
       trashRefundMap: {},
-      subForm: { parentUserId: undefined, childUserId: undefined, newUsername: '', newPassword: '', groupIds: [], groupIdsText: '', maxClients: 0, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', initialAmount: 0, initialCurrency: '' },
+      subForm: { parentUserId: undefined, childUserId: undefined, newUsername: '', newPassword: '', groupIds: [], groupIdsText: '', maxClients: 0, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', allowTrustedDevice: false, initialAmount: 0, initialCurrency: '' },
       transferForm: { parentUserId: undefined, childId: undefined, amount: 0, durationValue: 30, durationUnit: 'day', durationDays: 30 },
       transferSavedMsg: '',
-      policyForm: { ownerId: undefined, canCreateResellers: true, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', allowedGroupIds: [] },
+      policyForm: { ownerId: undefined, canCreateResellers: true, allowTrustedDevice: false, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', allowedGroupIds: [] },
       policySaving: false,
       policySavedMsg: '',
       ownerOverviewColumns: [
@@ -1711,6 +1717,7 @@
         const u = (this.ownerOptions || []).find(x => Number(x.id) === Number(uid));
         if (!u) {
           this.policyForm.canCreateResellers = false;
+          this.policyForm.allowTrustedDevice = false;
           this.policyForm.maxSubResellers = 0;
           this.policyForm.maxResellerDepth = 1;
           this.policyForm.maxDownloadValue = 0;
@@ -1725,6 +1732,7 @@
         const dMbps = dk > 0 && dk % 1000 === 0;
         const uMbps = uk > 0 && uk % 1000 === 0;
         this.policyForm.canCreateResellers = !!u.canCreateResellers;
+        this.policyForm.allowTrustedDevice = !!u.allowTrustedDevice;
         this.policyForm.maxSubResellers = Number(u.maxSubResellers) || 0;
         this.policyForm.maxResellerDepth = Number(u.maxResellerDepth) || 0;
         this.policyForm.maxDownloadValue = dMbps ? dk / 1000 : dk;
@@ -1865,6 +1873,7 @@
           maxClients: Number(this.subForm.maxClients) || 0,
           maxDownloadKbps: this.speedToKbps(this.subForm.maxDownloadValue, this.subForm.downUnit),
           maxUploadKbps: this.speedToKbps(this.subForm.maxUploadValue, this.subForm.upUnit),
+          allowTrustedDevice: !!this.subForm.allowTrustedDevice,
         };
         if (this.isPanelOwner && this.subForm.parentUserId) {
           payload.parentUserId = Number(this.subForm.parentUserId);
@@ -2000,6 +2009,7 @@
         try {
           const payload = {
             canCreateResellers: !!this.policyForm.canCreateResellers,
+            allowTrustedDevice: !!this.policyForm.allowTrustedDevice,
             maxSubResellers: Number(this.policyForm.maxSubResellers) || 0,
             maxResellerDepth: Number(this.policyForm.maxResellerDepth) || 0,
             maxDownloadKbps: this.speedToKbps(this.policyForm.maxDownloadValue, this.policyForm.downUnit),

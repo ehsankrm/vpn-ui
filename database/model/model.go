@@ -128,6 +128,9 @@ type User struct {
 	TwoFactorToken  string `json:"-"`
 	// Set by the representative's manager; enrollment remains personal.
 	TwoFactorRequired bool `json:"twoFactorRequired" gorm:"default:0"`
+	// AllowTrustedDevice lets the panel owner or parent reseller explicitly grant
+	// Trusted Devices access to a reseller or sub-reseller account.
+	AllowTrustedDevice bool `json:"allowTrustedDevice" gorm:"not null;default:0"`
 }
 
 // NeedsTwoFactorEnrollment restricts a representative to account security until

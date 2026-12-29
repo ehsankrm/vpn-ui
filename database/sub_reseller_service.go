@@ -32,6 +32,7 @@ type ResellerPolicyInput struct {
 	MaxDownloadKbps    int64
 	MaxUploadKbps      int64
 	AllowedGroupIDs    []int
+	AllowTrustedDevice *bool
 	ActorUserID        int
 	Now                time.Time
 }
@@ -161,6 +162,11 @@ func ConfigureResellerPolicy(db *gorm.DB, in ResellerPolicyInput) (*model.OwnerW
 		if err := syncRepresentativeGroupsTx(tx, in.OwnerUserID, in.AllowedGroupIDs); err != nil {
 			return err
 		}
+		if in.AllowTrustedDevice != nil && tx.Migrator().HasTable(&model.User{}) && tx.Migrator().HasColumn(&model.User{}, "allow_trusted_device") {
+			if err := tx.Model(&model.User{}).Where("id = ?", in.OwnerUserID).Update("allow_trusted_device", *in.AllowTrustedDevice).Error; err != nil {
+				return err
+			}
+		}
 		return recordResellerAuditTx(tx, in.ActorUserID, w.ParentUserID, w.OwnerUserID, "updated", 0, map[string]any{
 			"canCreateResellers": w.CanCreateResellers,
 			"maxSubResellers":    w.MaxSubResellers,
@@ -177,15 +183,16 @@ func ConfigureResellerPolicy(db *gorm.DB, in ResellerPolicyInput) (*model.OwnerW
 }
 
 type CreateSubResellerInput struct {
-	ParentUserID    int
-	ChildUserID     int
-	AllowedGroupIDs []int
-	MaxDownloadKbps int64
-	MaxUploadKbps   int64
-	MaxClients      int
-	ActorUserID     int
-	ActorIsOwner    bool
-	Now             time.Time
+	ParentUserID       int
+	ChildUserID        int
+	AllowedGroupIDs    []int
+	MaxDownloadKbps    int64
+	MaxUploadKbps      int64
+	MaxClients         int
+	AllowTrustedDevice bool
+	ActorUserID        int
+	ActorIsOwner       bool
+	Now                time.Time
 }
 
 // CreateSubReseller creates a child OwnerWallet enforcing strict non-escalation rules.
@@ -250,6 +257,20 @@ func CreateSubReseller(db *gorm.DB, in CreateSubResellerInput) (*model.OwnerWall
 		}
 		if err := syncRepresentativeGroupsTx(tx, in.ChildUserID, in.AllowedGroupIDs); err != nil {
 			return err
+		}
+		if in.AllowTrustedDevice && tx.Migrator().HasTable(&model.User{}) && tx.Migrator().HasColumn(&model.User{}, "allow_trusted_device") {
+			grantAllowed := in.ActorIsOwner
+			if !grantAllowed {
+				var parentUser model.User
+				if err := tx.Select("allow_trusted_device").First(&parentUser, in.ParentUserID).Error; err == nil {
+					grantAllowed = parentUser.AllowTrustedDevice
+				}
+			}
+			if grantAllowed {
+				if err := tx.Model(&model.User{}).Where("id = ?", in.ChildUserID).Update("allow_trusted_device", true).Error; err != nil {
+					return err
+				}
+			}
 		}
 		return recordResellerAuditTx(tx, in.ActorUserID, in.ParentUserID, in.ChildUserID, "created", 0, map[string]any{
 			"depth":           newDepth,

@@ -28,6 +28,7 @@ func registerSubResellerRoutes(w *gin.RouterGroup) {
 	v.GET("", listSubResellersHandler)
 	v.POST("", createSubResellerHandler)
 	v.POST("/:childId/transfer", transferSubResellerCreditHandler)
+	v.POST("/:childId/trusted-device", setSubResellerTrustedDeviceHandler)
 	v.POST("/:childId/trash", trashSubResellerHandler)
 	v.GET("/trash", listTrashedSubResellersHandler)
 	v.POST("/trash/:trashId/restore", restoreSubResellerHandler)
@@ -41,6 +42,7 @@ type resellerPolicyForm struct {
 	MaxDownloadKbps    int64 `json:"maxDownloadKbps" form:"maxDownloadKbps"`
 	MaxUploadKbps      int64 `json:"maxUploadKbps" form:"maxUploadKbps"`
 	AllowedGroupIDs    []int `json:"allowedGroupIds" form:"allowedGroupIds"`
+	AllowTrustedDevice *bool `json:"allowTrustedDevice" form:"allowTrustedDevice"`
 }
 
 func configureResellerPolicyHandler(c *gin.Context) {
@@ -68,6 +70,7 @@ func configureResellerPolicyHandler(c *gin.Context) {
 		MaxDownloadKbps:    f.MaxDownloadKbps,
 		MaxUploadKbps:      f.MaxUploadKbps,
 		AllowedGroupIDs:    f.AllowedGroupIDs,
+		AllowTrustedDevice: f.AllowTrustedDevice,
 		ActorUserID:        caller.Id,
 	})
 	jsonObj(c, w, err)
@@ -113,10 +116,20 @@ func listSubResellersHandler(c *gin.Context) {
 	}
 	names := loadUsernamesMap(db)
 	ownerIDs := loadPanelOwnerIDs(db)
+	trustedMap := map[int]bool{}
+	if db.Migrator().HasColumn(&model.User{}, "allow_trusted_device") {
+		var tUsers []model.User
+		if err := db.Select("id, allow_trusted_device").Find(&tUsers).Error; err == nil {
+			for _, u := range tUsers {
+				trustedMap[u.Id] = u.AllowTrustedDevice
+			}
+		}
+	}
 	type subResellerRow struct {
 		model.OwnerWallet
-		OwnerUsername  string `json:"ownerUsername"`
-		ParentUsername string `json:"parentUsername"`
+		OwnerUsername      string `json:"ownerUsername"`
+		ParentUsername     string `json:"parentUsername"`
+		AllowTrustedDevice bool   `json:"allowTrustedDevice"`
 	}
 	out := make([]subResellerRow, 0, len(rows))
 	for _, r := range rows {
@@ -124,23 +137,25 @@ func listSubResellersHandler(c *gin.Context) {
 			continue
 		}
 		out = append(out, subResellerRow{
-			OwnerWallet:    r,
-			OwnerUsername:  names[r.OwnerUserID],
-			ParentUsername: names[r.ParentUserID],
+			OwnerWallet:        r,
+			OwnerUsername:      names[r.OwnerUserID],
+			ParentUsername:     names[r.ParentUserID],
+			AllowTrustedDevice: trustedMap[r.OwnerUserID],
 		})
 	}
 	jsonObj(c, out, nil)
 }
 
 type createSubResellerForm struct {
-	ChildUserID     int    `json:"childUserId" form:"childUserId"`
-	NewUsername     string `json:"newUsername" form:"newUsername"`
-	NewPassword     string `json:"newPassword" form:"newPassword"`
-	AllowedGroupIDs []int  `json:"allowedGroupIds" form:"allowedGroupIds"`
-	MaxDownloadKbps int64  `json:"maxDownloadKbps" form:"maxDownloadKbps"`
-	MaxUploadKbps   int64  `json:"maxUploadKbps" form:"maxUploadKbps"`
-	MaxClients      int    `json:"maxClients" form:"maxClients"`
-	ParentUserID    int    `json:"parentUserId" form:"parentUserId"`
+	ChildUserID        int    `json:"childUserId" form:"childUserId"`
+	NewUsername        string `json:"newUsername" form:"newUsername"`
+	NewPassword        string `json:"newPassword" form:"newPassword"`
+	AllowedGroupIDs    []int  `json:"allowedGroupIds" form:"allowedGroupIds"`
+	MaxDownloadKbps    int64  `json:"maxDownloadKbps" form:"maxDownloadKbps"`
+	MaxUploadKbps      int64  `json:"maxUploadKbps" form:"maxUploadKbps"`
+	MaxClients         int    `json:"maxClients" form:"maxClients"`
+	AllowTrustedDevice bool   `json:"allowTrustedDevice" form:"allowTrustedDevice"`
+	ParentUserID       int    `json:"parentUserId" form:"parentUserId"`
 }
 
 func isSubResellerFeatureEnabled(db *gorm.DB) bool {
@@ -242,14 +257,15 @@ func createSubResellerHandler(c *gin.Context) {
 		createdUserID = newUser.Id
 	}
 	child, err := database.CreateSubReseller(db, database.CreateSubResellerInput{
-		ParentUserID:    parentID,
-		ChildUserID:     f.ChildUserID,
-		AllowedGroupIDs: f.AllowedGroupIDs,
-		MaxDownloadKbps: f.MaxDownloadKbps,
-		MaxUploadKbps:   f.MaxUploadKbps,
-		MaxClients:      f.MaxClients,
-		ActorUserID:     caller.Id,
-		ActorIsOwner:    isWalletSuperAdmin(caller),
+		ParentUserID:       parentID,
+		ChildUserID:        f.ChildUserID,
+		AllowedGroupIDs:    f.AllowedGroupIDs,
+		MaxDownloadKbps:    f.MaxDownloadKbps,
+		MaxUploadKbps:      f.MaxUploadKbps,
+		MaxClients:         f.MaxClients,
+		AllowTrustedDevice: f.AllowTrustedDevice,
+		ActorUserID:        caller.Id,
+		ActorIsOwner:       isWalletSuperAdmin(caller),
 	})
 	if err != nil {
 		if createdUserID > 0 {
@@ -261,6 +277,44 @@ func createSubResellerHandler(c *gin.Context) {
 		}
 	}
 	jsonObj(c, child, err)
+}
+
+func setSubResellerTrustedDeviceHandler(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	childID, err := strconv.Atoi(c.Param("childId"))
+	if err != nil || childID <= 0 {
+		jsonObj(c, nil, database.ErrWalletInvalidInput)
+		return
+	}
+	var req struct {
+		Allow bool `json:"allow" form:"allow"`
+	}
+	if err := c.ShouldBind(&req); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	caller := session.GetLoginUser(c)
+	isOwner := isWalletSuperAdmin(caller)
+	if !isOwner {
+		var childWallet model.OwnerWallet
+		if err := db.Select("parent_user_id").Where("owner_user_id = ?", childID).First(&childWallet).Error; err != nil || childWallet.ParentUserID != caller.Id {
+			c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: I18nWeb(c, "pages.admins.ownerOnly")})
+			return
+		}
+		if req.Allow && !caller.AllowTrustedDevice {
+			c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: "Trusted Devices is not enabled for your account"})
+			return
+		}
+	}
+	if err := db.Model(&model.User{}).Where("id = ?", childID).Update("allow_trusted_device", req.Allow).Error; err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	jsonObj(c, gin.H{"childId": childID, "allowTrustedDevice": req.Allow}, nil)
 }
 
 type transferCreditForm struct {
