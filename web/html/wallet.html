@@ -1642,6 +1642,25 @@
         this.subForm.maxUploadValue = uMbps ? pu / 1000 : pu;
         this.subForm.upUnit = (uMbps || pu === 0) ? 'mbps' : 'kbps';
       },
+      async refreshLiveBalances() {
+        if (document.hidden || this._liveRefreshPending) return;
+        this._liveRefreshPending = true;
+        try {
+          const [dashP, ownersP] = await Promise.allSettled([
+            HttpUtil.get('/panel/api/wallet/dashboard'),
+            HttpUtil.get('/panel/api/wallet/owners'),
+          ]);
+          const dashRes = dashP.status === 'fulfilled' ? dashP.value : null;
+          if (dashRes && dashRes.success && dashRes.obj) {
+            this.dashboard = dashRes.obj;
+          }
+          const ownersRes = ownersP.status === 'fulfilled' ? ownersP.value : null;
+          if (ownersRes && ownersRes.success && Array.isArray(ownersRes.obj)) {
+            this.ownerOptions = ownersRes.obj;
+          }
+        } catch (e) { /* best-effort background refresh */ }
+        finally { this._liveRefreshPending = false; }
+      },
       async loadAll() {
         this.loading = true;
         try {
@@ -2376,6 +2395,13 @@
     },
     mounted() {
       this.loadAll();
+      this._liveRefreshTimer = setInterval(() => this.refreshLiveBalances(), 5000);
+    },
+    beforeDestroy() {
+      if (this._liveRefreshTimer) {
+        clearInterval(this._liveRefreshTimer);
+        this._liveRefreshTimer = null;
+      }
     }
   });
 </script>

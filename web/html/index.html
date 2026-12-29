@@ -3846,8 +3846,14 @@
       this.stopPolling();
       clearInterval(this.userStatsTimer);
       clearInterval(this.coreStatusesTimer);
+      clearInterval(this.walletRefreshTimer);
     },
     async mounted() {
+      {{ if not .perms.panelOwner }}
+      this.walletRefreshTimer = setInterval(() => {
+        if (!document.hidden) this.fetchWalletSummary();
+      }, 5000);
+      {{ end }}
       if (window.location.protocol !== "https:" && !SecAlertDismissal.isDismissed()) {
         this.showAlert = true;
       }
