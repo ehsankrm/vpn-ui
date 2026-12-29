@@ -555,6 +555,11 @@
           </a-row>
           <a-form-item label='{{ i18n "quotaDash.groups" }}'>
             <div v-if="quotaCreateAvailableGroups.length" style="max-height:140px;overflow-y:auto;border:1px solid var(--border,#2c3950);border-radius:8px;padding:8px;">
+              <div style="padding-bottom:6px;margin-bottom:6px;border-bottom:1px solid rgba(255,255,255,0.08);">
+                <a-checkbox :checked="quotaAllGroupsSelected" :indeterminate="quotaSomeGroupsSelected" @change="toggleQuotaSelectAllGroups">
+                  {{ i18n "pages.clients.selectAll" }}
+                </a-checkbox>
+              </div>
               <a-checkbox-group v-model="quotaCreate.groupIds" style="display:flex;flex-wrap:wrap;gap:8px;">
                 <a-checkbox v-for="g in quotaCreateAvailableGroups" :key="'qc-grp-' + g.id" :value="g.id">
                   [[ g.name ]] (#[[ g.id ]])
@@ -665,6 +670,19 @@
         const allowed = new Set(owner.groupIds.map(Number));
         return (this.allGroups || []).filter(g => allowed.has(Number(g.id)));
       },
+      quotaAllGroupsSelected() {
+        const avail = this.quotaCreateAvailableGroups || [];
+        if (!avail.length) return false;
+        const selected = new Set((this.quotaCreate.groupIds || []).map(Number));
+        return avail.every(g => selected.has(Number(g.id)));
+      },
+      quotaSomeGroupsSelected() {
+        const avail = this.quotaCreateAvailableGroups || [];
+        if (!avail.length) return false;
+        const selected = new Set((this.quotaCreate.groupIds || []).map(Number));
+        const count = avail.filter(g => selected.has(Number(g.id))).length;
+        return count > 0 && count < avail.length;
+      },
     },
     methods: {
  async deleteRole(role) { const msg = await HttpUtil.post("/panel/resellers/roles/delete/" + role.id); if (msg && msg.success) await resellerModal.loadRoles(); },
@@ -761,12 +779,14 @@
         return ids.map(id => byId[Number(id)] || ('#' + id)).join(', ');
       },
       onQuotaOwnerChange() {
-        const owner = (this.resellers || []).find(r => Number(r.id) === Number(this.quotaCreate.ownerUserId));
-        if (!owner || !Array.isArray(owner.groupIds) || !owner.groupIds.length) {
+        this.quotaCreate.groupIds = [];
+      },
+      toggleQuotaSelectAllGroups(e) {
+        if (e && e.target && e.target.checked) {
+          this.quotaCreate.groupIds = (this.quotaCreateAvailableGroups || []).map(g => Number(g.id));
+        } else {
           this.quotaCreate.groupIds = [];
-          return;
         }
-        this.quotaCreate.groupIds = owner.groupIds.map(Number);
       },
       openCreateQuota() {
         this.quotaCreate.ownerUserId = (this.resellers && this.resellers.length) ? this.resellers[0].id : undefined;
