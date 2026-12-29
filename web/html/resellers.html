@@ -32,11 +32,12 @@
                     <h4 style="margin:0;font-size:14px;font-weight:700;color:var(--text,#eef3f9);">1. {{ i18n "pages.subReseller.policyTitle" }}</h4>
                     <div>
                       <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.wallet.resellerLabel" }}</div>
-                      <div style="display:flex;gap:8px;align-items:center;">
-                        <a-select v-model="subPolicyForm.ownerId" @change="onSubPolicyOwnerChange" allow-clear show-search option-filter-prop="children" style="flex:1;">
+                      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                        <a-select v-model="subPolicyForm.ownerId" @change="onSubPolicyOwnerChange" allow-clear show-search option-filter-prop="children" style="flex:1;min-width:140px;">
                           <a-select-option v-for="u in subOwnerOptions" :key="'rspol-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
                         </a-select>
                         <a-button icon="edit" :disabled="!subPolicyForm.ownerId" @click="openRenameSubReseller">{{ i18n "edit" }}</a-button>
+                        <a-button type="primary" icon="plus" @click="openAdd()">{{ i18n "pages.resellers.add" }}</a-button>
                       </div>
                     </div>
                     <div>
@@ -1575,9 +1576,11 @@
         this[formKey][fieldKey] = all;
       },
       onSubPolicyOwnerChange(uid) {
-        const row = (this.subResellers || []).find(x => Number(x.ownerUserId) === Number(uid));
+        const numId = Number(uid);
+        const row = (this.subResellers || []).find(x => Number(x.ownerUserId) === numId);
+        const legacy = (this.resellers || []).find(x => Number(x.id) === numId);
         this.subPolicyForm.newPassword = '';
-        if (!row) {
+        if (!row && !legacy) {
           this.subPolicyForm.username = '';
           this.subPolicyForm.nickname = '';
           this.subPolicyForm.canCreateResellers = false;
@@ -1594,24 +1597,26 @@
           this.subPolicyForm.allowedGroupIds = [];
           return;
         }
-        const dk = Number(row.maxDownloadKbps) || 0;
-        const uk = Number(row.maxUploadKbps) || 0;
+        const dk = row ? (Number(row.maxDownloadKbps) || 0) : 0;
+        const uk = row ? (Number(row.maxUploadKbps) || 0) : 0;
         const dUnit = (dk > 0 && dk % 1000000 === 0) ? 'gbps' : ((dk > 0 && dk % 1000 === 0) ? 'mbps' : (dk > 0 ? 'kbps' : 'mbps'));
         const uUnit = (uk > 0 && uk % 1000000 === 0) ? 'gbps' : ((uk > 0 && uk % 1000 === 0) ? 'mbps' : (uk > 0 ? 'kbps' : 'mbps'));
-        this.subPolicyForm.username = row.ownerUsername || '';
-        this.subPolicyForm.nickname = row.ownerNickname || '';
-        this.subPolicyForm.canCreateResellers = !!row.canCreateResellers;
-        this.subPolicyForm.allowTrustedDevice = !!row.allowTrustedDevice;
-        this.subPolicyForm.telegramAllowed = !!row.telegramAllowed;
-        this.subPolicyForm.allowActivity = !!row.allowActivity;
-        this.subPolicyForm.allowClientActivity = !!row.allowClientActivity;
-        this.subPolicyForm.maxSubResellers = Number(row.maxSubResellers) || 0;
-        this.subPolicyForm.maxResellerDepth = Number(row.maxResellerDepth) || 0;
+        const srGroups = row && Array.isArray(row.allowedGroupIds) ? row.allowedGroupIds.map(Number) : [];
+        const legGroups = legacy && Array.isArray(legacy.groupIds) ? legacy.groupIds.map(Number) : [];
+        this.subPolicyForm.username = (row && row.ownerUsername) || (legacy && legacy.username) || '';
+        this.subPolicyForm.nickname = (row && row.ownerNickname) || (legacy && legacy.nickname) || '';
+        this.subPolicyForm.canCreateResellers = !!(row && row.canCreateResellers);
+        this.subPolicyForm.allowTrustedDevice = !!((row && row.allowTrustedDevice) || (legacy && legacy.allowTrustedDevice));
+        this.subPolicyForm.telegramAllowed = !!(row && row.telegramAllowed);
+        this.subPolicyForm.allowActivity = !!((row && row.allowActivity) || (legacy && legacy.allowActivity));
+        this.subPolicyForm.allowClientActivity = !!((row && row.allowClientActivity) || (legacy && legacy.allowClientActivity));
+        this.subPolicyForm.maxSubResellers = row ? (Number(row.maxSubResellers) || 0) : 0;
+        this.subPolicyForm.maxResellerDepth = row ? (Number(row.maxResellerDepth) || 0) : 1;
         this.subPolicyForm.downUnit = dUnit;
         this.subPolicyForm.upUnit = uUnit;
         this.subPolicyForm.maxDownloadMbps = dUnit === 'gbps' ? dk / 1000000 : (dUnit === 'mbps' ? dk / 1000 : dk);
         this.subPolicyForm.maxUploadMbps = uUnit === 'gbps' ? uk / 1000000 : (uUnit === 'mbps' ? uk / 1000 : uk);
-        this.subPolicyForm.allowedGroupIds = Array.isArray(row.allowedGroupIds) ? row.allowedGroupIds.map(Number) : [];
+        this.subPolicyForm.allowedGroupIds = srGroups.length > 0 ? srGroups : legGroups;
       },
       openRenameSubReseller() {
         const oid = Number(this.subPolicyForm.ownerId);

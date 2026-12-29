@@ -1102,8 +1102,10 @@ type ResellerView struct {
 	MinAddGB            int  `json:"minAddGb"`
 	AllowOverview       bool `json:"allowOverview"`
 	AllowOverviewManage bool `json:"allowOverviewManage"`
-	AllowFreezeClient   bool `json:"allowFreezeClient"`
+	AllowFreezeClient    bool `json:"allowFreezeClient"`
+	AllowActivity        bool `json:"allowActivity"`
 	AllowClientActivity  bool `json:"allowClientActivity"`
+	AllowTrustedDevice   bool `json:"allowTrustedDevice"`
 	AllowServerResources bool `json:"allowServerResources"`
 
 	InboundIds  []int `json:"inboundIds"`
@@ -1251,7 +1253,9 @@ func (s *ResellerService) GetResellers(caller *model.User) ([]ResellerView, erro
 			AllowOverview:        p.AllowOverview,
 			AllowOverviewManage:  p.AllowOverviewManage,
 			AllowFreezeClient:    u.AllowFreezeClient,
+			AllowActivity:        u.AllowActivity,
 			AllowClientActivity:  u.AllowClientActivity,
+			AllowTrustedDevice:   u.AllowTrustedDevice,
 			AllowServerResources: u.AllowServerResources,
 			InboundIds:           gs,
 			GroupIDs:             groupIDs,
