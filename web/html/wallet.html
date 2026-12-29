@@ -771,10 +771,9 @@
             <a-button size="small" icon="reload" @click="loadSubResellers"></a-button>
           </div>
         </div>
-        <div class="wl-section-grid" style="grid-template-columns:minmax(280px,520px);margin-bottom:4px;align-items:stretch;">
-          <!-- Transfer Credit -->
-          <div class="wl-subcard" style="height:100%;">
-            <h4>{{ i18n "pages.subReseller.transferCredit" }}</h4>
+        <div style="display:flex;flex-wrap:wrap;gap:14px;margin-bottom:4px;align-items:stretch;">
+          <!-- Transfer Credit Form (left ~40%) -->
+          <div class="wl-subcard" style="flex:1 1 320px;max-width:440px;">
             <div v-if="isPanelOwner" class="wl-field">
               <label class="wl-label">{{ i18n "pages.wallet.fromResellerLabel" }}</label>
               <a-select v-model="transferForm.parentUserId" @change="onTransferParentChange" allow-clear show-search option-filter-prop="children" :placeholder="selectPlaceholder" style="width:100%;">
@@ -828,6 +827,32 @@
               <a-icon type="check-circle" style="margin-inline-end:4px;"></a-icon>[[ transferSavedMsg ]]
             </div>
             <a-button type="primary" block style="margin-top:auto;" :disabled="transferExceedsBalance || !!transferCurrencyMismatch" @click="transferSubCredit">{{ i18n "pages.subReseller.transferCredit" }}</a-button>
+          </div>
+
+          <!-- Recent Transfers Table (right ~60%) -->
+          <div class="wl-subcard" style="flex:2 1 420px;min-width:0;display:flex;flex-direction:column;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+              <h4 style="margin:0;">{{ i18n "pages.subReseller.auditLog" }}</h4>
+              <span class="wl-tag wl-tag-teal" dir="ltr">[[ recentTransferRows.length ]]</span>
+            </div>
+            <a-table :data-source="recentTransferRows" :columns="recentTransferColumns" row-key="id" size="small" :pagination="{ pageSize: 6 }" :scroll="{ x: 520 }" style="flex:1;">
+              <template slot="rtRoute" slot-scope="text, record">
+                <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;" dir="ltr">
+                  <span class="wl-tag wl-tag-blue" style="font-size:10.5px;padding:1px 6px;">[[ record.parentUsername || ('#' + record.parentUserId) ]]</span>
+                  <span style="opacity:.65;font-size:11px;">→</span>
+                  <span class="wl-tag wl-tag-teal" style="font-size:10.5px;padding:1px 6px;">[[ record.targetUsername || ('#' + record.targetUserId) ]]</span>
+                </div>
+              </template>
+              <template slot="rtAmount" slot-scope="text, record">
+                <b style="color:#3ad3ba;direction:ltr;display:inline-block;font-variant-numeric:tabular-nums;">[[ fmtShortWithCur(record.amount, transferRowCurrency(record)) ]]</b>
+              </template>
+              <template slot="rtActor" slot-scope="text, record">
+                <span style="font-size:11.5px;opacity:.85;">[[ record.actorUsername || '—' ]]</span>
+              </template>
+              <template slot="rtTime" slot-scope="text, record">
+                <span dir="ltr" style="font-size:11.5px;opacity:.8;font-variant-numeric:tabular-nums;">[[ fmtUnix(record.createdAt) ]]</span>
+              </template>
+            </a-table>
           </div>
         </div>
       </div>
@@ -1166,6 +1191,12 @@
       trashRefundMap: {},
       subForm: { parentUserId: undefined, childUserId: undefined, newUsername: '', newPassword: '', groupIds: [], groupIdsText: '', maxClients: 0, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', allowTrustedDevice: false, initialAmount: 0, initialCurrency: '' },
       transferForm: { parentUserId: undefined, childId: undefined, amount: 0, durationValue: 30, durationUnit: 'day', durationDays: 30 },
+      recentTransferColumns: [
+        { title: '{{ i18n "pages.wallet.fromResellerLabel" }} → {{ i18n "pages.wallet.toSubResellerLabel" }}', key: 'rtRoute', scopedSlots: { customRender: 'rtRoute' }, width: 190 },
+        { title: '{{ i18n "pages.wallet.amount" }}', key: 'rtAmount', scopedSlots: { customRender: 'rtAmount' }, width: 120, align: 'center' },
+        { title: 'Actor', key: 'rtActor', scopedSlots: { customRender: 'rtActor' }, width: 95, align: 'center' },
+        { title: 'Time', key: 'rtTime', scopedSlots: { customRender: 'rtTime' }, width: 145, align: 'center' },
+      ],
       transferSavedMsg: '',
       policyForm: { ownerId: undefined, canCreateResellers: true, allowTrustedDevice: false, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', allowedGroupIds: [] },
       policySaving: false,
@@ -1350,6 +1381,10 @@
         if (!this.transferForm || !this.transferForm.parentUserId) return [];
         const pid = Number(this.transferForm.parentUserId);
         return list.filter(u => Number(u.parentUserId) === pid);
+      },
+      recentTransferRows() {
+        const rows = Array.isArray(this.subAuditRows) ? this.subAuditRows : [];
+        return rows.filter(r => r && r.eventType === 'transfer');
       },
       capacityPct() {
         const max = this.dashboard.wallet.maxClients || 0;
@@ -1671,6 +1706,16 @@
         } finally {
           this.loading = false;
         }
+      },
+      fmtUnix(ts) {
+        const n = Number(ts) || 0;
+        if (n <= 0) return '—';
+        return new Date(n * 1000).toLocaleString();
+      },
+      transferRowCurrency(record) {
+        const tid = Number(record && record.targetUserId);
+        const owner = (this.ownerOptions || []).find(u => Number(u.id) === tid);
+        return (owner && owner.currency) || this.globalCurrency || 'IRT';
       },
       async loadSubResellers() {
         const [r1, r2, r3] = await Promise.all([
