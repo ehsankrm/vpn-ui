@@ -46,16 +46,13 @@ func TestClientFreezeRequiresGrantAndOwnership(t *testing.T) {
 	}
 
 	f.ali.Permissions = model.PermBulkOperation
-	expect(f.ali, "bulkUpdateClients", "freeze", `"success":false`, f.aliEmail)
+	expect(f.ali, "bulkUpdateClients", "freeze", `"applied":1`, f.aliEmail)
+	expect(f.ali, "bulkUpdateClients", "unfreeze", `"applied":1`, f.aliEmail)
 	f.ali.Permissions = model.PermAccessInbounds
-	f.ali.AllowFreezeClient = true
 	expect(f.ali, "bulkUpdateClients", "freeze", `"success":false`, f.aliEmail, f.saraEmail)
 	expect(f.ali, "bulkUpdateClients", "freeze", `"applied":1`, f.aliEmail)
 	expect(f.ali, "bulkUpdateClients", "unfreeze", `"applied":1`, f.aliEmail)
 
-	expect(f.sara, "bulkPreview", "freeze", `"success":false`, f.saraEmail)
-	expect(f.sara, "bulkUpdateClients", "freeze", `"success":false`, f.saraEmail)
-	f.sara.AllowFreezeClient = true
 	expect(f.sara, "bulkPreview", "freeze", `"success":false`, f.aliEmail)
 	expect(f.sara, "bulkUpdateClients", "freeze", `"success":false`, f.aliEmail)
 	expect(f.sara, "bulkUpdateClients", "freeze", `"applied":1`, f.saraEmail)
@@ -117,14 +114,9 @@ func TestClientStatusWithPartialInboundGrants(t *testing.T) {
 	f.ali.Permissions = model.PermEditClient
 	for i, user := range []*model.User{f.ali, f.sara} {
 		account := accounts[i]
-		post(user, account.Email, "freeze", false)
-		post(user, account.Email, "disable", true)
-		check(account, false, false)
-		post(user, account.Email, "enable", true)
-		check(account, true, false)
-		user.AllowFreezeClient = true
 		post(user, accounts[1-i].Email, "freeze", false)
 		post(user, account.Email, "disable", true)
+		check(account, false, false)
 		post(user, account.Email, "enable", true)
 		check(account, true, false)
 		post(user, account.Email, "freeze", true)

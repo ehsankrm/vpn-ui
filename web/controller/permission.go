@@ -330,7 +330,7 @@ func authorizePermission(c *gin.Context, perm model.Permission) bool {
 }
 
 func canFreezeClients(user *model.User) bool {
-	return user != nil && user.Enable && (user.IsPanelOwner || user.IsSuperAdmin || user.AllowFreezeClient)
+	return user != nil && user.Enable
 }
 
 // requireSuperAdmin gates the escalation-class routes that no permission bit can
