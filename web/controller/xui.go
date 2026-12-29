@@ -61,6 +61,7 @@ func (a *XUIController) initRouter(g *gin.RouterGroup) {
 	g.GET("/activity/clientConnections", requireClientActivity, clientActivityPage)
 	g.GET("/activity/trash", activityPage("trash"))
 	g.GET("/activity/changes", activityPage("changes"))
+	g.GET("/activity/reseller-changes", activityPage("reseller-changes"))
 	g.GET("/activity/balancers", requirePanelOwner(), activityPage("balancers"))
 	g.GET("/activity/payments", requirePerm(model.PermAccessInbounds), activityPage("payments"))
 	g.GET("/activity/topups", activityPage("topups"))

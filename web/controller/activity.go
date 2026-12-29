@@ -51,6 +51,8 @@ func activityPage(mode string) gin.HandlerFunc {
 		titleKey := "pages.activity." + mode
 		if mode == "topup-requests" {
 			titleKey = "pages.activity.topupRequests"
+		} else if mode == "reseller-changes" {
+			titleKey = "pages.activity.resellerChanges"
 		}
 		html(c, "activity.html", titleKey, data)
 	}
@@ -782,6 +784,74 @@ func registerTopupActivityRoutes(g *gin.RouterGroup) {
 				ApprovedMode: r.ApprovedMode,
 				IsIncoming:   canReviewAll || r.OwnerUserID != user.Id,
 				At:           r.CreatedAt.UnixMilli(),
+			})
+		}
+		jsonObj(c, gin.H{"rows": rows, "more": more}, nil)
+	})
+
+	g.GET("/reseller-changes", func(c *gin.Context) {
+		db := database.GetDB()
+		if db == nil {
+			activityRows[struct{}](c, nil, errors.New("database unavailable"))
+			return
+		}
+		if !db.Migrator().HasTable(&model.ResellerAuditEvent{}) {
+			jsonObj(c, gin.H{"rows": []any{}, "more": false}, nil)
+			return
+		}
+		user := session.GetLoginUser(c)
+		canViewAll := canReviewAllTopupRequests(user)
+		q := db.Model(&model.ResellerAuditEvent{})
+		if !canViewAll {
+			if user == nil || !user.IsReseller || !user.AllowResellerActivity {
+				jsonObj(c, gin.H{"rows": []any{}, "more": false}, nil)
+				return
+			}
+			q = q.Where("actor_user_id = ? OR parent_user_id = ? OR target_user_id = ?", user.Id, user.Id, user.Id)
+		}
+		if before := activityBefore(c); before > 0 {
+			q = q.Where("id < ?", before)
+		}
+		const pageSize = 100
+		var events []model.ResellerAuditEvent
+		if err := q.Order("id DESC").Limit(pageSize + 1).Find(&events).Error; err != nil {
+			jsonObj(c, nil, err)
+			return
+		}
+		more := len(events) > pageSize
+		if more {
+			events = events[:pageSize]
+		}
+		names := loadUsernamesMap(db)
+		type resellerChangeRow struct {
+			ID      int64  `json:"id"`
+			Owner   string `json:"owner"`
+			Actor   string `json:"actor"`
+			Kind    string `json:"kind"`
+			Details string `json:"details"`
+			At      int64  `json:"at"`
+		}
+		rows := make([]resellerChangeRow, 0, len(events))
+		for _, ev := range events {
+			targetName := names[ev.TargetUserID]
+			if targetName == "" {
+				targetName = "—"
+			}
+			actorName := names[ev.ActorUserID]
+			if actorName == "" {
+				actorName = "—"
+			}
+			details := strings.TrimSpace(ev.DetailsJSON)
+			if details == "{}" {
+				details = ""
+			}
+			rows = append(rows, resellerChangeRow{
+				ID:      ev.ID,
+				Owner:   targetName,
+				Actor:   actorName,
+				Kind:    ev.EventType,
+				Details: details,
+				At:      ev.CreatedAt.UnixMilli(),
 			})
 		}
 		jsonObj(c, gin.H{"rows": rows, "more": more}, nil)

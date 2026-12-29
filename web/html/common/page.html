@@ -208,7 +208,7 @@
               {{ if or .perms.panelOwner .perms.viewResellerActivity }}
               <a-menu-item key="ar-trash"><a href="{{ .base_path }}panel/activity/trash">{{ i18n "pages.activity.trash" }}</a></a-menu-item>
               {{ end }}
-              <a-menu-item key="ar-changes"><a href="{{ .base_path }}panel/activity/changes">{{ i18n "pages.activity.resellerChanges" }}</a></a-menu-item>
+              <a-menu-item key="ar-changes"><a href="{{ .base_path }}panel/activity/reseller-changes">{{ i18n "pages.activity.resellerChanges" }}</a></a-menu-item>
               {{ if .perms.panelOwner }}
               <a-menu-divider></a-menu-divider>
               <a-menu-item key="ar-thresholds">

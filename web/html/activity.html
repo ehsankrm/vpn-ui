@@ -213,18 +213,18 @@
       <div class="panel-activity-table" :class="{ 'panel-trash-table': mode === 'trash' }" tabindex="0">
         <table v-if="rows.length">
           <thead><tr>
-            <th v-if="mode === 'logins' || mode === 'topups' || mode === 'topup-requests' || (mode === 'trash' && scope === 'manager')">{{ i18n "username" }}</th>
+            <th v-if="mode === 'logins' || mode === 'topups' || mode === 'topup-requests' || mode === 'reseller-changes' || (mode === 'trash' && scope === 'manager')">{{ i18n "username" }}</th>
             <th v-else>{{ i18n "pages.clients.email" }}</th>
             <th v-if="mode === 'logins'">IP</th>
             <th v-if="mode === 'logins'">{{ i18n "pages.activity.os" }}</th>
             <th v-if="['changes', 'renewals', 'payments'].includes(mode)">{{ i18n "pages.activity.clientOwner" }}</th>
-            <th v-if="['changes', 'renewals', 'payments', 'topups', 'topup-requests'].includes(mode)">{{ i18n "pages.activity.changedBy" }}</th>
+            <th v-if="['changes', 'reseller-changes', 'renewals', 'payments', 'topups', 'topup-requests'].includes(mode)">{{ i18n "pages.activity.changedBy" }}</th>
             <th v-if="mode === 'lowQuota'">{{ i18n "pages.activity.remainingQuota" }}</th>
             <th v-else-if="mode === 'lowValidity'">{{ i18n "pages.clients.expiry" }}</th>
             <th v-else-if="mode !== 'trash'">{{ i18n "pages.activity.event" }}</th>
             <th v-if="mode === 'topups' || mode === 'topup-requests'">{{ i18n "pages.activity.topupAmount" }}</th>
             <th v-if="mode === 'topups'">{{ i18n "pages.activity.topupBalanceAfter" }}</th>
-            <th v-if="mode === 'changes' || mode === 'renewals'">{{ i18n "pages.activity.fields" }}</th>
+            <th v-if="mode === 'changes' || mode === 'reseller-changes' || mode === 'renewals'">{{ i18n "pages.activity.fields" }}</th>
             <th v-if="mode === 'trash' && scope === 'manager'">{{ i18n "pages.clients.title" }}</th>
             <th v-if="!clientThreshold">{{ i18n "pages.activity.date" }}</th>
             <th v-if="mode === 'changes' && owner">{{ i18n "pages.activity.restoreHiddenChange" }}</th>
@@ -240,13 +240,13 @@
           <tbody>
             <tr v-for="row in rows" :key="row.id">
               <td dir="auto">
-                <span v-text="mode === 'trash' ? row.name : (mode === 'logins' ? row.username : (mode === 'topups' || mode === 'topup-requests' ? row.owner : row.email))"></span>
+                <span v-text="mode === 'trash' ? row.name : (mode === 'logins' ? row.username : (mode === 'topups' || mode === 'topup-requests' || mode === 'reseller-changes' ? row.owner : row.email))"></span>
                 <small v-if="row.comment" class="panel-activity-client-comment" v-text="row.comment"></small>
               </td>
               <td v-if="mode === 'logins'" dir="ltr" v-text="row.ip || '—'"></td>
               <td v-if="mode === 'logins'" v-text="row.os || '—'"></td>
               <td v-if="['changes', 'renewals', 'payments'].includes(mode)" dir="auto" v-text="row.owner || unknownClientOwner"></td>
-              <td v-if="['changes', 'renewals', 'payments', 'topups', 'topup-requests'].includes(mode)" dir="auto" v-text="row.actor || '—'"></td>
+              <td v-if="['changes', 'reseller-changes', 'renewals', 'payments', 'topups', 'topup-requests'].includes(mode)" dir="auto" v-text="row.actor || '—'"></td>
               <td v-if="mode === 'lowQuota'" v-text="quotaValue(row.remaining)"></td>
               <td v-else-if="mode === 'lowValidity'" :title="formatTime(row.expiryTime)" v-text="expiryRelative(row.expiryTime)"></td>
               <td v-else-if="mode !== 'trash'" v-text="mode === 'payments' && row.kind === 'updated' ? paymentExtension : (kinds[row.kind] || row.kind)"></td>
@@ -255,6 +255,7 @@
                 [[ formatTopupAmount(row.amount, row.currency) ]] <span v-if="row.durationDays" style="opacity:.7;font-weight:400;">([[ row.durationDays ]]d)</span>
               </td>
               <td v-if="mode === 'topups'" dir="ltr" v-text="formatTopupAmount(row.balanceAfter, row.currency)"></td>
+              <td v-if="mode === 'reseller-changes'" dir="ltr" style="font-size:12px;max-width:340px;white-space:pre-wrap;word-break:break-word;" v-text="row.details || '—'"></td>
               <td v-if="mode === 'changes' || mode === 'renewals'">
                 <details v-if="changeLines(row).length" class="panel-activity-detail-box">
                   <summary v-text="summary(row)"></summary>
