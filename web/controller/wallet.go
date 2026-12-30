@@ -34,12 +34,15 @@ func registerWalletRoutes(api *gin.RouterGroup) {
 	viewer.POST("/topup-requests/:id/approve", approveTopupRequestHandler)
 	viewer.POST("/topup-requests/:id/reject", rejectTopupRequestHandler)
 	viewer.POST("/owners/:ownerId/adjust", adjustOwnerWalletHandler)
+	viewer.POST("/owners/:ownerId/limits", updateOwnerWalletLimitsHandler)
 	viewer.POST("/preview-hold", previewWalletHoldHandler)
 	viewer.GET("/currency", getWalletCurrencyHandler)
 	viewer.GET("/owners", listWalletOwnersHandler)
 	viewer.GET("/groups", listWalletGroupsHandler)
 	viewer.GET("/owner-tier-prices", listOwnerTierPricesHandler)
 	viewer.POST("/owner-tier-prices", setOwnerTierPriceHandler)
+	viewer.GET("/reseller-tier-prices", listResellerTierPricesHandler)
+	viewer.POST("/reseller-tier-prices", setResellerTierPriceHandler)
 
 	// Super Admin / Panel Owner ONLY routes (explicit HTTP 403 Forbidden on negative tests).
 	admin := w.Group("", requireWalletSuperAdmin())
@@ -50,7 +53,6 @@ func registerWalletRoutes(api *gin.RouterGroup) {
 	admin.POST("/groups/:groupId/tier", assignGroupTierHandler)
 	admin.POST("/topup", topupWalletBatchHandler)
 	admin.POST("/batches/:id/cancel", cancelQueuedBatchHandler)
-	admin.POST("/owners/:ownerId/limits", updateOwnerWalletLimitsHandler)
 	registerSubResellerRoutes(w)
 }
 
@@ -499,6 +501,11 @@ func updateOwnerWalletLimitsHandler(c *gin.Context) {
 	ownerID, err := strconv.Atoi(c.Param("ownerId"))
 	if err != nil || ownerID <= 0 {
 		jsonObj(c, nil, database.ErrWalletInvalidInput)
+		return
+	}
+	caller := session.GetLoginUser(c)
+	if !canManageOwnerTierPrice(db, caller, ownerID) {
+		c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: I18nWeb(c, "pages.admins.ownerOnly")})
 		return
 	}
 	var f ownerLimitsForm
@@ -1065,6 +1072,155 @@ func setOwnerTierPriceHandler(c *gin.Context) {
 	jsonObj(c, row, err)
 }
 
+func listResellerTierPricesHandler(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	caller := session.GetLoginUser(c)
+	targetID := caller.Id
+	if raw := strings.TrimSpace(c.Query("resellerUserId")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 {
+			c.JSON(http.StatusBadRequest, entity.Msg{Success: false, Msg: "invalid resellerUserId"})
+			return
+		}
+		if n != caller.Id && !isWalletSuperAdmin(caller) {
+			c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: "forbidden"})
+			return
+		}
+		targetID = n
+	}
+	var rows []model.ResellerTierPrice
+	if db.Migrator().HasTable(&model.ResellerTierPrice{}) {
+		if err := db.Where("reseller_user_id = ?", targetID).Order("tier_id ASC").Find(&rows).Error; err != nil {
+			jsonObj(c, nil, err)
+			return
+		}
+	}
+	if rows == nil {
+		rows = []model.ResellerTierPrice{}
+	}
+	jsonObj(c, rows, nil)
+}
+
+func setResellerTierPriceHandler(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	caller := session.GetLoginUser(c)
+	if !isWalletSuperAdmin(caller) && !caller.AllowResellerMenu {
+		// Check OwnerWallet.CanCreateResellers for callers whose flag lives on wallet policy.
+		var w model.OwnerWallet
+		if err := db.Select("can_create_resellers").Where("owner_user_id = ?", caller.Id).First(&w).Error; err != nil || !w.CanCreateResellers {
+			c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: I18nWeb(c, "pages.admins.ownerOnly")})
+			return
+		}
+	}
+	var req struct {
+		ResellerUserID  int   `json:"resellerUserId" form:"resellerUserId"`
+		TierID          int   `json:"tierId" form:"tierId"`
+		PricePerGiB     int64 `json:"pricePerGib" form:"pricePerGib"`
+		MaxDownloadKbps int64 `json:"maxDownloadKbps" form:"maxDownloadKbps"`
+		MaxUploadKbps   int64 `json:"maxUploadKbps" form:"maxUploadKbps"`
+		MaxClients      int   `json:"maxClients" form:"maxClients"`
+		GroupIDs        []int `json:"groupIds" form:"groupIds"`
+	}
+	if err := c.ShouldBind(&req); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	targetID := caller.Id
+	if req.ResellerUserID > 0 && req.ResellerUserID != caller.Id {
+		if !isWalletSuperAdmin(caller) {
+			c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: "forbidden"})
+			return
+		}
+		targetID = req.ResellerUserID
+	}
+	if req.TierID <= 0 || req.PricePerGiB < 0 {
+		jsonObj(c, nil, database.ErrWalletInvalidInput)
+		return
+	}
+	var tier model.GroupTier
+	if err := db.Where("id = ?", req.TierID).First(&tier).Error; err != nil {
+		jsonObj(c, nil, database.ErrWalletTierNotFound)
+		return
+	}
+	// Filter groupIds strictly to groups assigned to the reseller (non-owners).
+	cleanGroups := []int{}
+	if len(req.GroupIDs) > 0 {
+		allowedSet := map[int]bool{}
+		if !isWalletSuperAdmin(caller) {
+			var w model.OwnerWallet
+			if err := db.Select("allowed_group_ids_json").Where("owner_user_id = ?", targetID).First(&w).Error; err == nil {
+				var allowed []int
+				_ = json.Unmarshal([]byte(w.AllowedGroupIDsJSON), &allowed)
+				for _, gid := range allowed {
+					allowedSet[gid] = true
+				}
+			}
+		}
+		seen := map[int]bool{}
+		for _, gid := range req.GroupIDs {
+			if gid <= 0 || seen[gid] {
+				continue
+			}
+			if !isWalletSuperAdmin(caller) && !allowedSet[gid] {
+				continue
+			}
+			seen[gid] = true
+			cleanGroups = append(cleanGroups, gid)
+		}
+	}
+	groupsJSON, _ := json.Marshal(cleanGroups)
+	maxDown := req.MaxDownloadKbps
+	if maxDown < 0 {
+		maxDown = 0
+	}
+	maxUp := req.MaxUploadKbps
+	if maxUp < 0 {
+		maxUp = 0
+	}
+	maxClients := req.MaxClients
+	if maxClients < 0 {
+		maxClients = 0
+	}
+	var row model.ResellerTierPrice
+	err := db.Where("reseller_user_id = ? AND tier_id = ?", targetID, req.TierID).First(&row).Error
+	if err == nil {
+		err = db.Model(&model.ResellerTierPrice{}).Where("id = ?", row.ID).Updates(map[string]any{
+			"price_per_gib":     req.PricePerGiB,
+			"max_download_kbps": maxDown,
+			"max_upload_kbps":   maxUp,
+			"max_clients":       maxClients,
+			"group_ids_json":    string(groupsJSON),
+			"updated_at":        time.Now(),
+		}).Error
+		row.PricePerGiB = req.PricePerGiB
+		row.MaxDownloadKbps = maxDown
+		row.MaxUploadKbps = maxUp
+		row.MaxClients = maxClients
+		row.GroupIDsJSON = string(groupsJSON)
+	} else if errors.Is(err, gorm.ErrRecordNotFound) {
+		row = model.ResellerTierPrice{
+			ResellerUserID:  targetID,
+			TierID:          req.TierID,
+			PricePerGiB:     req.PricePerGiB,
+			MaxDownloadKbps: maxDown,
+			MaxUploadKbps:   maxUp,
+			MaxClients:      maxClients,
+			GroupIDsJSON:    string(groupsJSON),
+			UpdatedAt:       time.Now(),
+		}
+		err = db.Create(&row).Error
+	}
+	jsonObj(c, row, err)
+}
+
 func listWalletOwnersHandler(c *gin.Context) {
 	db := database.GetDB()
 	if db == nil {
@@ -1184,6 +1340,14 @@ func listWalletOwnersHandler(c *gin.Context) {
 			customPriceByOwnerTier[fmt.Sprintf("%d:%d", ov.OwnerUserID, ov.TierID)] = ov.PricePerGiB
 		}
 	}
+	resellerSellingByParentTier := make(map[string]int64)
+	if db.Migrator().HasTable(&model.ResellerTierPrice{}) {
+		var rPrices []model.ResellerTierPrice
+		_ = db.Find(&rPrices).Error
+		for _, rp := range rPrices {
+			resellerSellingByParentTier[fmt.Sprintf("%d:%d", rp.ResellerUserID, rp.TierID)] = rp.PricePerGiB
+		}
+	}
 	out := make([]ownerOption, 0, len(users))
 	for _, u := range users {
 		w := walletByOwner[u.Id]
@@ -1224,6 +1388,10 @@ func listWalletOwnersHandler(c *gin.Context) {
 			effPrice := t.PricePerGiB
 			if ov, ok := customPriceByOwnerTier[fmt.Sprintf("%d:%d", u.Id, t.ID)]; ok && ov > 0 {
 				effPrice = ov
+			} else if w.ParentUserID > 0 {
+				if sp, ok := resellerSellingByParentTier[fmt.Sprintf("%d:%d", w.ParentUserID, t.ID)]; ok && sp > 0 {
+					effPrice = sp
+				}
 			}
 			var maxGib float64
 			if effPrice > 0 && w.AvailableBalance > 0 {

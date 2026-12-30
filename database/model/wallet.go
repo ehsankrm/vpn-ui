@@ -77,6 +77,26 @@ func (OwnerTierPrice) TableName() string {
 	return "owner_tier_prices"
 }
 
+// ResellerTierPrice stores a delegated reseller's default selling price and optional
+// caps for a GroupTier offered to their own sub-resellers.
+// It NEVER overrides the reseller's own upstream wholesale cost (which comes from
+// OwnerTierPrice for resellerUserID, or their parent's ResellerTierPrice, or GroupTier.PricePerGiB).
+type ResellerTierPrice struct {
+	ID              int       `gorm:"primaryKey;autoIncrement" json:"id"`
+	ResellerUserID  int       `gorm:"not null;uniqueIndex:ux_reseller_tier_price,priority:1;index" json:"resellerUserId"`
+	TierID          int       `gorm:"not null;uniqueIndex:ux_reseller_tier_price,priority:2;index" json:"tierId"`
+	PricePerGiB     int64     `gorm:"column:price_per_gib;not null;default:0" json:"pricePerGib"`
+	MaxDownloadKbps int64     `gorm:"not null;default:0" json:"maxDownloadKbps"`
+	MaxUploadKbps   int64     `gorm:"not null;default:0" json:"maxUploadKbps"`
+	MaxClients      int       `gorm:"not null;default:0" json:"maxClients"`
+	GroupIDsJSON    string    `gorm:"type:text;not null;default:'[]'" json:"groupIdsJson"`
+	UpdatedAt       time.Time `json:"updatedAt"`
+}
+
+func (ResellerTierPrice) TableName() string {
+	return "reseller_tier_prices"
+}
+
 // OwnerWallet stores integer wallet balances, spend/client caps, and sub-reseller tree policy per Admin/Reseller.
 type OwnerWallet struct {
 	ID                  int       `gorm:"primaryKey;autoIncrement" json:"id"`

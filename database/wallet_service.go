@@ -540,11 +540,27 @@ func resolveTiersFromGroupIDsForOwnerTx(tx *gorm.DB, ownerUserID int, groupIDs [
 		return nil, nil, 0, 0, 0, 0, ErrWalletTierNotFound
 	}
 	overrides := map[int]int64{}
-	if ownerUserID > 0 && tx.Migrator().HasTable(&model.OwnerTierPrice{}) {
-		var rows []model.OwnerTierPrice
-		if oErr := tx.Where("owner_user_id = ? AND tier_id IN ?", ownerUserID, tierIDs).Find(&rows).Error; oErr == nil {
-			for _, r := range rows {
-				overrides[r.TierID] = r.PricePerGiB
+	parentSelling := map[int]int64{}
+	if ownerUserID > 0 {
+		if tx.Migrator().HasTable(&model.OwnerTierPrice{}) {
+			var rows []model.OwnerTierPrice
+			if oErr := tx.Where("owner_user_id = ? AND tier_id IN ?", ownerUserID, tierIDs).Find(&rows).Error; oErr == nil {
+				for _, r := range rows {
+					overrides[r.TierID] = r.PricePerGiB
+				}
+			}
+		}
+		// Fallback to parent reseller's default selling price (ResellerTierPrice) for sub-resellers.
+		// The reseller's own ResellerTierPrice is NEVER applied to themselves — only to their children.
+		if tx.Migrator().HasTable(&model.OwnerWallet{}) && tx.Migrator().HasTable(&model.ResellerTierPrice{}) {
+			var ow model.OwnerWallet
+			if wErr := tx.Select("parent_user_id").Where("owner_user_id = ?", ownerUserID).First(&ow).Error; wErr == nil && ow.ParentUserID > 0 {
+				var pRows []model.ResellerTierPrice
+				if pErr := tx.Where("reseller_user_id = ? AND tier_id IN ?", ow.ParentUserID, tierIDs).Find(&pRows).Error; pErr == nil {
+					for _, pr := range pRows {
+						parentSelling[pr.TierID] = pr.PricePerGiB
+					}
+				}
 			}
 		}
 	}
@@ -555,6 +571,8 @@ func resolveTiersFromGroupIDsForOwnerTx(tx *gorm.DB, ownerUserID int, groupIDs [
 		effPrice := t.PricePerGiB
 		if customPrice, has := overrides[t.ID]; has && customPrice >= 0 {
 			effPrice = customPrice
+		} else if sellPrice, has := parentSelling[t.ID]; has && sellPrice >= 0 {
+			effPrice = sellPrice
 		}
 		priceMap[t.ID] = effPrice
 		if effPrice >= maxPrice {

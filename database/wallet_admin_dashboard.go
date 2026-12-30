@@ -424,6 +424,9 @@ type WalletTierSummary struct {
 	MaxPurchasableGiB   int64               `json:"maxPurchasableGib"`
 	ConsumedBytesTotal  int64               `json:"consumedBytesTotal"`
 	ConsumedSharePct    float64             `json:"consumedSharePct"`
+	UpstreamPricePerGiB int64               `json:"upstreamPricePerGib"`
+	SellingPricePerGiB  int64               `json:"sellingPricePerGib"`
+	HasSellingOverride  bool                `json:"hasSellingOverride"`
 }
 
 // WalletDashboardDTO is the full payload for the professional v1.1.6 wallet dashboard.
@@ -560,11 +563,52 @@ func GetWalletDashboard(db *gorm.DB, ownerUserID int, now time.Time) (*WalletDas
 			totalBytes += r.Bytes
 		}
 
+		ownerOverrides := map[int]int64{}
+		if tx.Migrator().HasTable(&model.OwnerTierPrice{}) {
+			var ovs []model.OwnerTierPrice
+			if err := tx.Where("owner_user_id = ?", ownerUserID).Find(&ovs).Error; err == nil {
+				for _, ov := range ovs {
+					ownerOverrides[ov.TierID] = ov.PricePerGiB
+				}
+			}
+		}
+		parentSelling := map[int]int64{}
+		ownSelling := map[int]int64{}
+		if tx.Migrator().HasTable(&model.ResellerTierPrice{}) {
+			if w.ParentUserID > 0 {
+				var pRows []model.ResellerTierPrice
+				if err := tx.Where("reseller_user_id = ?", w.ParentUserID).Find(&pRows).Error; err == nil {
+					for _, pr := range pRows {
+						parentSelling[pr.TierID] = pr.PricePerGiB
+					}
+				}
+			}
+			var sRows []model.ResellerTierPrice
+			if err := tx.Where("reseller_user_id = ?", ownerUserID).Find(&sRows).Error; err == nil {
+				for _, sr := range sRows {
+					ownSelling[sr.TierID] = sr.PricePerGiB
+				}
+			}
+		}
+
 		dto.Tiers = make([]WalletTierSummary, 0, len(tiers))
 		for _, t := range tiers {
+			upstreamPrice := t.PricePerGiB
+			if ov, ok := ownerOverrides[t.ID]; ok && ov >= 0 {
+				upstreamPrice = ov
+			} else if ps, ok := parentSelling[t.ID]; ok && ps >= 0 {
+				upstreamPrice = ps
+			}
+			sellingPrice := upstreamPrice
+			hasSell := false
+			if sp, ok := ownSelling[t.ID]; ok && sp >= 0 {
+				sellingPrice = sp
+				hasSell = true
+			}
+			t.PricePerGiB = upstreamPrice
 			var maxGiB int64
-			if t.PricePerGiB > 0 && w.AvailableBalance > 0 {
-				maxGiB = w.AvailableBalance / t.PricePerGiB
+			if upstreamPrice > 0 && w.AvailableBalance > 0 {
+				maxGiB = w.AvailableBalance / upstreamPrice
 			}
 			used := usageByTier[t.ID]
 			var share float64
@@ -572,12 +616,15 @@ func GetWalletDashboard(db *gorm.DB, ownerUserID int, now time.Time) (*WalletDas
 				share = float64(used*1000/totalBytes) / 10.0
 			}
 			dto.Tiers = append(dto.Tiers, WalletTierSummary{
-				GroupTier:          t,
-				Groups:             groupsByTier[t.ID],
-				ActiveClients:      clientsByTier[t.ID],
-				MaxPurchasableGiB:  maxGiB,
-				ConsumedBytesTotal: used,
-				ConsumedSharePct:   share,
+				GroupTier:           t,
+				Groups:              groupsByTier[t.ID],
+				ActiveClients:       clientsByTier[t.ID],
+				MaxPurchasableGiB:   maxGiB,
+				ConsumedBytesTotal:  used,
+				ConsumedSharePct:    share,
+				UpstreamPricePerGiB: upstreamPrice,
+				SellingPricePerGiB:  sellingPrice,
+				HasSellingOverride:  hasSell,
 			})
 		}
 

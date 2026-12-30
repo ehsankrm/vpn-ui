@@ -670,43 +670,268 @@
       </div>
 
       <div :style="!isPanelOwner ? { display: 'flex', flexDirection: 'column' } : {}">
-      <!-- Delegated Reseller Controls (branch-scoped) -->
-      <div v-if="!isPanelOwner && canManageCredits" class="bo-tile wl-card" :style="{ marginBottom: '16px', borderColor: 'rgba(58,211,186,0.45)', order: !isPanelOwner ? 2 : 0 }">
-        <div class="wl-header" style="margin-bottom:12px;">
+      <!-- Delegated Reseller Plans & Prices (own selling prices, directly below Append-Only Wallet Ledger) -->
+      <div v-if="!isPanelOwner && canManageCredits" class="bo-tile wl-card" :style="{ marginBottom: '16px', order: 2 }">
+        <div class="wl-header" style="margin-bottom:10px;">
           <div>
-            <h2 style="margin:0;font-size:16px;font-weight:700;">Custom Price per GiB (Sub-Resellers)</h2>
-            <p class="wl-sub">{{ i18n "pages.wallet.resellersLiveBalancesDesc" }}</p>
+            <h2 style="margin:0;font-size:16px;font-weight:700;">{{ i18n "pages.wallet.plansAndPrices" }}</h2>
+            <p class="wl-sub">Your selling prices for sub-resellers (your own credit is deducted at your upstream cost).</p>
           </div>
-          <a :href="(typeof basePath === 'string' && basePath ? basePath : '/') + 'panel/resellers'" style="font-size:12px;color:#3ad3ba;text-decoration:none;font-weight:600;">
-            {{ i18n "pages.resellers.title" }} &amp; {{ i18n "pages.subReseller.title" }} →
-          </a>
+          <span class="wl-tag wl-tag-teal">{{ i18n "pages.resellers.title" }}</span>
         </div>
-        <div class="wl-subcard">
-          <h4>Custom Price per GiB (Sub-Resellers)</h4>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;align-items:end;">
-            <div class="wl-field" style="margin-bottom:0;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px;">
+          <div v-for="tier in activeTiers" :key="'rs-plan-' + tier.id"
+            @click="toggleTier('rs-' + tier.id)"
+            style="cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:8px;padding:18px 12px;border:1px solid #2c3950;border-radius:14px;background:rgba(10,18,34,0.45);transition:border-color .15s ease;">
+            <svg v-if="tier.badgeKey === 'diamond'" width="48" height="48" viewBox="0 0 36 36" aria-hidden="true">
+              <defs><linearGradient id="wlDiamondRs" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#9beeff"/><stop offset="50%" stop-color="#22d3ee"/><stop offset="100%" stop-color="#0284c7"/></linearGradient></defs>
+              <circle cx="18" cy="18" r="17" fill="url(#wlDiamondRs)" stroke="#e0f9ff" stroke-width="1"/>
+              <polygon points="18,26 9,15 13,10 23,10 27,15" fill="#e0f9ff" opacity="0.95"/>
+              <polygon points="18,26 13.5,15 22.5,15" fill="#0369a1" opacity="0.35"/>
+              <line x1="9" y1="15" x2="27" y2="15" stroke="#0369a1" stroke-width="1.1"/>
+              <polyline points="13,10 13.5,15 18,10 22.5,15 23,10" fill="none" stroke="#0369a1" stroke-width="0.9" opacity="0.7"/>
+            </svg>
+            <svg v-else-if="tier.badgeKey === 'gold'" width="48" height="48" viewBox="0 0 36 36" aria-hidden="true">
+              <defs><linearGradient id="wlGoldRs" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ffd76a"/><stop offset="100%" stop-color="#d48806"/></linearGradient></defs>
+              <circle cx="18" cy="18" r="17" fill="url(#wlGoldRs)" stroke="#fff3c4" stroke-width="1"/>
+              <path d="M10 23l1.5-9 4.5 4 2-5 2 5 4.5-4L26 23H10z" fill="#3b2600"/>
+            </svg>
+            <svg v-else-if="tier.badgeKey === 'silver'" width="48" height="48" viewBox="0 0 36 36" aria-hidden="true">
+              <defs><linearGradient id="wlSilverRs" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#e2e8f0"/><stop offset="100%" stop-color="#64748b"/></linearGradient></defs>
+              <circle cx="18" cy="18" r="17" fill="url(#wlSilverRs)" stroke="#f8fafc" stroke-width="1"/>
+              <polygon points="18,9 26,13.5 26,22.5 18,27 10,22.5 10,13.5" fill="none" stroke="#1e293b" stroke-width="2"/>
+            </svg>
+            <svg v-else-if="tier.badgeKey === 'bronze'" width="48" height="48" viewBox="0 0 36 36" aria-hidden="true">
+              <defs><linearGradient id="wlBronzeRs" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f0a875"/><stop offset="100%" stop-color="#9a5023"/></linearGradient></defs>
+              <circle cx="18" cy="18" r="17" fill="url(#wlBronzeRs)" stroke="#ffd8bc" stroke-width="1"/>
+              <path d="M18 9l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9v-6l7-3z" fill="#3e1d08"/>
+            </svg>
+            <svg v-else-if="tier.badgeKey === 'eco_plus'" width="48" height="48" viewBox="0 0 36 36" aria-hidden="true">
+              <defs><linearGradient id="wlEcoPlusRs" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#a3e635"/><stop offset="100%" stop-color="#15803d"/></linearGradient></defs>
+              <circle cx="18" cy="18" r="17" fill="url(#wlEcoPlusRs)" stroke="#dcfce7" stroke-width="1"/>
+              <path d="M10.5 24c0-6.5 4.5-11 11.5-11 0 7-4.5 11.5-11 11.5l-.5-.5z" fill="#052e16"/>
+              <circle cx="24.5" cy="12" r="5" fill="#ecfccb"/>
+              <path d="M24.5 9.4v5.2M21.9 12h5.2" stroke="#15803d" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+            <svg v-else width="48" height="48" viewBox="0 0 36 36" aria-hidden="true">
+              <defs><linearGradient id="wlEcoRs" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3ad3ba"/><stop offset="100%" stop-color="#008771"/></linearGradient></defs>
+              <circle cx="18" cy="18" r="17" fill="url(#wlEcoRs)" stroke="#b5f5ec" stroke-width="1"/>
+              <path d="M12 24c0-7 5-12 13-12 0 8-5 13-12 13l-1-1z" fill="#062c25"/>
+            </svg>
+            <div style="font-weight:700;font-size:15px;color:#eef3f9;">[[ tier.name ]]</div>
+            <div style="font-size:14px;font-weight:700;color:#3ad3ba;">
+              [[ fmtAmount(resellerDisplaySellingPrice(tier), tier.currency || globalCurrency) ]]
+              <span style="font-size:12px;font-weight:600;opacity:.9;">[[ (tier.currency || globalCurrency) === 'IRT' ? '{{ i18n "pages.wallet.currencyToman" }}' : (tier.currency || globalCurrency) ]]</span>
+            </div>
+            <div style="font-size:11px;color:#9db0ca;">
+              Cost: <span dir="ltr">[[ fmtAmount(resellerUpstreamCost(tier.id), tier.currency || globalCurrency) ]]</span>
+            </div>
+            <div v-if="expandedTiers['rs-' + tier.id]" @click.stop style="display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin-top:6px;padding-top:8px;border-top:1px solid rgba(44,57,80,0.65);width:100%;">
+              <span v-if="!tier.groups || !tier.groups.length" style="font-size:11px;opacity:.6;width:100%;">{{ i18n "pages.wallet.noGroupsLinked" }}</span>
+              <a-tag v-for="g in tier.groups" :key="'rsg-' + tier.id + '-' + g.id" color="blue" style="margin:0;">[[ g.name ]]</a-tag>
+              <div style="display:flex;gap:6px;width:100%;justify-content:center;margin-top:4px;">
+                <a-button size="small" icon="edit" @click.stop="openResellerTierEdit(tier)">{{ i18n "edit" }}</a-button>
+              </div>
+            </div>
+          </div>
+          <div v-if="!activeTiers.length" style="font-size:12.5px;color:#9db0ca;text-align:center;padding:12px;">No plans (tiers) for [[ currencyLabel(globalCurrency) ]].</div>
+        </div>
+      </div>
+
+      <!-- Reseller Controls (mirrors Super Admin Controls, scoped to own branch, without Top-Up Batch) -->
+      <div v-if="!isPanelOwner && canManageCredits" id="reseller-controls-card" class="bo-tile wl-card" :style="{ marginBottom: '16px', borderColor: 'rgba(58,211,186,0.45)', order: 2 }">
+        <div class="wl-header" style="margin-bottom:12px;">
+          <h2 style="margin:0;font-size:16px;font-weight:700;">Reseller Controls</h2>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <a :href="(typeof basePath === 'string' && basePath ? basePath : '/') + 'panel/resellers'" style="font-size:12px;color:#3ad3ba;text-decoration:none;font-weight:600;">
+              {{ i18n "pages.resellers.title" }} &amp; {{ i18n "pages.subReseller.title" }} →
+            </a>
+            <span class="wl-tag wl-tag-teal">{{ i18n "pages.resellers.title" }}</span>
+          </div>
+        </div>
+
+        <div dir="ltr" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(265px,1fr));gap:14px;margin-bottom:14px;align-items:stretch;">
+          <!-- 1. Create Tier (sets reseller's own selling price, auto-filled with upstream cost) -->
+          <div class="wl-subcard" style="height:100%;">
+            <h4>1. {{ i18n "pages.wallet.createTier" }}</h4>
+            <div class="wl-field">
+              <label class="wl-label">Plan / Tier</label>
+              <a-select v-model="resellerTierForm.tierId" @change="onResellerTierSelectChange" placeholder="Select Plan / Tier" style="width:100%;">
+                <a-select-option v-for="t in activeTiers" :key="'rt-t-' + t.id" :value="t.id">[[ t.name ]] (Cost: [[ fmtAmount(resellerUpstreamCost(t.id), t.currency || globalCurrency) ]] [[ t.currency ]])</a-select-option>
+              </a-select>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div class="wl-field">
+                <label class="wl-label">Badge</label>
+                <a-select v-model="resellerTierForm.badgeKey" @change="onResellerTierBadgeChange" style="width:100%;">
+                  <a-select-option value="diamond">💎 Diamond</a-select-option>
+                  <a-select-option value="gold">🥇 Gold</a-select-option>
+                  <a-select-option value="silver">🥈 Silver</a-select-option>
+                  <a-select-option value="bronze">🥉 Bronze</a-select-option>
+                  <a-select-option value="eco">🍃 Eco</a-select-option>
+                  <a-select-option value="eco_plus">🌱 ECO+</a-select-option>
+                </a-select>
+              </div>
+              <div class="wl-field">
+                <label class="wl-label">Currency</label>
+                <a-input :value="currencyLabel(globalCurrency)" disabled></a-input>
+              </div>
+            </div>
+            <div class="wl-field">
+              <label class="wl-label">{{ i18n "pages.wallet.pricePerGib" }} (Selling Price)</label>
+              <a-input-number v-model="resellerTierForm.pricePerGib" :min="0" :step="currencyDecimals(globalCurrency) > 0 ? 0.01 : 1" :formatter="currencyDecimals(globalCurrency) > 0 ? undefined : numFormatter" :parser="currencyDecimals(globalCurrency) > 0 ? undefined : numParser" style="width:100%;"></a-input-number>
+              <div v-if="resellerTierForm.tierId" style="font-size:11px;color:#9db0ca;margin-top:4px;display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+                <span>Upstream cost: <b style="color:#eef3f9;">[[ fmtAmount(resellerUpstreamCost(resellerTierForm.tierId), globalCurrency) ]]</b></span>
+                <span :style="{ color: (toMinorUnits(resellerTierForm.pricePerGib, globalCurrency) - resellerUpstreamCost(resellerTierForm.tierId)) >= 0 ? '#3ad3ba' : '#fb7185' }">
+                  Margin: [[ (toMinorUnits(resellerTierForm.pricePerGib, globalCurrency) - resellerUpstreamCost(resellerTierForm.tierId)) >= 0 ? '+' : '' ]][[ fmtAmount(toMinorUnits(resellerTierForm.pricePerGib, globalCurrency) - resellerUpstreamCost(resellerTierForm.tierId), globalCurrency) ]]
+                </span>
+              </div>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div class="wl-field">
+                <label class="wl-label">Download Limit (0 = ∞)</label>
+                <div style="display:flex;gap:4px;">
+                  <a-input-number v-model="resellerTierForm.maxDownloadValue" :min="0" style="flex:1;"></a-input-number>
+                  <a-select v-model="resellerTierForm.downUnit" style="width:82px;">
+                    <a-select-option value="kbps">Kbps</a-select-option>
+                    <a-select-option value="mbps">Mbps</a-select-option>
+                    <a-select-option value="gbps">Gbps</a-select-option>
+                    <a-select-option value="kbs">KB/s</a-select-option>
+                    <a-select-option value="mbs">MB/s</a-select-option>
+                  </a-select>
+                </div>
+              </div>
+              <div class="wl-field">
+                <label class="wl-label">Upload Limit (0 = ∞)</label>
+                <div style="display:flex;gap:4px;">
+                  <a-input-number v-model="resellerTierForm.maxUploadValue" :min="0" style="flex:1;"></a-input-number>
+                  <a-select v-model="resellerTierForm.upUnit" style="width:82px;">
+                    <a-select-option value="kbps">Kbps</a-select-option>
+                    <a-select-option value="mbps">Mbps</a-select-option>
+                    <a-select-option value="gbps">Gbps</a-select-option>
+                    <a-select-option value="kbs">KB/s</a-select-option>
+                    <a-select-option value="mbs">MB/s</a-select-option>
+                  </a-select>
+                </div>
+              </div>
+            </div>
+            <div class="wl-field">
+              <label class="wl-label">{{ i18n "pages.wallet.maxClients" }} (0 = Unlimited)</label>
+              <a-input-number v-model="resellerTierForm.maxClients" :min="0" style="width:100%;"></a-input-number>
+            </div>
+            <div class="wl-field">
+              <label class="wl-label">{{ i18n "pages.wallet.linkedGroups" }}</label>
+              <div style="max-height:110px;overflow-y:auto;border:1px solid #2c3950;border-radius:8px;padding:6px 8px;">
+                <a-checkbox-group v-model="resellerTierForm.groupIds" style="display:flex;flex-direction:column;gap:6px;width:100%;">
+                  <a-checkbox v-for="g in walletGroups" :key="'rt-g-' + g.id" :value="g.id" style="margin:0;width:100%;">[[ g.name ]]</a-checkbox>
+                </a-checkbox-group>
+                <div v-if="!walletGroups.length" style="font-size:11.5px;color:#9db0ca;text-align:center;">—</div>
+              </div>
+            </div>
+            <div v-if="resellerTierSavedMsg" style="padding:6px 10px;border-radius:8px;background:rgba(58,211,186,0.14);border:1px solid rgba(58,211,186,0.45);color:#3ad3ba;font-size:12px;font-weight:600;text-align:center;">
+              <a-icon type="check-circle" style="margin-inline-end:4px;"></a-icon>[[ resellerTierSavedMsg ]]
+            </div>
+            <a-button type="primary" block style="margin-top:auto;" :loading="resellerTierSaving" @click="saveResellerTierPrice">{{ i18n "pages.wallet.save" }}</a-button>
+          </div>
+
+          <!-- 2. Custom Price per GiB (Sub-Reseller) -->
+          <div class="wl-subcard" style="height:100%;">
+            <h4>2. Custom Price per GiB (Sub-Reseller)</h4>
+            <div class="wl-field">
               <label class="wl-label">Target Sub-Reseller</label>
               <a-select v-model="customPriceForm.ownerUserId" @change="loadCustomPriceRows" show-search option-filter-prop="children" placeholder="Select User" style="width:100%;">
                 <a-select-option v-for="u in ownerOptions" :key="'dr-cp-u-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
               </a-select>
             </div>
-            <div class="wl-field" style="margin-bottom:0;">
+            <div class="wl-field">
               <label class="wl-label">Plan / Tier</label>
               <a-select v-model="customPriceForm.tierId" @change="onCustomPriceTierChange" placeholder="Select Plan / Tier" style="width:100%;">
-                <a-select-option v-for="t in activeTiers" :key="'dr-cp-t-' + t.id" :value="t.id">[[ t.name ]] ([[ fmtAmount(t.pricePerGib, t.currency || globalCurrency) ]] [[ t.currency ]])</a-select-option>
+                <a-select-option v-for="t in activeTiers" :key="'dr-cp-t-' + t.id" :value="t.id">[[ t.name ]] ([[ fmtAmount(resellerDisplaySellingPrice(t), t.currency || globalCurrency) ]] [[ t.currency ]])</a-select-option>
               </a-select>
             </div>
-            <div class="wl-field" style="margin-bottom:0;">
+            <div class="wl-field">
               <label class="wl-label">Custom Price per GiB</label>
               <div style="display:flex;gap:6px;align-items:center;">
-                <a-input-number v-model="customPriceForm.pricePerGib" :min="0" :step="currencyDecimals(globalCurrency) > 0 ? 0.01 : 1" style="flex:1;"></a-input-number>
+                <a-input-number v-model="customPriceForm.pricePerGib" :min="0" :step="currencyDecimals(globalCurrency) > 0 ? 0.01 : 1" :formatter="currencyDecimals(globalCurrency) > 0 ? undefined : numFormatter" :parser="currencyDecimals(globalCurrency) > 0 ? undefined : numParser" style="flex:1;"></a-input-number>
                 <span class="wl-tag wl-tag-teal" style="height:32px;padding:0 10px;flex:none;">[[ currencyLabel(globalCurrency) ]]</span>
               </div>
             </div>
-            <a-button type="primary" :loading="customPriceSaving" @click="saveCustomTierPrice">{{ i18n "pages.wallet.save" }}</a-button>
+            <div style="margin-top:4px;padding:9px 10px;border-radius:10px;border:1px solid rgba(148,163,184,0.22);background:rgba(15,23,42,0.35);flex:1;display:flex;flex-direction:column;min-height:110px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:11.5px;font-weight:700;color:#cbd5e1;">
+                <span>{{ i18n "pages.wallet.savedRates" }}</span>
+                <span style="padding:1px 7px;border-radius:999px;background:rgba(58,211,186,0.15);color:#3ad3ba;font-size:11px;">[[ activeCustomPriceRows.length ]]</span>
+              </div>
+              <div v-if="customPriceLoadingList" style="font-size:11.5px;color:#9db0ca;text-align:center;padding:6px 0;margin:auto 0;">{{ i18n "pages.wallet.loading" }}</div>
+              <div v-else-if="!customPriceForm.ownerUserId" style="font-size:11.5px;color:#9db0ca;text-align:center;padding:6px 0;margin:auto 0;">{{ i18n "pages.wallet.selectUserFirst" }}</div>
+              <div v-else-if="activeCustomPriceRows.length === 0" style="font-size:11.5px;color:#9db0ca;text-align:center;padding:6px 0;margin:auto 0;">{{ i18n "pages.wallet.noCustomRates" }}</div>
+              <div v-else style="display:flex;flex-direction:column;gap:5px;max-height:220px;overflow-y:auto;">
+                <div v-for="row in activeCustomPriceRows" :key="'dr-cpr-' + row.id" @click="selectCustomPriceRow(row)"
+                  style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:7px;background:rgba(30,41,59,0.55);border:1px solid rgba(148,163,184,0.15);cursor:pointer;font-size:12px;"
+                  title="Click to edit">
+                  <span style="font-weight:600;color:#eef3f9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">[[ tierNameById(row.tierId) ]]</span>
+                  <span style="flex:none;color:#3ad3ba;font-weight:700;direction:ltr;">[[ fmtAmount(row.pricePerGib, globalCurrency) ]] [[ currencyLabel(globalCurrency) ]] / GiB</span>
+                </div>
+              </div>
+            </div>
+            <div v-if="customPriceSavedMsg" style="padding:6px 10px;border-radius:8px;background:rgba(58,211,186,0.14);border:1px solid rgba(58,211,186,0.45);color:#3ad3ba;font-size:12px;font-weight:600;text-align:center;">
+              <a-icon type="check-circle" style="margin-inline-end:4px;"></a-icon>[[ customPriceSavedMsg ]]
+            </div>
+            <a-button type="primary" block style="margin-top:auto;" :loading="customPriceSaving" @click="saveCustomTierPrice">{{ i18n "pages.wallet.save" }}</a-button>
           </div>
-          <div v-if="customPriceSavedMsg" style="margin-top:8px;padding:6px 10px;border-radius:8px;background:rgba(58,211,186,0.14);border:1px solid rgba(58,211,186,0.45);color:#3ad3ba;font-size:12px;font-weight:600;text-align:center;">
-            [[ customPriceSavedMsg ]]
+        </div>
+
+        <div dir="ltr" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;align-items:stretch;">
+          <!-- 4. Owner Wallet Limits (scoped to own sub-resellers) -->
+          <div class="wl-subcard" style="height:100%;">
+            <h4>4. Owner Wallet Limits</h4>
+            <div class="wl-field">
+              <label class="wl-label">Sub-Reseller</label>
+              <a-select v-model="ownerLimitsForm.ownerUserId" show-search option-filter-prop="children" style="width:100%;">
+                <a-select-option v-for="u in ownerOptions" :key="'dr-ol-u-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
+              </a-select>
+            </div>
+            <div class="wl-field">
+              <label class="wl-label">Max Clients (0 = Unlimited)</label>
+              <a-input-number v-model="ownerLimitsForm.maxClients" :min="0" style="width:100%;"></a-input-number>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div class="wl-field">
+                <label class="wl-label">Daily Spend Cap</label>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <a-input-number v-model="ownerLimitsForm.dailySpendCap" :min="0" :formatter="numFormatter" :parser="numParser" style="flex:1;"></a-input-number>
+                  <span class="wl-tag wl-tag-teal" style="height:32px;padding:0 8px;flex:none;">[[ currencyLabel(globalCurrency) ]]</span>
+                </div>
+              </div>
+              <div class="wl-field">
+                <label class="wl-label">Monthly Spend Cap</label>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <a-input-number v-model="ownerLimitsForm.monthlySpendCap" :min="0" :formatter="numFormatter" :parser="numParser" style="flex:1;"></a-input-number>
+                  <span class="wl-tag wl-tag-teal" style="height:32px;padding:0 8px;flex:none;">[[ currencyLabel(globalCurrency) ]]</span>
+                </div>
+              </div>
+            </div>
+            <a-button type="primary" block style="margin-top:auto;" @click="saveOwnerLimits">{{ i18n "pages.wallet.save" }}</a-button>
+          </div>
+
+          <!-- 5. Pending Top-Up Requests (incoming from own sub-resellers) -->
+          <div class="wl-subcard" style="height:100%;">
+            <h4>5. {{ i18n "pages.wallet.pendingRequests" }} <span v-if="pendingRequests.length" style="font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px;background:rgba(58,211,186,0.16);color:#3ad3ba;margin-inline-start:6px;">[[ pendingRequests.length ]]</span></h4>
+            <div style="flex:1;max-height:225px;overflow-y:auto;padding-right:4px;border:1px solid rgba(44,57,80,0.55);border-radius:10px;padding:8px;background:rgba(15,23,42,0.35);">
+              <div v-if="!pendingRequests.length" style="font-size:12px;opacity:.65;padding:8px 0;text-align:center;">No pending top-up requests.</div>
+              <div v-for="r in pendingRequests" :key="'dr-pr-' + r.id" style="border:1px solid #2c3950;border-radius:10px;padding:10px;margin-bottom:6px;font-size:12px;background:rgba(10,18,34,0.45);">
+                <div><b>[[ r.ownerUsername || userNameById(r.ownerUserId) ]]</b> — <b>[[ fmtShortWithCur(r.amount, r.currency || globalCurrency) ]]</b> ([[ r.durationDays ]]d)</div>
+                <div v-if="r.trackingCode" style="opacity:.8;">Tracking: [[ r.trackingCode ]]</div>
+                <div v-if="r.note" style="margin-top:4px;white-space:pre-wrap;color:#cbd5e1;background:rgba(15,23,42,0.55);border-radius:6px;padding:6px 8px;">[[ r.note ]]</div>
+                <div v-if="r.receiptData" style="margin-top:6px;">
+                  <a :href="r.receiptData" :download="r.receiptName || ('receipt-' + r.id)" style="color:#3ad3ba;font-weight:600;">📎 [[ r.receiptName || 'View / Download Receipt' ]]</a>
+                </div>
+                <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
+                  <a-button size="small" type="primary" @click="approveReq(r.id, 'active')">{{ i18n "pages.wallet.approveActive" }}</a-button>
+                  <a-button size="small" @click="approveReq(r.id, 'queued')">{{ i18n "pages.wallet.approveQueued" }}</a-button>
+                  <a-button size="small" type="danger" @click="rejectReq(r.id)">{{ i18n "pages.wallet.reject" }}</a-button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -1226,6 +1451,9 @@
       subResellerEnabled: false,
       ownerLimitsForm: { ownerUserId: undefined, maxClients: 0, dailySpendCap: 0, monthlySpendCap: 0 },
       customPriceForm: { ownerUserId: undefined, tierId: undefined, pricePerGib: 0 },
+      resellerTierForm: { tierId: undefined, badgeKey: 'gold', pricePerGib: 0, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', maxClients: 0, groupIds: [] },
+      resellerTierSaving: false,
+      resellerTierSavedMsg: '',
       customPriceSaving: false,
       customPriceSavedMsg: '',
       customPriceLoadingList: false,
@@ -2317,6 +2545,82 @@
         this.customPriceForm.pricePerGib = this.fromMinorUnits(row.pricePerGib, this.globalCurrency);
         this.customPriceSavedMsg = '';
       },
+      resellerUpstreamCost(tierId) {
+        const tiers = (this.dashboard && Array.isArray(this.dashboard.tiers)) ? this.dashboard.tiers : [];
+        const t = tiers.find(x => Number(x.id) === Number(tierId));
+        if (!t) return 0;
+        return Number(t.upstreamPricePerGib != null ? t.upstreamPricePerGib : (t.pricePerGib || 0));
+      },
+      resellerDisplaySellingPrice(tier) {
+        if (!tier) return 0;
+        if (tier.sellingPricePerGib != null) return Number(tier.sellingPricePerGib);
+        return Number(tier.upstreamPricePerGib != null ? tier.upstreamPricePerGib : (tier.pricePerGib || 0));
+      },
+      onResellerTierSelectChange(tierId) {
+        const tiers = (this.dashboard && Array.isArray(this.dashboard.tiers)) ? this.dashboard.tiers : [];
+        const t = tiers.find(x => Number(x.id) === Number(tierId));
+        if (!t) return;
+        this.resellerTierForm.badgeKey = t.badgeKey || 'custom';
+        const basePrice = t.hasSellingOverride ? this.resellerDisplaySellingPrice(t) : this.resellerUpstreamCost(t.id);
+        this.resellerTierForm.pricePerGib = this.fromMinorUnits(basePrice, t.currency || this.globalCurrency);
+        const allowed = new Set((this.walletGroups || []).map(g => Number(g.id)));
+        this.resellerTierForm.groupIds = (t.groups || []).map(g => Number(g.id)).filter(gid => allowed.has(gid));
+      },
+      onResellerTierBadgeChange(badgeKey) {
+        const match = (this.activeTiers || []).find(t => String(t.badgeKey || '') === String(badgeKey || ''));
+        if (!match) return;
+        this.resellerTierForm.tierId = match.id;
+        const upstream = this.resellerUpstreamCost(match.id);
+        this.resellerTierForm.pricePerGib = this.fromMinorUnits(upstream, match.currency || this.globalCurrency);
+        const allowed = new Set((this.walletGroups || []).map(g => Number(g.id)));
+        this.resellerTierForm.groupIds = (match.groups || []).map(g => Number(g.id)).filter(gid => allowed.has(gid));
+      },
+      openResellerTierEdit(tier) {
+        if (!tier) return;
+        this.resellerTierForm.tierId = tier.id;
+        this.resellerTierForm.badgeKey = tier.badgeKey || 'custom';
+        this.resellerTierForm.pricePerGib = this.fromMinorUnits(this.resellerDisplaySellingPrice(tier), tier.currency || this.globalCurrency);
+        this.resellerTierForm.maxClients = Number(tier.maxClients || 0);
+        const allowed = new Set((this.walletGroups || []).map(g => Number(g.id)));
+        this.resellerTierForm.groupIds = (tier.groups || []).map(g => Number(g.id)).filter(gid => allowed.has(gid));
+        const el = document.getElementById('reseller-controls-card');
+        if (el && typeof el.scrollIntoView === 'function') {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      },
+      async saveResellerTierPrice() {
+        const f = this.resellerTierForm;
+        if (!f.tierId) {
+          this.$message.warning('{{ i18n "pages.wallet.errSelectPlanFirst" }}');
+          return;
+        }
+        this.resellerTierSaving = true;
+        this.resellerTierSavedMsg = '';
+        try {
+          const priceMinor = this.toMinorUnits(f.pricePerGib, this.globalCurrency);
+          const payload = {
+            tierId: Number(f.tierId),
+            pricePerGib: priceMinor,
+            maxDownloadKbps: this.speedToKbps(f.maxDownloadValue, f.downUnit),
+            maxUploadKbps: this.speedToKbps(f.maxUploadValue, f.upUnit),
+            maxClients: Number(f.maxClients) || 0,
+            groupIds: Array.isArray(f.groupIds) ? f.groupIds.map(Number).filter(n => n > 0) : [],
+          };
+          const res = await HttpUtil.post('/panel/api/wallet/reseller-tier-prices', payload);
+          if (res && res.success) {
+            const msg = '{{ i18n "pages.wallet.savedLabel" }}: ' + this.tierNameById(f.tierId) + ' — ' + this.fmtShortWithCur(priceMinor, this.globalCurrency);
+            this.resellerTierSavedMsg = msg;
+            this.$message.success(msg);
+            await this.loadAll();
+          } else {
+            this.$message.error((res && res.msg) || '{{ i18n "pages.wallet.saveFailed" }}');
+          }
+        } catch (e) {
+          this.$message.error('{{ i18n "pages.wallet.saveFailed" }}');
+        } finally {
+          this.resellerTierSaving = false;
+        }
+      },
       onCustomPriceTierChange(tierId) {
         const existing = (this.customPriceRows || []).find(r => r.tierId === tierId);
         if (existing) {
@@ -2326,7 +2630,8 @@
         const tiers = (this.dashboard && Array.isArray(this.dashboard.tiers)) ? this.dashboard.tiers : [];
         const match = tiers.find(t => t.id === tierId);
         if (match) {
-          this.customPriceForm.pricePerGib = this.fromMinorUnits(match.pricePerGib, match.currency || this.globalCurrency);
+          const base = this.isPanelOwner ? match.pricePerGib : this.resellerDisplaySellingPrice(match);
+          this.customPriceForm.pricePerGib = this.fromMinorUnits(base, match.currency || this.globalCurrency);
         }
       },
       async saveCustomTierPrice() {

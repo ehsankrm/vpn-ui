@@ -122,6 +122,7 @@ func initModels() error {
 		// v1.1.6 Tiered Group Wallet Billing models (additive, backward compatible).
 		&model.GroupTier{},
 		&model.OwnerTierPrice{},
+		&model.ResellerTierPrice{},
 		&model.OwnerWallet{},
 		&model.WalletCreditBatch{},
 		&model.WalletLedger{},
