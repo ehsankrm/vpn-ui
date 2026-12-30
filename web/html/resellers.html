@@ -126,8 +126,7 @@
                 </template>
 
                 <div :style="{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '14px', marginBottom: '14px', alignItems: 'stretch' }">
-                  {{if .perms.superAdmin}}
-                  <!-- 1. Delegation Policy (Super Admin ONLY) -->
+                  <!-- 1. Delegation Policy (Super Admin & Delegated Resellers) -->
                   <div class="rs-subcard">
                     <h4>1. {{ i18n "pages.subReseller.policyTitle" }}</h4>
                     <div>
@@ -137,7 +136,9 @@
                           <a-select-option v-for="u in subOwnerOptions" :key="'rspol-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
                         </a-select>
                         <a-button icon="edit" :disabled="!subPolicyForm.ownerId" @click="openRenameSubReseller">{{ i18n "edit" }}</a-button>
+                        {{if .perms.superAdmin}}
                         <a-button type="primary" icon="plus" @click="openAdd()">{{ i18n "pages.resellers.add" }}</a-button>
+                        {{end}}
                       </div>
                     </div>
                     <div>
@@ -203,23 +204,36 @@
                       <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.admins.permissions" }}</div>
                       <div class="rs-subbox rs-perms-box">
                         <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;align-items:center;">
+                          {{ if .caller_can_create_resellers }}
                           <a-checkbox v-model="subPolicyForm.canCreateResellers" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.subReseller.canCreateResellers" }}</span></a-checkbox>
+                          {{ end }}
+                          {{ if .caller_allow_trusted_device }}
                           <a-checkbox v-model="subPolicyForm.allowTrustedDevice" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "trustedDevice.title" }}</span></a-checkbox>
+                          {{ end }}
+                          {{ if .caller_allow_telegram_access }}
                           <a-checkbox v-model="subPolicyForm.telegramAllowed" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.settings.TGBotSettings" }}</span></a-checkbox>
+                          {{ end }}
+                          {{ if .caller_allow_activity }}
                           <a-checkbox v-model="subPolicyForm.allowActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.title" }}</span></a-checkbox>
+                          {{ end }}
+                          {{ if .caller_allow_reseller_activity }}
                           <a-checkbox v-model="subPolicyForm.allowResellerActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.resellerAdminActivity" }}</span></a-checkbox>
+                          {{ end }}
+                          {{ if .caller_allow_client_activity }}
                           <a-checkbox v-model="subPolicyForm.allowClientActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.clientConnections" }}</span></a-checkbox>
+                          {{ end }}
+                          {{ if .caller_allow_reseller_menu }}
                           <a-checkbox v-model="subPolicyForm.allowResellerMenu" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.resellers.title" }} &amp; {{ i18n "pages.subReseller.title" }}</span></a-checkbox>
+                          {{ end }}
                         </div>
                       </div>
                     </div>
                     <a-button type="primary" block :loading="subPolicySaving" @click="saveSubResellerPolicy">{{ i18n "pages.wallet.save" }}</a-button>
                   </div>
-                  {{end}}
 
                   <!-- 2. Create Sub-Reseller -->
                   <div class="rs-subcard">
-                    <h4>{{if .perms.superAdmin}}2. {{end}}{{ i18n "pages.subReseller.createSubReseller" }}</h4>
+                    <h4>2. {{ i18n "pages.subReseller.createSubReseller" }}</h4>
                     {{if .perms.superAdmin}}
                     <div>
                       <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.wallet.parentResellerLabel" }}</div>
@@ -1183,6 +1197,11 @@
     methods: {
  async deleteRole(role) { const msg = await HttpUtil.post("/panel/resellers/roles/delete/" + role.id); if (msg && msg.success) await resellerModal.loadRoles(); },
       async loadResellers(showSpin) {
+        if (typeof PERMS !== 'undefined' && !PERMS.superAdmin && !PERMS.panelOwner) {
+          this.resellers = [];
+          this.spinning = false;
+          return;
+        }
         if (showSpin) this.spinning = true;
         const msg = await HttpUtil.get('/panel/resellers/list');
         this.spinning = false;

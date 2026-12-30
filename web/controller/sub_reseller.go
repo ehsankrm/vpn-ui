@@ -20,8 +20,8 @@ import (
 )
 
 func registerSubResellerRoutes(w *gin.RouterGroup) {
-	// Super Admin ONLY: configure reseller delegation policy.
-	w.POST("/resellers/:ownerId/policy", requireWalletSuperAdmin(), configureResellerPolicyHandler)
+	// Super Admin or delegated parent reseller (strict branch isolation & non-escalation inside handler).
+	w.POST("/resellers/:ownerId/policy", requireWalletViewer(), configureResellerPolicyHandler)
 
 	// Viewer routes with strict parent/branch isolation inside handlers.
 	v := w.Group("/sub-resellers", requireWalletViewer())
@@ -74,6 +74,54 @@ func configureResellerPolicyHandler(c *gin.Context) {
 		return
 	}
 	caller := session.GetLoginUser(c)
+	if !isWalletSuperAdmin(caller) {
+		var callerWallet model.OwnerWallet
+		if qErr := db.Where("owner_user_id = ?", caller.Id).First(&callerWallet).Error; qErr != nil || (!callerWallet.CanCreateResellers && !caller.AllowResellerMenu) {
+			c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: I18nWeb(c, "pages.admins.ownerOnly")})
+			return
+		}
+		var childWallet model.OwnerWallet
+		if qErr := db.Select("parent_user_id").Where("owner_user_id = ?", ownerID).First(&childWallet).Error; qErr != nil || childWallet.ParentUserID != caller.Id {
+			c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: I18nWeb(c, "pages.admins.ownerOnly")})
+			return
+		}
+		if f.CanCreateResellers && !callerWallet.CanCreateResellers {
+			c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: "Sub-reseller creation is not enabled for your account"})
+			return
+		}
+		if callerWallet.MaxSubResellers > 0 && (f.MaxSubResellers == 0 || f.MaxSubResellers > callerWallet.MaxSubResellers) {
+			f.MaxSubResellers = callerWallet.MaxSubResellers
+		}
+		if callerWallet.MaxResellerDepth > 0 && (f.MaxResellerDepth == 0 || f.MaxResellerDepth > callerWallet.MaxResellerDepth) {
+			f.MaxResellerDepth = callerWallet.MaxResellerDepth
+		}
+		if callerWallet.MaxDownloadKbps > 0 && (f.MaxDownloadKbps == 0 || f.MaxDownloadKbps > callerWallet.MaxDownloadKbps) {
+			f.MaxDownloadKbps = callerWallet.MaxDownloadKbps
+		}
+		if callerWallet.MaxUploadKbps > 0 && (f.MaxUploadKbps == 0 || f.MaxUploadKbps > callerWallet.MaxUploadKbps) {
+			f.MaxUploadKbps = callerWallet.MaxUploadKbps
+		}
+		if f.AllowTrustedDevice != nil && *f.AllowTrustedDevice && !caller.AllowTrustedDevice {
+			c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: "Trusted device access is not enabled for your account"})
+			return
+		}
+		if raw := strings.TrimSpace(callerWallet.AllowedGroupIDsJSON); raw != "" && raw != "[]" {
+			var allowed []int
+			if json.Unmarshal([]byte(raw), &allowed) == nil && len(allowed) > 0 {
+				allowedSet := map[int]bool{}
+				for _, gid := range allowed {
+					allowedSet[gid] = true
+				}
+				filtered := make([]int, 0, len(f.AllowedGroupIDs))
+				for _, gid := range f.AllowedGroupIDs {
+					if allowedSet[gid] {
+						filtered = append(filtered, gid)
+					}
+				}
+				f.AllowedGroupIDs = filtered
+			}
+		}
+	}
 	w, err := database.ConfigureResellerPolicy(db, database.ResellerPolicyInput{
 		OwnerUserID:        ownerID,
 		CanCreateResellers: f.CanCreateResellers,
