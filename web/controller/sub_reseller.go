@@ -418,7 +418,7 @@ func createSubResellerHandler(c *gin.Context) {
 			return
 		}
 		if dupCount > 0 {
-			jsonObj(c, nil, errors.New("این نام کاربری قبلاً ثبت شده است (Username already exists)"))
+			jsonObj(c, nil, errors.New("تو سرور همچین اسمی وجود داره (This username already exists on the server)"))
 			return
 		}
 		pwHash, err := crypto.HashPasswordAsBcrypt(f.NewPassword)
@@ -659,7 +659,7 @@ func setSubResellerUsernameHandler(c *gin.Context) {
 		return
 	}
 	if dupCount > 0 {
-		jsonObj(c, nil, errors.New("این نام کاربری قبلاً ثبت شده است (Username already exists)"))
+		jsonObj(c, nil, errors.New("تو سرور همچین اسمی وجود داره (This username already exists on the server)"))
 		return
 	}
 	if err := db.Model(&model.User{}).Where("id = ?", childID).Updates(map[string]any{
