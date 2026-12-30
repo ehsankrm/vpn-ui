@@ -238,15 +238,34 @@
                         <span v-else style="opacity:.6;">—</span>
                       </template>
                       <template slot="srActions" slot-scope="text, record">
-                        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;">
+                        <div style="display:flex;flex-wrap:nowrap;gap:6px;align-items:center;justify-content:center;">
                           <a-button size="small" icon="edit" @click="editUnifiedReseller(record)">{{ i18n "edit" }}</a-button>
-                          <a-button size="small" :type="record.twoFactorRequired ? 'primary' : 'default'" icon="lock" @click="toggleSubResellerTwoFactor(record)">2FA: [[ record.twoFactorRequired ? 'ON' : 'OFF' ]]</a-button>
-                          {{ if .caller_allow_telegram_access }}
-                          <a-button size="small" :type="record.telegramAllowed ? 'primary' : 'default'" icon="message" @click="toggleSubResellerTelegram(record)">TG: [[ record.telegramAllowed ? 'ON' : 'OFF' ]]</a-button>
-                          {{ end }}
-                          {{ if .caller_allow_trusted_device }}
-                          <a-button size="small" :type="record.allowTrustedDevice ? 'primary' : 'default'" icon="safety" @click="toggleSubResellerTrustedDevice(record)">{{ i18n "trustedDevice.title" }}: [[ record.allowTrustedDevice ? 'ON' : 'OFF' ]]</a-button>
-                          {{ end }}
+                          <a-popover trigger="click" placement="bottomRight">
+                            <template slot="content">
+                              <div style="display:flex;flex-direction:column;gap:6px;min-width:210px;">
+                                <a-button size="small" block :type="record.twoFactorRequired ? 'primary' : 'default'" icon="lock" @click="toggleSubResellerTwoFactor(record)">2FA: [[ record.twoFactorRequired ? 'ON' : 'OFF' ]]</a-button>
+                                {{ if .caller_can_create_resellers }}
+                                <a-button size="small" block :type="record.canCreateResellers ? 'primary' : 'default'" icon="usergroup-add" @click="toggleSubResellerFlag(record, 'canCreateResellers')">{{ i18n "pages.subReseller.canCreateResellers" }}: [[ record.canCreateResellers ? 'ON' : 'OFF' ]]</a-button>
+                                {{ end }}
+                                {{ if .caller_allow_trusted_device }}
+                                <a-button size="small" block :type="record.allowTrustedDevice ? 'primary' : 'default'" icon="safety" @click="toggleSubResellerTrustedDevice(record)">{{ i18n "trustedDevice.title" }}: [[ record.allowTrustedDevice ? 'ON' : 'OFF' ]]</a-button>
+                                {{ end }}
+                                {{ if .caller_allow_telegram_access }}
+                                <a-button size="small" block :type="record.telegramAllowed ? 'primary' : 'default'" icon="message" @click="toggleSubResellerTelegram(record)">TG: [[ record.telegramAllowed ? 'ON' : 'OFF' ]]</a-button>
+                                {{ end }}
+                                {{ if .caller_allow_activity }}
+                                <a-button size="small" block :type="record.allowActivity ? 'primary' : 'default'" icon="bell" @click="toggleSubResellerFlag(record, 'allowActivity')">{{ i18n "pages.activity.title" }}: [[ record.allowActivity ? 'ON' : 'OFF' ]]</a-button>
+                                {{ end }}
+                                {{ if .caller_allow_reseller_activity }}
+                                <a-button size="small" block :type="record.allowResellerActivity ? 'primary' : 'default'" icon="audit" @click="toggleSubResellerFlag(record, 'allowResellerActivity')">{{ i18n "pages.activity.resellerAdminActivity" }}: [[ record.allowResellerActivity ? 'ON' : 'OFF' ]]</a-button>
+                                {{ end }}
+                                {{ if .caller_allow_client_activity }}
+                                <a-button size="small" block :type="record.allowClientActivity ? 'primary' : 'default'" icon="eye" @click="toggleSubResellerFlag(record, 'allowClientActivity')">{{ i18n "pages.activity.clientConnections" }}: [[ record.allowClientActivity ? 'ON' : 'OFF' ]]</a-button>
+                                {{ end }}
+                              </div>
+                            </template>
+                            <a-button size="small" icon="setting">{{ i18n "pages.admins.permissions" }} <a-icon type="down"></a-icon></a-button>
+                          </a-popover>
                           <a-button size="small" type="danger" ghost icon="delete" @click="removeUnifiedReseller(record)">{{ i18n "delete" }}</a-button>
                         </div>
                       </template>
@@ -995,6 +1014,10 @@
             allowTrustedDevice: !!r.allowTrustedDevice,
             twoFactorRequired: !!r.twoFactorRequired,
             telegramAllowed: false,
+            canCreateResellers: false,
+            allowActivity: !!r.allowActivity,
+            allowResellerActivity: !!r.allowResellerActivity,
+            allowClientActivity: !!r.allowClientActivity,
             allowedGroupIds: Array.isArray(r.groupIds) ? r.groupIds.map(Number) : [],
             displayGroupIds: Array.isArray(r.groupIds) ? r.groupIds.map(Number) : [],
             legacy: r,
@@ -1012,6 +1035,14 @@
             existing.allowTrustedDevice = !!sr.allowTrustedDevice;
             existing.twoFactorRequired = !!sr.twoFactorRequired;
             existing.telegramAllowed = !!sr.telegramAllowed;
+            existing.canCreateResellers = !!sr.canCreateResellers;
+            existing.allowActivity = !!sr.allowActivity;
+            existing.allowResellerActivity = !!sr.allowResellerActivity;
+            existing.allowClientActivity = !!sr.allowClientActivity;
+            existing.maxSubResellers = Number(sr.maxSubResellers) || 0;
+            existing.maxResellerDepth = Number(sr.maxResellerDepth) || 0;
+            existing.maxDownloadKbps = Number(sr.maxDownloadKbps) || 0;
+            existing.maxUploadKbps = Number(sr.maxUploadKbps) || 0;
             if (srGroups.length > 0) {
               existing.allowedGroupIds = srGroups;
               existing.displayGroupIds = srGroups;
@@ -1747,6 +1778,31 @@
           return;
         }
         this.trashSubReseller(record.ownerUserId, record.ownerUsername);
+      },
+      async toggleSubResellerFlag(record, field) {
+        if (!record || !record.ownerUserId) return;
+        const nextVal = !record[field];
+        const payload = {
+          canCreateResellers: field === 'canCreateResellers' ? nextVal : !!record.canCreateResellers,
+          allowTrustedDevice: !!record.allowTrustedDevice,
+          telegramAllowed: !!record.telegramAllowed,
+          allowActivity: field === 'allowActivity' ? nextVal : !!record.allowActivity,
+          allowResellerActivity: field === 'allowResellerActivity' ? nextVal : !!record.allowResellerActivity,
+          allowClientActivity: field === 'allowClientActivity' ? nextVal : !!record.allowClientActivity,
+          maxSubResellers: Number(record.maxSubResellers) || 0,
+          maxResellerDepth: Number(record.maxResellerDepth) || 0,
+          maxDownloadKbps: Number(record.maxDownloadKbps) || 0,
+          maxUploadKbps: Number(record.maxUploadKbps) || 0,
+          allowedGroupIds: Array.isArray(record.allowedGroupIds) ? record.allowedGroupIds.map(Number).filter(n => n > 0) : [],
+        };
+        const res = await this.postJson('/panel/api/wallet/resellers/' + Number(record.ownerUserId) + '/policy', payload);
+        if (res && res.success) {
+          this.$message.success((field === 'canCreateResellers' ? '{{ i18n "pages.subReseller.canCreateResellers" }}'
+            : field === 'allowActivity' ? '{{ i18n "pages.activity.title" }}'
+            : field === 'allowResellerActivity' ? '{{ i18n "pages.activity.resellerAdminActivity" }}'
+            : '{{ i18n "pages.activity.clientConnections" }}') + ': ' + (nextVal ? 'ON' : 'OFF'));
+          await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
+        }
       },
       async toggleSubResellerTrustedDevice(record) {
         if (!record || !record.ownerUserId) return;
