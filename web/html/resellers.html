@@ -112,7 +112,9 @@
                 </template>
                 <template slot="extra">
                   <div :style="{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }">
+                    {{if or .perms.superAdmin .perms.manageResellers}}
                     <a-button size="small" type="primary" icon="plus" @click="openAdd()">{{ i18n "pages.resellers.add" }}</a-button>
+                    {{end}}
                     {{if .perms.superAdmin}}
                     <div :style="{ display: 'flex', alignItems: 'center', gap: '6px' }">
                       <span style="font-size:12px;color:var(--text-2,#9db0ca);">Sub-Reseller Creation:</span>
