@@ -37,14 +37,13 @@
   }
   .rs-groups-box {
     overflow-y: auto;
-    padding: 10px 12px;
-    scroll-snap-type: y proximity;
+    padding: 8px 12px;
   }
   .rs-groups-box-lg {
-    height: 224px; /* exact 7 rows: 22 chrome + 7*22 item + 6*8 gap */
+    height: 218px; /* 7 full rows with top/bottom padding and zero row-8 peek */
   }
   .rs-groups-box-md {
-    height: 164px; /* exact 5 rows: 22 chrome + 5*22 item + 4*8 gap */
+    height: 158px; /* 5 full rows with top/bottom padding and zero row-6 peek */
   }
   .rs-groups-grid {
     display: grid;
@@ -60,7 +59,6 @@
     display: flex;
     align-items: center;
     min-width: 0;
-    scroll-snap-align: start;
   }
   .rs-groups-grid .ant-checkbox-wrapper > span:last-child {
     overflow: hidden;
@@ -1953,6 +1951,7 @@
           this.$message.success((field === 'canCreateResellers' ? '{{ i18n "pages.subReseller.canCreateResellers" }}'
             : field === 'allowActivity' ? '{{ i18n "pages.activity.title" }}'
             : field === 'allowResellerActivity' ? '{{ i18n "pages.activity.resellerAdminActivity" }}'
+            : field === 'allowResellerMenu' ? '{{ i18n "pages.resellers.title" }} & {{ i18n "pages.subReseller.title" }}'
             : '{{ i18n "pages.activity.clientConnections" }}') + ': ' + (nextVal ? 'ON' : 'OFF'));
           await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
         }
