@@ -44,6 +44,7 @@ type resellerPolicyForm struct {
 	CanCreateResellers bool  `json:"canCreateResellers" form:"canCreateResellers"`
 	MaxSubResellers    int   `json:"maxSubResellers" form:"maxSubResellers"`
 	MaxResellerDepth   int   `json:"maxResellerDepth" form:"maxResellerDepth"`
+	MaxClients         *int  `json:"maxClients" form:"maxClients"`
 	MaxDownloadKbps    int64 `json:"maxDownloadKbps" form:"maxDownloadKbps"`
 	MaxUploadKbps      int64 `json:"maxUploadKbps" form:"maxUploadKbps"`
 	AllowedGroupIDs     []int   `json:"allowedGroupIds" form:"allowedGroupIds"`
@@ -95,6 +96,10 @@ func configureResellerPolicyHandler(c *gin.Context) {
 		if callerWallet.MaxResellerDepth > 0 && (f.MaxResellerDepth == 0 || f.MaxResellerDepth > callerWallet.MaxResellerDepth) {
 			f.MaxResellerDepth = callerWallet.MaxResellerDepth
 		}
+		if f.MaxClients != nil && callerWallet.MaxClients > 0 && (*f.MaxClients == 0 || *f.MaxClients > callerWallet.MaxClients) {
+			mc := callerWallet.MaxClients
+			f.MaxClients = &mc
+		}
 		if callerWallet.MaxDownloadKbps > 0 && (f.MaxDownloadKbps == 0 || f.MaxDownloadKbps > callerWallet.MaxDownloadKbps) {
 			f.MaxDownloadKbps = callerWallet.MaxDownloadKbps
 		}
@@ -127,6 +132,7 @@ func configureResellerPolicyHandler(c *gin.Context) {
 		CanCreateResellers: f.CanCreateResellers,
 		MaxSubResellers:    f.MaxSubResellers,
 		MaxResellerDepth:   f.MaxResellerDepth,
+		MaxClients:         f.MaxClients,
 		MaxDownloadKbps:    f.MaxDownloadKbps,
 		MaxUploadKbps:      f.MaxUploadKbps,
 		AllowedGroupIDs:    f.AllowedGroupIDs,

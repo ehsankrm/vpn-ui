@@ -157,6 +157,10 @@
                         <a-input-number v-model="subPolicyForm.maxResellerDepth" :min="0" style="width:100%;"></a-input-number>
                       </div>
                     </div>
+                    <div>
+                      <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">Max Clients</div>
+                      <a-input-number v-model="subPolicyForm.maxClients" :min="0" style="width:100%;"></a-input-number>
+                    </div>
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
                       <div>
                         <div class="bo-muted" style="font-size:11px;margin-bottom:2px;">↓ Max Download</div>
@@ -190,7 +194,7 @@
                           @change="toggleAllGroups('subPolicyForm', 'allowedGroupIds', $event)"
                           style="margin:0;font-size:11.5px;">{{ i18n "pages.clients.selectAll" }}</a-checkbox>
                       </div>
-                      <div class="rs-subbox rs-groups-box rs-groups-box-lg">
+                      <div class="rs-subbox rs-groups-box rs-groups-box-md">
                         <a-checkbox-group v-model="subPolicyForm.allowedGroupIds" class="rs-groups-grid">
                           <a-checkbox v-for="g in allGroups" :key="'rspg-' + g.id" :value="g.id">
                             <span>[[ g.name ]]</span>
@@ -1057,7 +1061,7 @@
       subPolicyModalVisible: false,
       subPolicyModalTitle: '',
       renameModal: { visible: false, saving: false, ownerId: 0, oldUsername: '', newUsername: '' },
-      subPolicyForm: { ownerId: undefined, username: '', nickname: '', newPassword: '', canCreateResellers: true, allowTrustedDevice: false, telegramAllowed: false, allowActivity: false, allowResellerActivity: false, allowClientActivity: false, allowResellerMenu: false, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', allowedGroupIds: [] },
+      subPolicyForm: { ownerId: undefined, username: '', nickname: '', newPassword: '', canCreateResellers: true, allowTrustedDevice: false, telegramAllowed: false, allowActivity: false, allowResellerActivity: false, allowClientActivity: false, allowResellerMenu: false, maxSubResellers: 5, maxResellerDepth: 2, maxClients: 0, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', allowedGroupIds: [] },
       subCreateForm: { parentUserId: undefined, newUsername: '', newNickname: '', newPassword: '', maxClients: 0, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', groupIds: [], canCreateResellers: false, allowTrustedDevice: false, telegramAllowed: false, allowActivity: false, allowResellerActivity: false, allowClientActivity: false, allowResellerMenu: false },
       subResellerColumns: [
         { title: '{{ i18n "username" }}', key: 'ownerUsername', align: 'center', scopedSlots: { customRender: 'srName' } },
@@ -1753,6 +1757,7 @@
           this.subPolicyForm.allowResellerMenu = false;
           this.subPolicyForm.maxSubResellers = 0;
           this.subPolicyForm.maxResellerDepth = 1;
+          this.subPolicyForm.maxClients = 0;
           this.subPolicyForm.maxDownloadMbps = 0;
           this.subPolicyForm.downUnit = 'mbps';
           this.subPolicyForm.maxUploadMbps = 0;
@@ -1777,6 +1782,7 @@
         this.subPolicyForm.allowResellerMenu = !!((row && row.allowResellerMenu) || (legacy && legacy.allowResellerMenu));
         this.subPolicyForm.maxSubResellers = row ? (Number(row.maxSubResellers) || 0) : 0;
         this.subPolicyForm.maxResellerDepth = row ? (Number(row.maxResellerDepth) || 0) : 1;
+        this.subPolicyForm.maxClients = row ? (Number(row.maxClients) || 0) : 0;
         this.subPolicyForm.downUnit = dUnit;
         this.subPolicyForm.upUnit = uUnit;
         this.subPolicyForm.maxDownloadMbps = dUnit === 'gbps' ? dk / 1000000 : (dUnit === 'mbps' ? dk / 1000 : dk);
@@ -1844,6 +1850,7 @@
             allowResellerMenu: !!this.subPolicyForm.allowResellerMenu,
             maxSubResellers: Number(this.subPolicyForm.maxSubResellers) || 0,
             maxResellerDepth: Number(this.subPolicyForm.maxResellerDepth) || 0,
+            maxClients: Number(this.subPolicyForm.maxClients) || 0,
             maxDownloadKbps: this.speedToKbps(this.subPolicyForm.maxDownloadMbps, this.subPolicyForm.downUnit),
             maxUploadKbps: this.speedToKbps(this.subPolicyForm.maxUploadMbps, this.subPolicyForm.upUnit),
             allowedGroupIds: Array.isArray(this.subPolicyForm.allowedGroupIds) ? this.subPolicyForm.allowedGroupIds.map(Number).filter(n => n > 0) : [],

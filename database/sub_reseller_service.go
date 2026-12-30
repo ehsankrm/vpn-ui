@@ -29,6 +29,7 @@ type ResellerPolicyInput struct {
 	CanCreateResellers bool
 	MaxSubResellers    int
 	MaxResellerDepth   int
+	MaxClients         *int
 	MaxDownloadKbps    int64
 	MaxUploadKbps      int64
 	AllowedGroupIDs    []int
@@ -154,6 +155,9 @@ func ConfigureResellerPolicy(db *gorm.DB, in ResellerPolicyInput) (*model.OwnerW
 		w.CanCreateResellers = in.CanCreateResellers
 		w.MaxSubResellers = in.MaxSubResellers
 		w.MaxResellerDepth = in.MaxResellerDepth
+		if in.MaxClients != nil && *in.MaxClients >= 0 {
+			w.MaxClients = *in.MaxClients
+		}
 		w.MaxDownloadKbps = in.MaxDownloadKbps
 		w.MaxUploadKbps = in.MaxUploadKbps
 		w.AllowedGroupIDsJSON = encodeSortedGroupIDs(in.AllowedGroupIDs)
