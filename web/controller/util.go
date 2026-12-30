@@ -239,9 +239,6 @@ func canAccessResellers(user *model.User) bool {
 	if user.Can(model.PermManageResellers) {
 		return true
 	}
-	if !isRepresentative(user) {
-		return false
-	}
 	if user.AllowResellerMenu {
 		return true
 	}
@@ -307,7 +304,7 @@ func templateRepresentativeProfile(c *gin.Context, user *model.User) *model.Rese
 func templateReseller(c *gin.Context) map[string]any {
 	out := map[string]any{"isReseller": false}
 	user := session.GetLoginUser(c)
-	if !isRepresentative(user) {
+	if user == nil {
 		return out
 	}
 	out["allowActivity"] = user.AllowActivity
@@ -321,6 +318,9 @@ func templateReseller(c *gin.Context) map[string]any {
 		}
 	}
 	out["canCreateResellers"] = canCreate
+	if !isRepresentative(user) {
+		return out
+	}
 	p := templateRepresentativeProfile(c, user)
 	if p == nil {
 		// A reseller with no profile row is a broken account, not a privileged
