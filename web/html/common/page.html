@@ -202,13 +202,19 @@
             <a-button class="panel-activity-trigger" size="small" icon="audit">{{ i18n "pages.activity.resellerAdminActivity" }}</a-button>
             <a-menu slot="overlay">
               <a-menu-item key="ar-logins"><a href="{{ .base_path }}panel/activity/logins">{{ i18n "pages.activity.logins" }}</a></a-menu-item>
+              <a-menu-item key="ar-payments"><a href="{{ .base_path }}panel/activity/payments?scope=reseller">{{ i18n "pages.activity.payments" }}</a></a-menu-item>
+              <a-menu-item key="ar-expired"><a href="{{ .base_path }}panel/activity/expired?scope=reseller">{{ i18n "pages.activity.expired" }}</a></a-menu-item>
               <a-menu-item key="ar-topups"><a href="{{ .base_path }}panel/activity/topups">{{ i18n "pages.activity.topups" }}</a></a-menu-item>
               <a-menu-item key="ar-topupRequests"><a href="{{ .base_path }}panel/activity/topup-requests">{{ i18n "pages.activity.topupRequests" }}</a></a-menu-item>
-              <a-menu-item key="ar-renewals"><a href="{{ .base_path }}panel/activity/renewals">{{ i18n "pages.activity.renewals" }}</a></a-menu-item>
+              <a-menu-item key="ar-lowQuota"><a href="{{ .base_path }}panel/activity/lowQuota?scope=reseller">{{ i18n "pages.activity.lowQuota" }}</a></a-menu-item>
+              <a-menu-item key="ar-lowValidity"><a href="{{ .base_path }}panel/activity/lowValidity?scope=reseller">{{ i18n "pages.activity.lowValidity" }}</a></a-menu-item>
+              <a-menu-item key="ar-renewals"><a href="{{ .base_path }}panel/activity/renewals?scope=reseller">{{ i18n "pages.activity.renewals" }}</a></a-menu-item>
+              <a-menu-item key="ar-clientConnections"><a href="{{ .base_path }}panel/activity/clientConnections?scope=reseller">{{ i18n "pages.activity.clientConnections" }}</a></a-menu-item>
               {{ if or .perms.panelOwner .perms.viewResellerActivity }}
               <a-menu-item key="ar-trash"><a href="{{ .base_path }}panel/activity/trash">{{ i18n "pages.activity.trash" }}</a></a-menu-item>
               {{ end }}
-              <a-menu-item key="ar-changes"><a href="{{ .base_path }}panel/activity/reseller-changes">{{ i18n "pages.activity.resellerChanges" }}</a></a-menu-item>
+              <a-menu-item key="ar-resellerChanges"><a href="{{ .base_path }}panel/activity/reseller-changes">{{ i18n "pages.activity.resellerChanges" }}</a></a-menu-item>
+              <a-menu-item key="ar-changes"><a href="{{ .base_path }}panel/activity/changes?scope=reseller">{{ i18n "pages.activity.changes" }}</a></a-menu-item>
               {{ if .perms.panelOwner }}
               <a-menu-divider></a-menu-divider>
               <a-menu-item key="ar-thresholds">

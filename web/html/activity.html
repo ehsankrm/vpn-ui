@@ -3,6 +3,20 @@
 {{ template "page/body_start" . }}
 {{ template "page/shell_start" . }}
   <a-card class="panel-activity-card">
+    <div class="panel-activity-controls" v-if="showResellerPicker" style="flex-wrap:wrap;gap:8px;padding-bottom:10px;margin-bottom:10px;border-bottom:1px solid var(--border,#2c3950);">
+      <label class="panel-activity-inline" style="gap:8px;">
+        <span style="font-weight:600;color:var(--text-2,#9db0ca);">{{ i18n "pages.wallet.resellerLabel" }}</span>
+        <a-select v-model="selectedResellerName" allow-clear show-search option-filter-prop="title"
+          placeholder='{{ i18n "all" }}' style="min-width:220px;" @change="onSelectReseller">
+          <a-select-option value="" title="All">{{ i18n "all" }}</a-select-option>
+          <a-select-option v-for="r in resellerList" :key="'ar-res-' + r.ownerUserId" :value="r.ownerUsername" :title="r.ownerUsername + ' ' + (r.ownerNickname || '')">
+            <bdi v-text="r.ownerUsername"></bdi>
+            <span v-if="r.ownerNickname" style="opacity:.65;font-size:11.5px;"> ([[ r.ownerNickname ]])</span>
+          </a-select-option>
+        </a-select>
+      </label>
+      <a-button v-if="selectedResellerName" size="small" @click="selectedResellerName = ''; onSelectReseller('');">{{ i18n "all" }}</a-button>
+    </div>
     <div class="panel-activity-controls" v-if="historyFilters">
       <a-select v-if="mode === 'logins'" v-model="scope" @change="selectHistoryScope" style="min-width: 160px" aria-label='{{ i18n "username" }}'>
         <a-select-option value="all">{{ i18n "all" }}</a-select-option>
@@ -211,7 +225,7 @@
     </template>
     <a-spin v-else-if="mode !== 'payments' || paymentsEnabled" :spinning="busy">
       <div class="panel-activity-table" :class="{ 'panel-trash-table': mode === 'trash' }" tabindex="0">
-        <table v-if="rows.length">
+        <table v-if="filteredRows.length">
           <thead><tr>
             <th v-if="mode === 'logins' || mode === 'topups' || mode === 'topup-requests' || mode === 'reseller-changes' || (mode === 'trash' && scope === 'manager')">{{ i18n "username" }}</th>
             <th v-else>{{ i18n "pages.clients.email" }}</th>
@@ -238,7 +252,7 @@
             {{ end }}
           </tr></thead>
           <tbody>
-            <tr v-for="row in rows" :key="row.id">
+            <tr v-for="row in filteredRows" :key="row.id">
               <td dir="auto">
                 <span v-text="mode === 'trash' ? row.name : (mode === 'logins' ? row.username : (mode === 'topups' || mode === 'topup-requests' || mode === 'reseller-changes' ? row.owner : row.email))"></span>
                 <small v-if="row.comment" class="panel-activity-client-comment" v-text="row.comment"></small>
@@ -396,6 +410,8 @@
       paymentExtension: '{{ i18n "pages.activity.paymentExtension" }}',
       noPendingPayments: '{{ i18n "pages.activity.noPendingPayments" }}',
       autoPurge: false, retentionDays: 90, month: '', months: [], clientOwner: '', owners: [], date: '', rows: [], apps: [], cursors: [0], more: false,
+      resellerScope: (new URLSearchParams(window.location.search)).get('scope') === 'reseller',
+      resellerList: [], selectedResellerName: '',
       kinds: {
         login: '{{ i18n "login" }}', logout: '{{ i18n "logout" }}', created: '{{ i18n "create" }}',
         updated: '{{ i18n "update" }}', deleted: '{{ i18n "delete" }}',
@@ -404,6 +420,17 @@
 
     },
     computed: {
+      showResellerPicker() {
+        return this.resellerScope || ['reseller-changes', 'topups', 'topup-requests'].includes(this.mode);
+      },
+      filteredRows() {
+        const name = String(this.selectedResellerName || '').trim().toLowerCase();
+        if (!name || !this.showResellerPicker) return this.rows || [];
+        return (this.rows || []).filter(r => {
+          const vals = [r.owner, r.actor, r.username, r.parentUsername, r.name];
+          return vals.some(v => v && String(v).trim().toLowerCase() === name);
+        });
+      },
       clientThreshold() { return this.mode === 'lowQuota' || this.mode === 'lowValidity'; },
       thresholdLabel() {
         return this.mode === 'lowValidity' ? '{{ i18n "pages.activity.lowValidityNotices" }}' : '{{ i18n "pages.activity.lowQuotaNotices" }}';
@@ -774,6 +801,21 @@
           }
         } finally { this.busy = false; }
       },
+      async loadResellerList() {
+        try {
+          const res = await HttpUtil.get('/panel/api/wallet/sub-resellers');
+          if (res && res.success && Array.isArray(res.obj)) {
+            this.resellerList = res.obj;
+          }
+        } catch (e) {}
+      },
+      async onSelectReseller(val) {
+        this.selectedResellerName = val || '';
+        if (this.mode === 'changes') {
+          this.clientOwner = this.selectedResellerName;
+          await this.resetPage();
+        }
+      },
       async saveApps() {
         this.busy = true;
         if (await panelActivityWrite('apps', { apps: this.apps })) {
@@ -784,6 +826,7 @@
       },
     },
     async mounted() {
+      if (this.showResellerPicker) await this.loadResellerList();
       if (this.mode === 'changes') await this.loadSettings();
       await this.load();
       if (this.mode === 'balancers') {
