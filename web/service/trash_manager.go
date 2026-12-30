@@ -189,6 +189,9 @@ func archiveAndRemoveManager(tx *gorm.DB, target model.User, keepClients bool) (
 	if err := tx.Model(&model.ResellerProfile{}).Where("created_by = ?", id).UpdateColumn("created_by", ownerID).Error; err != nil {
 		return nil, 0, err
 	}
+	if err := tx.Model(&model.OwnerWallet{}).Where("parent_user_id = ?", id).UpdateColumn("parent_user_id", ownerID).Error; err != nil {
+		return nil, 0, err
+	}
 	for _, table := range []string{"reseller_clients", "inbound_accesses", "admin_group_accesses",
 		"representative_group_accesses", "reseller_profiles", "panel_activity_reads"} {
 		if err := tx.Table(table).Where("user_id = ?", id).Delete(map[string]any{}).Error; err != nil {

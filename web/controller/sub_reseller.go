@@ -168,6 +168,10 @@ func listSubResellersHandler(c *gin.Context) {
 		return
 	}
 	caller := session.GetLoginUser(c)
+	var mainOwnerID int
+	if err := db.Model(&model.User{}).Where("is_panel_owner = ?", true).Select("id").Limit(1).Scan(&mainOwnerID).Error; err == nil && mainOwnerID > 0 {
+		_ = db.Exec("UPDATE owner_wallets SET parent_user_id = ? WHERE parent_user_id > 0 AND parent_user_id NOT IN (SELECT id FROM users)", mainOwnerID).Error
+	}
 	var rows []model.OwnerWallet
 	q := db.Model(&model.OwnerWallet{}).Order("id ASC")
 	if !isWalletSuperAdmin(caller) {
@@ -842,19 +846,26 @@ func listSubResellerAuditHandler(c *gin.Context) {
 		if ownerIDs[r.TargetUserID] {
 			continue
 		}
-		actorName := names[r.ActorUserID]
-		if ownerIDs[r.ActorUserID] {
+		targetName := strings.TrimSpace(names[r.TargetUserID])
+		if targetName == "" {
+			continue
+		}
+		if r.ParentUserID > 0 && !ownerIDs[r.ParentUserID] && strings.TrimSpace(names[r.ParentUserID]) == "" {
+			continue
+		}
+		actorName := strings.TrimSpace(names[r.ActorUserID])
+		if ownerIDs[r.ActorUserID] || actorName == "" {
 			actorName = "—"
 		}
-		parentName := names[r.ParentUserID]
-		if ownerIDs[r.ParentUserID] {
+		parentName := strings.TrimSpace(names[r.ParentUserID])
+		if ownerIDs[r.ParentUserID] || parentName == "" {
 			parentName = "—"
 		}
 		out = append(out, auditRow{
 			ResellerAuditEvent: r,
 			ActorUsername:      actorName,
 			ParentUsername:     parentName,
-			TargetUsername:     names[r.TargetUserID],
+			TargetUsername:     targetName,
 		})
 	}
 	jsonObj(c, out, nil)

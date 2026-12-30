@@ -838,9 +838,9 @@
             <a-table :data-source="recentTransferRows" :columns="recentTransferColumns" row-key="id" size="small" :pagination="{ pageSize: 6 }" :scroll="{ x: 520 }" style="flex:1;">
               <template slot="rtRoute" slot-scope="text, record">
                 <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;" dir="ltr">
-                  <span class="wl-tag wl-tag-blue" style="font-size:10.5px;padding:1px 6px;">[[ record.parentUsername || ('#' + record.parentUserId) ]]</span>
+                  <span class="wl-tag wl-tag-blue" style="font-size:10.5px;padding:1px 6px;">[[ record.parentUsername || '—' ]]</span>
                   <span style="opacity:.65;font-size:11px;">→</span>
-                  <span class="wl-tag wl-tag-teal" style="font-size:10.5px;padding:1px 6px;">[[ record.targetUsername || ('#' + record.targetUserId) ]]</span>
+                  <span class="wl-tag wl-tag-teal" style="font-size:10.5px;padding:1px 6px;">[[ record.targetUsername || '—' ]]</span>
                 </div>
               </template>
               <template slot="rtAmount" slot-scope="text, record">
