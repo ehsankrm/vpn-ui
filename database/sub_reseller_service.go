@@ -233,7 +233,27 @@ func CreateSubReseller(db *gorm.DB, in CreateSubResellerInput) (*model.OwnerWall
 			}
 		}
 		newDepth := parent.ResellerDepth + 1
-		if parent.MaxResellerDepth > 0 && newDepth > parent.MaxResellerDepth {
+		effectiveMaxDepth := parent.MaxResellerDepth
+		// Existing sub-resellers created before depth inheritance defaulted to MaxResellerDepth=1
+		// (the GORM column default), which blocks them from creating depth=2 children even when
+		// their parent granted CanCreateResellers and has a higher MaxResellerDepth ceiling.
+		if parent.ResellerDepth > 0 && parent.MaxResellerDepth == 1 && parent.ParentUserID > 0 {
+			curParentID := parent.ParentUserID
+			visited := map[int]bool{parent.OwnerUserID: true}
+			for curParentID > 0 && !visited[curParentID] {
+				visited[curParentID] = true
+				var anc model.OwnerWallet
+				if err := tx.Select("owner_user_id, parent_user_id, max_reseller_depth").Where("owner_user_id = ?", curParentID).First(&anc).Error; err != nil {
+					break
+				}
+				if anc.MaxResellerDepth == 0 || anc.MaxResellerDepth > effectiveMaxDepth {
+					effectiveMaxDepth = anc.MaxResellerDepth
+					break
+				}
+				curParentID = anc.ParentUserID
+			}
+		}
+		if effectiveMaxDepth > 0 && newDepth > effectiveMaxDepth {
 			return ErrSubResellerDepthExceeded
 		}
 		parentGroups := parseGroupIDsJSON(parent.AllowedGroupIDsJSON)
@@ -253,6 +273,7 @@ func CreateSubReseller(db *gorm.DB, in CreateSubResellerInput) (*model.OwnerWall
 		}
 		child.ParentUserID = in.ParentUserID
 		child.ResellerDepth = newDepth
+		child.MaxResellerDepth = effectiveMaxDepth
 		child.AllowedGroupIDsJSON = encodeSortedGroupIDs(in.AllowedGroupIDs)
 		child.MaxDownloadKbps = in.MaxDownloadKbps
 		child.MaxUploadKbps = in.MaxUploadKbps
@@ -261,7 +282,7 @@ func CreateSubReseller(db *gorm.DB, in CreateSubResellerInput) (*model.OwnerWall
 		if in.CanCreateResellers {
 			if in.ActorIsOwner {
 				child.CanCreateResellers = true
-			} else if parent.CanCreateResellers && (parent.MaxResellerDepth == 0 || newDepth < parent.MaxResellerDepth) {
+			} else if parent.CanCreateResellers && (effectiveMaxDepth == 0 || newDepth < effectiveMaxDepth) {
 				child.CanCreateResellers = true
 			}
 		}
