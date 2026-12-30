@@ -52,6 +52,7 @@ type resellerPolicyForm struct {
 	AllowActivity         *bool   `json:"allowActivity" form:"allowActivity"`
 	AllowResellerActivity *bool   `json:"allowResellerActivity" form:"allowResellerActivity"`
 	AllowClientActivity   *bool   `json:"allowClientActivity" form:"allowClientActivity"`
+	AllowResellerMenu     *bool   `json:"allowResellerMenu" form:"allowResellerMenu"`
 	Nickname              *string `json:"nickname" form:"nickname"`
 	NewPassword           *string `json:"newPassword" form:"newPassword"`
 }
@@ -106,6 +107,13 @@ func configureResellerPolicyHandler(c *gin.Context) {
 			err = errors.New("Client activity access is not enabled for your account")
 		} else {
 			err = db.Model(&model.User{}).Where("id = ?", ownerID).Update("allow_client_activity", *f.AllowClientActivity).Error
+		}
+	}
+	if err == nil && f.AllowResellerMenu != nil {
+		if !isWalletSuperAdmin(caller) && *f.AllowResellerMenu && !caller.AllowResellerMenu {
+			err = errors.New("Resellers & Sub-Resellers menu access is not enabled for your account")
+		} else {
+			err = db.Model(&model.User{}).Where("id = ?", ownerID).Update("allow_reseller_menu", *f.AllowResellerMenu).Error
 		}
 	}
 	if err == nil && f.Nickname != nil {
@@ -189,15 +197,17 @@ func listSubResellersHandler(c *gin.Context) {
 	activityMap := map[int]bool{}
 	resellerActivityMap := map[int]bool{}
 	clientActivityMap := map[int]bool{}
+	resellerMenuMap := map[int]bool{}
 	nicknameMap := map[int]string{}
 	if db.Migrator().HasTable(&model.User{}) {
 		var tUsers []model.User
-		if err := db.Select("id, nickname, allow_trusted_device, allow_activity, allow_reseller_activity, allow_client_activity, two_factor_required, two_factor_enable").Find(&tUsers).Error; err == nil {
+		if err := db.Select("id, nickname, allow_trusted_device, allow_activity, allow_reseller_activity, allow_client_activity, allow_reseller_menu, two_factor_required, two_factor_enable").Find(&tUsers).Error; err == nil {
 			for _, u := range tUsers {
 				trustedMap[u.Id] = u.AllowTrustedDevice
 				activityMap[u.Id] = u.AllowActivity
 				resellerActivityMap[u.Id] = u.AllowResellerActivity
 				clientActivityMap[u.Id] = u.AllowClientActivity
+				resellerMenuMap[u.Id] = u.AllowResellerMenu
 				twoFactorReqMap[u.Id] = u.TwoFactorRequired
 				twoFactorEnableMap[u.Id] = u.TwoFactorEnable
 				nicknameMap[u.Id] = u.Nickname
@@ -223,6 +233,7 @@ func listSubResellersHandler(c *gin.Context) {
 		AllowActivity         bool   `json:"allowActivity"`
 		AllowResellerActivity bool   `json:"allowResellerActivity"`
 		AllowClientActivity   bool   `json:"allowClientActivity"`
+		AllowResellerMenu     bool   `json:"allowResellerMenu"`
 		TwoFactorRequired     bool   `json:"twoFactorRequired"`
 		TwoFactorEnable       bool   `json:"twoFactorEnable"`
 		TelegramAllowed       bool   `json:"telegramAllowed"`
@@ -249,6 +260,7 @@ func listSubResellersHandler(c *gin.Context) {
 			AllowActivity:         activityMap[r.OwnerUserID],
 			AllowResellerActivity: resellerActivityMap[r.OwnerUserID],
 			AllowClientActivity:   clientActivityMap[r.OwnerUserID],
+			AllowResellerMenu:     resellerMenuMap[r.OwnerUserID],
 			TwoFactorRequired:     twoFactorReqMap[r.OwnerUserID],
 			TwoFactorEnable:       twoFactorEnableMap[r.OwnerUserID],
 			TelegramAllowed:       telegramMap[r.OwnerUserID],
@@ -272,6 +284,7 @@ type createSubResellerForm struct {
 	AllowActivity         *bool  `json:"allowActivity" form:"allowActivity"`
 	AllowResellerActivity *bool  `json:"allowResellerActivity" form:"allowResellerActivity"`
 	AllowClientActivity   *bool  `json:"allowClientActivity" form:"allowClientActivity"`
+	AllowResellerMenu     *bool  `json:"allowResellerMenu" form:"allowResellerMenu"`
 	ParentUserID          int    `json:"parentUserId" form:"parentUserId"`
 }
 
@@ -411,6 +424,11 @@ func createSubResellerHandler(c *gin.Context) {
 	if err == nil && child != nil && f.AllowClientActivity != nil && *f.AllowClientActivity {
 		if isWalletSuperAdmin(caller) || caller.AllowClientActivity {
 			_ = db.Model(&model.User{}).Where("id = ?", child.OwnerUserID).Update("allow_client_activity", true).Error
+		}
+	}
+	if err == nil && child != nil && f.AllowResellerMenu != nil && *f.AllowResellerMenu {
+		if isWalletSuperAdmin(caller) || caller.AllowResellerMenu {
+			_ = db.Model(&model.User{}).Where("id = ?", child.OwnerUserID).Update("allow_reseller_menu", true).Error
 		}
 	}
 	jsonObj(c, child, err)

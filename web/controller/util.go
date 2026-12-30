@@ -242,6 +242,9 @@ func canAccessResellers(user *model.User) bool {
 	if !isRepresentative(user) {
 		return false
 	}
+	if user.AllowResellerMenu {
+		return true
+	}
 	db := database.GetDB()
 	if db == nil || !db.Migrator().HasTable(&model.OwnerWallet{}) {
 		return false
@@ -309,6 +312,15 @@ func templateReseller(c *gin.Context) map[string]any {
 	}
 	out["allowActivity"] = user.AllowActivity
 	out["allowResellerActivity"] = user.AllowResellerActivity
+	out["allowResellerMenu"] = user.AllowResellerMenu
+	canCreate := false
+	if db := database.GetDB(); db != nil && db.Migrator().HasTable(&model.OwnerWallet{}) {
+		var w model.OwnerWallet
+		if err := db.Select("can_create_resellers").Where("owner_user_id = ?", user.Id).First(&w).Error; err == nil {
+			canCreate = w.CanCreateResellers
+		}
+	}
+	out["canCreateResellers"] = canCreate
 	p := templateRepresentativeProfile(c, user)
 	if p == nil {
 		// A reseller with no profile row is a broken account, not a privileged

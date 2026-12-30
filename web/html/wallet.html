@@ -669,6 +669,47 @@
         </div>
       </div>
 
+      <!-- Delegated Reseller Controls (branch-scoped) -->
+      <div v-if="!isPanelOwner && canManageCredits" class="bo-tile wl-card" style="margin-bottom:16px;border-color:rgba(58,211,186,0.45);">
+        <div class="wl-header" style="margin-bottom:12px;">
+          <div>
+            <h2 style="margin:0;font-size:16px;font-weight:700;">Custom Price per GiB (Sub-Resellers)</h2>
+            <p class="wl-sub">{{ i18n "pages.wallet.resellersLiveBalancesDesc" }}</p>
+          </div>
+          <a :href="(typeof basePath === 'string' && basePath ? basePath : '/') + 'panel/resellers'" style="font-size:12px;color:#3ad3ba;text-decoration:none;font-weight:600;">
+            {{ i18n "pages.resellers.title" }} &amp; {{ i18n "pages.subReseller.title" }} →
+          </a>
+        </div>
+        <div class="wl-subcard">
+          <h4>Custom Price per GiB (Sub-Resellers)</h4>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;align-items:end;">
+            <div class="wl-field" style="margin-bottom:0;">
+              <label class="wl-label">Target Sub-Reseller</label>
+              <a-select v-model="customPriceForm.ownerUserId" @change="loadCustomPriceRows" show-search option-filter-prop="children" placeholder="Select User" style="width:100%;">
+                <a-select-option v-for="u in ownerOptions" :key="'dr-cp-u-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
+              </a-select>
+            </div>
+            <div class="wl-field" style="margin-bottom:0;">
+              <label class="wl-label">Plan / Tier</label>
+              <a-select v-model="customPriceForm.tierId" @change="onCustomPriceTierChange" placeholder="Select Plan / Tier" style="width:100%;">
+                <a-select-option v-for="t in activeTiers" :key="'dr-cp-t-' + t.id" :value="t.id">[[ t.name ]] ([[ fmtAmount(t.pricePerGib, t.currency || globalCurrency) ]] [[ t.currency ]])</a-select-option>
+              </a-select>
+            </div>
+            <div class="wl-field" style="margin-bottom:0;">
+              <label class="wl-label">Custom Price per GiB</label>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <a-input-number v-model="customPriceForm.pricePerGib" :min="0" :step="currencyDecimals(globalCurrency) > 0 ? 0.01 : 1" style="flex:1;"></a-input-number>
+                <span class="wl-tag wl-tag-teal" style="height:32px;padding:0 10px;flex:none;">[[ currencyLabel(globalCurrency) ]]</span>
+              </div>
+            </div>
+            <a-button type="primary" :loading="customPriceSaving" @click="saveCustomPrice">{{ i18n "pages.wallet.save" }}</a-button>
+          </div>
+          <div v-if="customPriceSavedMsg" style="margin-top:8px;padding:6px 10px;border-radius:8px;background:rgba(58,211,186,0.14);border:1px solid rgba(58,211,186,0.45);color:#3ad3ba;font-size:12px;font-weight:600;text-align:center;">
+            [[ customPriceSavedMsg ]]
+          </div>
+        </div>
+      </div>
+
       <!-- Live Resellers & Sub-Resellers Balances Overview (Super Admin) -->
       <div v-if="isPanelOwner || canManageCredits" class="bo-tile wl-card" style="margin-bottom:16px;border-color:rgba(82,159,255,0.35);">
         <div class="wl-header" style="margin-bottom:10px;">
@@ -1134,7 +1175,7 @@
       pageTitle: '{{ i18n "pages.wallet.title" }}',
       pageClass: 'wallet-page',
       isPanelOwner: {{ if .is_panel_owner }}true{{ else }}false{{ end }},
-      canManageCredits: {{ if and .perms.manageCredits (not .reseller.isReseller) }}true{{ else }}false{{ end }},
+      canManageCredits: {{ if or .perms.manageCredits .reseller.canCreateResellers .reseller.allowResellerMenu }}true{{ else }}false{{ end }},
       adjustModal: { visible: false, saving: false, ownerId: 0, username: '', currency: 'IRT', currentBalance: 0, mode: 'deduct', amount: 0, note: '', isSubAdjust: false },
       loading: false,
       dashboard: {

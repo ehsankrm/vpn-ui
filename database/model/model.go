@@ -119,6 +119,7 @@ type User struct {
 	RenewalNoticesDisabled       bool  `json:"-" gorm:"not null;default:false"`
 	AllowActivity                bool  `json:"-" gorm:"not null;default:false"`
 	AllowResellerActivity        bool  `json:"-" gorm:"not null;default:false"`
+	AllowResellerMenu            bool  `json:"-" gorm:"column:allow_reseller_menu;not null;default:false"`
 	AllowClientActivity          bool  `json:"-" gorm:"not null;default:false"`
 	AllowFreezeClient            bool  `json:"-" gorm:"not null;default:false"`
 	AllowServerResources         bool  `json:"-" gorm:"not null;default:false"`

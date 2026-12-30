@@ -209,6 +209,7 @@
                           <a-checkbox v-model="subPolicyForm.allowActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.title" }}</span></a-checkbox>
                           <a-checkbox v-model="subPolicyForm.allowResellerActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.resellerAdminActivity" }}</span></a-checkbox>
                           <a-checkbox v-model="subPolicyForm.allowClientActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.clientConnections" }}</span></a-checkbox>
+                          <a-checkbox v-model="subPolicyForm.allowResellerMenu" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.resellers.title" }} &amp; {{ i18n "pages.subReseller.title" }}</span></a-checkbox>
                         </div>
                       </div>
                     </div>
@@ -306,6 +307,9 @@
                           {{ if .caller_allow_client_activity }}
                           <a-checkbox v-model="subCreateForm.allowClientActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.clientConnections" }}</span></a-checkbox>
                           {{ end }}
+                          {{ if .caller_allow_reseller_menu }}
+                          <a-checkbox v-model="subCreateForm.allowResellerMenu" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.resellers.title" }} &amp; {{ i18n "pages.subReseller.title" }}</span></a-checkbox>
+                          {{ end }}
                         </div>
                       </div>
                     </div>
@@ -371,6 +375,9 @@
                                 {{ end }}
                                 {{ if .caller_allow_client_activity }}
                                 <a-button size="small" block :type="record.allowClientActivity ? 'primary' : 'default'" icon="eye" @click="toggleSubResellerFlag(record, 'allowClientActivity')">{{ i18n "pages.activity.clientConnections" }}: [[ record.allowClientActivity ? 'ON' : 'OFF' ]]</a-button>
+                                {{ end }}
+                                {{ if .caller_allow_reseller_menu }}
+                                <a-button size="small" block :type="record.allowResellerMenu ? 'primary' : 'default'" icon="shop" @click="toggleSubResellerFlag(record, 'allowResellerMenu')">{{ i18n "pages.resellers.title" }} &amp; {{ i18n "pages.subReseller.title" }}: [[ record.allowResellerMenu ? 'ON' : 'OFF' ]]</a-button>
                                 {{ end }}
                               </div>
                             </template>
@@ -453,6 +460,9 @@
                     {{ end }}
                     {{ if .caller_allow_client_activity }}
                     <a-checkbox v-model="subPolicyForm.allowClientActivity" style="margin:0;">{{ i18n "pages.activity.clientConnections" }}</a-checkbox>
+                    {{ end }}
+                    {{ if .caller_allow_reseller_menu }}
+                    <a-checkbox v-model="subPolicyForm.allowResellerMenu" style="margin:0;">{{ i18n "pages.resellers.title" }} &amp; {{ i18n "pages.subReseller.title" }}</a-checkbox>
                     {{ end }}
                   </div>
                   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
@@ -1035,8 +1045,8 @@
       subPolicyModalVisible: false,
       subPolicyModalTitle: '',
       renameModal: { visible: false, saving: false, ownerId: 0, oldUsername: '', newUsername: '' },
-      subPolicyForm: { ownerId: undefined, username: '', nickname: '', newPassword: '', canCreateResellers: true, allowTrustedDevice: false, telegramAllowed: false, allowActivity: false, allowResellerActivity: false, allowClientActivity: false, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', allowedGroupIds: [] },
-      subCreateForm: { parentUserId: undefined, newUsername: '', newNickname: '', newPassword: '', maxClients: 0, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', groupIds: [], canCreateResellers: false, allowTrustedDevice: false, telegramAllowed: false, allowActivity: false, allowResellerActivity: false, allowClientActivity: false },
+      subPolicyForm: { ownerId: undefined, username: '', nickname: '', newPassword: '', canCreateResellers: true, allowTrustedDevice: false, telegramAllowed: false, allowActivity: false, allowResellerActivity: false, allowClientActivity: false, allowResellerMenu: false, maxSubResellers: 5, maxResellerDepth: 2, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', allowedGroupIds: [] },
+      subCreateForm: { parentUserId: undefined, newUsername: '', newNickname: '', newPassword: '', maxClients: 0, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', groupIds: [], canCreateResellers: false, allowTrustedDevice: false, telegramAllowed: false, allowActivity: false, allowResellerActivity: false, allowClientActivity: false, allowResellerMenu: false },
       subResellerColumns: [
         { title: '{{ i18n "username" }}', key: 'ownerUsername', align: 'center', scopedSlots: { customRender: 'srName' } },
         { title: '{{ i18n "pages.wallet.parentResellerLabel" }}', key: 'parent', align: 'center', scopedSlots: { customRender: 'srParent' } },
@@ -1128,6 +1138,7 @@
             allowActivity: !!r.allowActivity,
             allowResellerActivity: !!r.allowResellerActivity,
             allowClientActivity: !!r.allowClientActivity,
+            allowResellerMenu: !!r.allowResellerMenu,
             allowedGroupIds: Array.isArray(r.groupIds) ? r.groupIds.map(Number) : [],
             displayGroupIds: Array.isArray(r.groupIds) ? r.groupIds.map(Number) : [],
             legacy: r,
@@ -1149,6 +1160,7 @@
             existing.allowActivity = !!sr.allowActivity;
             existing.allowResellerActivity = !!sr.allowResellerActivity;
             existing.allowClientActivity = !!sr.allowClientActivity;
+            existing.allowResellerMenu = !!sr.allowResellerMenu;
             existing.maxSubResellers = Number(sr.maxSubResellers) || 0;
             existing.maxResellerDepth = Number(sr.maxResellerDepth) || 0;
             existing.maxDownloadKbps = Number(sr.maxDownloadKbps) || 0;
@@ -1721,6 +1733,7 @@
           this.subPolicyForm.allowActivity = false;
           this.subPolicyForm.allowResellerActivity = false;
           this.subPolicyForm.allowClientActivity = false;
+          this.subPolicyForm.allowResellerMenu = false;
           this.subPolicyForm.maxSubResellers = 0;
           this.subPolicyForm.maxResellerDepth = 1;
           this.subPolicyForm.maxDownloadMbps = 0;
@@ -1744,6 +1757,7 @@
         this.subPolicyForm.allowActivity = !!((row && row.allowActivity) || (legacy && legacy.allowActivity));
         this.subPolicyForm.allowResellerActivity = !!((row && row.allowResellerActivity) || (legacy && legacy.allowResellerActivity));
         this.subPolicyForm.allowClientActivity = !!((row && row.allowClientActivity) || (legacy && legacy.allowClientActivity));
+        this.subPolicyForm.allowResellerMenu = !!((row && row.allowResellerMenu) || (legacy && legacy.allowResellerMenu));
         this.subPolicyForm.maxSubResellers = row ? (Number(row.maxSubResellers) || 0) : 0;
         this.subPolicyForm.maxResellerDepth = row ? (Number(row.maxResellerDepth) || 0) : 1;
         this.subPolicyForm.downUnit = dUnit;
@@ -1810,6 +1824,7 @@
             allowActivity: !!this.subPolicyForm.allowActivity,
             allowResellerActivity: !!this.subPolicyForm.allowResellerActivity,
             allowClientActivity: !!this.subPolicyForm.allowClientActivity,
+            allowResellerMenu: !!this.subPolicyForm.allowResellerMenu,
             maxSubResellers: Number(this.subPolicyForm.maxSubResellers) || 0,
             maxResellerDepth: Number(this.subPolicyForm.maxResellerDepth) || 0,
             maxDownloadKbps: this.speedToKbps(this.subPolicyForm.maxDownloadMbps, this.subPolicyForm.downUnit),
@@ -1854,6 +1869,7 @@
             allowActivity: !!this.subCreateForm.allowActivity,
             allowResellerActivity: !!this.subCreateForm.allowResellerActivity,
             allowClientActivity: !!this.subCreateForm.allowClientActivity,
+            allowResellerMenu: !!this.subCreateForm.allowResellerMenu,
           };
           if (this.subCreateForm.parentUserId) {
             payload.parentUserId = Number(this.subCreateForm.parentUserId);
@@ -1870,6 +1886,7 @@
             this.subCreateForm.allowActivity = false;
             this.subCreateForm.allowResellerActivity = false;
             this.subCreateForm.allowClientActivity = false;
+            this.subCreateForm.allowResellerMenu = false;
             await this.loadSubResellers();
           }
         } finally {
@@ -1905,6 +1922,7 @@
           allowActivity: field === 'allowActivity' ? nextVal : !!record.allowActivity,
           allowResellerActivity: field === 'allowResellerActivity' ? nextVal : !!record.allowResellerActivity,
           allowClientActivity: field === 'allowClientActivity' ? nextVal : !!record.allowClientActivity,
+          allowResellerMenu: field === 'allowResellerMenu' ? nextVal : !!record.allowResellerMenu,
           maxSubResellers: Number(record.maxSubResellers) || 0,
           maxResellerDepth: Number(record.maxResellerDepth) || 0,
           maxDownloadKbps: Number(record.maxDownloadKbps) || 0,
