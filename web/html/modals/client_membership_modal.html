@@ -158,7 +158,7 @@
             <div class="bo-cf-field">
               <label>{{ i18n "pages.inbounds.totalFlow" }}</label>
               <div class="bo-cf-withicon">
-                <a-input-number v-model="clientMembershipModal.totalGb" :min="0" @change="v => { if (v > 0) clientMembershipModal.unlimitedTraffic = false; }"
+                <a-input-number v-model="clientMembershipModal.totalGb" :min="{{ if .perms.panelOwner }}0{{ else }}0.1{{ end }}" @change="v => { if (v > 0) clientMembershipModal.unlimitedTraffic = false; }"
                   :style="{ width: '100%' }"></a-input-number>
                 <a-select class="bo-cf-quota-unit" :value="clientMembershipModal.quotaUnit"
                   @change="v => clientMembershipModal.setQuotaUnit(v)"
@@ -175,8 +175,10 @@
                     @click="clientMembershipModal.resetTraffic()"></a-button>
                 </a-tooltip>
               </div>
+              {{ if .perms.panelOwner }}
               <a-checkbox v-model="clientMembershipModal.unlimitedTraffic" @change="e => { if (e.target.checked) clientMembershipModal.totalGb = 0; }">{{ i18n "fairUse.unlimited" }}</a-checkbox>
               <div class="bo-cf-hint">{{ i18n "pages.clients.zeroUnlimited" }}</div>
+              {{ end }}
             </div>
           </a-col>
           <a-col :span="12">
@@ -945,7 +947,7 @@
           email: this.mint('email'), enable: true,
         });
         this.unlimitedTraffic = false;
-        this.totalGb = 0;
+        this.totalGb = {{ if .perms.panelOwner }}0{{ else }}10{{ end }};
         this.quotaUnit = 'GB';
         this.days = 0;
         this.delayedStart = false;

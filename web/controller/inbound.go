@@ -1290,6 +1290,12 @@ func (a *InboundController) saveAccountClient(c *gin.Context) {
 			return
 		}
 	} else if len(membershipIds) > 0 {
+		if actor := session.GetLoginUser(c); actor != nil && !actor.IsPanelOwner && !actor.IsSuperAdmin && actor.IsReseller {
+			if rawTotal, has := entry["totalGB"].(float64); !has || rawTotal <= 0 {
+				jsonMsg(c, I18nWeb(c, "somethingWentWrong"), fmt.Errorf("ساخت کلاینت حجم نامحدود مجاز نیست (Unlimited quota clients are not allowed)"))
+				return
+			}
+		}
 		if err := service.ValidateGroupClientCredentials(membershipIds, 0, data.Settings); err != nil {
 			jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 			return
