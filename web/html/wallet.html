@@ -871,13 +871,19 @@
             <a-button type="primary" block style="margin-top:auto;" :disabled="transferExceedsBalance || !!transferCurrencyMismatch" @click="transferSubCredit">{{ i18n "pages.subReseller.transferCredit" }}</a-button>
           </div>
 
-          <!-- Recent Transfers Table (right ~60%) -->
-          <div class="wl-subcard" style="flex:2 1 420px;min-width:0;display:flex;flex-direction:column;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
-              <h4 style="margin:0;">{{ i18n "pages.subReseller.auditLog" }}</h4>
-              <span class="wl-tag wl-tag-teal" dir="ltr">[[ recentTransferRows.length ]]</span>
+          <!-- Recent Transfers Table (wider right panel with search & reload) -->
+          <div class="wl-subcard" style="flex:3 1 560px;min-width:0;display:flex;flex-direction:column;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <h4 style="margin:0;">{{ i18n "pages.subReseller.auditLog" }}</h4>
+                <span class="wl-tag wl-tag-teal" dir="ltr">[[ filteredRecentTransferRows.length ]]</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <a-input-search v-model.trim="transferAuditSearch" allow-clear size="small" placeholder="Search..." style="width:190px;"></a-input-search>
+                <a-button size="small" icon="reload" @click="loadSubResellers"></a-button>
+              </div>
             </div>
-            <a-table :data-source="recentTransferRows" :columns="recentTransferColumns" row-key="id" size="small" :pagination="{ pageSize: 6 }" :scroll="{ x: 520 }" style="flex:1;">
+            <a-table :data-source="filteredRecentTransferRows" :columns="recentTransferColumns" row-key="id" size="small" :pagination="{ pageSize: 8 }" :scroll="{ x: 520 }" style="flex:1;">
               <template slot="rtRoute" slot-scope="text, record">
                 <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;" dir="ltr">
                   <span class="wl-tag wl-tag-blue" style="font-size:10.5px;padding:1px 6px;">[[ record.parentUsername || '—' ]]</span>
@@ -1233,6 +1239,7 @@
       trashRefundMap: {},
       subForm: { parentUserId: undefined, childUserId: undefined, newUsername: '', newPassword: '', groupIds: [], groupIdsText: '', maxClients: 0, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', allowTrustedDevice: false, initialAmount: 0, initialCurrency: '' },
       transferForm: { parentUserId: undefined, childId: undefined, amount: 0, durationValue: 30, durationUnit: 'day', durationDays: 30 },
+      transferAuditSearch: '',
       recentTransferColumns: [
         { title: '{{ i18n "pages.wallet.fromResellerLabel" }} → {{ i18n "pages.wallet.toSubResellerLabel" }}', key: 'rtRoute', scopedSlots: { customRender: 'rtRoute' }, width: 190 },
         { title: '{{ i18n "pages.wallet.amount" }}', key: 'rtAmount', scopedSlots: { customRender: 'rtAmount' }, width: 120, align: 'center' },
@@ -1427,6 +1434,15 @@
       recentTransferRows() {
         const rows = Array.isArray(this.subAuditRows) ? this.subAuditRows : [];
         return rows.filter(r => r && r.eventType === 'transfer');
+      },
+      filteredRecentTransferRows() {
+        const rows = this.recentTransferRows;
+        const q = String(this.transferAuditSearch || '').trim().toLowerCase();
+        if (!q) return rows;
+        return rows.filter(r => {
+          const text = [r.parentUsername, r.targetUsername, r.actorUsername, String(r.amount || '')].join(' ').toLowerCase();
+          return text.includes(q);
+        });
       },
       capacityPct() {
         const max = this.dashboard.wallet.maxClients || 0;
