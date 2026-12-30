@@ -54,6 +54,7 @@ type resellerPolicyForm struct {
 	AllowResellerActivity *bool   `json:"allowResellerActivity" form:"allowResellerActivity"`
 	AllowClientActivity   *bool   `json:"allowClientActivity" form:"allowClientActivity"`
 	AllowResellerMenu     *bool   `json:"allowResellerMenu" form:"allowResellerMenu"`
+	AllowOverview         *bool   `json:"allowOverview" form:"allowOverview"`
 	Nickname              *string `json:"nickname" form:"nickname"`
 	NewPassword           *string `json:"newPassword" form:"newPassword"`
 }
@@ -170,6 +171,28 @@ func configureResellerPolicyHandler(c *gin.Context) {
 			err = db.Model(&model.User{}).Where("id = ?", ownerID).Update("allow_reseller_menu", *f.AllowResellerMenu).Error
 		}
 	}
+	if err == nil && f.AllowOverview != nil {
+		if !isWalletSuperAdmin(caller) && *f.AllowOverview && !overviewAccess(caller) {
+			err = errors.New("Overview access is not enabled for your account")
+		} else {
+			var rp model.ResellerProfile
+			if rpErr := db.Where("user_id = ?", ownerID).First(&rp).Error; rpErr == nil {
+				updates := map[string]any{"allow_overview": *f.AllowOverview}
+				if !*f.AllowOverview {
+					updates["allow_overview_manage"] = false
+				}
+				err = db.Model(&model.ResellerProfile{}).Where("id = ?", rp.Id).Updates(updates).Error
+			} else if errors.Is(rpErr, gorm.ErrRecordNotFound) {
+				err = db.Create(&model.ResellerProfile{
+					UserId:        ownerID,
+					Unlimited:     true,
+					AllowOverview: *f.AllowOverview,
+				}).Error
+			} else {
+				err = rpErr
+			}
+		}
+	}
 	if err == nil && f.Nickname != nil {
 		err = db.Model(&model.User{}).Where("id = ?", ownerID).Update("nickname", strings.TrimSpace(*f.Nickname)).Error
 	}
@@ -277,6 +300,15 @@ func listSubResellersHandler(c *gin.Context) {
 			}
 		}
 	}
+	overviewMap := map[int]bool{}
+	if db.Migrator().HasTable(&model.ResellerProfile{}) {
+		var rps []model.ResellerProfile
+		if err := db.Select("user_id, allow_overview").Find(&rps).Error; err == nil {
+			for _, rp := range rps {
+				overviewMap[rp.UserId] = rp.AllowOverview
+			}
+		}
+	}
 	type subResellerRow struct {
 		model.OwnerWallet
 		OwnerUsername         string `json:"ownerUsername"`
@@ -288,6 +320,7 @@ func listSubResellersHandler(c *gin.Context) {
 		AllowResellerActivity bool   `json:"allowResellerActivity"`
 		AllowClientActivity   bool   `json:"allowClientActivity"`
 		AllowResellerMenu     bool   `json:"allowResellerMenu"`
+		AllowOverview         bool   `json:"allowOverview"`
 		TwoFactorRequired     bool   `json:"twoFactorRequired"`
 		TwoFactorEnable       bool   `json:"twoFactorEnable"`
 		TelegramAllowed       bool   `json:"telegramAllowed"`
@@ -315,6 +348,7 @@ func listSubResellersHandler(c *gin.Context) {
 			AllowResellerActivity: resellerActivityMap[r.OwnerUserID],
 			AllowClientActivity:   clientActivityMap[r.OwnerUserID],
 			AllowResellerMenu:     resellerMenuMap[r.OwnerUserID],
+			AllowOverview:         overviewMap[r.OwnerUserID],
 			TwoFactorRequired:     twoFactorReqMap[r.OwnerUserID],
 			TwoFactorEnable:       twoFactorEnableMap[r.OwnerUserID],
 			TelegramAllowed:       telegramMap[r.OwnerUserID],
@@ -339,6 +373,7 @@ type createSubResellerForm struct {
 	AllowResellerActivity *bool  `json:"allowResellerActivity" form:"allowResellerActivity"`
 	AllowClientActivity   *bool  `json:"allowClientActivity" form:"allowClientActivity"`
 	AllowResellerMenu     *bool  `json:"allowResellerMenu" form:"allowResellerMenu"`
+	AllowOverview         *bool  `json:"allowOverview" form:"allowOverview"`
 	ParentUserID          int    `json:"parentUserId" form:"parentUserId"`
 }
 
@@ -488,6 +523,14 @@ func createSubResellerHandler(c *gin.Context) {
 	if err == nil && child != nil && f.AllowResellerMenu != nil && *f.AllowResellerMenu {
 		if isWalletSuperAdmin(caller) || caller.AllowResellerMenu {
 			_ = db.Model(&model.User{}).Where("id = ?", child.OwnerUserID).Update("allow_reseller_menu", true).Error
+		}
+	}
+	if err == nil && child != nil && f.AllowOverview != nil && *f.AllowOverview {
+		if isWalletSuperAdmin(caller) || overviewAccess(caller) {
+			res := db.Model(&model.ResellerProfile{}).Where("user_id = ?", child.OwnerUserID).Update("allow_overview", true)
+			if res.Error == nil && res.RowsAffected == 0 {
+				_ = db.Create(&model.ResellerProfile{UserId: child.OwnerUserID, Unlimited: true, AllowOverview: true}).Error
+			}
 		}
 	}
 	jsonObj(c, child, err)

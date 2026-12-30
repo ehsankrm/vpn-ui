@@ -205,6 +205,7 @@ func (a *XUIController) resellers(c *gin.Context) {
 	callerAllowResellerActivity := false
 	callerAllowClientActivity := false
 	callerAllowResellerMenu := false
+	callerAllowOverview := false
 	if u := session.GetLoginUser(c); u != nil {
 		if u.IsPanelOwner || u.IsSuperAdmin {
 			callerCanCreate = true
@@ -214,12 +215,14 @@ func (a *XUIController) resellers(c *gin.Context) {
 			callerAllowResellerActivity = true
 			callerAllowClientActivity = true
 			callerAllowResellerMenu = true
+			callerAllowOverview = true
 		} else {
 			callerAllowTrusted = u.AllowTrustedDevice
 			callerAllowActivity = u.AllowActivity
 			callerAllowResellerActivity = u.AllowResellerActivity
 			callerAllowClientActivity = u.AllowClientActivity
 			callerAllowResellerMenu = u.AllowResellerMenu
+			callerAllowOverview = overviewAccess(u)
 			if db := database.GetDB(); db != nil {
 				if (service.TelegramManagerFeatures(db, u) & service.TelegramFeatureLink) != 0 {
 					callerAllowTelegram = true
@@ -241,5 +244,6 @@ func (a *XUIController) resellers(c *gin.Context) {
 		"caller_allow_reseller_activity": callerAllowResellerActivity,
 		"caller_allow_client_activity":   callerAllowClientActivity,
 		"caller_allow_reseller_menu":     callerAllowResellerMenu,
+		"caller_allow_overview":          callerAllowOverview,
 	})
 }
