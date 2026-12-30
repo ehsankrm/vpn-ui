@@ -1563,6 +1563,7 @@
                 newPassword: reseller.password || '',
                 newNickname: (reseller.nickname || '').trim(),
                 allowedGroupIds: Array.isArray(reseller.groupIds) ? reseller.groupIds.map(Number).filter(n => n > 0) : [],
+                allowOverview: !!reseller.allowOverview,
                 canCreateResellers: !!reseller.canCreateResellers,
                 allowTrustedDevice: !!reseller.allowTrustedDevice,
                 telegramAllowed: !!reseller.telegramAllowed,

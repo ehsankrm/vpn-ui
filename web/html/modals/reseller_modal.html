@@ -79,6 +79,9 @@
     </a-form-item>
     <a-form-item v-if="resellerModal.panelOwner || resellerModal.canCreateSubResellers" :wrapper-col="{ span: 24 }">
       <div style="display:flex;flex-direction:column;gap:6px;">
+        {{ if and (not .perms.superAdmin) (not .perms.adminManageResellers) .caller_allow_overview }}
+        <a-checkbox v-model="resellerModal.reseller.allowOverview" style="margin:0;">{{ i18n "pages.resellers.allowOverview" }}</a-checkbox>
+        {{ end }}
         {{ if .caller_can_create_resellers }}
         <a-checkbox v-model="resellerModal.reseller.canCreateResellers" style="margin:0;">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
         {{ end }}
