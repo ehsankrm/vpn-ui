@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -87,39 +86,8 @@ func getWalletDashboardHandler(c *gin.Context) {
 	jsonObj(c, dto, err)
 }
 
-func tierBadgeRank(badgeKey, name string) int {
-	b := strings.ToLower(strings.TrimSpace(badgeKey))
-	n := strings.ToLower(strings.TrimSpace(name))
-	switch {
-	case b == "diamond" || strings.Contains(n, "diamond") || strings.Contains(n, "الماس"):
-		return 1
-	case b == "gold" || strings.Contains(n, "gold") || strings.Contains(n, "طلا"):
-		return 2
-	case b == "silver" || strings.Contains(n, "silver") || strings.Contains(n, "نقره"):
-		return 3
-	case b == "bronze" || strings.Contains(n, "bronze") || strings.Contains(n, "برنز"):
-		return 4
-	case b == "eco_plus" || strings.Contains(n, "eco+") || strings.Contains(n, "eco plus"):
-		return 6
-	case b == "eco" || strings.Contains(n, "eco") || strings.Contains(n, "اکو"):
-		return 5
-	default:
-		return 7
-	}
-}
-
 func sortGroupTiersCanonical(tiers []model.GroupTier) {
-	sort.SliceStable(tiers, func(i, j int) bool {
-		ri := tierBadgeRank(tiers[i].BadgeKey, tiers[i].Name)
-		rj := tierBadgeRank(tiers[j].BadgeKey, tiers[j].Name)
-		if ri != rj {
-			return ri < rj
-		}
-		if tiers[i].PricePerGiB != tiers[j].PricePerGiB {
-			return tiers[i].PricePerGiB > tiers[j].PricePerGiB
-		}
-		return tiers[i].ID < tiers[j].ID
-	})
+	database.SortGroupTiersCanonical(tiers)
 }
 
 func listWalletTiersHandler(c *gin.Context) {
