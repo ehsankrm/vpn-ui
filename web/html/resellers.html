@@ -99,13 +99,18 @@
                         </a-checkbox-group>
                       </div>
                     </div>
-                    <div style="display:flex;flex-direction:column;gap:6px;margin-top:auto;">
-                      <a-checkbox v-model="subPolicyForm.canCreateResellers" style="margin:0;">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
-                      <a-checkbox v-model="subPolicyForm.allowTrustedDevice" style="margin:0;">{{ i18n "trustedDevice.title" }}</a-checkbox>
-                      <a-checkbox v-model="subPolicyForm.telegramAllowed" style="margin:0;">{{ i18n "pages.settings.TGBotSettings" }}</a-checkbox>
-                      <a-checkbox v-model="subPolicyForm.allowActivity" style="margin:0;">{{ i18n "pages.activity.title" }}</a-checkbox>
-                      <a-checkbox v-model="subPolicyForm.allowResellerActivity" style="margin:0;">{{ i18n "pages.activity.resellerAdminActivity" }}</a-checkbox>
-                      <a-checkbox v-model="subPolicyForm.allowClientActivity" style="margin:0;">{{ i18n "pages.activity.clientConnections" }}</a-checkbox>
+                    <div style="margin-top:auto;">
+                      <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.admins.permissions" }}</div>
+                      <div style="border:1px solid var(--border,#2c3950);border-radius:8px;padding:10px 12px;">
+                        <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;align-items:center;">
+                          <a-checkbox v-model="subPolicyForm.canCreateResellers" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.subReseller.canCreateResellers" }}</span></a-checkbox>
+                          <a-checkbox v-model="subPolicyForm.allowTrustedDevice" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "trustedDevice.title" }}</span></a-checkbox>
+                          <a-checkbox v-model="subPolicyForm.telegramAllowed" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.settings.TGBotSettings" }}</span></a-checkbox>
+                          <a-checkbox v-model="subPolicyForm.allowActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.title" }}</span></a-checkbox>
+                          <a-checkbox v-model="subPolicyForm.allowResellerActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.resellerAdminActivity" }}</span></a-checkbox>
+                          <a-checkbox v-model="subPolicyForm.allowClientActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.clientConnections" }}</span></a-checkbox>
+                        </div>
+                      </div>
                     </div>
                     <a-button type="primary" block :loading="subPolicySaving" @click="saveSubResellerPolicy">{{ i18n "pages.wallet.save" }}</a-button>
                   </div>
@@ -179,25 +184,30 @@
                         </a-checkbox-group>
                       </div>
                     </div>
-                    <div style="display:flex;flex-direction:column;gap:6px;margin-top:auto;">
-                      {{ if .caller_can_create_resellers }}
-                      <a-checkbox v-model="subCreateForm.canCreateResellers" style="margin:0;">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
-                      {{ end }}
-                      {{ if .caller_allow_trusted_device }}
-                      <a-checkbox v-model="subCreateForm.allowTrustedDevice" style="margin:0;">{{ i18n "trustedDevice.title" }}</a-checkbox>
-                      {{ end }}
-                      {{ if .caller_allow_telegram_access }}
-                      <a-checkbox v-model="subCreateForm.telegramAllowed" style="margin:0;">{{ i18n "pages.settings.TGBotSettings" }}</a-checkbox>
-                      {{ end }}
-                      {{ if .caller_allow_activity }}
-                      <a-checkbox v-model="subCreateForm.allowActivity" style="margin:0;">{{ i18n "pages.activity.title" }}</a-checkbox>
-                      {{ end }}
-                      {{ if .caller_allow_reseller_activity }}
-                      <a-checkbox v-model="subCreateForm.allowResellerActivity" style="margin:0;">{{ i18n "pages.activity.resellerAdminActivity" }}</a-checkbox>
-                      {{ end }}
-                      {{ if .caller_allow_client_activity }}
-                      <a-checkbox v-model="subCreateForm.allowClientActivity" style="margin:0;">{{ i18n "pages.activity.clientConnections" }}</a-checkbox>
-                      {{ end }}
+                    <div style="margin-top:auto;">
+                      <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.admins.permissions" }}</div>
+                      <div style="border:1px solid var(--border,#2c3950);border-radius:8px;padding:10px 12px;">
+                        <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;align-items:center;">
+                          {{ if .caller_can_create_resellers }}
+                          <a-checkbox v-model="subCreateForm.canCreateResellers" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.subReseller.canCreateResellers" }}</span></a-checkbox>
+                          {{ end }}
+                          {{ if .caller_allow_trusted_device }}
+                          <a-checkbox v-model="subCreateForm.allowTrustedDevice" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "trustedDevice.title" }}</span></a-checkbox>
+                          {{ end }}
+                          {{ if .caller_allow_telegram_access }}
+                          <a-checkbox v-model="subCreateForm.telegramAllowed" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.settings.TGBotSettings" }}</span></a-checkbox>
+                          {{ end }}
+                          {{ if .caller_allow_activity }}
+                          <a-checkbox v-model="subCreateForm.allowActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.title" }}</span></a-checkbox>
+                          {{ end }}
+                          {{ if .caller_allow_reseller_activity }}
+                          <a-checkbox v-model="subCreateForm.allowResellerActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.resellerAdminActivity" }}</span></a-checkbox>
+                          {{ end }}
+                          {{ if .caller_allow_client_activity }}
+                          <a-checkbox v-model="subCreateForm.allowClientActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.clientConnections" }}</span></a-checkbox>
+                          {{ end }}
+                        </div>
+                      </div>
                     </div>
                     <a-button type="primary" block :loading="subCreateSaving" @click="createSubReseller">{{ i18n "pages.wallet.save" }}</a-button>
                   </div>
