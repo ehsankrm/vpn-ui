@@ -349,7 +349,7 @@
 
                 <a-tabs size="small" default-active-key="tree">
                   <a-tab-pane key="tree" tab="{{ i18n "pages.resellers.title" }}">
-                    <a-table :data-source="unifiedResellerRows" :columns="subResellerColumns" row-key="ownerUserId" size="small" :pagination="{ pageSize: 15 }" :scroll="{ x: 760 }">
+                    <a-table :data-source="unifiedResellerRows" :columns="subResellerColumns" row-key="ownerUserId" size="small" :pagination="{ pageSize: 15 }" :scroll="{ x: 860 }">
                       <template slot="srName" slot-scope="text, record">
                         <div style="min-height:38px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;">
                           <div style="display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;">
@@ -1085,12 +1085,12 @@
       subPolicyForm: { ownerId: undefined, username: '', nickname: '', newPassword: '', allowOverview: false, canCreateResellers: true, allowTrustedDevice: false, telegramAllowed: false, allowActivity: false, allowResellerActivity: false, allowClientActivity: false, allowResellerMenu: false, maxSubResellers: 5, maxResellerDepth: 2, maxClients: 0, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', allowedGroupIds: [] },
       subCreateForm: { parentUserId: undefined, newUsername: '', newNickname: '', newPassword: '', maxClients: 0, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', groupIds: [], allowOverview: false, canCreateResellers: false, allowTrustedDevice: false, telegramAllowed: false, allowActivity: false, allowResellerActivity: false, allowClientActivity: false, allowResellerMenu: false },
       subResellerColumns: [
-        { title: '{{ i18n "username" }}', key: 'ownerUsername', align: 'center', width: 150, scopedSlots: { customRender: 'srName' } },
-        { title: '{{ i18n "pages.wallet.parentResellerLabel" }}', key: 'parent', align: 'center', width: 120, scopedSlots: { customRender: 'srParent' } },
-        { title: 'Depth', dataIndex: 'resellerDepth', key: 'resellerDepth', align: 'center', width: 70 },
-        { title: '{{ i18n "pages.resellers.accounts" }}', key: 'accounts', align: 'center', width: 85, scopedSlots: { customRender: 'srAccounts' } },
+        { title: '{{ i18n "username" }}', key: 'ownerUsername', align: 'center', width: 135, scopedSlots: { customRender: 'srName' } },
+        { title: '{{ i18n "pages.wallet.parentResellerLabel" }}', key: 'parent', align: 'center', width: 110, scopedSlots: { customRender: 'srParent' } },
+        { title: 'Depth', dataIndex: 'resellerDepth', key: 'resellerDepth', align: 'center', width: 60 },
+        { title: '{{ i18n "pages.resellers.accounts" }}', key: 'accounts', align: 'center', width: 75, scopedSlots: { customRender: 'srAccounts' } },
         { title: '{{ i18n "pages.groups.title" }}', key: 'groups', align: 'center', scopedSlots: { customRender: 'srGroups' } },
-        { title: '{{ i18n "pages.core.actions" }}', key: 'actions', align: 'center', width: 260, scopedSlots: { customRender: 'srActions' } },
+        { title: '{{ i18n "pages.core.actions" }}', key: 'actions', align: 'center', width: 320, scopedSlots: { customRender: 'srActions' } },
       ],
       subTrashColumns: [
         { title: '{{ i18n "username" }}', key: 'ownerUsername', scopedSlots: { customRender: 'srTrashName' } },
