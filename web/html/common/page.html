@@ -218,17 +218,14 @@
               {{ end }}
               <a-menu-item key="ar-resellerChanges"><a href="{{ .base_path }}panel/activity/reseller-changes">{{ i18n "pages.activity.resellerChanges" }}</a></a-menu-item>
               <a-menu-item key="ar-changes"><a href="{{ .base_path }}panel/activity/changes?scope=reseller">{{ i18n "pages.activity.changes" }}</a></a-menu-item>
-              {{ if .perms.panelOwner }}
               <a-menu-divider></a-menu-divider>
               <a-menu-item key="ar-thresholds">
                 <a href="javascript:void(0)" role="button" onclick="window.promptAdminActivityThresholds && window.promptAdminActivityThresholds(); return false;">{{ i18n "pages.activity.configureThresholds" }}</a>
               </a-menu-item>
-              {{ end }}
             </a-menu>
           </a-dropdown>
         </div>
       </div>
-      {{ if .perms.panelOwner }}
       <div id="admin-thresholds-modal" hidden style="position:fixed;inset:0;z-index:2100;display:none;align-items:center;justify-content:center;background:rgba(4,10,22,0.68);backdrop-filter:blur(2px);padding:16px;">
         <div role="dialog" aria-modal="true" aria-labelledby="admin-thresholds-title" style="width:100%;max-width:360px;background:var(--surface,#151f31);border:1px solid var(--border,#2c3950);border-radius:14px;padding:18px;box-shadow:0 18px 48px rgba(0,0,0,0.45);color:var(--text,#eef3f9);">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--border,#2c3950);">
@@ -276,6 +273,8 @@
           if (closeBtn) closeBtn.addEventListener('click', closeModal);
           if (cancelBtn) cancelBtn.addEventListener('click', closeModal);
           document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && modal && !modal.hidden) closeModal(); });
+          const thresholdUserId = {{ if .perms.panelOwner }}0{{ else }}null{{ end }};
+          const thresholdQuery = thresholdUserId === 0 ? '?userId=0' : '';
           if (saveBtn) {
             saveBtn.addEventListener('click', async () => {
               if (errBox) { errBox.hidden = true; errBox.textContent = ''; }
@@ -287,11 +286,12 @@
               }
               saveBtn.disabled = true;
               try {
+                const payload = thresholdUserId === 0 ? { userId: 0, lowQuotaGB, lowValidityDays } : { lowQuotaGB, lowValidityDays };
                 const resp = await fetch('{{ .base_path }}panel/api/activity/thresholds', {
                   method: 'POST',
                   credentials: 'same-origin',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ userId: 0, lowQuotaGB, lowValidityDays }),
+                  body: JSON.stringify(payload),
                 });
                 const data = await resp.json().catch(() => null);
                 if (!resp.ok || !data || !data.success) {
@@ -312,7 +312,7 @@
           }
           const refreshPill = async () => {
             try {
-              const resp = await fetch('{{ .base_path }}panel/api/activity/thresholds?userId=0', { credentials: 'same-origin' });
+              const resp = await fetch('{{ .base_path }}panel/api/activity/thresholds' + thresholdQuery, { credentials: 'same-origin' });
               const data = await resp.json().catch(() => null);
               if (data && data.success && data.obj) {
                 const pill = document.getElementById('admin-activity-thresholds-pill');
@@ -332,7 +332,8 @@
             modal.hidden = false;
             modal.style.display = 'flex';
             try {
-              const cur = await HttpUtil.get('/panel/api/activity/thresholds?userId=0');
+              const resp = await fetch('{{ .base_path }}panel/api/activity/thresholds' + thresholdQuery, { credentials: 'same-origin' });
+              const cur = await resp.json().catch(() => null);
               if (gbInput) gbInput.value = String((cur && cur.obj && cur.obj.lowQuotaGB) || 1);
               if (daysInput) daysInput.value = String((cur && cur.obj && cur.obj.lowValidityDays) || 1);
             } catch (e) {
@@ -342,7 +343,6 @@
           };
         })();
       </script>
-      {{ end }}
       {{ end }}
     </header>
     <div class="bo-page-title-row" v-if="pageTitle">
