@@ -424,12 +424,25 @@
         return this.resellerScope || ['reseller-changes', 'topups', 'topup-requests'].includes(this.mode);
       },
       filteredRows() {
+        const list = this.rows || [];
+        if (!this.showResellerPicker) return list;
         const name = String(this.selectedResellerName || '').trim().toLowerCase();
-        if (!name || !this.showResellerPicker) return this.rows || [];
-        return (this.rows || []).filter(r => {
-          const vals = [r.owner, r.actor, r.username, r.parentUsername, r.name];
-          return vals.some(v => v && String(v).trim().toLowerCase() === name);
-        });
+        if (name) {
+          return list.filter(r => {
+            const vals = [r.owner, r.actor, r.username, r.parentUsername, r.name];
+            return vals.some(v => v && String(v).trim().toLowerCase() === name);
+          });
+        }
+        if (this.resellerScope && (this.mode === 'expired' || this.mode === 'payments')) {
+          const resellerSet = new Set(
+            (this.resellerList || []).map(x => String(x.ownerUsername || '').trim().toLowerCase()).filter(Boolean)
+          );
+          return list.filter(r => {
+            const vals = [r.owner, r.actor, r.username, r.parentUsername];
+            return vals.some(v => v && resellerSet.has(String(v).trim().toLowerCase()));
+          });
+        }
+        return list;
       },
       clientThreshold() { return this.mode === 'lowQuota' || this.mode === 'lowValidity'; },
       thresholdLabel() {

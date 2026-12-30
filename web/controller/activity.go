@@ -53,6 +53,10 @@ func activityPage(mode string) gin.HandlerFunc {
 			titleKey = "pages.activity.topupRequests"
 		} else if mode == "reseller-changes" {
 			titleKey = "pages.activity.resellerChanges"
+		} else if c.Query("scope") == "reseller" && mode == "expired" {
+			titleKey = "pages.activity.resellerExpired"
+		} else if c.Query("scope") == "reseller" && mode == "payments" {
+			titleKey = "pages.activity.resellerPayments"
 		}
 		html(c, "activity.html", titleKey, data)
 	}

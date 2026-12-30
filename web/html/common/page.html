@@ -205,8 +205,8 @@
             <a-button class="panel-activity-trigger" size="small" icon="audit">{{ i18n "pages.activity.resellerAdminActivity" }}</a-button>
             <a-menu slot="overlay">
               <a-menu-item key="ar-logins"><a href="{{ .base_path }}panel/activity/logins">{{ i18n "pages.activity.logins" }}</a></a-menu-item>
-              <a-menu-item key="ar-payments"><a href="{{ .base_path }}panel/activity/payments?scope=reseller">{{ i18n "pages.activity.payments" }}</a></a-menu-item>
-              <a-menu-item key="ar-expired"><a href="{{ .base_path }}panel/activity/expired?scope=reseller">{{ i18n "pages.activity.expired" }}</a></a-menu-item>
+              <a-menu-item key="ar-payments"><a href="{{ .base_path }}panel/activity/payments?scope=reseller">{{ i18n "pages.activity.resellerPayments" }}</a></a-menu-item>
+              <a-menu-item key="ar-expired"><a href="{{ .base_path }}panel/activity/expired?scope=reseller">{{ i18n "pages.activity.resellerExpired" }}</a></a-menu-item>
               <a-menu-item key="ar-topups"><a href="{{ .base_path }}panel/activity/topups">{{ i18n "pages.activity.topups" }}</a></a-menu-item>
               <a-menu-item key="ar-topupRequests"><a href="{{ .base_path }}panel/activity/topup-requests">{{ i18n "pages.activity.topupRequests" }}</a></a-menu-item>
               <a-menu-item key="ar-lowQuota"><a href="{{ .base_path }}panel/activity/lowQuota?scope=reseller">{{ i18n "pages.activity.lowQuota" }}</a></a-menu-item>
