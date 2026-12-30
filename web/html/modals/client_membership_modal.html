@@ -283,11 +283,12 @@
           </div>
           <a-switch v-model="clientMembershipModal.unpaidCutoffEnabled"></a-switch>
         </div>
-        <div class="bo-cf-switch" v-if="clientMembershipModal.unpaidCutoffEnabled">
+        <div class="bo-cf-switch" v-bind:style="{ opacity: clientMembershipModal.unpaidCutoffEnabled ? 1 : 0.6 }">
           <div>
             <div class="bo-cf-t">{{ i18n "pages.activity.unpaidCutoffGB" }}</div>
           </div>
           <a-input-number v-model="clientMembershipModal.unpaidCutoffGB" :min="0.1" :step="0.5"
+            :disabled="!clientMembershipModal.unpaidCutoffEnabled"
             :style="{ width: '96px' }"></a-input-number>
         </div>
         <div class="bo-cf-switch">
