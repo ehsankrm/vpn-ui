@@ -63,7 +63,7 @@ body { background:var(--bg); }
 
 /* ===== the ground ===== */
 #app.login-app .lgt-ground { position:fixed; inset:0; z-index:0; pointer-events:none; contain:layout paint; }
-#app.login-app .lgt-ground canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
+#app.login-app .lgt-ground canvas { position:absolute; inset:0; width:100%; height:100%; display:block; transform:translateZ(0); contain:strict; }
 
 /* ===== stage ===== */
 #app.login-app .lgt-main {
@@ -125,6 +125,8 @@ body.dark #app.login-app .lgt-card {
     inset 0 -1px 0 rgba(34, 211, 238, .22),
     inset 0 0 40px rgba(6, 182, 212, .08);
   backdrop-filter:blur(14px);
+  transform:translateZ(0);
+  isolation:isolate;
 }
 #app.login-app .lgt-card::before,
 #app.login-app .lgt-card::after {
@@ -137,6 +139,8 @@ body.dark #app.login-app .lgt-card {
   filter:blur(36px);
   opacity:.42;
   z-index:0;
+  transform:translateZ(0);
+  contain:strict;
 }
 #app.login-app .lgt-card::before {
   top:-72px;
