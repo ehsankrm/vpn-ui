@@ -78,7 +78,7 @@ func (a *XUIController) initRouter(g *gin.RouterGroup) {
 	// Resellers is a permission and not requireSuperAdmin(), so a delegated admin can
 	// run their own resellers. The escalation that opens (assigning someone else's
 	// inbound to a reseller you then log in as) is closed in the service.
-	g.GET("/resellers", requirePerm(model.PermManageResellers), a.resellers)
+	g.GET("/resellers", requireResellersAccess(), a.resellers)
 	g.GET("/wallet", requireWalletViewer(), func(c *gin.Context) {
 		actor := session.GetLoginUser(c)
 		html(c, "wallet.html", "pages.wallet.title", gin.H{

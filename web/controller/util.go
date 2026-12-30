@@ -228,7 +228,39 @@ func templatePerms(c *gin.Context) map[string]bool {
 	perms["clientConnections"] = service.CanUseClientActivity(user)
 	perms["autoRenewClient"] = user.Can(model.PermEditClient) && canResetDuringRenewal(user)
 	perms["accessWallet"] = canAccessWallet(user)
+	perms["manageResellers"] = canAccessResellers(user)
 	return perms
+}
+
+func canAccessResellers(user *model.User) bool {
+	if user == nil || !user.Enable {
+		return false
+	}
+	if user.Can(model.PermManageResellers) {
+		return true
+	}
+	if !isRepresentative(user) {
+		return false
+	}
+	db := database.GetDB()
+	if db == nil || !db.Migrator().HasTable(&model.OwnerWallet{}) {
+		return false
+	}
+	var w model.OwnerWallet
+	if err := db.Select("can_create_resellers").Where("owner_user_id = ?", user.Id).First(&w).Error; err != nil {
+		return false
+	}
+	return w.CanCreateResellers
+}
+
+func requireResellersAccess() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !canAccessResellers(session.GetLoginUser(c)) {
+			deny(c, http.StatusForbidden, "pages.admins.forbidden", landingPath(c))
+			return
+		}
+		c.Next()
+	}
 }
 
 // resellerOverviewGrants reports whether this reseller's profile opens the overview

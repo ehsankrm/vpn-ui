@@ -1178,7 +1178,10 @@
         this.resellers = msg.obj || [];
       },
       async loadGroups() {
-        const msg = await HttpUtil.get('/panel/resellers/groups');
+        let msg = await HttpUtil.get('/panel/resellers/groups');
+        if (!msg || !msg.success) {
+          msg = await HttpUtil.get('/panel/api/clients/groups');
+        }
         if (msg && msg.success) this.allGroups = msg.obj || [];
       },
       fmtUnix(ts) {
