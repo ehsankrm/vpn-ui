@@ -202,9 +202,6 @@
         const msg = await HttpUtil.get('/panel/resellers/roles');
         if (msg && msg.success) {
           this.roles = msg.obj || [];
-          if (!this.isEdit && !this.reseller.representativeRoleId && this.roles.length > 0) {
-            this.reseller.representativeRoleId = this.roles[0].id;
-          }
         }
       } finally { this.rolesLoading = false; }
     },
