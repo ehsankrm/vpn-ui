@@ -84,9 +84,9 @@
         <a-checkbox v-model="resellerModal.reseller.telegramAllowed" style="margin:0;">{{ i18n "pages.settings.TGBotSettings" }}</a-checkbox>
         <a-checkbox v-model="resellerModal.reseller.allowActivity" style="margin:0;">{{ i18n "pages.activity.title" }}</a-checkbox>
         <a-checkbox v-model="resellerModal.reseller.allowResellerActivity" style="margin:0;">{{ i18n "pages.activity.resellerAdminActivity" }}</a-checkbox>
-        <a-checkbox v-model="resellerModal.reseller.allowClientActivity" style="margin:0;">{{ i18n "pages.activity.clientConnections" }}</a-checkbox>
-        <a-checkbox v-model="resellerModal.reseller.allowFreezeClient" style="margin:0;">{{ i18n "pages.admins.freezeClient" }}</a-checkbox>
-        <a-checkbox v-model="resellerModal.reseller.allowServerResources" style="margin:0;white-space:nowrap;">{{ i18n "pages.resellers.allowServerResources" }}</a-checkbox>
+        <span data-testid="allow-client-activity"><a-checkbox v-model="resellerModal.reseller.allowClientActivity" style="margin:0;">{{ i18n "pages.activity.clientConnections" }}</a-checkbox></span>
+        <span data-testid="allow-client-freeze"><a-checkbox v-model="resellerModal.reseller.allowFreezeClient" style="margin:0;">{{ i18n "pages.admins.freezeClient" }}</a-checkbox></span>
+        <span data-testid="allow-server-resources"><a-checkbox v-model="resellerModal.reseller.allowServerResources" style="margin:0;white-space:nowrap;">{{ i18n "pages.resellers.allowServerResources" }}</a-checkbox></span>
       </div>
     </a-form-item>
 
