@@ -275,6 +275,38 @@
           document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && modal && !modal.hidden) closeModal(); });
           const thresholdUserId = {{ if .perms.panelOwner }}0{{ else }}null{{ end }};
           const thresholdQuery = thresholdUserId === 0 ? '?userId=0' : '';
+          const updateMenuLabelNumbers = (gb, d) => {
+            const quotaLinks = document.querySelectorAll('a[href*="/panel/activity/lowQuota?scope=reseller"]');
+            quotaLinks.forEach((el) => {
+              const tpl = el.dataset.origLabel || (el.dataset.origLabel = el.textContent || '');
+              let txt = tpl.replace(/\b1(?:\.0+)?\b/, String(gb)).replace('۱', String(gb));
+              el.textContent = txt;
+            });
+            const validLinks = document.querySelectorAll('a[href*="/panel/activity/lowValidity?scope=reseller"]');
+            validLinks.forEach((el) => {
+              const tpl = el.dataset.origLabel || (el.dataset.origLabel = el.textContent || '');
+              let txt = tpl.replace(/\b1\s+days?\b/i, d + (Number(d) === 1 ? ' day' : ' days'));
+              if (txt === tpl) {
+                txt = tpl.replace(/\b1\b/, String(d)).replace('۱', String(d));
+              }
+              el.textContent = txt;
+            });
+          };
+          let lastThresholdGB = 1;
+          let lastThresholdDays = 1;
+          const applyThresholds = (gb, d) => {
+            lastThresholdGB = gb;
+            lastThresholdDays = d;
+            const pill = document.getElementById('admin-activity-thresholds-pill');
+            if (pill) pill.textContent = '< ' + gb + ' GB · ≤ ' + d + 'd';
+            updateMenuLabelNumbers(gb, d);
+          };
+          document.addEventListener('click', (e) => {
+            if (e.target && e.target.closest && e.target.closest('.bo-admin-activity-inner .panel-activity-trigger')) {
+              setTimeout(() => updateMenuLabelNumbers(lastThresholdGB, lastThresholdDays), 0);
+              setTimeout(() => updateMenuLabelNumbers(lastThresholdGB, lastThresholdDays), 60);
+            }
+          });
           if (saveBtn) {
             saveBtn.addEventListener('click', async () => {
               if (errBox) { errBox.hidden = true; errBox.textContent = ''; }
@@ -298,8 +330,7 @@
                   showErr((data && data.msg) || '{{ i18n "pages.activity.thresholdsSaveFailed" }}');
                   return;
                 }
-                const pill = document.getElementById('admin-activity-thresholds-pill');
-                if (pill) pill.textContent = '< ' + lowQuotaGB + ' GB · ≤ ' + lowValidityDays + 'd';
+                applyThresholds(lowQuotaGB, lowValidityDays);
                 window.dispatchEvent(new Event('panel-activity-refresh'));
                 if (window.antd && antd.message) antd.message.success('{{ i18n "pages.activity.thresholdsSaved" }}');
                 closeModal();
@@ -315,10 +346,9 @@
               const resp = await fetch('{{ .base_path }}panel/api/activity/thresholds' + thresholdQuery, { credentials: 'same-origin' });
               const data = await resp.json().catch(() => null);
               if (data && data.success && data.obj) {
-                const pill = document.getElementById('admin-activity-thresholds-pill');
                 const gb = data.obj.lowQuotaGB || 1;
                 const d = data.obj.lowValidityDays || 1;
-                if (pill) pill.textContent = '< ' + gb + ' GB · ≤ ' + d + 'd';
+                applyThresholds(gb, d);
               }
             } catch (e) {}
           };
