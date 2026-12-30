@@ -399,25 +399,6 @@
                 </div>
               </a-modal>
 
-              {{if .perms.superAdmin}}
-              <a-card title='{{ i18n "pages.roles.title" }}' style="margin-top:16px;margin-bottom:16px">
-                <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">
-                  <a-button type="primary" icon="plus" @click="pgRole.show(null)">{{ i18n "pages.roles.add" }}</a-button>
-                  <a-button icon="reload" @click="resellerModal.loadRoles()"></a-button>
-                </div>
-                <a-empty v-if="!resellerModal.roles.length" description='{{ i18n "pages.roles.empty" }}'></a-empty>
-                <a-list v-else :data-source="resellerModal.roles">
-                  <a-list-item slot="renderItem" slot-scope="role">
-                    <span style="color:var(--text,#eef3f9);font-weight:600;">[[ role.name ]]</span>
-                    <a-button slot="actions" @click="pgRole.show(role)">{{ i18n "edit" }}</a-button>
-                    <a-popconfirm slot="actions" title='{{ i18n "pages.roles.deleteConfirm" }}' @confirm="deleteRole(role)">
-                      <a-button type="danger">{{ i18n "delete" }}</a-button>
-                    </a-popconfirm>
-                  </a-list-item>
-                </a-list>
-              </a-card>
-              {{end}}
-
               <a-card hoverable :style="{ marginTop: '16px', marginBottom: '16px' }">
                 <template slot="title">
                   <span>{{ i18n "quotaDash.title" }}</span>
