@@ -50,7 +50,7 @@
     <!-- Off by default: the overview reports the whole server (every inbound, total
          traffic, system load), none of which is the reseller's to see. Granted only
          where the reseller is trusted with that view. -->
-    <a-form-item>
+    <a-form-item v-if="resellerModal.canManageResellers">
       <template slot="label">
         <a-tooltip>
           <template slot="title">{{ i18n "pages.resellers.allowOverviewDesc" }}</template>
@@ -66,7 +66,7 @@
          withheld there is nothing here to manage, so the switch is dead until it
          is granted. The server reads it the same way and ignores this flag on its
          own. -->
-    <a-form-item>
+    <a-form-item v-if="resellerModal.canManageResellers">
       <template slot="label">
         <a-tooltip>
           <template slot="title">{{ i18n "pages.resellers.allowOverviewManageDesc" }}</template>
@@ -77,20 +77,34 @@
       <a-switch v-model="resellerModal.reseller.allowOverviewManage"
         :disabled="!resellerModal.reseller.allowOverview"></a-switch>
     </a-form-item>
-    <a-form-item v-if="resellerModal.panelOwner" :wrapper-col="{ span: 24 }">
+    <a-form-item v-if="resellerModal.panelOwner || resellerModal.canCreateSubResellers" :wrapper-col="{ span: 24 }">
       <div style="display:flex;flex-direction:column;gap:6px;">
+        {{ if .caller_can_create_resellers }}
         <a-checkbox v-model="resellerModal.reseller.canCreateResellers" style="margin:0;">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
+        {{ end }}
+        {{ if .caller_allow_trusted_device }}
         <a-checkbox v-model="resellerModal.reseller.allowTrustedDevice" style="margin:0;">{{ i18n "trustedDevice.title" }}</a-checkbox>
+        {{ end }}
+        {{ if .caller_allow_telegram_access }}
         <a-checkbox v-model="resellerModal.reseller.telegramAllowed" style="margin:0;">{{ i18n "pages.settings.TGBotSettings" }}</a-checkbox>
+        {{ end }}
+        {{ if .caller_allow_activity }}
         <a-checkbox v-model="resellerModal.reseller.allowActivity" style="margin:0;">{{ i18n "pages.activity.title" }}</a-checkbox>
+        {{ end }}
+        {{ if .caller_allow_reseller_activity }}
         <a-checkbox v-model="resellerModal.reseller.allowResellerActivity" style="margin:0;">{{ i18n "pages.activity.resellerAdminActivity" }}</a-checkbox>
+        {{ end }}
+        {{ if .caller_allow_client_activity }}
         <span data-testid="allow-client-activity"><a-checkbox v-model="resellerModal.reseller.allowClientActivity" style="margin:0;">{{ i18n "pages.activity.clientConnections" }}</a-checkbox></span>
+        {{ end }}
+        {{ if .perms.panelOwner }}
         <span data-testid="allow-client-freeze"><a-checkbox v-model="resellerModal.reseller.allowFreezeClient" style="margin:0;">{{ i18n "pages.admins.freezeClient" }}</a-checkbox></span>
         <span data-testid="allow-server-resources"><a-checkbox v-model="resellerModal.reseller.allowServerResources" style="margin:0;white-space:nowrap;">{{ i18n "pages.resellers.allowServerResources" }}</a-checkbox></span>
+        {{ end }}
       </div>
     </a-form-item>
 
-    <a-form-item>
+    <a-form-item v-if="resellerModal.canManageResellers">
       <template slot="label">
         <a-tooltip>
           <template slot="title">{{ i18n "pages.resellers.unlimitedDesc" }}</template>
@@ -107,7 +121,7 @@
          depending on which way they typed would either hand the reseller free traffic or
          strand accounts that are already live and already paid for. A delta cannot do that.
          Hidden entirely while unlimited is on, where a total means nothing. -->
-    <a-form-item v-if="!resellerModal.reseller.unlimited">
+    <a-form-item v-if="resellerModal.canManageResellers && !resellerModal.reseller.unlimited">
       <template slot="label">
         <a-tooltip>
           <template slot="title">{{ i18n "pages.resellers.totalTrafficDesc" }}</template>
@@ -163,6 +177,8 @@
 
   const resellerModal = {
     panelOwner: !!PERMS.panelOwner,
+    canManageResellers: {{ if or .perms.superAdmin .perms.manageResellers }}true{{ else }}false{{ end }},
+    canCreateSubResellers: {{ if .caller_can_create_resellers }}true{{ else }}false{{ end }},
     title: '',
     visible: false,
     confirmLoading: false,
@@ -173,6 +189,11 @@
     allGroups: [],
     roles: [], rolesLoading: false,
     async loadRoles() {
+      if (!this.canManageResellers) {
+        this.roles = [];
+        this.rolesLoading = false;
+        return;
+      }
       this.rolesLoading = true;
       try {
         const msg = await HttpUtil.get('/panel/resellers/roles');
@@ -279,6 +300,10 @@
         };
       }
       this.visible = true;
+      if (!this.canManageResellers) {
+        this.rolesLoading = false;
+        return;
+      }
       this.rolesLoading = true;
       try {
         const groups = await HttpUtil.get('/panel/resellers/groups');

@@ -112,7 +112,7 @@
                 </template>
                 <template slot="extra">
                   <div :style="{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }">
-                    {{if or .perms.superAdmin .perms.manageResellers}}
+                    {{if or .perms.superAdmin .perms.manageResellers .caller_can_create_resellers}}
                     <a-button size="small" type="primary" icon="plus" @click="openAdd()">{{ i18n "pages.resellers.add" }}</a-button>
                     {{end}}
                     {{if .perms.superAdmin}}
@@ -1544,6 +1544,29 @@
           allGroups: this.allGroups,
           isEdit: false,
           confirm: async (reseller) => {
+            if (!this.canManageResellers) {
+              const payload = {
+                newUsername: (reseller.username || '').trim(),
+                newPassword: reseller.password || '',
+                newNickname: (reseller.nickname || '').trim(),
+                allowedGroupIds: Array.isArray(reseller.groupIds) ? reseller.groupIds.map(Number).filter(n => n > 0) : [],
+                canCreateResellers: !!reseller.canCreateResellers,
+                allowTrustedDevice: !!reseller.allowTrustedDevice,
+                telegramAllowed: !!reseller.telegramAllowed,
+                allowActivity: !!reseller.allowActivity,
+                allowResellerActivity: !!reseller.allowResellerActivity,
+                allowClientActivity: !!reseller.allowClientActivity,
+              };
+              const msg = await this.postJson('/panel/api/wallet/sub-resellers', payload);
+              if (msg && msg.success) {
+                if (reseller.twoFactorRequired && msg.obj && msg.obj.ownerUserId) {
+                  await this.postJson('/panel/api/wallet/sub-resellers/' + Number(msg.obj.ownerUserId) + '/two-factor-required', { required: true });
+                }
+                resellerModal.close();
+                await this.loadSubResellers();
+              }
+              return msg;
+            }
             const msg = await HttpUtil.post('/panel/resellers/add', resellerModal.toPayload(reseller));
             if (msg && msg.success) {
               resellerModal.close();
