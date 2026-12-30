@@ -1518,7 +1518,7 @@
       subAuditRows: [],
       trashRefundMap: {},
       subForm: { parentUserId: undefined, childUserId: undefined, newUsername: '', newPassword: '', groupIds: [], groupIdsText: '', maxClients: 0, maxDownloadValue: 0, downUnit: 'mbps', maxUploadValue: 0, upUnit: 'mbps', allowTrustedDevice: false, initialAmount: 0, initialCurrency: '' },
-      transferForm: { parentUserId: undefined, childId: undefined, amount: 0, durationValue: 30, durationUnit: 'day', durationDays: 30 },
+      transferForm: { parentUserId: undefined, childId: undefined, amount: 0, durationValue: 0, durationUnit: 'day', durationDays: 0 },
       transferAuditSearch: '',
       recentTransferColumns: [
         { title: '{{ i18n "pages.wallet.fromResellerLabel" }} → {{ i18n "pages.wallet.toSubResellerLabel" }}', key: 'rtRoute', scopedSlots: { customRender: 'rtRoute' }, width: 190 },
@@ -1903,18 +1903,23 @@
       parentChainOf(record) {
         if (!record) return [];
         const chain = [];
-        const visited = new Set([Number(record.id || record.ownerUserId || 0)]);
+        const selfId = Number(record.id || record.ownerUserId || 0);
+        const visited = new Set([selfId]);
         let curParentId = Number(record.parentUserId || 0);
         const byOwner = {};
         (this.ownerOptions || []).forEach(u => { byOwner[Number(u.id)] = u; });
         const bySub = {};
         (this.subResellers || []).forEach(sr => { bySub[Number(sr.ownerUserId)] = sr; });
+        const selfSub = bySub[selfId];
         while (curParentId > 0 && !visited.has(curParentId)) {
           visited.add(curParentId);
           const ownerNode = byOwner[curParentId];
           const subNode = bySub[curParentId];
-          const name = (ownerNode && ownerNode.username) || (subNode && subNode.ownerUsername) || ('#' + curParentId);
-          chain.push(name);
+          const name = (ownerNode && ownerNode.username)
+            || (subNode && subNode.ownerUsername)
+            || (selfSub && Number(selfSub.parentUserId) === curParentId && selfSub.parentUsername)
+            || '';
+          if (name) chain.push(name);
           curParentId = Number((ownerNode && ownerNode.parentUserId) || (subNode && subNode.parentUserId) || 0);
         }
         return chain;
