@@ -495,10 +495,10 @@
           </div>
           <a-switch v-model="renewal.unpaidCutoffEnabled" size="small"></a-switch>
         </div>
-        <div :style="{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:'12px', padding:'4px 0 2px', opacity: renewal.unpaidCutoffEnabled ? 1 : 0.6 }">
+        <div v-if="renewal.unpaidCutoffEnabled" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 0 2px;">
           <span style="font-size:12px;opacity:0.88;">{{ i18n "pages.activity.unpaidCutoffGB" }}</span>
           <a-input-number v-model="renewal.unpaidCutoffGB" :min="0.1" :step="0.5"
-            :disabled="!renewal.unpaidCutoffEnabled" :style="{ width: '110px' }"></a-input-number>
+            :style="{ width: '110px' }"></a-input-number>
         </div>
       </a-modal>
 <a-modal v-model="expiredDelete.visible" title='{{ i18n "pages.inbounds.delDepletedClientsTitle" }}'
