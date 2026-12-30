@@ -2722,6 +2722,7 @@ unpaidCutoffGB = "سقف حجم تا قطع خودکار (GB)"
 unpaidCutoffDesc = "اگر در بخش پرداخت‌های در انتظار (Pending payments) گزینه تأیید پرداخت یا رایگان زده نشود، پس از رسیدن مصرف به این حجم اشتراک خودکار قطع می‌شود."
 resellerExpired = "نمایندگان منقضی‌شده"
 resellerPayments = "پرداخت‌های در انتظار نمایندگان"
+resellerClientConnections = "اکتیویتی کلاینت‌های نمایندگان"
 
 [pages.nodes.selectAllCores]
 other = "انتخاب همه"

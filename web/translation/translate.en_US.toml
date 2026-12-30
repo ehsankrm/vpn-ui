@@ -2711,6 +2711,7 @@ unpaidCutoffGB = "Cutoff limit (GB)"
 unpaidCutoffDesc = "Disable the subscription automatically once usage reaches this limit while the pending payment is not marked paid or free."
 resellerExpired = "Expired resellers"
 resellerPayments = "Reseller pending payments"
+resellerClientConnections = "Reseller client activity"
 
 [pages.nodes.selectAllCores]
 other = "Select all"

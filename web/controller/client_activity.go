@@ -26,7 +26,15 @@ func requireClientActivity(c *gin.Context) {
 }
 
 func clientActivityPage(c *gin.Context) {
-	html(c, "client_activity.html", "pages.activity.clientConnections", gin.H{"onlineGeo": service.ClientActivityOnlineGeoEnabled()})
+	resellerScope := c.Query("scope") == "reseller"
+	titleKey := "pages.activity.clientConnections"
+	if resellerScope {
+		titleKey = "pages.activity.resellerClientConnections"
+	}
+	html(c, "client_activity.html", titleKey, gin.H{
+		"onlineGeo":     service.ClientActivityOnlineGeoEnabled(),
+		"resellerScope": resellerScope,
+	})
 }
 
 func registerClientActivityRoutes(g *gin.RouterGroup) {
@@ -38,7 +46,7 @@ func registerClientActivityRoutes(g *gin.RouterGroup) {
 			pureJsonMsg(c, http.StatusBadRequest, false, I18nWeb(c, "somethingWentWrong"))
 			return
 		}
-		rows, err := service.ClientActivityList(session.GetLoginUser(c), before, search)
+		rows, err := service.ClientActivityListScoped(session.GetLoginUser(c), before, search, c.Query("scope") == "reseller")
 		activityRows(c, rows, err)
 	})
 	g.GET("/preference/:email", func(c *gin.Context) {

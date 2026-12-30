@@ -567,12 +567,17 @@ type ClientActivityListRow struct {
 	ID       int    `json:"id"`
 	Email    string `json:"email"`
 	Comment  string `json:"comment"`
+	Owner    string `json:"owner,omitempty"`
 	Enabled  bool   `json:"enabled"`
 	IPs      int    `json:"ips"`
 	LastSeen int64  `json:"lastSeen"`
 }
 
 func ClientActivityList(user *model.User, before int, search string) ([]ClientActivityListRow, error) {
+	return ClientActivityListScoped(user, before, search, false)
+}
+
+func ClientActivityListScoped(user *model.User, before int, search string, resellerOnly bool) ([]ClientActivityListRow, error) {
 	rows := []ClientActivityListRow{}
 	if !CanUseClientActivity(user) {
 		return nil, gorm.ErrRecordNotFound
@@ -580,8 +585,11 @@ func ClientActivityList(user *model.User, before int, search string) ([]ClientAc
 	cutoff := time.Now().Add(-clientActivityRetention).UnixMilli()
 	// Page the account rows before aggregating, keeping the query bounded on large panels.
 	query := clientActivityScope(database.GetDB(), user).
-		Select("a.id,a.email,a.comment,(a.activity_since>0) AS enabled").
+		Select("a.id,a.email,a.comment,"+database.AccountOwnerNameSQL+" AS owner,(a.activity_since>0) AS enabled").
 		Where("((a.activity_since>0 AND NOT a.activity_hidden) OR EXISTS (SELECT 1 FROM client_connection_activities WHERE account_id=a.id AND last_seen>=?) OR EXISTS (SELECT 1 FROM client_activity_sessions WHERE account_id=a.id AND started_at>=?))", cutoff, cutoff)
+	if resellerOnly {
+		query = query.Where("EXISTS (SELECT 1 FROM users u WHERE u.id = (" + database.ActivityOwnerSQL + ") AND (u.is_reseller = 1 OR (u.is_panel_owner = 0 AND u.id > 0)))")
+	}
 	if before > 0 {
 		query = query.Where("a.id < ?", before)
 	}
