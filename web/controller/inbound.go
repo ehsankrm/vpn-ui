@@ -1083,6 +1083,9 @@ func (a *InboundController) addInboundClient(c *gin.Context) {
 	if !readActivityPreference(c) {
 		return
 	}
+	if !readUnpaidCutoffPreference(c) {
+		return
+	}
 	if _, present := c.Get(clientActivityPreferenceKey); present && postedClientEmail(data) == "" {
 		pureJsonMsg(c, http.StatusBadRequest, false, I18nWeb(c, "somethingWentWrong"))
 		return
@@ -1237,6 +1240,9 @@ func (a *InboundController) saveAccountClient(c *gin.Context) {
 		return
 	}
 	if !readActivityPreference(c) {
+		return
+	}
+	if !readUnpaidCutoffPreference(c) {
 		return
 	}
 
@@ -1567,6 +1573,9 @@ func (a *InboundController) updateInboundClient(c *gin.Context) {
 		return
 	}
 	if !readActivityPreference(c) {
+		return
+	}
+	if !readUnpaidCutoffPreference(c) {
 		return
 	}
 
@@ -3519,7 +3528,10 @@ func (a *InboundController) applyClientMemberships(c *gin.Context, email string,
 	if err != nil {
 		return changed, err
 	}
-	return changed, applyActivityPreference(c, email)
+	if err := applyActivityPreference(c, email); err != nil {
+		return changed, err
+	}
+	return changed, applyUnpaidCutoffPreference(c, email)
 }
 
 // reconcileForInbounds fires each protocol's reconcile hook once for the set of

@@ -2703,6 +2703,9 @@ topups = "Nhật ký nạp tín dụng"
 topupRequests = "Nhật ký yêu cầu nạp tiền"
 topupAmount = "Số tiền"
 topupBalanceAfter = "Số dư sau"
+unpaidCutoff = "Auto-disable if payment unconfirmed"
+unpaidCutoffGB = "Cutoff limit (GB)"
+unpaidCutoffDesc = "Disable the subscription automatically once usage reaches this limit while the pending payment is not marked paid or free."
 
 [pages.nodes.selectAllCores]
 other = "Select all"

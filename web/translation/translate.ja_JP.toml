@@ -2702,6 +2702,9 @@ topups = "チャージ履歴"
 topupRequests = "チャージ申請ログ"
 topupAmount = "金額"
 topupBalanceAfter = "残高（処理後）"
+unpaidCutoff = "Auto-disable if payment unconfirmed"
+unpaidCutoffGB = "Cutoff limit (GB)"
+unpaidCutoffDesc = "Disable the subscription automatically once usage reaches this limit while the pending payment is not marked paid or free."
 
 [pages.nodes.selectAllCores]
 other = "Select all"

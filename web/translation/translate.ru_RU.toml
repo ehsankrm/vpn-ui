@@ -2703,6 +2703,9 @@ topups = "Журнал пополнений"
 topupRequests = "Журнал запросов на пополнение"
 topupAmount = "Сумма"
 topupBalanceAfter = "Баланс после"
+unpaidCutoff = "Auto-disable if payment unconfirmed"
+unpaidCutoffGB = "Cutoff limit (GB)"
+unpaidCutoffDesc = "Disable the subscription automatically once usage reaches this limit while the pending payment is not marked paid or free."
 
 [pages.nodes.selectAllCores]
 other = "Select all"

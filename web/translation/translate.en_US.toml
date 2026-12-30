@@ -2706,6 +2706,9 @@ topups = "Credit Top-Up Log"
 topupRequests = "Top-Up Requests Log"
 topupAmount = "Amount"
 topupBalanceAfter = "Balance After"
+unpaidCutoff = "Auto-disable if payment unconfirmed"
+unpaidCutoffGB = "Cutoff limit (GB)"
+unpaidCutoffDesc = "Disable the subscription automatically once usage reaches this limit while the pending payment is not marked paid or free."
 
 [pages.nodes.selectAllCores]
 other = "Select all"

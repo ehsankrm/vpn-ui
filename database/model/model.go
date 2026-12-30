@@ -718,8 +718,11 @@ type Account struct {
 	AutoRenewLimit       int    `json:"autoRenewLimit" gorm:"->;not null;default:0"`
 	AutoRenewCount       int    `json:"autoRenewCount" gorm:"->;not null;default:0"`
 	AutoRenewReservedAt  int64  `json:"autoRenewReservedAt" gorm:"->;not null;default:0"`
-	AutoRenewQuota       *int64 `json:"autoRenewQuota" gorm:"->"`
-	AutoRenewDuration    *int64 `json:"autoRenewDuration" gorm:"->"`
+	AutoRenewQuota        *int64  `json:"autoRenewQuota" gorm:"->"`
+	AutoRenewDuration     *int64  `json:"autoRenewDuration" gorm:"->"`
+	UnpaidCutoffEnabled   bool    `json:"unpaidCutoffEnabled" gorm:"column:unpaid_cutoff_enabled;not null;default:false"`
+	UnpaidCutoffGB        float64 `json:"unpaidCutoffGB" gorm:"column:unpaid_cutoff_gb;not null;default:1"`
+	UnpaidCutoffBaseBytes int64   `json:"-" gorm:"column:unpaid_cutoff_base_bytes;not null;default:0"`
 	// NO gorm default, deliberately. `default:1` makes GORM treat Go's false as
 	// "unset" and write 1 instead, so a DISABLED client migrated to an ENABLED
 	// account. The projection then rendered enable:true over the stored false, the

@@ -2717,6 +2717,9 @@ topups = "لاگ اعمال شارژها"
 topupRequests = "لاگ درخواست‌های شارژ"
 topupAmount = "مبلغ"
 topupBalanceAfter = "موجودی بعد از شارژ"
+unpaidCutoff = "قطع خودکار در صورت عدم تأیید پرداخت"
+unpaidCutoffGB = "سقف حجم تا قطع خودکار (GB)"
+unpaidCutoffDesc = "اگر در بخش پرداخت‌های در انتظار (Pending payments) گزینه تأیید پرداخت یا رایگان زده نشود، پس از رسیدن مصرف به این حجم اشتراک خودکار قطع می‌شود."
 
 [pages.nodes.selectAllCores]
 other = "انتخاب همه"

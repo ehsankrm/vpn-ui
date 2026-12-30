@@ -190,3 +190,44 @@ func applyActivityPreference(c *gin.Context, email string) error {
 	}
 	return nil
 }
+
+const (
+	unpaidCutoffEnabledKey = "unpaidCutoffEnabled"
+	unpaidCutoffGBKey      = "unpaidCutoffGB"
+)
+
+func readUnpaidCutoffPreference(c *gin.Context) bool {
+	raw, present := c.GetQuery(unpaidCutoffEnabledKey)
+	if !present {
+		return true
+	}
+	enabled, err := strconv.ParseBool(raw)
+	if err != nil {
+		pureJsonMsg(c, http.StatusBadRequest, false, I18nWeb(c, "somethingWentWrong"))
+		return false
+	}
+	gb := service.DefaultUnpaidCutoffGB
+	if rawGB, ok := c.GetQuery(unpaidCutoffGBKey); ok && strings.TrimSpace(rawGB) != "" {
+		parsed, err := strconv.ParseFloat(rawGB, 64)
+		if err != nil || parsed <= 0 {
+			gb = service.DefaultUnpaidCutoffGB
+		} else {
+			gb = parsed
+		}
+	}
+	c.Set(unpaidCutoffEnabledKey, enabled)
+	c.Set(unpaidCutoffGBKey, gb)
+	return true
+}
+
+func applyUnpaidCutoffPreference(c *gin.Context, email string) error {
+	enabled, present := c.Get(unpaidCutoffEnabledKey)
+	if !present {
+		return nil
+	}
+	gb := service.DefaultUnpaidCutoffGB
+	if val, ok := c.Get(unpaidCutoffGBKey); ok {
+		gb = val.(float64)
+	}
+	return service.ApplyUnpaidCutoff(email, enabled.(bool), gb, false)
+}

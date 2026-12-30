@@ -2702,6 +2702,9 @@ topups = "儲值紀錄"
 topupRequests = "儲值請求日誌"
 topupAmount = "金額"
 topupBalanceAfter = "操作後餘額"
+unpaidCutoff = "Auto-disable if payment unconfirmed"
+unpaidCutoffGB = "Cutoff limit (GB)"
+unpaidCutoffDesc = "Disable the subscription automatically once usage reaches this limit while the pending payment is not marked paid or free."
 
 [pages.nodes.selectAllCores]
 other = "Select all"

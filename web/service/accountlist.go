@@ -103,8 +103,10 @@ type AccountRow struct {
 	AutoRenew         bool         `json:"autoRenew"`
 	AutoRenewLimit    int          `json:"autoRenewLimit"`
 	AutoRenewCount    int          `json:"autoRenewCount"`
-	AutoRenewQuota    *int64       `json:"autoRenewQuota"`
-	AutoRenewDuration *int64       `json:"autoRenewDuration"`
+	AutoRenewQuota      *int64       `json:"autoRenewQuota"`
+	AutoRenewDuration   *int64       `json:"autoRenewDuration"`
+	UnpaidCutoffEnabled bool         `json:"unpaidCutoffEnabled"`
+	UnpaidCutoffGB      float64      `json:"unpaidCutoffGB"`
 	LastOnline        int64        `json:"lastOnline"`
 	OnlineSince       int64        `json:"onlineSince"`
 	LiveRate          *AccountRate `json:"liveRate,omitempty"`
@@ -339,6 +341,7 @@ func (s *AccountService) listAccounts(user *model.User, page, size int, search, 
 			LastRenewedAt: account.LastRenewedAt, AutoRenew: account.AutoRenew,
 			AutoRenewLimit: account.AutoRenewLimit, AutoRenewCount: account.AutoRenewCount,
 			AutoRenewQuota: account.AutoRenewQuota, AutoRenewDuration: account.AutoRenewDuration,
+			UnpaidCutoffEnabled: account.UnpaidCutoffEnabled, UnpaidCutoffGB: account.UnpaidCutoffGB,
 			Reset: account.Reset, LimitIP: account.LimitIP, TgID: account.TgID,
 			FairUse: account.FairUse, SpeedLimitDown: account.SpeedLimitDown, SpeedLimitUp: account.SpeedLimitUp,
 			UserLimitOverride: account.UserLimitOverride,
@@ -443,6 +446,7 @@ func (s *AccountService) listAccounts(user *model.User, page, size int, search, 
 				LastRenewedAt: row.LastRenewedAt, AutoRenew: row.AutoRenew, AutoRenewCount: row.AutoRenewCount,
 				AutoRenewLimit: row.AutoRenewLimit, AutoRenewQuota: row.AutoRenewQuota,
 				AutoRenewDuration: row.AutoRenewDuration, LiveRate: row.LiveRate,
+				UnpaidCutoffEnabled: row.UnpaidCutoffEnabled, UnpaidCutoffGB: row.UnpaidCutoffGB,
 			}
 		}
 	} else {

@@ -278,6 +278,20 @@
         </div>
         <div class="bo-cf-switch">
           <div>
+            <div class="bo-cf-t">{{ i18n "pages.activity.unpaidCutoff" }}</div>
+            <div class="bo-cf-d">{{ i18n "pages.activity.unpaidCutoffDesc" }}</div>
+          </div>
+          <a-switch v-model="clientMembershipModal.unpaidCutoffEnabled"></a-switch>
+        </div>
+        <div class="bo-cf-switch" v-if="clientMembershipModal.unpaidCutoffEnabled">
+          <div>
+            <div class="bo-cf-t">{{ i18n "pages.activity.unpaidCutoffGB" }}</div>
+          </div>
+          <a-input-number v-model="clientMembershipModal.unpaidCutoffGB" :min="0.1" :step="0.5"
+            :style="{ width: '96px' }"></a-input-number>
+        </div>
+        <div class="bo-cf-switch">
+          <div>
             <div class="bo-cf-t">{{ i18n "pages.inbounds.enable" }}</div>
             <div class="bo-cf-d">{{ i18n "pages.clients.enabledDesc" }}</div>
           </div>
@@ -627,6 +641,8 @@
     isEdit: false,
     activityPreference: null,
     savedActivityPreference: null,
+    unpaidCutoffEnabled: false,
+    unpaidCutoffGB: 1,
     title: '',
     okText: '',
     groups: [],
@@ -866,6 +882,8 @@
       this.onDone = onDone;
       this.isEdit = !!row;
       this.row = row;
+      this.unpaidCutoffEnabled = !!(row && row.unpaidCutoffEnabled);
+      this.unpaidCutoffGB = row && Number(row.unpaidCutoffGB) > 0 ? Number(row.unpaidCutoffGB) : 1;
       const fair = row?.fairUse;
       this.fairUse = fair ? {
         enabled: true, threshold: fair.thresholdBytes / 1073741824,
@@ -1626,8 +1644,15 @@
     // Super administrators write the account directly and attach memberships
     // afterwards. Restricted callers retain the authorized/priced inbound route.
     clientActivityURL(path) {
+      const params = [];
       const current = this.activityPreference;
-      return current === null || current === this.savedActivityPreference ? path : path + '?recordClientActivity=' + current;
+      if (current !== null && current !== this.savedActivityPreference) {
+        params.push('recordClientActivity=' + current);
+      }
+      const cutoffGB = Number(this.unpaidCutoffGB) > 0 ? Number(this.unpaidCutoffGB) : 1;
+      params.push('unpaidCutoffEnabled=' + (!!this.unpaidCutoffEnabled));
+      params.push('unpaidCutoffGB=' + encodeURIComponent(String(cutoffGB)));
+      return params.length ? path + '?' + params.join('&') : path;
     },
     async saveNew(email, ids) {
       if (this.independentAccountWrites || !ids.length) return await this.saveAccount(email, ids);

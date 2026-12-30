@@ -8,7 +8,9 @@ import (
 
 func (a *InboundController) renewClient(c *gin.Context) {
 	var body struct {
-		Duration *int64 `form:"renewalDuration" json:"renewalDuration"`
+		Duration            *int64   `form:"renewalDuration" json:"renewalDuration"`
+		UnpaidCutoffEnabled *bool    `form:"unpaidCutoffEnabled" json:"unpaidCutoffEnabled"`
+		UnpaidCutoffGB      *float64 `form:"unpaidCutoffGB" json:"unpaidCutoffGB"`
 	}
 	if err := c.ShouldBind(&body); err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
@@ -23,6 +25,16 @@ func (a *InboundController) renewClient(c *gin.Context) {
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
+	}
+	if body.UnpaidCutoffEnabled != nil {
+		gb := service.DefaultUnpaidCutoffGB
+		if body.UnpaidCutoffGB != nil && *body.UnpaidCutoffGB > 0 {
+			gb = *body.UnpaidCutoffGB
+		}
+		if err := service.ApplyUnpaidCutoff(c.Param("email"), *body.UnpaidCutoffEnabled, gb, true); err != nil {
+			jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+			return
+		}
 	}
 	a.reconcileForInbounds(ids, len(ids) > 0)
 	jsonMsg(c, I18nWeb(c, "pages.clients.renewSuccess"), nil)
