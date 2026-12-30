@@ -669,8 +669,9 @@
         </div>
       </div>
 
+      <div :style="!isPanelOwner ? { display: 'flex', flexDirection: 'column' } : {}">
       <!-- Delegated Reseller Controls (branch-scoped) -->
-      <div v-if="!isPanelOwner && canManageCredits" class="bo-tile wl-card" style="margin-bottom:16px;border-color:rgba(58,211,186,0.45);">
+      <div v-if="!isPanelOwner && canManageCredits" class="bo-tile wl-card" :style="{ marginBottom: '16px', borderColor: 'rgba(58,211,186,0.45)', order: !isPanelOwner ? 2 : 0 }">
         <div class="wl-header" style="margin-bottom:12px;">
           <div>
             <h2 style="margin:0;font-size:16px;font-weight:700;">Custom Price per GiB (Sub-Resellers)</h2>
@@ -711,7 +712,7 @@
       </div>
 
       <!-- Live Resellers & Sub-Resellers Balances Overview (Super Admin) -->
-      <div v-if="isPanelOwner || canManageCredits" class="bo-tile wl-card" style="margin-bottom:16px;border-color:rgba(82,159,255,0.35);">
+      <div v-if="isPanelOwner || canManageCredits" class="bo-tile wl-card" :style="{ marginBottom: '16px', borderColor: 'rgba(82,159,255,0.35)', order: !isPanelOwner ? 2 : 0 }">
         <div class="wl-header" style="margin-bottom:10px;">
           <div>
             <h2 style="margin:0;font-size:16px;font-weight:700;">{{ i18n "pages.wallet.resellersLiveBalances" }}</h2>
@@ -899,7 +900,7 @@
       </div>
 
       <!-- Sale Presets + Quick Estimate Strip -->
-      <div class="bo-tile wl-card" style="margin-bottom:16px;">
+      <div class="bo-tile wl-card" :style="{ marginBottom: '16px', order: !isPanelOwner ? 1 : 0 }">
         <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
           <div>
             <h3 style="margin:0;font-size:14.5px;font-weight:700;">Sale Presets &amp; Quick Renew Preview</h3>
@@ -917,6 +918,7 @@
             <a-button size="small" icon="plus" @click="addSalePreset()">Save Preset</a-button>
           </div>
         </div>
+      </div>
       </div>
 
       <!-- Usage Breakdown + Live Hold Preview + Top-Up Request -->
