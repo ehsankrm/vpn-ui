@@ -198,6 +198,9 @@
       <div class="bo-admin-activity-wrap">
         <div class="bo-topbar-inner bo-admin-activity-inner">
           <span id="admin-activity-thresholds-pill" style="font-size:11.5px;color:var(--text-2,#9db0ca);"></span>
+          <a id="admin-activity-topup-badge" class="panel-activity-badge panel-activity-badge--topup-requests" style="display:none;text-decoration:none;" href="{{ .base_path }}panel/activity/topup-requests">
+            {{ i18n "pages.activity.topupRequests" }} <b id="admin-activity-topup-count">0</b>
+          </a>
           <a-dropdown :trigger="['click']" overlay-class-name="panel-activity-dropdown">
             <a-button class="panel-activity-trigger" size="small" icon="audit">{{ i18n "pages.activity.resellerAdminActivity" }}</a-button>
             <a-menu slot="overlay">
@@ -394,10 +397,6 @@
       <button type="button" @click="dismiss('payments')" aria-label='{{ i18n "close" }}'><a-icon type="close"></a-icon></button>
     </div>
     {{ end }}
-    <div class="panel-activity-badge panel-activity-badge--topup-requests" v-if="notices.topupRequests && notices.topupRequests.count">
-      <a :href="basePath + 'panel/activity/topup-requests'"
-        :title="(notices.topupRequests.names || []).join('\n')">{{ i18n "pages.activity.topupRequests" }} <b v-text="notices.topupRequests.count"></b></a>
-    </div>
     <a-dropdown :trigger="['click']" overlay-class-name="panel-activity-dropdown">
       <a-button class="panel-activity-trigger" size="small" icon="bell">{{ i18n "pages.activity.title" }}</a-button>
       <a-menu slot="overlay">
@@ -408,7 +407,6 @@
         <a-menu-item key="lowQuota"><a :href="basePath + 'panel/activity/lowQuota'">{{ i18n "pages.activity.lowQuota" }}</a></a-menu-item>
         <a-menu-item key="lowValidity"><a :href="basePath + 'panel/activity/lowValidity'">{{ i18n "pages.activity.lowValidity" }}</a></a-menu-item>
         {{ end }}
-        <a-menu-item key="topupRequests"><a :href="basePath + 'panel/activity/topup-requests'">{{ i18n "pages.activity.topupRequests" }}</a></a-menu-item>
         <a-menu-item key="renewals"><a :href="basePath + 'panel/activity/renewals'">{{ i18n "pages.activity.renewals" }}</a></a-menu-item>
         {{ if .perms.clientConnections }}
         <a-menu-item key="clientConnections"><a :href="basePath + 'panel/activity/clientConnections'">{{ i18n "pages.activity.clientConnections" }}</a></a-menu-item>

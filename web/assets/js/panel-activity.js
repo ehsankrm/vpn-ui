@@ -31,7 +31,21 @@ Vue.component('panel-activity', {
                     try {
                         // A background poll should not turn a network outage into repeated toasts.
                         const { data } = await axios.get('/panel/api/activity/notices');
-                        if (data.success && !this.refreshQueued) this.notices = data.obj;
+                        if (data.success && !this.refreshQueued) {
+                            this.notices = data.obj;
+                            const badge = document.getElementById('admin-activity-topup-badge');
+                            const countEl = document.getElementById('admin-activity-topup-count');
+                            const tr = data.obj && data.obj.topupRequests;
+                            if (badge && countEl) {
+                                if (tr && tr.count > 0) {
+                                    countEl.textContent = String(tr.count);
+                                    badge.title = (tr.names || []).join('\n');
+                                    badge.style.display = 'inline-flex';
+                                } else {
+                                    badge.style.display = 'none';
+                                }
+                            }
+                        }
                     } catch (error) {
                         if (error.response?.status === 404) clearInterval(this.timer);
                     }
