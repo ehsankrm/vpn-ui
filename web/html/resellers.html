@@ -1197,7 +1197,7 @@
     methods: {
  async deleteRole(role) { const msg = await HttpUtil.post("/panel/resellers/roles/delete/" + role.id); if (msg && msg.success) await resellerModal.loadRoles(); },
       async loadResellers(showSpin) {
-        if (typeof PERMS !== 'undefined' && !PERMS.superAdmin && !PERMS.panelOwner) {
+        if ({{ if .reseller.isReseller }}true{{ else }}false{{ end }}) {
           this.resellers = [];
           this.spinning = false;
           return;
