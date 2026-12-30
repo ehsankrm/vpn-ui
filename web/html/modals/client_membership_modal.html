@@ -644,6 +644,8 @@
     savedActivityPreference: null,
     unpaidCutoffEnabled: false,
     unpaidCutoffGB: 1,
+    savedUnpaidCutoffEnabled: false,
+    savedUnpaidCutoffGB: 1,
     title: '',
     okText: '',
     groups: [],
@@ -885,6 +887,8 @@
       this.row = row;
       this.unpaidCutoffEnabled = !!(row && row.unpaidCutoffEnabled);
       this.unpaidCutoffGB = row && Number(row.unpaidCutoffGB) > 0 ? Number(row.unpaidCutoffGB) : 1;
+      this.savedUnpaidCutoffEnabled = this.unpaidCutoffEnabled;
+      this.savedUnpaidCutoffGB = this.unpaidCutoffGB;
       const fair = row?.fairUse;
       this.fairUse = fair ? {
         enabled: true, threshold: fair.thresholdBytes / 1073741824,
@@ -1651,8 +1655,10 @@
         params.push('recordClientActivity=' + current);
       }
       const cutoffGB = Number(this.unpaidCutoffGB) > 0 ? Number(this.unpaidCutoffGB) : 1;
-      params.push('unpaidCutoffEnabled=' + (!!this.unpaidCutoffEnabled));
-      params.push('unpaidCutoffGB=' + encodeURIComponent(String(cutoffGB)));
+      if (!!this.unpaidCutoffEnabled !== this.savedUnpaidCutoffEnabled || cutoffGB !== this.savedUnpaidCutoffGB) {
+        params.push('unpaidCutoffEnabled=' + (!!this.unpaidCutoffEnabled));
+        params.push('unpaidCutoffGB=' + encodeURIComponent(String(cutoffGB)));
+      }
       return params.length ? path + '?' + params.join('&') : path;
     },
     async saveNew(email, ids) {

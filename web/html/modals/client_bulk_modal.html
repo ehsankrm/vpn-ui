@@ -620,8 +620,10 @@
       // second request would be refused outright for duplicate emails.
       this.confirmLoading = true;
       const cutoffGB = Number(this.unpaidCutoffGB) > 0 ? Number(this.unpaidCutoffGB) : 1;
-      const addUrl = '/panel/api/inbounds/addClient?unpaidCutoffEnabled=' + (!!this.unpaidCutoffEnabled) +
-        '&unpaidCutoffGB=' + encodeURIComponent(String(cutoffGB));
+      const addUrl = (this.unpaidCutoffEnabled || cutoffGB !== 1)
+        ? '/panel/api/inbounds/addClient?unpaidCutoffEnabled=' + (!!this.unpaidCutoffEnabled) +
+          '&unpaidCutoffGB=' + encodeURIComponent(String(cutoffGB))
+        : '/panel/api/inbounds/addClient';
       const msg = await HttpUtil.post(addUrl,
         { id: ids[0], inboundIds: ids, groupIds: this.selectedGroups.length ? this.selectedGroups : [''], settings: JSON.stringify({ clients }) });
       this.confirmLoading = false;

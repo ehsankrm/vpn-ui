@@ -875,11 +875,15 @@
       openRenew(row) {
         const duration = row.expiryTime === 0 ? 0 : (Number(row.renewalDuration) ||
           (row.expiryTime < 0 && row.enable ? -row.expiryTime : 0));
+        const cutoffEnabled = !!row.unpaidCutoffEnabled;
+        const cutoffGB = Number(row.unpaidCutoffGB) > 0 ? Number(row.unpaidCutoffGB) : 1;
         this.renewal = {
           visible: true, loading: false, row, duration,
           needsDays: row.expiryTime !== 0 && duration <= 0, days: null,
-          unpaidCutoffEnabled: !!row.unpaidCutoffEnabled,
-          unpaidCutoffGB: Number(row.unpaidCutoffGB) > 0 ? Number(row.unpaidCutoffGB) : 1,
+          unpaidCutoffEnabled: cutoffEnabled,
+          unpaidCutoffGB: cutoffGB,
+          savedUnpaidCutoffEnabled: cutoffEnabled,
+          savedUnpaidCutoffGB: cutoffGB,
         };
       },
       async renewAccount() {
@@ -890,13 +894,16 @@
           return;
         }
         const cutoffGB = Number(state.unpaidCutoffGB) > 0 ? Number(state.unpaidCutoffGB) : 1;
+        const payload = {
+          renewalDuration: state.needsDays ? state.days * 86400000 : state.duration,
+        };
+        if (!!state.unpaidCutoffEnabled || state.savedUnpaidCutoffEnabled || cutoffGB !== state.savedUnpaidCutoffGB) {
+          payload.unpaidCutoffEnabled = !!state.unpaidCutoffEnabled;
+          payload.unpaidCutoffGB = cutoffGB;
+        }
         state.loading = true;
         try {
-          const msg = await HttpUtil.post('/panel/api/inbounds/renewClient/' + encodeURIComponent(state.row.email), {
-            renewalDuration: state.needsDays ? state.days * 86400000 : state.duration,
-            unpaidCutoffEnabled: !!state.unpaidCutoffEnabled,
-            unpaidCutoffGB: cutoffGB,
-          });
+          const msg = await HttpUtil.post('/panel/api/inbounds/renewClient/' + encodeURIComponent(state.row.email), payload);
           if (msg && msg.success) {
             state.visible = false;
             await this.getDBInbounds();
