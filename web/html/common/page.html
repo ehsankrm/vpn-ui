@@ -300,6 +300,7 @@
                 }
                 const pill = document.getElementById('admin-activity-thresholds-pill');
                 if (pill) pill.textContent = '< ' + lowQuotaGB + ' GB · ≤ ' + lowValidityDays + 'd';
+                window.dispatchEvent(new Event('panel-activity-refresh'));
                 if (window.antd && antd.message) antd.message.success('{{ i18n "pages.activity.thresholdsSaved" }}');
                 closeModal();
               } catch (e) {
@@ -309,6 +310,19 @@
               }
             });
           }
+          const refreshPill = async () => {
+            try {
+              const resp = await fetch('{{ .base_path }}panel/api/activity/thresholds?userId=0', { credentials: 'same-origin' });
+              const data = await resp.json().catch(() => null);
+              if (data && data.success && data.obj) {
+                const pill = document.getElementById('admin-activity-thresholds-pill');
+                const gb = data.obj.lowQuotaGB || 1;
+                const d = data.obj.lowValidityDays || 1;
+                if (pill) pill.textContent = '< ' + gb + ' GB · ≤ ' + d + 'd';
+              }
+            } catch (e) {}
+          };
+          if (document.getElementById('admin-activity-thresholds-pill')) refreshPill();
           window.promptAdminActivityThresholds = async function() {
             if (!modal) return;
             if (modal.parentNode !== document.body) {
