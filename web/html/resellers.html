@@ -390,6 +390,9 @@
                             <template slot="content">
                               <div style="display:flex;flex-direction:column;gap:6px;min-width:210px;">
                                 <a-button size="small" block :type="record.twoFactorRequired ? 'primary' : 'default'" icon="lock" @click="toggleSubResellerTwoFactor(record)">2FA: [[ record.twoFactorRequired ? 'ON' : 'OFF' ]]</a-button>
+                                {{ if .caller_allow_overview }}
+                                <a-button size="small" block :type="record.allowOverview ? 'primary' : 'default'" icon="dashboard" @click="toggleSubResellerFlag(record, 'allowOverview')">{{ i18n "pages.resellers.allowOverview" }}: [[ record.allowOverview ? 'ON' : 'OFF' ]]</a-button>
+                                {{ end }}
                                 {{ if .caller_can_create_resellers }}
                                 <a-button size="small" block :type="record.canCreateResellers ? 'primary' : 'default'" icon="usergroup-add" @click="toggleSubResellerFlag(record, 'canCreateResellers')">{{ i18n "pages.subReseller.canCreateResellers" }}: [[ record.canCreateResellers ? 'ON' : 'OFF' ]]</a-button>
                                 {{ end }}
@@ -410,9 +413,6 @@
                                 {{ end }}
                                 {{ if .caller_allow_reseller_menu }}
                                 <a-button size="small" block :type="record.allowResellerMenu ? 'primary' : 'default'" icon="shop" @click="toggleSubResellerFlag(record, 'allowResellerMenu')">{{ i18n "pages.resellers.title" }} &amp; {{ i18n "pages.subReseller.title" }}: [[ record.allowResellerMenu ? 'ON' : 'OFF' ]]</a-button>
-                                {{ end }}
-                                {{ if .caller_allow_overview }}
-                                <a-button size="small" block :type="record.allowOverview ? 'primary' : 'default'" icon="dashboard" @click="toggleSubResellerFlag(record, 'allowOverview')">{{ i18n "pages.resellers.allowOverview" }}: [[ record.allowOverview ? 'ON' : 'OFF' ]]</a-button>
                                 {{ end }}
                               </div>
                             </template>
