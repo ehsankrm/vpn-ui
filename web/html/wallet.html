@@ -878,6 +878,58 @@
             </div>
             <a-button type="primary" block style="margin-top:auto;" :loading="customPriceSaving" @click="saveCustomTierPrice">{{ i18n "pages.wallet.save" }}</a-button>
           </div>
+
+          <!-- 3. Top-Up / Queue Credit Batch (deducted from reseller's own available balance) -->
+          <div class="wl-subcard" style="height:100%;">
+            <h4>3. {{ i18n "pages.wallet.topupOwner" }}</h4>
+            <div class="wl-field">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+                <label class="wl-label" style="margin-bottom:0;">Quick Amount Presets (+)</label>
+                <a-button size="small" type="link" @click="adminTopup.amount = 0" style="padding:0;height:auto;font-size:11.5px;">Reset (0)</a-button>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                <a-button v-for="p in topupPresets" :key="'dr-tp-' + p.amount" size="small" @click="addAdminTopupPreset(p.amount)" style="text-align:center;">+ [[ p.label ]]</a-button>
+              </div>
+            </div>
+            <div class="wl-field">
+              <label class="wl-label">Target Sub-Reseller</label>
+              <a-select v-model="adminTopup.ownerUserId" @change="onAdminTopupOwnerChange" show-search option-filter-prop="children" style="width:100%;">
+                <a-select-option v-for="u in ownerOptions" :key="'dr-at-u-' + u.id" :value="u.id">[[ u.username ]] — [[ fmtAmount(u.availableBalance, u.currency || globalCurrency) ]] [[ currencyLabel(u.currency || globalCurrency) ]]</a-select-option>
+              </a-select>
+            </div>
+            <div class="wl-field">
+              <label class="wl-label">{{ i18n "pages.wallet.amount" }}</label>
+              <div style="display:flex;gap:6px;">
+                <a-input-number v-model="adminTopup.amount" :min="0" :step="currencyDecimals(adminTopupCurrency) > 0 ? 0.01 : 1" :formatter="currencyDecimals(adminTopupCurrency) > 0 ? undefined : numFormatter" :parser="currencyDecimals(adminTopupCurrency) > 0 ? undefined : numParser" style="flex:1;"></a-input-number>
+                <span class="wl-tag wl-tag-teal" style="height:32px;padding:0 10px;flex:none;">[[ currencyLabel(globalCurrency) ]]</span>
+              </div>
+              <div style="font-size:11.5px;color:#3ad3ba;margin-top:3px;">[[ fmtShortWithCur(toMinorUnits(adminTopup.amount, adminTopupCurrency), adminTopupCurrency) ]]</div>
+            </div>
+            <div class="wl-field">
+              <label class="wl-label">Duration (0 = Unlimited)</label>
+              <div style="display:flex;gap:6px;">
+                <a-input-number v-model="adminTopup.durationValue" :min="0" style="flex:1;"></a-input-number>
+                <a-select v-model="adminTopup.durationUnit" style="width:108px;">
+                  <a-select-option value="day">{{ i18n "pages.wallet.unitDay" }}</a-select-option>
+                  <a-select-option value="month">{{ i18n "pages.wallet.unitMonth" }}</a-select-option>
+                  <a-select-option value="year">{{ i18n "pages.wallet.unitYear" }}</a-select-option>
+                </a-select>
+              </div>
+              <div style="font-size:11px;color:#9db0ca;margin-top:2px;">= [[ adminTopupComputedDays ]] days (0 = Unlimited)</div>
+            </div>
+            <div class="wl-field">
+              <label class="wl-label">Activation Mode</label>
+              <a-select v-model="adminTopup.mode" style="width:100%;">
+                <a-select-option value="active">{{ i18n "pages.wallet.modeActive" }}</a-select-option>
+                <a-select-option value="queued">{{ i18n "pages.wallet.modeQueued" }}</a-select-option>
+              </a-select>
+            </div>
+            <div style="font-size:11px;color:#9db0ca;margin-bottom:4px;">Deducted from your available balance ([[ fmtAmount(dashboard.wallet.availableBalance, globalCurrency) ]] [[ currencyLabel(globalCurrency) ]]).</div>
+            <div v-if="adminTopupSavedMsg" style="padding:6px 10px;border-radius:8px;background:rgba(58,211,186,0.14);border:1px solid rgba(58,211,186,0.45);color:#3ad3ba;font-size:12px;font-weight:600;text-align:center;">
+              <a-icon type="check-circle" style="margin-inline-end:4px;"></a-icon>[[ adminTopupSavedMsg ]]
+            </div>
+            <a-button type="primary" block style="margin-top:auto;" :loading="adminTopupSaving" @click="submitAdminTopup">{{ i18n "pages.wallet.save" }}</a-button>
+          </div>
         </div>
 
         <div dir="ltr" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;align-items:stretch;">

@@ -35,6 +35,7 @@ func registerWalletRoutes(api *gin.RouterGroup) {
 	viewer.POST("/topup-requests/:id/reject", rejectTopupRequestHandler)
 	viewer.POST("/owners/:ownerId/adjust", adjustOwnerWalletHandler)
 	viewer.POST("/owners/:ownerId/limits", updateOwnerWalletLimitsHandler)
+	viewer.POST("/topup", topupWalletBatchHandler)
 	viewer.POST("/preview-hold", previewWalletHoldHandler)
 	viewer.GET("/currency", getWalletCurrencyHandler)
 	viewer.GET("/owners", listWalletOwnersHandler)
@@ -51,7 +52,6 @@ func registerWalletRoutes(api *gin.RouterGroup) {
 	admin.PUT("/tiers/:id", updateWalletTierHandler)
 	admin.DELETE("/tiers/:id", deleteWalletTierHandler)
 	admin.POST("/groups/:groupId/tier", assignGroupTierHandler)
-	admin.POST("/topup", topupWalletBatchHandler)
 	admin.POST("/batches/:id/cancel", cancelQueuedBatchHandler)
 	registerSubResellerRoutes(w)
 }
@@ -447,6 +447,24 @@ func topupWalletBatchHandler(c *gin.Context) {
 		f.IdempotencyKey = fmt.Sprintf("topup:%d:%d:%d", f.OwnerUserID, f.Amount, time.Now().UnixNano())
 	}
 	caller := session.GetLoginUser(c)
+	if !isWalletSuperAdmin(caller) {
+		if !canManageOwnerTierPrice(db, caller, f.OwnerUserID) {
+			c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: I18nWeb(c, "pages.admins.ownerOnly")})
+			return
+		}
+		err := database.TransferWalletCredit(db, database.TransferWalletCreditInput{
+			ParentUserID:   caller.Id,
+			ChildUserID:    f.OwnerUserID,
+			Amount:         f.Amount,
+			DurationDays:   f.DurationDays,
+			Note:           f.Note,
+			ActorUserID:    caller.Id,
+			ActorIsOwner:   false,
+			IdempotencyKey: f.IdempotencyKey,
+		})
+		jsonObj(c, gin.H{"transferred": err == nil}, err)
+		return
+	}
 	batch, activated, err := database.TopupWalletBatch(db, database.TopupWalletBatchInput{
 		OwnerUserID:    f.OwnerUserID,
 		Amount:         f.Amount,
