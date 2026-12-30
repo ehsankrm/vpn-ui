@@ -334,7 +334,25 @@ func (s *ResellerService) profileForDB(db *gorm.DB, userId int) (*model.Reseller
 	err := db.Model(&model.ResellerProfile{}).
 		Where("user_id = ?", userId).First(p).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, ErrNotAReseller
+		var u model.User
+		if uErr := db.Select("id, is_reseller, is_super_admin, is_panel_owner").Where("id = ?", userId).First(&u).Error; uErr == nil && u.IsReseller && !u.IsSuperAdmin && !u.IsPanelOwner {
+			var owCount int64
+			if db.Migrator().HasTable(&model.OwnerWallet{}) {
+				_ = db.Model(&model.OwnerWallet{}).Where("owner_user_id = ?", userId).Count(&owCount).Error
+			}
+			if owCount > 0 {
+				auto := &model.ResellerProfile{UserId: userId, Unlimited: true}
+				if cErr := db.Create(auto).Error; cErr == nil {
+					p = auto
+					err = nil
+				} else if fErr := db.Model(&model.ResellerProfile{}).Where("user_id = ?", userId).First(p).Error; fErr == nil {
+					err = nil
+				}
+			}
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotAReseller
+		}
 	}
 	if err != nil {
 		return nil, err

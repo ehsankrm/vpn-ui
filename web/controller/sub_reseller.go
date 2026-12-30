@@ -438,6 +438,10 @@ func createSubResellerHandler(c *gin.Context) {
 			jsonObj(c, nil, err)
 			return
 		}
+		_ = db.Create(&model.ResellerProfile{
+			UserId:    newUser.Id,
+			Unlimited: true,
+		}).Error
 		f.ChildUserID = newUser.Id
 		createdUserID = newUser.Id
 	}
@@ -455,6 +459,7 @@ func createSubResellerHandler(c *gin.Context) {
 	})
 	if err != nil {
 		if createdUserID > 0 {
+			_ = db.Where("user_id = ?", createdUserID).Delete(&model.ResellerProfile{}).Error
 			_ = db.Delete(&model.User{}, createdUserID).Error
 		}
 		if errors.Is(err, database.ErrSubResellerAccessDenied) {
