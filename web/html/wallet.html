@@ -1910,13 +1910,22 @@
         return n + ' B';
       },
       fmtDate(s) {
-        try { return new Date(s).toLocaleDateString(); } catch (e) { return s; }
+        if (!s) return '—';
+        try {
+          const d = new Date(s);
+          if (isNaN(d.getTime())) return s;
+          const y = d.getFullYear();
+          const m = String(d.getMonth() + 1).padStart(2, '0');
+          const day = String(d.getDate()).padStart(2, '0');
+          return y + '-' + m + '-' + day;
+        } catch (e) { return s; }
       },
       fmtDateTime(s) {
         if (!s) return '—';
         try {
           const d = new Date(s);
-          return d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          if (isNaN(d.getTime())) return s;
+          return this.fmtDate(s) + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         } catch (e) { return s; }
       },
       userNameById(uid) {
