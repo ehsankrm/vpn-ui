@@ -105,9 +105,10 @@ func isSubsetGroups(child, parent []int) bool {
 // synchronized with wallet-assigned AllowedGroupIDs so sub-resellers immediately see
 // their allowed groups and inbounds in Add Client and GroupService.List.
 // Empty groupIDs are ignored to avoid wiping legacy Resellers-page grants.
-func syncRepresentativeGroupsTx(tx *gorm.DB, userID int, groupIDs []int) error {
+func syncRepresentativeGroupsTx(tx *gorm.DB, userID int, groupIDs []int, allowClear ...bool) error {
+	clear := len(allowClear) > 0 && allowClear[0]
 	cleanIDs := parseGroupIDsJSON(encodeSortedGroupIDs(groupIDs))
-	if userID <= 0 || len(cleanIDs) == 0 {
+	if userID <= 0 || (len(cleanIDs) == 0 && !clear) {
 		return nil
 	}
 	if !tx.Migrator().HasTable(&model.User{}) || !tx.Migrator().HasTable(&model.RepresentativeGroupAccess{}) {
@@ -131,7 +132,7 @@ func syncRepresentativeGroupsTx(tx *gorm.DB, userID int, groupIDs []int) error {
 			return err
 		}
 	}
-	return tx.Model(&model.User{}).Where("id = ?", userID).Update("group_access", true).Error
+	return tx.Model(&model.User{}).Where("id = ?", userID).Update("group_access", len(cleanIDs) > 0).Error
 }
 
 // ConfigureResellerPolicy updates Super Admin-controlled delegation settings on an OwnerWallet.
@@ -159,7 +160,7 @@ func ConfigureResellerPolicy(db *gorm.DB, in ResellerPolicyInput) (*model.OwnerW
 		if err := tx.Save(w).Error; err != nil {
 			return err
 		}
-		if err := syncRepresentativeGroupsTx(tx, in.OwnerUserID, in.AllowedGroupIDs); err != nil {
+		if err := syncRepresentativeGroupsTx(tx, in.OwnerUserID, in.AllowedGroupIDs, in.AllowedGroupIDs != nil); err != nil {
 			return err
 		}
 		if in.AllowTrustedDevice != nil && tx.Migrator().HasTable(&model.User{}) && tx.Migrator().HasColumn(&model.User{}, "allow_trusted_device") {

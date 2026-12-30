@@ -1712,6 +1712,9 @@
             this.subPolicyForm.newPassword = '';
             this.subPolicyModalVisible = false;
             await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
+            if (this.subPolicyForm.ownerId) {
+              this.onSubPolicyOwnerChange(this.subPolicyForm.ownerId);
+            }
           }
         } finally {
           this.subPolicySaving = false;

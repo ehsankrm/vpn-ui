@@ -214,6 +214,7 @@ func listSubResellersHandler(c *gin.Context) {
 		OwnerUsername         string `json:"ownerUsername"`
 		OwnerNickname         string `json:"ownerNickname"`
 		ParentUsername        string `json:"parentUsername"`
+		AllowedGroupIDs       []int  `json:"allowedGroupIds"`
 		AllowTrustedDevice    bool   `json:"allowTrustedDevice"`
 		AllowActivity         bool   `json:"allowActivity"`
 		AllowResellerActivity bool   `json:"allowResellerActivity"`
@@ -227,11 +228,19 @@ func listSubResellersHandler(c *gin.Context) {
 		if ownerIDs[r.OwnerUserID] || strings.TrimSpace(names[r.OwnerUserID]) == "" {
 			continue
 		}
+		var gids []int
+		if raw := strings.TrimSpace(r.AllowedGroupIDsJSON); raw != "" && raw != "[]" {
+			_ = json.Unmarshal([]byte(raw), &gids)
+		}
+		if gids == nil {
+			gids = []int{}
+		}
 		out = append(out, subResellerRow{
 			OwnerWallet:           r,
 			OwnerUsername:         names[r.OwnerUserID],
 			OwnerNickname:         nicknameMap[r.OwnerUserID],
 			ParentUsername:        names[r.ParentUserID],
+			AllowedGroupIDs:       gids,
 			AllowTrustedDevice:    trustedMap[r.OwnerUserID],
 			AllowActivity:         activityMap[r.OwnerUserID],
 			AllowResellerActivity: resellerActivityMap[r.OwnerUserID],
