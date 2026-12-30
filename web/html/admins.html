@@ -98,7 +98,7 @@
               <a-card title="{{ i18n "pages.admins.roles" }}" style="margin-top:16px">
                 <a-button type="primary" icon="plus" @click="openRole()">{{ i18n "create" }}</a-button>
                 <a-table class="admins-table" :data-source="roles" :columns="roleColumns" :row-key="r=>r.id" :pagination="false" style="margin-top:12px">
-                  <template slot="rolePermissions" slot-scope="text,role"><a-tag v-for="slug in role.permissions" :key="slug">[[ permLabel(slug) ]]</a-tag></template>
+                  <template slot="rolePermissions" slot-scope="text,role"><a-tag v-for="slug in role.permissions" :key="slug" :style="{ margin: '2px' }">[[ permLabel(slug) ]]</a-tag></template>
                   <template slot="roleActions" slot-scope="text,role">
                     <a-button size="small" :disabled="!canEditRole(role)" @click="openRole(role)">{{ i18n "edit" }}</a-button>
                     <a-tooltip :title="role.adminCount ? '{{ i18n "pages.admins.roleAssigned" }}' : ''"><a-button size="small" type="danger" :disabled="role.adminCount>0 || !canEditRole(role)" @click="deleteRole(role)">{{ i18n "delete" }}</a-button></a-tooltip>
@@ -211,7 +211,7 @@
     { title: '{{ i18n "status" }}', align: 'center', width: 50, scopedSlots: { customRender: 'enable' } },
     { title: '{{ i18n "pages.admins.twoFactor" }}', align: 'center', width: 45, scopedSlots: { customRender: 'twoFactor' } },
     { title: '{{ i18n "pages.groups.title" }}', align: 'center', width: 45, scopedSlots: { customRender: 'groupAccess' } },
-    { title: '{{ i18n "pages.admins.permissions" }}', align: 'left', customHeaderCell: () => ({ style: { textAlign: 'center' } }), width: 180, scopedSlots: { customRender: 'permissions' } },
+    { title: '{{ i18n "pages.admins.permissions" }}', align: 'center', width: 180, scopedSlots: { customRender: 'permissions' } },
     { title: '', align: 'center', width: 30, scopedSlots: { customRender: 'action' } },
   ];
 
@@ -238,7 +238,7 @@
       },
       roleColumns:[
         {title:'{{ i18n "pages.admins.roleName" }}',dataIndex:'name',align:'center'},
-        {title:'{{ i18n "pages.admins.permissions" }}',scopedSlots:{customRender:'rolePermissions'}},
+        {title:'{{ i18n "pages.admins.permissions" }}',align:'center',scopedSlots:{customRender:'rolePermissions'}},
         {title:'{{ i18n "menu.admins" }}',dataIndex:'adminCount',align:'center'},
         {title:'',scopedSlots:{customRender:'roleActions'},align:'center'},
       ],
