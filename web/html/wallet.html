@@ -906,7 +906,7 @@
               <div style="font-size:11.5px;color:#3ad3ba;margin-top:3px;">[[ fmtShortWithCur(toMinorUnits(adminTopup.amount, adminTopupCurrency), adminTopupCurrency) ]]</div>
             </div>
             <div class="wl-field">
-              <label class="wl-label">Duration (0 = Unlimited)</label>
+              <label class="wl-label">Duration (0 = inherit parent expiry)</label>
               <div style="display:flex;gap:6px;">
                 <a-input-number v-model="adminTopup.durationValue" :min="0" style="flex:1;"></a-input-number>
                 <a-select v-model="adminTopup.durationUnit" style="width:108px;">
@@ -915,7 +915,7 @@
                   <a-select-option value="year">{{ i18n "pages.wallet.unitYear" }}</a-select-option>
                 </a-select>
               </div>
-              <div style="font-size:11px;color:#9db0ca;margin-top:2px;">= [[ adminTopupComputedDays ]] days (0 = Unlimited)</div>
+              <div style="font-size:11px;color:#9db0ca;margin-top:2px;">= [[ adminTopupComputedDays ]] days (0 = inherit parent expiry)</div>
             </div>
             <div class="wl-field">
               <label class="wl-label">Activation Mode</label>
@@ -1510,7 +1510,7 @@
       customPriceSavedMsg: '',
       customPriceLoadingList: false,
       customPriceRows: [],
-      adminTopup: { ownerUserId: undefined, amount: 0, currency: '', durationValue: 30, durationUnit: 'day', durationDays: 30, mode: 'active' },
+      adminTopup: { ownerUserId: undefined, amount: 0, currency: '', durationValue: {{ if .is_panel_owner }}30{{ else }}0{{ end }}, durationUnit: 'day', durationDays: {{ if .is_panel_owner }}30{{ else }}0{{ end }}, mode: 'active' },
       adminTopupSaving: false,
       adminTopupSavedMsg: '',
       subResellers: [],
