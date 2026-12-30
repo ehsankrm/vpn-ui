@@ -112,7 +112,7 @@
                 </template>
                 <template slot="extra">
                   <div :style="{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }">
-                    {{if or .perms.superAdmin .perms.manageResellers .caller_can_create_resellers}}
+                    {{if or .perms.superAdmin .perms.adminManageResellers .caller_can_create_resellers}}
                     <a-button size="small" type="primary" icon="plus" @click="openAdd()">{{ i18n "pages.resellers.add" }}</a-button>
                     {{end}}
                     {{if .perms.superAdmin}}
@@ -1035,8 +1035,8 @@
       themeSwitcher, pgRole, resellerModal,
       pageTitle: '{{ i18n "pages.resellers.title" }}',
       pageClass: '',
-      canManageResellers: {{ if or .perms.superAdmin .perms.manageResellers }}true{{ else }}false{{ end }},
-      canLoadQuotaDashboard: {{ if or .perms.superAdmin .perms.manageResellers .reseller.isReseller }}true{{ else }}false{{ end }},
+      canManageResellers: {{ if or .perms.superAdmin .perms.adminManageResellers }}true{{ else }}false{{ end }},
+      canLoadQuotaDashboard: {{ if or .perms.superAdmin .perms.adminManageResellers .reseller.isReseller }}true{{ else }}false{{ end }},
       spinning: false,
       resellers: [],
       allGroups: [],
