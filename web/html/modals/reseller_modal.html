@@ -35,16 +35,6 @@
       <a-input v-model.trim="resellerModal.reseller.nickname"></a-input>
     </a-form-item>
 
-    <a-form-item label='{{ i18n "pages.resellers.role" }}'>
-      <a-select v-model="resellerModal.reseller.representativeRoleId" :loading="resellerModal.rolesLoading"
-        @change="resellerModal.onRoleChange()"
-        :disabled="resellerModal.rolesLoading || (resellerModal.isEdit && {{not .perms.superAdmin}})" placeholder='{{ i18n "pages.roles.select" }}'>
- <template slot="notFoundContent">{{ i18n "pages.roles.empty" }}</template>
-        <a-select-option v-for="role in resellerModal.roles" :key="role.id" :value="role.id">[[ role.name ]]</a-select-option>
-      </a-select>
-      {{if .perms.superAdmin}}<a-button size="small" @click="pgRole.show(null)">{{ i18n "pages.roles.add" }}</a-button>
-      <a-button size="small" :disabled="!resellerModal.roles.some(r => r.id === resellerModal.reseller.representativeRoleId)" @click="pgRole.show(resellerModal.roles.find(r => r.id === resellerModal.reseller.representativeRoleId))">{{ i18n "edit" }}</a-button>{{end}}
-    </a-form-item>
     <a-form-item label='{{ i18n "pages.resellers.enable" }}'>
       <a-switch v-model="resellerModal.reseller.enable"></a-switch>
     </a-form-item>
@@ -88,18 +78,15 @@
         :disabled="!resellerModal.reseller.allowOverview"></a-switch>
     </a-form-item>
     <a-form-item v-if="resellerModal.panelOwner" :wrapper-col="{ span: 24 }">
-      <div class="bo-freeze-permission" data-testid="allow-client-freeze">
-        <a-checkbox v-model="resellerModal.reseller.allowFreezeClient">{{ i18n "pages.admins.freezeClient" }}</a-checkbox>
-      </div>
-    </a-form-item>
-    <a-form-item v-if="resellerModal.panelOwner" :wrapper-col="{ span: 24 }">
-      <div class="bo-freeze-permission" data-testid="allow-client-activity">
-        <a-checkbox v-model="resellerModal.reseller.allowClientActivity">{{ i18n "pages.activity.clientConnections" }}</a-checkbox>
-      </div>
-    </a-form-item>
-    <a-form-item v-if="resellerModal.panelOwner" :wrapper-col="{ span: 24 }">
-      <div class="bo-freeze-permission" data-testid="allow-server-resources">
-        <a-checkbox v-model="resellerModal.reseller.allowServerResources" style="white-space:nowrap;">{{ i18n "pages.resellers.allowServerResources" }}</a-checkbox>
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        <a-checkbox v-model="resellerModal.reseller.canCreateResellers" style="margin:0;">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
+        <a-checkbox v-model="resellerModal.reseller.allowTrustedDevice" style="margin:0;">{{ i18n "trustedDevice.title" }}</a-checkbox>
+        <a-checkbox v-model="resellerModal.reseller.telegramAllowed" style="margin:0;">{{ i18n "pages.settings.TGBotSettings" }}</a-checkbox>
+        <a-checkbox v-model="resellerModal.reseller.allowActivity" style="margin:0;">{{ i18n "pages.activity.title" }}</a-checkbox>
+        <a-checkbox v-model="resellerModal.reseller.allowResellerActivity" style="margin:0;">{{ i18n "pages.activity.resellerAdminActivity" }}</a-checkbox>
+        <a-checkbox v-model="resellerModal.reseller.allowClientActivity" style="margin:0;">{{ i18n "pages.activity.clientConnections" }}</a-checkbox>
+        <a-checkbox v-model="resellerModal.reseller.allowFreezeClient" style="margin:0;">{{ i18n "pages.admins.freezeClient" }}</a-checkbox>
+        <a-checkbox v-model="resellerModal.reseller.allowServerResources" style="margin:0;white-space:nowrap;">{{ i18n "pages.resellers.allowServerResources" }}</a-checkbox>
       </div>
     </a-form-item>
 
@@ -191,9 +178,8 @@
         const msg = await HttpUtil.get('/panel/resellers/roles');
         if (msg && msg.success) {
           this.roles = msg.obj || [];
-          if (!this.isEdit && !this.roles.some(r => r.id === this.reseller.representativeRoleId)) {
-            this.reseller.representativeRoleId = this.roles.length === 1 ? this.roles[0].id : undefined;
-            this.onRoleChange();
+          if (!this.isEdit && !this.reseller.representativeRoleId && this.roles.length > 0) {
+            this.reseller.representativeRoleId = this.roles[0].id;
           }
         }
       } finally { this.rolesLoading = false; }
@@ -201,27 +187,17 @@
     reseller: {
       id: 0, username: '', password: '', nickname: '', enable: true, representativeRoleId: undefined,
       unlimited: false, allowanceGb: 0, daysPerGb: 0, minCreateGb: 0, minAddGb: 0,
-      allowOverview: false, allowOverviewManage: false, allowClientActivity: false, allowServerResources: false, allowFreezeClient: false, twoFactorRequired: false,
+      allowOverview: false, allowOverviewManage: false,
+      canCreateResellers: false, allowTrustedDevice: false, telegramAllowed: false,
+      allowActivity: false, allowResellerActivity: false, allowClientActivity: false,
+      allowServerResources: false, allowFreezeClient: false, twoFactorRequired: false,
       groupIds: [],
     },
 
-    onRoleChange() {
-      const role = this.roles.find(r => r.id === this.reseller.representativeRoleId);
-      if (!role) { this.reseller.groupIds = []; return; }
-      let access;
-      try { access = JSON.parse(role.access || '{}') || {}; }
-      catch (_) { this.reseller.groupIds = []; return; }
-      const allowed = access.allowed_group_ids;
-      this.reseller.groupIds = this.allGroups
-        .filter(g => !Array.isArray(allowed) || allowed.includes(g.id))
-        .map(g => g.id);
-    },
+    onRoleChange() {},
 
     get availableGroups() {
-      const role = this.roles.find(r => r.id === this.reseller.representativeRoleId);
-      let access = {}; try { access = role && JSON.parse(role.access || '{}') || {}; } catch (_) {}
-      const allowed = access.allowed_group_ids;
-      return this.allGroups.filter(g => !Array.isArray(allowed) || allowed.includes(g.id) || (this.reseller.groupIds || []).includes(g.id));
+      return this.allGroups || [];
     },
     get allChecked() {
       const picked = resellerModal.reseller.groupIds || [];
@@ -267,7 +243,7 @@
         this.reseller = {
           id: reseller.id,
           representativeRoleId: reseller.representativeRoleId,
-        username: reseller.username,
+          username: reseller.username,
           password: '', // blank means "keep the current one"
           nickname: reseller.nickname || '',
           enable: !!reseller.enable,
@@ -281,6 +257,11 @@
           minAddGb: Number(reseller.minAddGb) || 0,
           allowOverview: !!reseller.allowOverview,
           allowOverviewManage: !!reseller.allowOverviewManage,
+          canCreateResellers: !!reseller.canCreateResellers,
+          allowTrustedDevice: !!reseller.allowTrustedDevice,
+          telegramAllowed: !!reseller.telegramAllowed,
+          allowActivity: !!reseller.allowActivity,
+          allowResellerActivity: !!reseller.allowResellerActivity,
           allowFreezeClient: !!reseller.allowFreezeClient,
           allowClientActivity: !!reseller.allowClientActivity,
           allowServerResources: !!reseller.allowServerResources,
@@ -290,7 +271,10 @@
         this.reseller = {
           id: 0, username: '', password: '', nickname: '', enable: true, representativeRoleId: undefined,
           unlimited: false, allowanceGb: 0, daysPerGb: 0, minCreateGb: 0, minAddGb: 0,
-          allowOverview: false, allowOverviewManage: false, allowClientActivity: false, allowServerResources: false, allowFreezeClient: false, twoFactorRequired: false,
+          allowOverview: false, allowOverviewManage: false,
+          canCreateResellers: false, allowTrustedDevice: false, telegramAllowed: false,
+          allowActivity: false, allowResellerActivity: false, allowClientActivity: false,
+          allowServerResources: false, allowFreezeClient: false, twoFactorRequired: false,
           groupIds: [],
         };
       }
@@ -300,7 +284,6 @@
         const groups = await HttpUtil.get('/panel/resellers/groups');
         if (groups && groups.success) this.allGroups = groups.obj || [];
         await this.loadRoles();
-        if (!this.isEdit) this.onRoleChange();
       } finally { this.rolesLoading = false; }
     },
     // Bodies are form-urlencoded (a global axios interceptor Qs.stringify's them), and Qs
@@ -324,6 +307,11 @@
         minAddGb: Number(reseller.minAddGb) || 0,
         allowOverview: reseller.allowOverview,
         allowOverviewManage: reseller.allowOverviewManage,
+        ...(this.panelOwner ? { canCreateResellers: !!reseller.canCreateResellers } : {}),
+        ...(this.panelOwner ? { allowTrustedDevice: !!reseller.allowTrustedDevice } : {}),
+        ...(this.panelOwner ? { telegramAllowed: !!reseller.telegramAllowed } : {}),
+        ...(this.panelOwner ? { allowActivity: !!reseller.allowActivity } : {}),
+        ...(this.panelOwner ? { allowResellerActivity: !!reseller.allowResellerActivity } : {}),
         ...(this.panelOwner ? { allowFreezeClient: !!reseller.allowFreezeClient } : {}),
         ...(this.panelOwner ? { allowClientActivity: !!reseller.allowClientActivity } : {}),
         ...(this.panelOwner ? { allowServerResources: !!reseller.allowServerResources } : {}),

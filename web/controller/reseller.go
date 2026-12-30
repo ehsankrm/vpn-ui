@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"github.com/mhsanaei/3x-ui/v2/web/service"
 	"github.com/mhsanaei/3x-ui/v2/web/session"
@@ -50,10 +51,15 @@ type resellerForm struct {
 	AllowOverview bool `json:"allowOverview" form:"allowOverview"`
 	// AllowOverviewManage turns that overview from a showcase into a page that can
 	// act. No effect unless AllowOverview is on.
-	AllowOverviewManage bool  `json:"allowOverviewManage" form:"allowOverviewManage"`
-	AllowFreezeClient   *bool `json:"allowFreezeClient" form:"allowFreezeClient"`
-	AllowClientActivity  *bool `json:"allowClientActivity" form:"allowClientActivity"`
-	AllowServerResources *bool `json:"allowServerResources" form:"allowServerResources"`
+	AllowOverviewManage   bool  `json:"allowOverviewManage" form:"allowOverviewManage"`
+	CanCreateResellers    *bool `json:"canCreateResellers" form:"canCreateResellers"`
+	AllowTrustedDevice    *bool `json:"allowTrustedDevice" form:"allowTrustedDevice"`
+	TelegramAllowed       *bool `json:"telegramAllowed" form:"telegramAllowed"`
+	AllowActivity         *bool `json:"allowActivity" form:"allowActivity"`
+	AllowResellerActivity *bool `json:"allowResellerActivity" form:"allowResellerActivity"`
+	AllowFreezeClient     *bool `json:"allowFreezeClient" form:"allowFreezeClient"`
+	AllowClientActivity   *bool `json:"allowClientActivity" form:"allowClientActivity"`
+	AllowServerResources  *bool `json:"allowServerResources" form:"allowServerResources"`
 
 	// InboundIds arrives as repeated `inboundIds` keys (Qs arrayFormat:'repeat').
 	// A blank entry is how the UI sends "none": an omitted field would bind as nil
@@ -225,13 +231,53 @@ func (a *ResellerController) groups(c *gin.Context) {
 	jsonObj(c, rows, err)
 }
 
+func applyResellerDelegationFlags(caller *model.User, targetUserID int, form *resellerForm) {
+	if caller == nil || !caller.IsPanelOwner || targetUserID <= 0 || form == nil {
+		return
+	}
+	db := database.GetDB()
+	if db == nil {
+		return
+	}
+	updates := map[string]any{}
+	if form.AllowTrustedDevice != nil {
+		updates["allow_trusted_device"] = *form.AllowTrustedDevice
+	}
+	if form.AllowActivity != nil {
+		updates["allow_activity"] = *form.AllowActivity
+	}
+	if form.AllowResellerActivity != nil {
+		updates["allow_reseller_activity"] = *form.AllowResellerActivity
+	}
+	if len(updates) > 0 {
+		_ = db.Model(&model.User{}).Where("id = ?", targetUserID).Updates(updates).Error
+	}
+	if form.CanCreateResellers != nil {
+		if w, err := database.GetOrCreateOwnerWalletTx(db, targetUserID); err == nil && w != nil {
+			_ = db.Model(&model.OwnerWallet{}).Where("id = ?", w.ID).Update("can_create_resellers", *form.CanCreateResellers).Error
+		}
+	}
+	if form.TelegramAllowed != nil {
+		_ = applySubResellerTelegram(db, caller, targetUserID, *form.TelegramAllowed)
+	}
+}
+
 func (a *ResellerController) add(c *gin.Context) {
 	form := &resellerForm{}
 	if err := c.ShouldBind(form); err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.resellers.add"), err)
 		return
 	}
-	_, err := a.resellerService.AddReseller(session.GetLoginUser(c), form.spec())
+	if form.RepresentativeRoleID <= 0 {
+		if db := database.GetDB(); db != nil {
+			var role model.RepresentativeRole
+			if err := db.Where("is_owner = ?", false).Order("id ASC").First(&role).Error; err == nil {
+				form.RepresentativeRoleID = role.ID
+			}
+		}
+	}
+	caller := session.GetLoginUser(c)
+	created, err := a.resellerService.AddReseller(caller, form.spec())
 	if errors.Is(err, service.ErrResellerFreezeOwnerOnly) {
 		deny(c, http.StatusForbidden, "pages.admins.ownerOnly", landingPath(c))
 		return
@@ -239,6 +285,9 @@ func (a *ResellerController) add(c *gin.Context) {
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.resellers.add"), err)
 		return
+	}
+	if created != nil {
+		applyResellerDelegationFlags(caller, created.Id, form)
 	}
 	jsonMsg(c, I18nWeb(c, "pages.resellers.add"), nil)
 }
@@ -254,7 +303,8 @@ func (a *ResellerController) update(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.resellers.edit"), err)
 		return
 	}
-	err = a.resellerService.UpdateReseller(session.GetLoginUser(c), id, form.spec())
+	caller := session.GetLoginUser(c)
+	err = a.resellerService.UpdateReseller(caller, id, form.spec())
 	if errors.Is(err, service.ErrResellerFreezeOwnerOnly) {
 		deny(c, http.StatusForbidden, "pages.admins.ownerOnly", landingPath(c))
 		return
@@ -263,6 +313,7 @@ func (a *ResellerController) update(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.resellers.edit"), err)
 		return
 	}
+	applyResellerDelegationFlags(caller, id, form)
 	jsonMsg(c, I18nWeb(c, "pages.resellers.edit"), nil)
 }
 
