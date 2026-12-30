@@ -210,6 +210,58 @@
       </div>
     </article>
 
+    {{ else }}
+    <!-- ===== reseller client traffic (scoped to own clients only) ===== -->
+    <article class="bo-tile bo-t-flow" aria-label='{{ i18n "pages.index.overallSpeed" }}'>
+      <div class="bo-tile-head">
+        <h3 class="bo-tile-title">{{ i18n "pages.index.overallSpeed" }}</h3>
+        <span class="bo-tile-meta">{{ i18n "clients" }}</span>
+      </div>
+      <div class="bo-flow-cols">
+        <div class="bo-flow-col bo-flow-col--up">
+          <div class="bo-flow-label">
+            <svg class="bo-icon bo-icon-16" aria-hidden="true"><use href="#bo-i-arrow-up"></use></svg>
+            {{ i18n "pages.index.upload" }}
+          </div>
+          <div class="bo-flow-value num" aria-live="polite">
+            [[ SizeFormatter.sizeFormat(resellerTraffic.upRate) ]]<span class="bo-unit">/s</span>
+          </div>
+          <div class="bo-flow-chart">
+            <sparkline :data="resellerTraffic.historyUp" :vb-width="420" :height="96" :autoscale="true" :log-scale="true"
+              :max-points="HISTORY_POINTS" :fill-opacity="0.14" :stroke="chartColors.accent"
+              :show-grid="false" :padding-left="2" :padding-right="2"
+              :padding-top="6" :padding-bottom="6" />
+          </div>
+        </div>
+        <div class="bo-flow-col bo-flow-col--down">
+          <div class="bo-flow-label">
+            <svg class="bo-icon bo-icon-16" aria-hidden="true"><use href="#bo-i-arrow-down"></use></svg>
+            {{ i18n "pages.index.download" }}
+          </div>
+          <div class="bo-flow-value num" aria-live="polite">
+            [[ SizeFormatter.sizeFormat(resellerTraffic.downRate) ]]<span class="bo-unit">/s</span>
+          </div>
+          <div class="bo-flow-chart">
+            <sparkline :data="resellerTraffic.historyDown" :vb-width="420" :height="96" :autoscale="true" :log-scale="true"
+              :max-points="HISTORY_POINTS" :fill-opacity="0.14" :stroke="chartColors.info"
+              :show-grid="false" :padding-left="2" :padding-right="2"
+              :padding-top="6" :padding-bottom="6" />
+          </div>
+        </div>
+      </div>
+      <div class="bo-divider"></div>
+      <div class="bo-flow-footer">
+        <div class="bo-mini-stat">
+          <span class="bo-mini-stat-label">{{ i18n "pages.index.sent" }}</span>
+          <span class="bo-mini-stat-value num">[[ SizeFormatter.sizeFormat(userStats.upBytes || 0) ]]</span>
+        </div>
+        <div class="bo-mini-stat bo-mini-stat--end">
+          <span class="bo-mini-stat-label">{{ i18n "pages.index.received" }}</span>
+          <span class="bo-mini-stat-value num">[[ SizeFormatter.sizeFormat(userStats.downBytes || 0) ]]</span>
+        </div>
+      </div>
+    </article>
+
     {{ end }}
     <!-- ===== user status ===== -->
     <article class="bo-tile bo-t-users" aria-label='{{ i18n "clients" }}'>
@@ -2157,7 +2209,8 @@
       pendingTopupRequests: [],
       resellerQuotas: [],
       overviewRevoked: false,
-      userStats: { total: 0, online: 0, disabled: 0 },
+      userStats: { total: 0, online: 0, disabled: 0, upBytes: 0, downBytes: 0, totalBytes: 0 },
+      resellerTraffic: { upRate: 0, downRate: 0, lastUp: null, lastDown: null, lastTs: 0, historyUp: [], historyDown: [] },
       userStatsTimer: null,
       userStatsLoading: false,
     },
@@ -2657,7 +2710,28 @@
         this.userStatsLoading = true;
         try {
           const msg = await HttpUtil.get('/panel/api/server/userStats');
-          if (msg && msg.success && msg.obj) this.userStats = msg.obj;
+          if (msg && msg.success && msg.obj) {
+            this.userStats = msg.obj;
+            const nowTs = Date.now();
+            const curUp = Number(msg.obj.upBytes) || 0;
+            const curDown = Number(msg.obj.downBytes) || 0;
+            const rt = this.resellerTraffic;
+            if (rt.lastTs > 0 && rt.lastUp !== null && rt.lastDown !== null) {
+              const dt = (nowTs - rt.lastTs) / 1000;
+              if (dt > 0) {
+                rt.upRate = curUp >= rt.lastUp ? (curUp - rt.lastUp) / dt : 0;
+                rt.downRate = curDown >= rt.lastDown ? (curDown - rt.lastDown) / dt : 0;
+                rt.historyUp.push(rt.upRate);
+                rt.historyDown.push(rt.downRate);
+                const maxPts = this.HISTORY_POINTS || 60;
+                if (rt.historyUp.length > maxPts) rt.historyUp.splice(0, rt.historyUp.length - maxPts);
+                if (rt.historyDown.length > maxPts) rt.historyDown.splice(0, rt.historyDown.length - maxPts);
+              }
+            }
+            rt.lastUp = curUp;
+            rt.lastDown = curDown;
+            rt.lastTs = nowTs;
+          }
         } catch (e) { /* retry on the next tick */ }
         finally { this.userStatsLoading = false; }
       },

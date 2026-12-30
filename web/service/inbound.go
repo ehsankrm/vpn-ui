@@ -6051,6 +6051,9 @@ type ClientStatsSummary struct {
 	Expired       int      `json:"expired"`
 	ExpiredEmails []string `json:"expiredEmails"`
 	Expiring      int      `json:"expiring"`
+	UpBytes       int64    `json:"upBytes"`
+	DownBytes     int64    `json:"downBytes"`
+	TotalBytes    int64    `json:"totalBytes"`
 }
 
 // GetClientStatsFor uses the same account visibility as the Clients page. Each
@@ -6115,6 +6118,15 @@ func (s *InboundService) GetClientStatsFor(user *model.User) (*ClientStatsSummar
 		stat, ok := usage[key]
 		if !ok {
 			stat = xray.ClientTraffic{Enable: account.Enable, Total: account.TotalGB, ExpiryTime: account.ExpiryTime}
+		}
+		if stat.Up > 0 {
+			summary.UpBytes += stat.Up
+		}
+		if stat.Down > 0 {
+			summary.DownBytes += stat.Down
+		}
+		if stat.Total > 0 {
+			summary.TotalBytes += stat.Total
 		}
 		if !stat.Enable {
 			summary.Disabled++

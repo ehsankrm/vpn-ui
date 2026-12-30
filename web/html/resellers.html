@@ -205,7 +205,15 @@
                       </div>
                     </div>
                     <div>
-                      <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.admins.permissions" }}</div>
+                      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+                        <span class="bo-muted" style="font-size:11.5px;">{{ i18n "pages.admins.permissions" }}</span>
+                        <a-checkbox
+                          v-if="availablePermFields.length"
+                          :indeterminate="isPermsIndeterminate('subPolicyForm')"
+                          :checked="isAllPermsSelected('subPolicyForm')"
+                          @change="toggleAllPerms('subPolicyForm', $event)"
+                          style="margin:0;font-size:11.5px;">{{ i18n "pages.clients.selectAll" }}</a-checkbox>
+                      </div>
                       <div class="rs-subbox rs-perms-box">
                         <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;align-items:center;">
                           {{ if .caller_allow_overview }}
@@ -313,7 +321,15 @@
                       </div>
                     </div>
                     <div>
-                      <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.admins.permissions" }}</div>
+                      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+                        <span class="bo-muted" style="font-size:11.5px;">{{ i18n "pages.admins.permissions" }}</span>
+                        <a-checkbox
+                          v-if="availablePermFields.length"
+                          :indeterminate="isPermsIndeterminate('subCreateForm')"
+                          :checked="isAllPermsSelected('subCreateForm')"
+                          @change="toggleAllPerms('subCreateForm', $event)"
+                          style="margin:0;font-size:11.5px;">{{ i18n "pages.clients.selectAll" }}</a-checkbox>
+                      </div>
                       <div class="rs-subbox rs-perms-box">
                         <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;align-items:center;">
                           {{ if .caller_allow_overview }}
@@ -1084,6 +1100,16 @@
       renameModal: { visible: false, saving: false, ownerId: 0, oldUsername: '', newUsername: '' },
       subPolicyForm: { ownerId: undefined, username: '', nickname: '', newPassword: '', allowOverview: false, canCreateResellers: true, allowTrustedDevice: false, telegramAllowed: false, allowActivity: false, allowResellerActivity: false, allowClientActivity: false, allowResellerMenu: false, maxSubResellers: 5, maxResellerDepth: 2, maxClients: 0, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', allowedGroupIds: [] },
       subCreateForm: { parentUserId: undefined, newUsername: '', newNickname: '', newPassword: '', maxClients: 0, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', groupIds: [], allowOverview: false, canCreateResellers: false, allowTrustedDevice: false, telegramAllowed: false, allowActivity: false, allowResellerActivity: false, allowClientActivity: false, allowResellerMenu: false },
+      availablePermFields: [
+        {{ if .caller_allow_overview }}'allowOverview',{{ end }}
+        {{ if .caller_can_create_resellers }}'canCreateResellers',{{ end }}
+        {{ if .caller_allow_trusted_device }}'allowTrustedDevice',{{ end }}
+        {{ if .caller_allow_telegram_access }}'telegramAllowed',{{ end }}
+        {{ if .caller_allow_activity }}'allowActivity',{{ end }}
+        {{ if .caller_allow_reseller_activity }}'allowResellerActivity',{{ end }}
+        {{ if .caller_allow_client_activity }}'allowClientActivity',{{ end }}
+        {{ if .caller_allow_reseller_menu }}'allowResellerMenu',{{ end }}
+      ],
       subResellerColumns: [
         { title: '{{ i18n "username" }}', key: 'ownerUsername', align: 'center', width: 135, scopedSlots: { customRender: 'srName' } },
         { title: '{{ i18n "pages.wallet.parentResellerLabel" }}', key: 'parent', align: 'center', width: 110, scopedSlots: { customRender: 'srParent' } },
@@ -1786,6 +1812,23 @@
         const checked = !!(e && e.target && e.target.checked);
         const all = checked ? (this.allGroups || []).map(g => Number(g.id)).filter(n => n > 0) : [];
         this[formKey][fieldKey] = all;
+      },
+      isAllPermsSelected(formKey) {
+        const fields = this.availablePermFields || [];
+        if (!fields.length || !this[formKey]) return false;
+        return fields.every(f => !!this[formKey][f]);
+      },
+      isPermsIndeterminate(formKey) {
+        const fields = this.availablePermFields || [];
+        if (!fields.length || !this[formKey]) return false;
+        const hit = fields.filter(f => !!this[formKey][f]).length;
+        return hit > 0 && hit < fields.length;
+      },
+      toggleAllPerms(formKey, e) {
+        const checked = !!(e && e.target && e.target.checked);
+        const fields = this.availablePermFields || [];
+        if (!this[formKey]) return;
+        fields.forEach(f => { this[formKey][f] = checked; });
       },
       onSubPolicyOwnerChange(uid) {
         const numId = Number(uid);
