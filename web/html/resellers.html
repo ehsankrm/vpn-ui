@@ -1033,6 +1033,8 @@
       themeSwitcher, pgRole, resellerModal,
       pageTitle: '{{ i18n "pages.resellers.title" }}',
       pageClass: '',
+      canManageResellers: {{ if or .perms.superAdmin .perms.manageResellers }}true{{ else }}false{{ end }},
+      canLoadQuotaDashboard: {{ if or .perms.superAdmin .perms.manageResellers .reseller.isReseller }}true{{ else }}false{{ end }},
       spinning: false,
       resellers: [],
       allGroups: [],
@@ -1205,7 +1207,7 @@
     methods: {
  async deleteRole(role) { const msg = await HttpUtil.post("/panel/resellers/roles/delete/" + role.id); if (msg && msg.success) await resellerModal.loadRoles(); },
       async loadResellers(showSpin) {
-        if ({{ if .reseller.isReseller }}true{{ else }}false{{ end }}) {
+        if (!this.canManageResellers || {{ if .reseller.isReseller }}true{{ else }}false{{ end }}) {
           this.resellers = [];
           this.spinning = false;
           return;
@@ -1217,7 +1219,7 @@
         this.resellers = msg.obj || [];
       },
       async loadGroups() {
-        let msg = await HttpUtil.get('/panel/resellers/groups');
+        let msg = this.canManageResellers ? await HttpUtil.get('/panel/resellers/groups') : null;
         if (!msg || !msg.success) {
           msg = await HttpUtil.get('/panel/api/clients/groups');
         }
@@ -2019,13 +2021,17 @@
       },
     },
     async mounted() {
-      await resellerModal.loadRoles();
+      if (this.canManageResellers) {
+        await resellerModal.loadRoles();
+      }
       await this.loadGroups();
       await this.loadResellers(true);
       await this.loadSubResellers();
-      await this.loadQuotaDashboard();
-      await this.loadQuotaAlertSettings();
-      await this.loadQuotaNotifications();
+      if (this.canLoadQuotaDashboard) {
+        await this.loadQuotaDashboard();
+        await this.loadQuotaAlertSettings();
+        await this.loadQuotaNotifications();
+      }
     },
   });
 </script>
