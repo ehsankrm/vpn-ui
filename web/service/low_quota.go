@@ -9,7 +9,6 @@ import (
 	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 type ClientThresholdRow struct {
@@ -84,11 +83,14 @@ func SetActivityThresholds(userID int, lowQuotaGB float64, lowValidityDays int) 
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		for _, r := range rows {
-			if err := tx.Clauses(clause.OnConflict{
-				Columns:   []clause.Column{{Name: "key"}},
-				DoUpdates: clause.AssignmentColumns([]string{"value"}),
-			}).Create(&r).Error; err != nil {
-				return err
+			res := tx.Model(&model.Setting{}).Where("key = ?", r.Key).Update("value", r.Value)
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				if err := tx.Create(&r).Error; err != nil {
+					return err
+				}
 			}
 		}
 		return nil
