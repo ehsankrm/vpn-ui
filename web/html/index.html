@@ -2345,7 +2345,8 @@
       },
       releaseDateText() {
         const d = this.panelUpdate.publishedAt ? new Date(this.panelUpdate.publishedAt) : null;
-        return d && !isNaN(d.getTime()) ? d.toLocaleDateString() : '';
+        if (!d || isNaN(d.getTime())) return '';
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
       },
       // A downgrade has to be spelled out before OK arms. Every other direction is a
       // plain confirmation, because installing a newer or identical build is not the
@@ -2637,7 +2638,9 @@
         if (!s) return '—';
         try {
           const d = new Date(s);
-          return d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          if (isNaN(d.getTime())) return s;
+          const date = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+          return date + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         } catch (e) { return s; }
       },
       async fetchWalletSummary() {

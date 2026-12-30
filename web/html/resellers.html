@@ -901,7 +901,7 @@
                 placeholder='{{ i18n "pages.resellers.quotaRenewalLotPlaceholder" }}'>
                 <a-select-option v-for="lot in renewalLots" :key="lot.id" :value="lot.id">
                   # [[ lot.id ]] · [[ fmtBytes(lot.availableBytes) ]]
-                  <span v-if="lot.expiresAt"> · expires [[ new Date(lot.expiresAt * 1000).toLocaleDateString() ]]</span>
+                  <span v-if="lot.expiresAt"> · expires [[ fmtDate(lot.expiresAt * 1000) ]]</span>
                 </a-select-option>
               </a-select>
             </a-form-item>
@@ -1476,6 +1476,14 @@
       // this.ONE_KB off the class, so a detached copy formats every size as NaN.
       fmtBytes(bytes) {
         return SizeFormatter.sizeFormat(Number(bytes) || 0);
+      },
+      fmtDate(val) {
+        if (!val) return '—';
+        try {
+          const d = new Date(val);
+          if (isNaN(d.getTime())) return String(val);
+          return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+        } catch (e) { return String(val); }
       },
       fmtMbps(bytesPerSec) {
         const bps = Number(bytesPerSec) || 0;
