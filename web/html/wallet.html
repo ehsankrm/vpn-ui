@@ -783,7 +783,7 @@
       </div>
 
       <!-- Append-Only Ledger -->
-      <div class="bo-tile wl-card">
+      <div class="bo-tile wl-card" :style="{ marginBottom: !isPanelOwner ? '16px' : '0', order: !isPanelOwner ? 1 : 0 }">
         <div class="wl-header" style="margin-bottom:10px;">
           <h2 style="margin:0;font-size:16px;font-weight:700;">{{ i18n "pages.wallet.ledgerTitle" }}</h2>
           <a-select v-model="ledgerFilter" style="min-width:180px;" @change="loadLedger">
@@ -803,7 +803,7 @@
       </div>
 
       <!-- Credit Transfers (reseller creation, permissions & delegation moved to Resellers page) -->
-      <div class="bo-tile wl-card" style="margin-top:16px;margin-bottom:16px;">
+      <div class="bo-tile wl-card" :style="{ marginTop: isPanelOwner ? '16px' : '0', marginBottom: '16px', order: !isPanelOwner ? 3 : 0 }">
         <div class="wl-header" style="margin-bottom:12px;">
           <h2 style="margin:0;font-size:16px;font-weight:700;">{{ i18n "pages.subReseller.transferCredit" }}</h2>
           <div style="display:flex;align-items:center;gap:10px;">
@@ -906,7 +906,7 @@
       </div>
 
       <!-- Sale Presets + Quick Estimate Strip -->
-      <div class="bo-tile wl-card" :style="{ marginBottom: '16px', order: !isPanelOwner ? 1 : 0 }">
+      <div class="bo-tile wl-card" :style="{ marginBottom: '16px', order: !isPanelOwner ? 4 : 0 }">
         <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
           <div>
             <h3 style="margin:0;font-size:14.5px;font-weight:700;">Sale Presets &amp; Quick Renew Preview</h3>
