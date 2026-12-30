@@ -703,7 +703,7 @@
                 <span class="wl-tag wl-tag-teal" style="height:32px;padding:0 10px;flex:none;">[[ currencyLabel(globalCurrency) ]]</span>
               </div>
             </div>
-            <a-button type="primary" :loading="customPriceSaving" @click="saveCustomPrice">{{ i18n "pages.wallet.save" }}</a-button>
+            <a-button type="primary" :loading="customPriceSaving" @click="saveCustomTierPrice">{{ i18n "pages.wallet.save" }}</a-button>
           </div>
           <div v-if="customPriceSavedMsg" style="margin-top:8px;padding:6px 10px;border-radius:8px;background:rgba(58,211,186,0.14);border:1px solid rgba(58,211,186,0.45);color:#3ad3ba;font-size:12px;font-weight:600;text-align:center;">
             [[ customPriceSavedMsg ]]
