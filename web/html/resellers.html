@@ -1098,7 +1098,7 @@
       subPolicyModalVisible: false,
       subPolicyModalTitle: '',
       renameModal: { visible: false, saving: false, ownerId: 0, oldUsername: '', newUsername: '' },
-      subPolicyForm: { ownerId: undefined, username: '', nickname: '', newPassword: '', allowOverview: false, canCreateResellers: true, allowTrustedDevice: false, telegramAllowed: false, allowActivity: false, allowResellerActivity: false, allowClientActivity: false, allowResellerMenu: false, maxSubResellers: 5, maxResellerDepth: 2, maxClients: 0, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', allowedGroupIds: [] },
+      subPolicyForm: { ownerId: undefined, username: '', nickname: '', newPassword: '', allowOverview: false, canCreateResellers: false, allowTrustedDevice: false, telegramAllowed: false, allowActivity: false, allowResellerActivity: false, allowClientActivity: false, allowResellerMenu: false, maxSubResellers: 5, maxResellerDepth: 2, maxClients: 0, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', allowedGroupIds: [] },
       subCreateForm: { parentUserId: undefined, newUsername: '', newNickname: '', newPassword: '', maxClients: 0, maxDownloadMbps: 0, downUnit: 'mbps', maxUploadMbps: 0, upUnit: 'mbps', groupIds: [], allowOverview: false, canCreateResellers: false, allowTrustedDevice: false, telegramAllowed: false, allowActivity: false, allowResellerActivity: false, allowClientActivity: false, allowResellerMenu: false },
       availablePermFields: [
         {{ if .caller_allow_overview }}'allowOverview',{{ end }}
