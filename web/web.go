@@ -628,6 +628,9 @@ func (s *Server) startTask() {
 	// Process quota-renewal outbox independently of report/backup scheduling.
 	// The worker is inert while the Telegram bot is stopped and never retries unknown deliveries.
 	s.cron.AddJob("@every 5s", cron.SkipIfStillRunning(cron.DefaultLogger)(cron.FuncJob((&service.Tgbot{}).SendQuotaRenewalNotices)))
+	// Periodically deliver deduplicated reseller/sub-reseller wallet low-balance (100k/50k/10k)
+	// and near-expiry (<2 days) alerts through the active Telegram bot.
+	s.cron.AddJob("@every 5m", cron.SkipIfStillRunning(cron.DefaultLogger)(cron.FuncJob((&service.Tgbot{}).SendWalletAlerts)))
 
 	// Run Telegram reports and optional backups on the configured schedule.
 	if enabled, err := s.settingService.GetTgbotEnabled(); err == nil && enabled {

@@ -1,9 +1,11 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v2/database"
@@ -16,24 +18,28 @@ import (
 // tries to execute a Super Admin or cross-branch Telegram command/callback.
 var ErrTelegramForbidden = errors.New("forbidden: insufficient permission for this telegram action")
 
-// WalletAlertThresholds defines default alert triggers for reseller/sub-reseller wallets.
+// WalletAlertThresholds defines alert triggers for reseller/sub-reseller wallets.
 type WalletAlertThresholds struct {
-	LowBalance      int64
-	ExpiryDays      []int // e.g., 7, 3, 1
-	MaxClientPct    int   // e.g., 85
+	LowBalance       int64
+	BalanceSteps     []int64 // e.g., 100000, 50000, 10000 (descending)
+	ExpiryHoursLimit float64 // e.g., 48 (< 2 days)
+	ExpiryDays       []int   // e.g., 2, 1
+	MaxClientPct     int     // e.g., 85
 }
 
 // DefaultWalletAlertThresholds returns standard v1.1.6 thresholds.
 func DefaultWalletAlertThresholds() WalletAlertThresholds {
 	return WalletAlertThresholds{
-		LowBalance:   100000,
-		ExpiryDays:   []int{7, 3, 1},
-		MaxClientPct: 85,
+		LowBalance:       100000,
+		BalanceSteps:     []int64{100000, 50000, 10000},
+		ExpiryHoursLimit: 48,
+		ExpiryDays:       []int{2, 1},
+		MaxClientPct:     85,
 	}
 }
 
 // EvaluateWalletAlerts inspects an owner's wallet and active/queued batches and returns
-// human-readable warning messages (low balance, near expiry 7d/3d/24h, 85%/100% max_clients).
+// human-readable warning messages (low balance at 100k/50k/10k, near expiry <2d/24h, 85%/100% max_clients).
 func EvaluateWalletAlerts(ownerUserID int, th WalletAlertThresholds, now time.Time) ([]string, error) {
 	db := database.GetDB()
 	if db == nil {
@@ -44,12 +50,29 @@ func EvaluateWalletAlerts(ownerUserID int, th WalletAlertThresholds, now time.Ti
 		return nil, err
 	}
 	var alerts []string
-	if th.LowBalance > 0 && w.AvailableBalance < th.LowBalance {
-		alerts = append(alerts, fmt.Sprintf("LOW_BALANCE: available=%d %s (< %d)", w.AvailableBalance, w.Currency, th.LowBalance))
+	steps := th.BalanceSteps
+	if len(steps) == 0 && th.LowBalance > 0 {
+		steps = []int64{th.LowBalance}
 	}
-	// Check active batches expiry.
+	// Report the most urgent crossed balance step (e.g. 10k supersedes 50k supersedes 100k).
+	var crossedStep int64
+	for _, s := range steps {
+		if s > 0 && w.AvailableBalance <= s {
+			if crossedStep == 0 || s < crossedStep {
+				crossedStep = s
+			}
+		}
+	}
+	if crossedStep > 0 {
+		alerts = append(alerts, fmt.Sprintf("LOW_BALANCE_%d: available=%d %s (<= %d)", crossedStep, w.AvailableBalance, w.Currency, crossedStep))
+	}
+	// Check active batches expiry (< 2 days / <= 48h and <= 24h).
 	var batches []model.WalletCreditBatch
 	if err := db.Where("owner_user_id = ? AND state = ? AND expires_at IS NOT NULL", ownerUserID, "active").Find(&batches).Error; err == nil {
+		limitH := th.ExpiryHoursLimit
+		if limitH <= 0 {
+			limitH = 48
+		}
 		for _, b := range batches {
 			if b.ExpiresAt == nil {
 				continue
@@ -58,10 +81,8 @@ func EvaluateWalletAlerts(ownerUserID int, th WalletAlertThresholds, now time.Ti
 			switch {
 			case hours > 0 && hours <= 24:
 				alerts = append(alerts, fmt.Sprintf("EXPIRY_24H: batch #%d expires in %.0fh", b.ID, hours))
-			case hours > 24 && hours <= 72:
-				alerts = append(alerts, fmt.Sprintf("EXPIRY_3D: batch #%d expires in %.1fd", b.ID, hours/24))
-			case hours > 72 && hours <= 168:
-				alerts = append(alerts, fmt.Sprintf("EXPIRY_7D: batch #%d expires in %.1fd", b.ID, hours/24))
+			case hours > 24 && hours <= limitH:
+				alerts = append(alerts, fmt.Sprintf("EXPIRY_2D: batch #%d expires in %.1fd", b.ID, hours/24))
 			}
 		}
 	}
@@ -213,4 +234,112 @@ func FormatBatchActivatedAlert(ownerUserID, batchID int, amount int64, currency 
 		"♻️ بسته رزرو فعال شد (Auto-Renewal)\n• مالک: #%d\n• بسته: #%d\n• مبلغ: %d %s\n• انقضا: %s",
 		ownerUserID, batchID, amount, currency, exp,
 	)
+}
+
+var (
+	walletAlertStateMu     sync.Mutex
+	walletAlertLastStep    = map[int]int64{} // ownerUserID -> lowest alerted balance step (100000, 50000, 10000)
+	walletAlertBatchBucket = map[int]int{}   // batchID -> alerted expiry bucket (2 for <=48h, 1 for <=24h)
+)
+
+// SendWalletAlerts checks every reseller/sub-reseller wallet and sends deduplicated Telegram
+// warnings when available balance reaches <= 100,000 / 50,000 / 10,000 or an active batch has
+// less than 2 days (48h / 24h) remaining. Inert while the Telegram bot is stopped.
+func (t *Tgbot) SendWalletAlerts() {
+	tgBotMutex.Lock()
+	running, client := isRunning, bot
+	tgBotMutex.Unlock()
+	if !running || client == nil {
+		return
+	}
+	db := database.GetDB()
+	if db == nil {
+		return
+	}
+	var wallets []model.OwnerWallet
+	if err := db.Find(&wallets).Error; err != nil || len(wallets) == 0 {
+		return
+	}
+	th := DefaultWalletAlertThresholds()
+	now := time.Now().UTC()
+
+	for _, w := range wallets {
+		var u model.User
+		if err := db.Select("id", "username", "is_super_admin", "enable").Where("id = ?", w.OwnerUserID).First(&u).Error; err != nil || !u.Enable || u.IsSuperAdmin {
+			continue
+		}
+		var tm model.TelegramManager
+		if err := db.Select("telegram_id").Where("user_id = ?", w.OwnerUserID).First(&tm).Error; err != nil || tm.TelegramID == nil || *tm.TelegramID <= 0 {
+			continue
+		}
+		chatID := *tm.TelegramID
+		var messages []string
+
+		// 1. Balance step thresholds: 100,000 -> 50,000 -> 10,000.
+		var crossedStep int64
+		for _, s := range th.BalanceSteps {
+			if s > 0 && w.AvailableBalance <= s {
+				if crossedStep == 0 || s < crossedStep {
+					crossedStep = s
+				}
+			}
+		}
+		walletAlertStateMu.Lock()
+		prevStep := walletAlertLastStep[w.OwnerUserID]
+		if crossedStep == 0 {
+			// Balance topped up above highest threshold: re-arm alerts.
+			delete(walletAlertLastStep, w.OwnerUserID)
+		} else if prevStep == 0 || crossedStep < prevStep {
+			walletAlertLastStep[w.OwnerUserID] = crossedStep
+			emoji := "⚠️"
+			if crossedStep <= 10000 {
+				emoji = "🚨"
+			}
+			messages = append(messages, fmt.Sprintf(
+				"%s <b>هشدار کاهش موجودی کیف پول</b>\n• حساب: <code>%s</code>\n• آستانه: %d %s\n• موجودی فعلی: <b>%d %s</b>\nلطفاً برای جلوگیری از توقف ساخت/تمدید اکانت، نسبت به شارژ کیف پول اقدام فرمایید.",
+				emoji, u.Username, crossedStep, w.Currency, w.AvailableBalance, w.Currency,
+			))
+		}
+		walletAlertStateMu.Unlock()
+
+		// 2. Active batch expiry (< 2 days = <= 48h, and <= 24h).
+		var batches []model.WalletCreditBatch
+		if err := db.Where("owner_user_id = ? AND state = ? AND expires_at IS NOT NULL", w.OwnerUserID, "active").Find(&batches).Error; err == nil {
+			for _, b := range batches {
+				if b.ExpiresAt == nil {
+					continue
+				}
+				hours := b.ExpiresAt.Sub(now).Hours()
+				if hours <= 0 || hours > th.ExpiryHoursLimit {
+					continue
+				}
+				bucket := 2
+				label := "کمتر از ۲ روز"
+				if hours <= 24 {
+					bucket = 1
+					label = "کمتر از ۲۴ ساعت"
+				}
+				walletAlertStateMu.Lock()
+				prevBucket := walletAlertBatchBucket[b.ID]
+				if prevBucket == 0 || bucket < prevBucket {
+					walletAlertBatchBucket[b.ID] = bucket
+					messages = append(messages, fmt.Sprintf(
+						"⏳ <b>هشدار انقضای بستهٔ اعتبار</b>\n• حساب: <code>%s</code>\n• بسته: #%d\n• زمان باقی‌مانده: <b>%s</b>\n• تاریخ انقضا: %s",
+						u.Username, b.ID, label, b.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC"),
+					))
+				}
+				walletAlertStateMu.Unlock()
+			}
+		}
+
+		for _, msg := range messages {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			_, _ = client.SendMessage(ctx, &telego.SendMessageParams{
+				ChatID:    tu.ID(chatID),
+				Text:      msg,
+				ParseMode: "HTML",
+			})
+			cancel()
+		}
+	}
 }

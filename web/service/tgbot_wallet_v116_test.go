@@ -54,13 +54,13 @@ func TestTgbotWalletAlertsAndSubResellerRBAC(t *testing.T) {
 		}
 	}
 
-	// Alerts: low balance + 3d expiry + 100% max_clients.
+	// Alerts: low balance step (50,000) + <2d expiry + 100% max_clients.
 	alerts, err := EvaluateWalletAlerts(10, DefaultWalletAlertThresholds(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	joined := strings.Join(alerts, "\n")
-	for _, want := range []string{"LOW_BALANCE", "EXPIRY_3D", "MAX_CLIENTS_100"} {
+	for _, want := range []string{"LOW_BALANCE_50000", "EXPIRY_2D", "MAX_CLIENTS_100"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("expected alert %s in:\n%s", want, joined)
 		}
