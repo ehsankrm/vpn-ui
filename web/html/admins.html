@@ -223,6 +223,11 @@
                   <div class="cv-bento-card">
                     <div class="cv-bento-head">
                       <span class="cv-bento-head-title"><a-icon type="lock" style="color:#3ad3ba;"></a-icon>{{ i18n "pages.admins.permissions" }}</span>
+                      <a-checkbox
+                        :checked="convertAllPermsChecked"
+                        :indeterminate="convertSomePermsChecked"
+                        @change="toggleConvertAllPerms"
+                        style="margin:0;font-size:11.5px;font-weight:500;">{{ i18n "pages.clients.selectAll" }}</a-checkbox>
                     </div>
                     <div class="cv-bento-perms-grid">
                       <a-checkbox v-model="convertModal.canCreateResellers" style="margin:0;">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
@@ -295,7 +300,37 @@
       currentAdminId: {{ .me }},
       columns,
     },
+    computed: {
+      convertPermKeys() {
+        return [
+          'canCreateResellers',
+          'allowTrustedDevice',
+          'telegramAllowed',
+          'allowActivity',
+          'allowResellerActivity',
+          'allowResellerMenu',
+          'allowClientActivity',
+          'allowFreezeClient',
+          'allowServerResources',
+        ];
+      },
+      convertAllPermsChecked() {
+        const cm = this.convertModal;
+        return this.convertPermKeys.length > 0 && this.convertPermKeys.every(k => !!cm[k]);
+      },
+      convertSomePermsChecked() {
+        const cm = this.convertModal;
+        const n = this.convertPermKeys.filter(k => !!cm[k]).length;
+        return n > 0 && n < this.convertPermKeys.length;
+      },
+    },
     methods: {
+      toggleConvertAllPerms(e) {
+        const checked = !!(e && e.target && e.target.checked);
+        this.convertPermKeys.forEach(k => {
+          this.$set(this.convertModal, k, checked);
+        });
+      },
       async loadAdmins(showSpin) {
         if (showSpin) this.spinning = true;
         const msg = await HttpUtil.get('/panel/admins/list');

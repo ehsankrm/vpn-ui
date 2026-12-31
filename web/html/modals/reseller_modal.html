@@ -112,6 +112,10 @@
     <div v-if="resellerModal.panelOwner || resellerModal.canCreateSubResellers" class="rm-bento-card">
       <div class="rm-bento-head">
         <span class="rm-bento-head-title"><a-icon type="lock" style="color:#3ad3ba;"></a-icon>{{ i18n "pages.admins.permissions" }}</span>
+        <a-checkbox v-if="resellerModal.visiblePermKeys.length" :checked="resellerModal.allPermsChecked" :indeterminate="resellerModal.somePermsChecked"
+          @change="resellerModal.toggleAllPerms" style="margin:0;font-size:11.5px;font-weight:500;">
+          {{ i18n "pages.clients.selectAll" }}
+        </a-checkbox>
       </div>
       <div class="rm-bento-perms-grid">
         {{ if and (not .perms.superAdmin) (not .perms.adminManageResellers) .caller_allow_overview }}
@@ -197,6 +201,31 @@
     get someChecked() {
       const n = (resellerModal.reseller.groupIds || []).length;
       return n > 0 && n < resellerModal.availableGroups.length;
+    },
+    visiblePermKeys: [
+      {{ if and (not .perms.superAdmin) (not .perms.adminManageResellers) .caller_allow_overview }}'allowOverview',{{ end }}
+      {{ if .caller_can_create_resellers }}'canCreateResellers',{{ end }}
+      {{ if .caller_allow_trusted_device }}'allowTrustedDevice',{{ end }}
+      {{ if .caller_allow_telegram_access }}'telegramAllowed',{{ end }}
+      {{ if .caller_allow_activity }}'allowActivity',{{ end }}
+      {{ if .caller_allow_reseller_activity }}'allowResellerActivity',{{ end }}
+      {{ if .caller_allow_client_activity }}'allowClientActivity',{{ end }}
+      {{ if .perms.panelOwner }}'allowFreezeClient','allowServerResources',{{ end }}
+    ],
+    get allPermsChecked() {
+      const keys = resellerModal.visiblePermKeys || [];
+      return keys.length > 0 && keys.every(k => !!resellerModal.reseller[k]);
+    },
+    get somePermsChecked() {
+      const keys = resellerModal.visiblePermKeys || [];
+      const n = keys.filter(k => !!resellerModal.reseller[k]).length;
+      return n > 0 && n < keys.length;
+    },
+    toggleAllPerms(e) {
+      const checked = !!(e && e.target && e.target.checked);
+      (resellerModal.visiblePermKeys || []).forEach(k => {
+        resellerModal.reseller[k] = checked;
+      });
     },
     toggleAll(e) {
       resellerModal.reseller.groupIds = e.target.checked
