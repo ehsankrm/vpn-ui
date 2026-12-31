@@ -932,42 +932,61 @@ func RestoreSubResellerFromTrash(db *gorm.DB, trashID int64, actorID int, actorI
 		}
 		if creditSrcID > 0 && revertAmt > 0 {
 			src, sErr := GetOrCreateOwnerWalletTx(tx, creditSrcID)
-			if sErr == nil && src != nil {
-				take := revertAmt
-				if src.AvailableBalance < take {
-					take = src.AvailableBalance
+			if sErr != nil {
+				return sErr
+			}
+			if src.AvailableBalance < revertAmt {
+				srcName := fmt.Sprintf("#%d", creditSrcID)
+				if tx.Migrator().HasTable(&model.User{}) {
+					var u model.User
+					if err := tx.Select("username").Where("id = ?", creditSrcID).First(&u).Error; err == nil && strings.TrimSpace(u.Username) != "" {
+						srcName = u.Username
+					}
 				}
-				if take > 0 {
-					_, _ = consumeBatchesFIFOTx(tx, creditSrcID, take, now)
-					src.AvailableBalance -= take
-					_ = tx.Save(src).Error
-					_ = restoreToActiveBatchTx(tx, snap.ChildUserID, take, now)
-					w.AvailableBalance += take
-					_ = tx.Save(w).Error
-					key := fmt.Sprintf("trash-restore:%d:%d", trashID, now.UnixNano())
-					_ = tx.Create(&model.WalletLedger{
-						IdempotencyKey: key + ":out",
-						OwnerUserID:    creditSrcID,
-						EventType:      model.WalletLedgerTransferOut,
-						Amount:         -take,
-						BalanceAfter:   src.AvailableBalance,
-						HeldAfter:      src.HeldBalance,
-						ActorUserID:    actorID,
-						Note:           fmt.Sprintf("trash restore clawback to sub-reseller #%d", snap.ChildUserID),
-						CreatedAt:      now,
-					}).Error
-					_ = tx.Create(&model.WalletLedger{
-						IdempotencyKey: key + ":in",
-						OwnerUserID:    snap.ChildUserID,
-						EventType:      model.WalletLedgerTransferIn,
-						Amount:         take,
-						BalanceAfter:   w.AvailableBalance,
-						HeldAfter:      w.HeldBalance,
-						ActorUserID:    actorID,
-						Note:           fmt.Sprintf("trash restore credit returned from user #%d", creditSrcID),
-						CreatedAt:      now,
-					}).Error
-				}
+				return fmt.Errorf("اعتبار حساب %s کافی نیست (%d مورد نیاز است، %d موجود است)؛ ابتدا حساب را شارژ کنید (Insufficient balance on %s: need %d, available %d; top up the account first)",
+					srcName, revertAmt, src.AvailableBalance, srcName, revertAmt, src.AvailableBalance)
+			}
+			take := revertAmt
+			if _, err := consumeBatchesFIFOTx(tx, creditSrcID, take, now); err != nil {
+				return err
+			}
+			src.AvailableBalance -= take
+			if err := tx.Save(src).Error; err != nil {
+				return err
+			}
+			if err := restoreToActiveBatchTx(tx, snap.ChildUserID, take, now); err != nil {
+				return err
+			}
+			w.AvailableBalance += take
+			if err := tx.Save(w).Error; err != nil {
+				return err
+			}
+			key := fmt.Sprintf("trash-restore:%d:%d", trashID, now.UnixNano())
+			if err := tx.Create(&model.WalletLedger{
+				IdempotencyKey: key + ":out",
+				OwnerUserID:    creditSrcID,
+				EventType:      model.WalletLedgerTransferOut,
+				Amount:         -take,
+				BalanceAfter:   src.AvailableBalance,
+				HeldAfter:      src.HeldBalance,
+				ActorUserID:    actorID,
+				Note:           fmt.Sprintf("trash restore clawback to sub-reseller #%d", snap.ChildUserID),
+				CreatedAt:      now,
+			}).Error; err != nil {
+				return err
+			}
+			if err := tx.Create(&model.WalletLedger{
+				IdempotencyKey: key + ":in",
+				OwnerUserID:    snap.ChildUserID,
+				EventType:      model.WalletLedgerTransferIn,
+				Amount:         take,
+				BalanceAfter:   w.AvailableBalance,
+				HeldAfter:      w.HeldBalance,
+				ActorUserID:    actorID,
+				Note:           fmt.Sprintf("trash restore credit returned from user #%d", creditSrcID),
+				CreatedAt:      now,
+			}).Error; err != nil {
+				return err
 			}
 		}
 
