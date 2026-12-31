@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -272,29 +273,29 @@ func (a *ResellerController) add(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.resellers.add"), err)
 		return
 	}
-	if form.RepresentativeRoleID <= 0 {
+	caller := session.GetLoginUser(c)
+	if form.RepresentativeRoleID <= 0 && caller != nil && (caller.IsPanelOwner || caller.IsSuperAdmin) {
 		if db := database.GetDB(); db != nil {
 			var roles []model.RepresentativeRole
 			if err := db.Where("is_owner = ?", false).Order("id ASC").Find(&roles).Error; err == nil && len(roles) > 0 {
-				picked := 0
 				for _, r := range roles {
 					raw := strings.TrimSpace(r.Access)
-					if raw == "" || raw == "{}" || !strings.Contains(raw, "allowed_group_ids") {
-						picked = r.ID
+					if raw == "" || raw == "{}" {
+						form.RepresentativeRoleID = r.ID
+						break
+					}
+					var access struct {
+						Allowed         *[]int `json:"allowed_group_ids"`
+						RequireTemplate bool   `json:"require_template"`
+					}
+					if err := json.Unmarshal([]byte(raw), &access); err == nil && access.Allowed == nil && !access.RequireTemplate {
+						form.RepresentativeRoleID = r.ID
 						break
 					}
 				}
-				if picked == 0 {
-					caller := session.GetLoginUser(c)
-					if caller == nil || (!caller.IsPanelOwner && !caller.IsSuperAdmin) {
-						picked = roles[0].ID
-					}
-				}
-				form.RepresentativeRoleID = picked
 			}
 		}
 	}
-	caller := session.GetLoginUser(c)
 	created, err := a.resellerService.AddReseller(caller, form.spec())
 	if errors.Is(err, service.ErrResellerFreezeOwnerOnly) {
 		deny(c, http.StatusForbidden, "pages.admins.ownerOnly", landingPath(c))

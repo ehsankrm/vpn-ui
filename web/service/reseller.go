@@ -1357,20 +1357,23 @@ func (s *ResellerService) AddReseller(caller *model.User, spec ResellerSpec) (*m
 			spec.Unlimited = true
 		}
 		if spec.RepresentativeRoleID <= 0 {
-			return nil, errors.New("choose a representative role")
-		}
-		var role model.RepresentativeRole
-		if err := database.GetDB().First(&role, spec.RepresentativeRoleID).Error; err != nil || role.IsOwner {
-			return nil, errors.New("invalid representative role")
-		}
-		if spec.GroupIDs == nil {
-			if err := enforceRoleInboundAccess(&role, spec.InboundIds); err != nil {
-				return nil, err
+			if spec.GroupIDs == nil {
+				return nil, errors.New("choose a representative role")
 			}
-		}
-		// Owner-only assignment prevents delegating privileges an admin does not own.
-		if caller == nil || !caller.IsSuperAdmin {
-			return nil, errors.New("only the owner can assign representative roles")
+		} else {
+			var role model.RepresentativeRole
+			if err := database.GetDB().First(&role, spec.RepresentativeRoleID).Error; err != nil || role.IsOwner {
+				return nil, errors.New("invalid representative role")
+			}
+			if spec.GroupIDs == nil {
+				if err := enforceRoleInboundAccess(&role, spec.InboundIds); err != nil {
+					return nil, err
+				}
+			}
+			// Owner-only assignment prevents delegating privileges an admin does not own.
+			if caller == nil || !caller.IsSuperAdmin {
+				return nil, errors.New("only the owner can assign representative roles")
+			}
 		}
 		spec.DaysPerGB = 0
 		spec.MinCreateGB = 0
