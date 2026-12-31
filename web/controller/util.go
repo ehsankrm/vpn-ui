@@ -131,7 +131,7 @@ func html(c *gin.Context, name string, title string, data gin.H) {
 	data["account_telegram_link"] = false
 	data["account_telegram_brand"] = false
 	if user := session.GetLoginUser(c); user != nil {
-		data["two_factor_required"] = isRepresentative(user) && user.TwoFactorRequired
+		data["two_factor_required"] = !user.IsPanelOwner && user.TwoFactorRequired
 		data["account_username"] = user.Username
 		data["account_is_panel_owner"] = user.IsPanelOwner
 		data["account_can_edit_clients"] = user.Can(model.PermEditClient)
