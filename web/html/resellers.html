@@ -251,7 +251,7 @@
                     <h4>2. {{ i18n "pages.subReseller.createSubReseller" }}</h4>
                     <div>
                       <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.wallet.parentResellerLabel" }}</div>
-                      <a-select v-model="subCreateForm.parentUserId" allow-clear show-search option-filter-prop="children" style="width:100%;">
+                      <a-select v-model="subCreateForm.parentUserId" allow-clear show-search option-filter-prop="children" style="width:100%;" @change="onSubCreateParentChange">
                         <a-select-option v-for="u in subOwnerOptions" :key="'rspr-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
                       </a-select>
                     </div>
@@ -1766,6 +1766,36 @@
         this.subPolicyForm.maxDownloadMbps = dUnit === 'gbps' ? dk / 1000000 : (dUnit === 'mbps' ? dk / 1000 : dk);
         this.subPolicyForm.maxUploadMbps = uUnit === 'gbps' ? uk / 1000000 : (uUnit === 'mbps' ? uk / 1000 : uk);
         this.subPolicyForm.allowedGroupIds = srGroups.length > 0 ? srGroups : legGroups;
+      },
+      onSubCreateParentChange(uid) {
+        const numId = Number(uid);
+        const row = (this.subResellers || []).find(x => Number(x.ownerUserId) === numId);
+        const legacy = (this.resellers || []).find(x => Number(x.id) === numId);
+        if (!row && !legacy) {
+          this.subCreateForm.groupIds = [];
+          this.subCreateForm.allowOverview = false;
+          this.subCreateForm.allowActivity = false;
+          this.subCreateForm.allowClientActivity = false;
+          this.subCreateForm.allowResellerActivity = false;
+          this.subCreateForm.allowResellerMenu = false;
+          this.subCreateForm.canCreateResellers = false;
+          this.subCreateForm.allowTrustedDevice = false;
+          this.subCreateForm.telegramAllowed = false;
+          return;
+        }
+        const srGroups = row && Array.isArray(row.allowedGroupIds) ? row.allowedGroupIds.map(Number) : [];
+        const legGroups = legacy && Array.isArray(legacy.groupIds) ? legacy.groupIds.map(Number) : [];
+        const validIds = new Set((this.allGroups || []).map(g => Number(g.id)));
+        const parentGroups = (srGroups.length > 0 ? srGroups : legGroups).filter(id => !validIds.size || validIds.has(id));
+        this.subCreateForm.groupIds = parentGroups;
+        this.subCreateForm.allowOverview = !!((row && row.allowOverview) || (legacy && legacy.allowOverview));
+        this.subCreateForm.allowActivity = !!((row && row.allowActivity) || (legacy && legacy.allowActivity));
+        this.subCreateForm.allowClientActivity = !!((row && row.allowClientActivity) || (legacy && legacy.allowClientActivity));
+        this.subCreateForm.allowResellerActivity = !!((row && row.allowResellerActivity) || (legacy && legacy.allowResellerActivity));
+        this.subCreateForm.allowResellerMenu = !!((row && row.allowResellerMenu) || (legacy && legacy.allowResellerMenu));
+        this.subCreateForm.canCreateResellers = !!(row && row.canCreateResellers);
+        this.subCreateForm.allowTrustedDevice = !!((row && row.allowTrustedDevice) || (legacy && legacy.allowTrustedDevice));
+        this.subCreateForm.telegramAllowed = !!(row && row.telegramAllowed);
       },
       openRenameSubReseller() {
         const oid = Number(this.subPolicyForm.ownerId);
