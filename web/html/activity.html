@@ -330,7 +330,7 @@
                 <div class="panel-trash-actions">
                   <a-button v-if="scope === 'manager' || canRestoreClient" size="small" icon="rollback" :disabled="busy"
                     @click="openTrashRestore(row)">{{ i18n "pages.activity.trashRestore" }}</a-button>
-                  <a-popconfirm v-if="owner || scope !== 'manager'" @confirm="writeTrash('delete', row.id)" title='{{ i18n "pages.activity.trashDeletePrompt" }}'
+                  <a-popconfirm v-if="(owner || scope !== 'manager') && row._trashKind !== 'sub_reseller'" @confirm="writeTrash('delete', row.id)" title='{{ i18n "pages.activity.trashDeletePrompt" }}'
                     ok-text='{{ i18n "delete" }}' cancel-text='{{ i18n "cancel" }}'>
                     <a-button size="small" type="danger" :disabled="busy">{{ i18n "pages.activity.trashDelete" }}</a-button>
                   </a-popconfirm>
@@ -603,9 +603,24 @@
             ...(this.historyFilters ? { userId: this.historyUserID, date: this.date } : {}),
           });
           if (!result) return;
-          this.rows = (result.rows || []).map(row => result.hiddenBy
+          let rows = (result.rows || []).map(row => result.hiddenBy
             ? { ...row, hiddenBy: result.hiddenBy[row.id] || [] }
             : row);
+          if (this.mode === 'trash' && this.scope === 'manager' && this.owner && !before) {
+            const subRes = await HttpUtil.get('/panel/api/wallet/sub-resellers/trash');
+            const subList = (subRes && subRes.success && Array.isArray(subRes.obj)) ? subRes.obj : [];
+            const subRows = subList.map(item => ({
+              id: item.id,
+              name: item.childUsername || item.name || ('#' + (item.childUserId || item.id)),
+              clientCount: item.clientCount || 0,
+              deletedAt: item.deletedAt ? (item.deletedAt < 1e12 ? item.deletedAt * 1000 : item.deletedAt) : 0,
+              _trashKind: 'sub_reseller',
+            }));
+            if (subRows.length) {
+              rows = [...subRows, ...rows].sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0));
+            }
+          }
+          this.rows = rows;
           this.more = result.more;
           if (this.mode === 'payments') this.paymentsEnabled = result.enabled;
           if (this.mode === 'renewals') this.renewalNotices = result.enabled;
@@ -736,7 +751,7 @@
         await this.resetPage();
       },
       openTrashRestore(row) {
-        if (this.scope === 'manager') return this.writeTrash('restore', row.id);
+        if (this.scope === 'manager') return this.writeTrash('restore', row.id, { _trashKind: row._trashKind || '' });
         this.trashRestore = { visible: true, id: row.id, name: row.name, quota: '', unit: 'GB', days: '' };
       },
       async submitTrashRestore() {
@@ -750,7 +765,7 @@
         if (this.busy) return;
         this.busy = true;
         try {
-          if (this.scope === 'manager' && !this.owner && action === 'restore' && id) {
+          if (this.scope === 'manager' && action === 'restore' && id && (!this.owner || plan._trashKind === 'sub_reseller')) {
             const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/trash/' + Number(id) + '/restore', {});
             const saved = !!(res && res.success);
             if (saved) await this.resetPage();
