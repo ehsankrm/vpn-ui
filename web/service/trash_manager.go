@@ -11,6 +11,13 @@ import (
 // DeleteManager archives the account and its clients in one transaction. Owned
 // inbounds stay in service under the panel owner while the administrator is gone.
 func (TrashService) DeleteManager(actor *model.User, id int, representative bool, mode string) ([]int, int, error) {
+	return (TrashService{}).DeleteManagerWithTransfer(actor, id, representative, mode, 0)
+}
+
+// DeleteManagerWithTransfer archives the account and its clients in one transaction.
+// In keep mode, when transferToUserID > 0, live accounts and reseller_clients rows are
+// reassigned to that user and recorded so restore returns them to the original creator.
+func (TrashService) DeleteManagerWithTransfer(actor *model.User, id int, representative bool, mode string, transferToUserID int) ([]int, int, error) {
 	if actor == nil || actor.Id == id || (!representative && !actor.IsPanelOwner) {
 		return nil, 0, ErrProtectedAdmin
 	}
@@ -68,13 +75,13 @@ func (TrashService) DeleteManager(actor *model.User, id int, representative bool
 			}
 		}
 		var err error
-		touched, deleted, err = archiveAndRemoveManager(tx, target, keepClients)
+		touched, deleted, err = archiveAndRemoveManager(tx, target, keepClients, transferToUserID)
 		return err
 	}, database.AccountAudit{ActorID: actor.Id})
 	return touched, deleted, err
 }
 
-func archiveAndRemoveManager(tx *gorm.DB, target model.User, keepClients bool) ([]int, int, error) {
+func archiveAndRemoveManager(tx *gorm.DB, target model.User, keepClients bool, transferToUserID int) ([]int, int, error) {
 	id := target.Id
 	var ownerID int
 	if err := tx.Model(&model.User{}).Where("is_panel_owner = ?", true).Select("id").Scan(&ownerID).Error; err != nil {
@@ -113,6 +120,20 @@ func archiveAndRemoveManager(tx *gorm.DB, target model.User, keepClients bool) (
 	if err := tx.Table("accounts a").Where("("+database.ActivityOwnerSQL+") = ?", id).Find(&accounts).Error; err != nil {
 		return nil, 0, err
 	}
+	var transferTarget *model.User
+	effectiveTransferID := ownerID
+	if keepClients && transferToUserID > 0 {
+		if transferToUserID == id {
+			return nil, 0, ErrTrashConflict
+		}
+		var tt model.User
+		if err := tx.First(&tt, transferToUserID).Error; err != nil {
+			return nil, 0, err
+		}
+		transferTarget = &tt
+		effectiveTransferID = tt.Id
+		snapshot.TransferTargetUserID = tt.Id
+	}
 	if keepClients {
 		// Preserve only the assignments in keep mode. The live accounts can continue
 		// changing while the reseller is gone and their service data stays live.
@@ -120,15 +141,46 @@ func archiveAndRemoveManager(tx *gorm.DB, target model.User, keepClients bool) (
 		if err != nil {
 			return nil, 0, err
 		}
+		accountByID := map[int]model.Account{}
+		for _, account := range accounts {
+			accountByID[account.Id] = account
+		}
+		recordedAccount := map[int]bool{}
+		var confirmedOwned []model.Account
+		if err := tx.Model(&model.Account{}).
+			Where("owner_admin_id = ? AND owner_confirmed = ?", id, true).
+			Order("id ASC").
+			Find(&confirmedOwned).Error; err != nil {
+			return nil, 0, err
+		}
+		for _, acc := range confirmedOwned {
+			recordedAccount[acc.Id] = true
+			snapshot.HandedOverAccounts = append(snapshot.HandedOverAccounts, trashRow{
+				"account_id":               int64(acc.Id),
+				"email":                    acc.Email,
+				"previous_owner_admin_id":  int64(acc.OwnerAdminID),
+				"previous_owner_confirmed": acc.OwnerConfirmed,
+			})
+		}
 		for _, row := range snapshot.HandedOverClients {
 			row["trash_account_id"] = int64(0)
 			for _, account := range accounts {
 				if accountKey(row.string("email")) == accountKey(account.Email) {
 					row["trash_account_id"] = int64(account.Id)
+					if transferTarget != nil && !recordedAccount[account.Id] {
+						recordedAccount[account.Id] = true
+						snapshot.HandedOverAccounts = append(snapshot.HandedOverAccounts, trashRow{
+							"account_id":               int64(account.Id),
+							"email":                    account.Email,
+							"previous_owner_admin_id":  int64(account.OwnerAdminID),
+							"previous_owner_confirmed": account.OwnerConfirmed,
+						})
+					}
 					break
 				}
 			}
 		}
+		_ = accountByID
 	} else {
 		for _, account := range accounts {
 			client, err := snapshotTrashClient(tx, account.Id)
@@ -178,7 +230,7 @@ func archiveAndRemoveManager(tx *gorm.DB, target model.User, keepClients bool) (
 	// Only transfer explicitly confirmed ownership; unconfirmed accounts must remain fail-closed.
 	if err := tx.Model(&model.Account{}).
 		Where("owner_admin_id = ? AND owner_confirmed = ?", id, true).
-		UpdateColumn("owner_admin_id", ownerID).Error; err != nil {
+		UpdateColumn("owner_admin_id", effectiveTransferID).Error; err != nil {
 		return nil, 0, err
 	}
 	// Preserve accounts.inferred_owner_id as unresolved historical evidence until
@@ -192,7 +244,37 @@ func archiveAndRemoveManager(tx *gorm.DB, target model.User, keepClients bool) (
 	if err := tx.Model(&model.OwnerWallet{}).Where("parent_user_id = ?", id).UpdateColumn("parent_user_id", ownerID).Error; err != nil {
 		return nil, 0, err
 	}
-	for _, table := range []string{"reseller_clients", "inbound_accesses", "admin_group_accesses",
+	if keepClients && transferTarget != nil {
+		if transferTarget.IsReseller {
+			// Reassign existing reseller_clients rows in place so unique email index is preserved.
+			if err := tx.Model(&model.ResellerClient{}).Where("user_id = ?", id).UpdateColumn("user_id", transferTarget.Id).Error; err != nil {
+				return nil, 0, err
+			}
+		} else {
+			if err := tx.Table("reseller_clients").Where("user_id = ?", id).Delete(map[string]any{}).Error; err != nil {
+				return nil, 0, err
+			}
+		}
+		for _, row := range snapshot.HandedOverClients {
+			accountID := row.integer("trash_account_id")
+			if accountID <= 0 {
+				continue
+			}
+			if err := tx.Model(&model.Account{}).
+				Where("id = ?", accountID).
+				UpdateColumns(map[string]any{
+					"owner_admin_id":  transferTarget.Id,
+					"owner_confirmed": true,
+				}).Error; err != nil {
+				return nil, 0, err
+			}
+		}
+	} else {
+		if err := tx.Table("reseller_clients").Where("user_id = ?", id).Delete(map[string]any{}).Error; err != nil {
+			return nil, 0, err
+		}
+	}
+	for _, table := range []string{"inbound_accesses", "admin_group_accesses",
 		"representative_group_accesses", "reseller_profiles", "panel_activity_reads"} {
 		if err := tx.Table(table).Where("user_id = ?", id).Delete(map[string]any{}).Error; err != nil {
 			return nil, 0, err
@@ -282,6 +364,10 @@ func restoreTrashManager(tx *gorm.DB, actor *model.User, s *trashSnapshot) error
 			return ErrTrashConflict
 		}
 	}
+	allowedOwners := []int{0, actor.Id}
+	if s.TransferTargetUserID > 0 && s.TransferTargetUserID != actor.Id {
+		allowedOwners = append(allowedOwners, s.TransferTargetUserID)
+	}
 	for _, row := range s.HandedOverClients {
 		accountID := row.integer("trash_account_id")
 		if accountID == 0 {
@@ -289,15 +375,38 @@ func restoreTrashManager(tx *gorm.DB, actor *model.User, s *trashSnapshot) error
 		}
 		email := accountKey(row.string("email"))
 		var account model.Account
-		err := tx.Where("id = ? AND LOWER(TRIM(email)) = ? AND owner_admin_id IN ?", accountID, email, []int{0, actor.Id}).First(&account).Error
+		err := tx.Where("id = ? AND LOWER(TRIM(email)) = ? AND owner_admin_id IN ?", accountID, email, allowedOwners).First(&account).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrTrashConflict
 		}
 		if err != nil {
 			return err
 		}
+		if s.TransferTargetUserID > 0 && int64(s.TransferTargetUserID) != id {
+			if err := tx.Table("reseller_clients").
+				Where("user_id = ? AND LOWER(TRIM(email)) = ?", s.TransferTargetUserID, email).
+				Delete(map[string]any{}).Error; err != nil {
+				return err
+			}
+		}
 		delete(row, "trash_account_id")
 		if err := insertTrashRows(tx, "reseller_clients", row); err != nil {
+			return err
+		}
+	}
+	for _, row := range s.HandedOverAccounts {
+		accountID := row.integer("account_id")
+		if accountID <= 0 {
+			continue
+		}
+		prevOwnerID := row.integer("previous_owner_admin_id")
+		prevConfirmed, _ := row["previous_owner_confirmed"].(bool)
+		if err := tx.Model(&model.Account{}).
+			Where("id = ? AND owner_admin_id IN ?", accountID, allowedOwners).
+			UpdateColumns(map[string]any{
+				"owner_admin_id":  prevOwnerID,
+				"owner_confirmed": prevConfirmed,
+			}).Error; err != nil {
 			return err
 		}
 	}

@@ -812,7 +812,24 @@
         </a-alert>
         <!-- a-radio labels are single-line with a fixed height in antd-vue 1.7.8; the
              whiteSpace/height/lineHeight overrides let the descriptions wrap. -->
-        <a-radio-group v-model="del.mode" :style="{ display: 'flex', flexDirection: 'column', gap: '12px' }">
+        <div v-if="del.step === 'transfer'">
+          <div style="margin-bottom: 10px; font-weight: 500;">
+            Select the new owner for [[ del.clientCount ]] account(s) from <b>[[ del.username ]]</b>:
+          </div>
+          <a-select
+            v-model="del.transferToUserId"
+            show-search
+            option-filter-prop="children"
+            :loading="del.loadingTargets"
+            placeholder="Select owner / reseller / sub-reseller"
+            style="width: 100%;"
+            :dropdown-class-name="themeSwitcher.currentTheme">
+            <a-select-option v-for="t in del.transferTargets" :key="'del-target-' + t.id" :value="t.id">
+              [[ t.username ]]<span v-if="t.nickname && t.nickname !== t.username"> ([[ t.nickname ]])</span> — [[ t.role ]]
+            </a-select-option>
+          </a-select>
+        </div>
+        <a-radio-group v-else v-model="del.mode" :style="{ display: 'flex', flexDirection: 'column', gap: '12px' }">
           <a-radio value="keep" :style="{ whiteSpace: 'normal', height: 'auto', lineHeight: '1.4' }">
             <span :style="{ fontWeight: 600 }">{{ i18n "pages.resellers.deleteKeep" }}</span>
             <div class="bo-muted" :style="{ marginLeft: '24px' }">{{ i18n "pages.resellers.deleteKeepDesc" }}</div>
@@ -942,7 +959,7 @@
       },
       // Cascade-or-keep choice for deleting a reseller that still owns accounts;
       // mode defaults to the non-destructive 'keep'.
-      del: { visible: false, confirmLoading: false, id: 0, username: '', clientCount: 0, mode: 'keep' },
+      del: { visible: false, confirmLoading: false, id: 0, username: '', clientCount: 0, mode: 'keep', step: 'choose', transferToUserId: undefined, transferTargets: [], loadingTargets: false },
       quotaDash: { loading: false, migrating: false, ownerFilter: undefined, quotas: [], owners: [] },
       quotaCreate: {
         visible: false, saving: false, editingId: 0, state: 'active', ownerUserId: undefined, name: '',
@@ -1614,12 +1631,13 @@
         }
       },
       delReseller(reseller) {
-        // Still owns accounts: ask whether to delete them too or hand them back to
-        // the admin. Otherwise delete straight away.
+        // Still owns accounts: ask whether to delete them too or hand them over to
+        // a chosen owner/reseller/sub-reseller. Otherwise delete straight away.
         if (reseller.clientCount > 0) {
           this.del = {
             visible: true, confirmLoading: false, id: reseller.id,
             username: reseller.username, clientCount: reseller.clientCount, mode: 'keep',
+            step: 'choose', transferToUserId: undefined, transferTargets: [], loadingTargets: false,
           };
           return;
         }
@@ -1631,17 +1649,72 @@
           cancelText: '{{ i18n "cancel" }}',
           onOk: async () => {
             const msg = await HttpUtil.post('/panel/resellers/del/' + reseller.id);
-            if (msg && msg.success) await this.loadResellers();
+            if (msg && msg.success) {
+              await this.loadResellers();
+              if (this.loadSubResellers) await this.loadSubResellers();
+            }
           },
         });
       },
+      async loadTransferTargets(excludeId) {
+        this.del.loadingTargets = true;
+        try {
+          const msg = await HttpUtil.get('/panel/resellers/transfer-targets?excludeId=' + Number(excludeId || 0));
+          const list = (msg && msg.success && Array.isArray(msg.obj)) ? msg.obj : [];
+          this.del.transferTargets = list;
+          if (list.length > 0 && !this.del.transferToUserId) {
+            const owner = list.find(t => t.isPanelOwner);
+            this.del.transferToUserId = owner ? owner.id : list[0].id;
+          }
+        } finally {
+          this.del.loadingTargets = false;
+        }
+      },
       async submitDelete() {
+        if (this.del.mode === 'keep' && this.del.step === 'choose') {
+          this.del.step = 'transfer';
+          await this.loadTransferTargets(this.del.id);
+          return;
+        }
+        if (this.del.mode === 'keep' && this.del.step === 'transfer') {
+          const targetId = Number(this.del.transferToUserId || 0);
+          if (!targetId) {
+            this.$message.warning('Please select a target owner.');
+            return;
+          }
+          const target = this.del.transferTargets.find(t => Number(t.id) === targetId);
+          const targetLabel = target
+            ? (target.username + (target.nickname && target.nickname !== target.username ? ' (' + target.nickname + ')' : '') + ' — ' + target.role)
+            : ('#' + targetId);
+          this.$confirm({
+            title: 'Confirm ownership transfer',
+            content: 'Are you sure you want to transfer all ' + this.del.clientCount + ' account(s) from ' + this.del.username + ' to ' + targetLabel + '?',
+            class: themeSwitcher.currentTheme,
+            okText: '{{ i18n "confirm" }}',
+            cancelText: '{{ i18n "cancel" }}',
+            onOk: async () => {
+              this.del.confirmLoading = true;
+              const msg = await HttpUtil.post('/panel/resellers/del/' + this.del.id, {
+                mode: 'keep',
+                transferToUserId: targetId,
+              });
+              this.del.confirmLoading = false;
+              if (msg && msg.success) {
+                this.del.visible = false;
+                await this.loadResellers();
+                if (this.loadSubResellers) await this.loadSubResellers();
+              }
+            },
+          });
+          return;
+        }
         this.del.confirmLoading = true;
         const msg = await HttpUtil.post('/panel/resellers/del/' + this.del.id, { mode: this.del.mode });
         this.del.confirmLoading = false;
         if (msg && msg.success) {
           this.del.visible = false;
           await this.loadResellers();
+          if (this.loadSubResellers) await this.loadSubResellers();
         }
       },
       async loadSubResellers() {

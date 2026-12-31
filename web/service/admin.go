@@ -479,7 +479,7 @@ func (s *AdminService) DeleteAdmin(id int) error {
 				return fmt.Errorf("this admin still has %d queued credit batch(es); cancel them first", queuedCount)
 			}
 		}
-		_, _, err := archiveAndRemoveManager(tx, existing, true)
+		_, _, err := archiveAndRemoveManager(tx, existing, true, 0)
 		return err
 	})
 }

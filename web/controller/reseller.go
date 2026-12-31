@@ -198,6 +198,7 @@ func (a *ResellerController) initRouter(g *gin.RouterGroup) {
 	g.POST("/roles/delete/:id", requireSuperAdmin(), a.deleteRole)
 	g.GET("/inbounds", a.inbounds)
 	g.GET("/groups", a.groups)
+	g.GET("/transfer-targets", a.transferTargets)
 	g.POST("/add", a.add)
 	g.POST("/update/:id", a.update)
 	g.POST("/del/:id", a.del)
@@ -231,6 +232,93 @@ func (a *ResellerController) inbounds(c *gin.Context) {
 func (a *ResellerController) groups(c *gin.Context) {
 	rows, err := (&service.GroupService{}).List(session.GetLoginUser(c), false)
 	jsonObj(c, rows, err)
+}
+
+func (a *ResellerController) transferTargets(c *gin.Context) {
+	excludeID, _ := strconv.Atoi(c.Query("excludeId"))
+	caller := session.GetLoginUser(c)
+	type targetItem struct {
+		ID           int    `json:"id"`
+		Username     string `json:"username"`
+		Nickname     string `json:"nickname"`
+		IsPanelOwner bool   `json:"isPanelOwner"`
+		Role         string `json:"role"`
+	}
+	out := make([]targetItem, 0)
+	seen := map[int]bool{}
+	db := database.GetDB()
+	if db != nil && caller != nil && (caller.IsPanelOwner || caller.IsSuperAdmin) {
+		var owners []model.User
+		if err := db.Where("is_panel_owner = ? AND enable = ?", true, true).Order("id ASC").Find(&owners).Error; err == nil {
+			for _, u := range owners {
+				if u.Id == excludeID || seen[u.Id] {
+					continue
+				}
+				seen[u.Id] = true
+				out = append(out, targetItem{
+					ID:           u.Id,
+					Username:     u.Username,
+					Nickname:     u.Nickname,
+					IsPanelOwner: true,
+					Role:         "Panel owner",
+				})
+			}
+		}
+	}
+	resellers, err := a.resellerService.GetResellers(caller)
+	if err == nil {
+		for _, r := range resellers {
+			if r.Id == excludeID || seen[r.Id] {
+				continue
+			}
+			seen[r.Id] = true
+			role := "Reseller"
+			out = append(out, targetItem{
+				ID:       r.Id,
+				Username: r.Username,
+				Nickname: r.Nickname,
+				Role:     role,
+			})
+		}
+	}
+	if db != nil && db.Migrator().HasTable(&model.OwnerWallet{}) {
+		var wallets []model.OwnerWallet
+		q := db.Model(&model.OwnerWallet{})
+		if caller != nil && !caller.IsPanelOwner && !caller.IsSuperAdmin {
+			q = q.Where("parent_user_id = ?", caller.Id)
+		}
+		if err := q.Order("owner_user_id ASC").Find(&wallets).Error; err == nil {
+			ids := make([]int, 0, len(wallets))
+			for _, w := range wallets {
+				if w.OwnerUserID != excludeID && !seen[w.OwnerUserID] {
+					ids = append(ids, w.OwnerUserID)
+				}
+			}
+			if len(ids) > 0 {
+				var users []model.User
+				if err := db.Where("id IN ?", ids).Order("id ASC").Find(&users).Error; err == nil {
+					for _, u := range users {
+						if u.Id == excludeID || seen[u.Id] {
+							continue
+						}
+						seen[u.Id] = true
+						role := "Sub-reseller"
+						if u.IsPanelOwner {
+							role = "Panel owner"
+						}
+						out = append(out, targetItem{
+							ID:           u.Id,
+							Username:     u.Username,
+							Nickname:     u.Nickname,
+							IsPanelOwner: u.IsPanelOwner,
+							Role:         role,
+						})
+					}
+				}
+			}
+		}
+	}
+	jsonObj(c, out, nil)
 }
 
 func applyResellerDelegationFlags(caller *model.User, targetUserID int, form *resellerForm) {
@@ -340,7 +428,8 @@ func (a *ResellerController) update(c *gin.Context) {
 // "keep" hands them to the house, "cascade" deletes them. Empty still refuses, so
 // the destructive path is never the default.
 type delResellerForm struct {
-	Mode string `json:"mode" form:"mode"`
+	Mode             string `json:"mode" form:"mode"`
+	TransferToUserID int    `json:"transferToUserId" form:"transferToUserId"`
 }
 
 func (a *ResellerController) del(c *gin.Context) {
@@ -354,7 +443,7 @@ func (a *ResellerController) del(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.resellers.del"), err)
 		return
 	}
-	res, err := a.resellerService.DeleteReseller(session.GetLoginUser(c), id, form.Mode)
+	res, err := a.resellerService.DeleteResellerWithTransfer(session.GetLoginUser(c), id, form.Mode, form.TransferToUserID)
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.resellers.del"), err)
 		return

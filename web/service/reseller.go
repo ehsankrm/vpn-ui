@@ -1850,6 +1850,10 @@ type DeleteResult struct {
 //
 // The reseller and the chosen account changes are committed with their archive.
 func (s *ResellerService) DeleteReseller(caller *model.User, id int, mode string) (DeleteResult, error) {
+	return s.DeleteResellerWithTransfer(caller, id, mode, 0)
+}
+
+func (s *ResellerService) DeleteResellerWithTransfer(caller *model.User, id int, mode string, transferToUserID int) (DeleteResult, error) {
 	user, _, err := s.manageable(caller, id)
 	if err != nil {
 		return DeleteResult{}, err
@@ -1862,7 +1866,7 @@ func (s *ResellerService) DeleteReseller(caller *model.User, id int, mode string
 	if len(rows) > 0 && mode != DeleteModeKeep && mode != DeleteModeCascade {
 		return DeleteResult{}, fmt.Errorf("%w (%d)", ErrResellerHasClients, len(rows))
 	}
-	touched, deleted, err := (TrashService{}).DeleteManager(caller, user.Id, true, mode)
+	touched, deleted, err := (TrashService{}).DeleteManagerWithTransfer(caller, user.Id, true, mode, transferToUserID)
 	if err != nil {
 		return DeleteResult{}, err
 	}
