@@ -202,7 +202,7 @@ func holdForAccountTx(tx *gorm.DB, in HoldForAccountInput) (*model.WalletAccount
 		return &hold, nil, err2
 	}
 
-	tiers, priceMap, maxPrice, primaryTierID, effDown, effUp, err := resolveTiersFromGroupIDsTx(tx, in.GroupIDs)
+	tiers, priceMap, maxPrice, primaryTierID, effDown, effUp, err := resolveTiersFromGroupIDsForOwnerTx(tx, in.OwnerUserID, in.GroupIDs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -434,7 +434,7 @@ func updateAccountHoldGroupsTx(tx *gorm.DB, accountID int, newGroupIDs []int, ac
 	if hold.State != model.WalletHoldStateActive {
 		return nil, ErrWalletHoldReleased
 	}
-	tiers, newPriceMap, newMax, newPrimary, effDown, effUp, err := resolveTiersFromGroupIDsTx(tx, newGroupIDs)
+	tiers, newPriceMap, newMax, newPrimary, effDown, effUp, err := resolveTiersFromGroupIDsForOwnerTx(tx, hold.OwnerUserID, newGroupIDs)
 	if err != nil {
 		return nil, err
 	}
