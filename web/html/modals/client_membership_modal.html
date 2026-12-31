@@ -947,7 +947,7 @@
           email: this.mint('email'), enable: true,
         });
         this.unlimitedTraffic = false;
-        this.totalGb = {{ if .perms.panelOwner }}0{{ else }}10{{ end }};
+        this.totalGb = {{ if .perms.panelOwner }}0{{ else }}1{{ end }};
         this.quotaUnit = 'GB';
         this.days = 0;
         this.delayedStart = false;
