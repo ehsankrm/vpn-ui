@@ -112,7 +112,7 @@
                         title: '{{ i18n "menu.core"}}'
                     },
                     {{ end }}
-                    {{ if .perms.manageNodes }}
+                    {{ if .perms.panelOwner }}
                     {
                         key: '{{ .base_path }}panel/nodes',
                         icon: 'global',

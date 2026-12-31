@@ -87,7 +87,7 @@
     <a-form-item label='{{ i18n "pages.admins.permissions" }}'>
       <a-checkbox-group v-model="adminModal.admin.permissions" :disabled="adminModal.admin.isSuperAdmin || !!adminModal.admin.adminRoleId" :style="{ width: '100%' }">
         <a-row>
-          <a-col :span="24" v-for="slug in adminModal.allPermissions" :key="slug">
+          <a-col :span="24" v-for="slug in adminModal.allPermissions" :key="slug" v-if="slug !== 'manageNodes'">
             <a-checkbox :value="slug">[[ adminModal.permLabel(slug) ]]</a-checkbox>
           </a-col>
         </a-row>

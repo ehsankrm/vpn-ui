@@ -97,7 +97,6 @@ var landingPages = []struct {
 	{model.PermAccessGroups, "panel/groups"},
 	{model.PermManageResellers, "panel/resellers"},
 	{model.PermAccessWallet, "panel/wallet"},
-	{model.PermManageNodes, "panel/nodes/"},
 	{model.PermPanelSettings, "panel/settings"},
 	{model.PermXraySettings, "panel/xray"},
 	{model.PermCoreSettings, "panel/core"},
