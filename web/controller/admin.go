@@ -479,19 +479,28 @@ func (a *AdminController) convertToReseller(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Mode                string  `json:"mode"` // "quota" | "wallet"
-		AllowOverview       bool    `json:"allowOverview"`
-		AllowOverviewManage bool    `json:"allowOverviewManage"`
-		AllowFreezeClient   bool    `json:"allowFreezeClient"`
-		AllowClientActivity bool    `json:"allowClientActivity"`
-		DaysPerGB           int     `json:"daysPerGb"`
-		MinCreateGB         int     `json:"minCreateGb"`
-		MinAddGB            int     `json:"minAddGb"`
-		MaxClients          int     `json:"maxClients"`
-		CreditGiB           float64 `json:"creditGiB"`
-		GroupIDs            []int   `json:"groupIds"`
-		Currency            string  `json:"currency"` // "IRT" | "USD"
-		WalletAmount        int64   `json:"walletAmount"`
+		Mode                  string  `json:"mode"` // "quota" | "wallet"
+		TwoFactorRequired     bool    `json:"twoFactorRequired"`
+		AllowOverview         bool    `json:"allowOverview"`
+		AllowOverviewManage   bool    `json:"allowOverviewManage"`
+		CanCreateResellers    bool    `json:"canCreateResellers"`
+		AllowTrustedDevice    bool    `json:"allowTrustedDevice"`
+		TelegramAllowed       bool    `json:"telegramAllowed"`
+		AllowActivity         bool    `json:"allowActivity"`
+		AllowResellerActivity bool    `json:"allowResellerActivity"`
+		AllowResellerMenu     bool    `json:"allowResellerMenu"`
+		AllowFreezeClient     bool    `json:"allowFreezeClient"`
+		AllowClientActivity   bool    `json:"allowClientActivity"`
+		AllowServerResources  bool    `json:"allowServerResources"`
+		Unlimited             bool    `json:"unlimited"`
+		DaysPerGB             int     `json:"daysPerGb"`
+		MinCreateGB           int     `json:"minCreateGb"`
+		MinAddGB              int     `json:"minAddGb"`
+		MaxClients            int     `json:"maxClients"`
+		CreditGiB             float64 `json:"creditGiB"`
+		GroupIDs              []int   `json:"groupIds"`
+		Currency              string  `json:"currency"` // "IRT" | "USD"
+		WalletAmount          int64   `json:"walletAmount"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonMsg(c, "", err)
@@ -505,6 +514,9 @@ func (a *AdminController) convertToReseller(c *gin.Context) {
 	if req.CreditGiB < 0 || req.WalletAmount < 0 || req.MaxClients < 0 {
 		jsonMsg(c, "", errors.New("numeric values must be non-negative"))
 		return
+	}
+	if !req.AllowOverview {
+		req.AllowOverviewManage = false
 	}
 	caller := session.GetLoginUser(c)
 	now := time.Now().Unix()
@@ -522,26 +534,32 @@ func (a *AdminController) convertToReseller(c *gin.Context) {
 		}
 		// Convert user role cleanly: strip admin role mask and mark as reseller.
 		updates := map[string]any{
-			"is_reseller":           true,
-			"is_super_admin":        false,
-			"admin_role_id":         nil,
-			"permissions":           0,
-			"allow_freeze_client":   req.AllowFreezeClient,
-			"allow_client_activity": req.AllowClientActivity,
+			"is_reseller":             true,
+			"is_super_admin":          false,
+			"admin_role_id":           nil,
+			"permissions":             0,
+			"two_factor_required":     req.TwoFactorRequired,
+			"allow_trusted_device":    req.AllowTrustedDevice,
+			"allow_activity":          req.AllowActivity,
+			"allow_reseller_activity": req.AllowResellerActivity,
+			"allow_reseller_menu":     req.AllowResellerMenu,
+			"allow_freeze_client":     req.AllowFreezeClient,
+			"allow_client_activity":   req.AllowClientActivity,
+			"allow_server_resources":  req.AllowServerResources,
 		}
 		if err := tx.Model(&model.User{}).Where("id = ?", u.Id).Updates(updates).Error; err != nil {
 			return err
 		}
 
 		allowanceBytes := int64(0)
-		if mode == "quota" {
+		if mode == "quota" && !req.Unlimited {
 			allowanceBytes = int64(req.CreditGiB * float64(1<<30))
 		}
 		prof := model.ResellerProfile{
 			UserId:              u.Id,
 			AllowanceBytes:      allowanceBytes,
 			SpentBytes:          0,
-			Unlimited:           false,
+			Unlimited:           req.Unlimited,
 			DaysPerGB:           req.DaysPerGB,
 			MinCreateGB:         req.MinCreateGB,
 			MinAddGB:            req.MinAddGB,
@@ -553,7 +571,7 @@ func (a *AdminController) convertToReseller(c *gin.Context) {
 		if pErr := tx.Where("user_id = ?", u.Id).First(&existingProf).Error; pErr == nil {
 			if err := tx.Model(&model.ResellerProfile{}).Where("user_id = ?", u.Id).Updates(map[string]any{
 				"allowance_bytes":       allowanceBytes,
-				"unlimited":             false,
+				"unlimited":             req.Unlimited,
 				"days_per_gb":           req.DaysPerGB,
 				"min_create_gb":         req.MinCreateGB,
 				"min_add_gb":            req.MinAddGB,
@@ -663,6 +681,7 @@ func (a *AdminController) convertToReseller(c *gin.Context) {
 					Currency:            cur,
 					AvailableBalance:    req.WalletAmount,
 					MaxClients:          req.MaxClients,
+					CanCreateResellers:  req.CanCreateResellers,
 					AllowedGroupIDsJSON: string(groupsJSON),
 				}
 				if err := tx.Create(&w).Error; err != nil {
@@ -673,6 +692,7 @@ func (a *AdminController) convertToReseller(c *gin.Context) {
 			} else {
 				w.Currency = cur
 				w.MaxClients = req.MaxClients
+				w.CanCreateResellers = req.CanCreateResellers
 				w.AllowedGroupIDsJSON = string(groupsJSON)
 				w.AvailableBalance += req.WalletAmount
 				if err := tx.Save(&w).Error; err != nil {
@@ -718,6 +738,7 @@ func (a *AdminController) convertToReseller(c *gin.Context) {
 		adminRoleResult(c, err)
 		return
 	}
+	_ = applySubResellerTelegram(db, caller, id, req.TelegramAllowed)
 	jsonObj(c, gin.H{"converted": true, "userId": id, "mode": mode}, nil)
 }
 
