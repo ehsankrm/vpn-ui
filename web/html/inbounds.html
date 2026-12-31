@@ -98,7 +98,7 @@
                     <a-tag v-if="RESELLER.isReseller" :color="resellerBalanceColor">
                       {{ i18n "pages.resellers.available" }}: [[ resellerBalanceText ]]
                     </a-tag>
-                    <a-button v-if="!RESELLER.isReseller" type="primary" icon="plus"
+                    <a-button v-if="!RESELLER.isReseller && PERMS.createInbound" type="primary" icon="plus"
                       @click="openAddInbound">
                       <template v-if="!isMobile">{{ i18n
                         "pages.inbounds.addInbound" }}</template>
@@ -304,7 +304,7 @@
                               </a-menu-item>
                               <a-menu-divider></a-menu-divider>
                             </template>
-                            <a-menu-item key="edit">
+                            <a-menu-item key="edit" v-if="!RESELLER.isReseller && PERMS.editInbound">
                               <a-icon type="edit"></a-icon>
                               {{ i18n "edit" }}
                             </a-menu-item>
@@ -334,20 +334,20 @@
                               <a-icon type="copy"></a-icon>
                               {{ i18n "pages.inbounds.exportInbound" }}
                             </a-menu-item>
-                            <a-menu-item key="resetTraffic">
+                            <a-menu-item key="resetTraffic" v-if="!RESELLER.isReseller && PERMS.editInbound">
                               <a-icon type="retweet"></a-icon> {{ i18n
                               "pages.inbounds.resetTraffic" }}
                             </a-menu-item>
-                            <a-menu-item key="clone">
+                            <a-menu-item key="clone" v-if="!RESELLER.isReseller && PERMS.createInbound">
                               <a-icon type="block"></a-icon> {{ i18n
                               "pages.inbounds.clone"}}
                             </a-menu-item>
-                            <a-menu-item key="delete">
+                            <a-menu-item key="delete" v-if="!RESELLER.isReseller && PERMS.deleteInbound">
                               <span :style="{ color: 'var(--error)' }">
                                 <a-icon type="delete"></a-icon> {{ i18n "delete"}}
                               </span>
                             </a-menu-item>
-                            <a-menu-item v-if="isMobile">
+                            <a-menu-item v-if="isMobile && !RESELLER.isReseller && PERMS.editInbound">
                               <a-switch size="small" v-model="dbInbound.enable"
                                 @change="switchEnable(dbInbound.id,dbInbound.enable)"></a-switch>
                               {{ i18n "pages.inbounds.enable" }}
@@ -507,6 +507,7 @@
                     </template>
                     <template slot="enable" slot-scope="text, dbInbound">
                       <a-switch v-model="dbInbound.enable"
+                        :disabled="RESELLER.isReseller || !PERMS.editInbound"
                         @change="switchEnable(dbInbound.id,dbInbound.enable)"></a-switch>
                     </template>
                     <template slot="expiryTime" slot-scope="text, dbInbound">
