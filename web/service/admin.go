@@ -853,3 +853,53 @@ func (s *AdminService) MigrationOverviewAccess() {
 		logger.Warning("MigrationOverviewAccess - recording the backfill failed, it will run again: ", err)
 	}
 }
+
+// MigrationFlattenAdminRoles copies legacy AdminRole permissions directly onto
+// each non-super, non-reseller admin and clears admin_role_id. Safe to run on
+// every startup and after any DB import/restore because rows with
+// admin_role_id = 0 are untouched.
+func (s *AdminService) MigrationFlattenAdminRoles() {
+	db := database.GetDB()
+	if db == nil || !db.Migrator().HasTable(&model.AdminRole{}) {
+		return
+	}
+	var users []model.User
+	if err := db.Model(&model.User{}).
+		Where("admin_role_id > 0 AND is_super_admin = ? AND is_reseller = ?", false, false).
+		Find(&users).Error; err != nil {
+		logger.Warning("MigrationFlattenAdminRoles - listing role-backed admins failed: ", err)
+		return
+	}
+	if len(users) == 0 {
+		return
+	}
+	var roles []model.AdminRole
+	if err := db.Find(&roles).Error; err != nil {
+		logger.Warning("MigrationFlattenAdminRoles - loading admin roles failed: ", err)
+		return
+	}
+	byRole := make(map[int]model.Permission, len(roles))
+	for _, r := range roles {
+		byRole[r.ID] = r.Permissions
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		for _, u := range users {
+			rolePerms, ok := byRole[u.AdminRoleID]
+			merged := u.Permissions
+			if ok {
+				merged |= rolePerms
+			}
+			if err := tx.Model(&model.User{}).Where("id = ?", u.Id).Updates(map[string]any{
+				"permissions":   merged,
+				"admin_role_id": 0,
+			}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		logger.Warning("MigrationFlattenAdminRoles - flattening admin roles failed: ", err)
+		return
+	}
+	logger.Infof("MigrationFlattenAdminRoles - flattened %d legacy role-backed admin(s)", len(users))
+}

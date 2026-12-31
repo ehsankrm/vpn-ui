@@ -588,3 +588,64 @@ func TestSecurityTOTPRejectsMalformedEnrollmentSecret(t *testing.T) {
 		}
 	}
 }
+
+func TestMigrationFlattenAdminRoles(t *testing.T) {
+	s := newAdminDB(t)
+	db := database.GetDB()
+	if err := db.AutoMigrate(&model.AdminRole{}); err != nil {
+		t.Fatalf("automigrating admin_roles: %v", err)
+	}
+	role := model.AdminRole{
+		Name:        "LegacyOperator",
+		Permissions: model.PermAccessInbounds | model.PermCreateClient | model.PermAccessOverview,
+	}
+	if err := db.Create(&role).Error; err != nil {
+		t.Fatalf("creating role: %v", err)
+	}
+	admin := model.User{
+		Username:     "legacy-admin",
+		Password:     "x",
+		Enable:       true,
+		IsSuperAdmin: false,
+		IsReseller:   false,
+		AdminRoleID:  role.ID,
+		Permissions:  model.PermEditClient,
+	}
+	reseller := model.User{
+		Username:     "legacy-reseller",
+		Password:     "x",
+		Enable:       true,
+		IsSuperAdmin: false,
+		IsReseller:   true,
+		AdminRoleID:  role.ID,
+		Permissions:  0,
+	}
+	if err := db.Create(&admin).Error; err != nil {
+		t.Fatalf("creating admin: %v", err)
+	}
+	if err := db.Create(&reseller).Error; err != nil {
+		t.Fatalf("creating reseller: %v", err)
+	}
+	s.MigrationFlattenAdminRoles()
+	// Run twice to confirm idempotency.
+	s.MigrationFlattenAdminRoles()
+
+	var gotAdmin, gotReseller model.User
+	if err := db.First(&gotAdmin, admin.Id).Error; err != nil {
+		t.Fatalf("reloading admin: %v", err)
+	}
+	want := model.PermAccessInbounds | model.PermCreateClient | model.PermAccessOverview | model.PermEditClient
+	if gotAdmin.AdminRoleID != 0 {
+		t.Errorf("expected admin_role_id=0 after flatten, got %d", gotAdmin.AdminRoleID)
+	}
+	if gotAdmin.Permissions != want {
+		t.Errorf("expected flattened permissions %d, got %d", want, gotAdmin.Permissions)
+	}
+	if err := db.First(&gotReseller, reseller.Id).Error; err != nil {
+		t.Fatalf("reloading reseller: %v", err)
+	}
+	if gotReseller.AdminRoleID != role.ID || gotReseller.Permissions != 0 {
+		t.Errorf("reseller row must not be touched by role flattening: role=%d perms=%d", gotReseller.AdminRoleID, gotReseller.Permissions)
+	}
+}
+

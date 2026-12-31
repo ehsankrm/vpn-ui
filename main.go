@@ -240,6 +240,7 @@ func runWebServer() {
 	// a setting so a later revoke stays revoked (see MigrationOverviewAccess).
 	adminMigrations := &service.AdminService{}
 	adminMigrations.MigrationOverviewAccess()
+	adminMigrations.MigrationFlattenAdminRoles()
 	// Give every Xray-native wireguard inbound its device keypair, its clients array
 	// and one tunnel address per client device. Idempotent and cheap (it touches
 	// nothing that is already right), so it runs on every start rather than behind a

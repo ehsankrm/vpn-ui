@@ -1414,6 +1414,9 @@ func (s *ServerService) importNativeDB(file multipart.File, installSSL func() (f
 	if err = (&GroupService{}).Migrate(); err != nil {
 		return s.rollbackDBRestore(fallbackPath, fmt.Errorf("preparing restored accounts and groups: %w", err))
 	}
+	adminMigrations := &AdminService{}
+	adminMigrations.MigrationOverviewAccess()
+	adminMigrations.MigrationFlattenAdminRoles()
 	ReconcileAllWireguardXrayKeys()
 
 	var restoreSSL func() error
