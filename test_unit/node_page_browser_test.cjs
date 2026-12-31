@@ -131,7 +131,7 @@ const {chromium}=require('playwright');
   await page.locator('.ant-collapse-content-active .ant-select').nth(1).click();
   await page.locator('.ant-select-dropdown:visible .ant-select-dropdown-menu-item').filter({hasText:/^IPOnDemand$/}).click();
   await page.waitForFunction(()=>!app.saveBtnDisable);
-  await page.locator('button.ant-btn-primary').first().click();
+  await page.locator('button.ant-btn-primary:visible').first().click();
   await page.waitForFunction(()=>!app.nodeConfigPending && app.oldXraySetting===app.xraySetting);
   if(!submitted || JSON.parse(submitted).routing.domainStrategy!=='IPOnDemand')throw Error('graphical node edit not submitted');
   if(!await page.evaluate(async()=>{try{await axios.post('/panel/xray/update',{xraySetting:'{}'});return false}catch(error){return true}}))throw Error('node editor did not reject central write');
