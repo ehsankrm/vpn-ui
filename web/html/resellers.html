@@ -1869,6 +1869,9 @@
             await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
             if (this.subPolicyForm.ownerId) {
               this.onSubPolicyOwnerChange(this.subPolicyForm.ownerId);
+              if (Number(this.subCreateForm.parentUserId) === Number(this.subPolicyForm.ownerId)) {
+                this.onSubCreateParentChange(this.subCreateForm.parentUserId);
+              }
             }
           }
         } finally {
@@ -1968,6 +1971,9 @@
             : field === 'allowOverview' ? '{{ i18n "pages.resellers.allowOverview" }}'
             : '{{ i18n "pages.activity.clientConnections" }}') + ': ' + (nextVal ? 'ON' : 'OFF'));
           await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
+          if (Number(this.subCreateForm.parentUserId) === Number(record.ownerUserId)) {
+            this.onSubCreateParentChange(this.subCreateForm.parentUserId);
+          }
         }
       },
       async toggleSubResellerTrustedDevice(record) {
@@ -1977,6 +1983,9 @@
         if (res && res.success) {
           this.$message.success('{{ i18n "trustedDevice.title" }}: ' + (nextAllow ? 'ON' : 'OFF'));
           await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
+          if (Number(this.subCreateForm.parentUserId) === Number(record.ownerUserId)) {
+            this.onSubCreateParentChange(this.subCreateForm.parentUserId);
+          }
         }
       },
       async toggleSubResellerTwoFactor(record) {
@@ -1995,6 +2004,9 @@
         if (res && res.success) {
           this.$message.success('Telegram: ' + (nextAllow ? 'ON' : 'OFF'));
           await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
+          if (Number(this.subCreateForm.parentUserId) === Number(record.ownerUserId)) {
+            this.onSubCreateParentChange(this.subCreateForm.parentUserId);
+          }
         }
       },
       trashSubReseller(childId, username) {
