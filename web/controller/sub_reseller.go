@@ -995,7 +995,7 @@ func listSubResellerAuditHandler(c *gin.Context) {
 			continue
 		}
 		actorName := strings.TrimSpace(names[r.ActorUserID])
-		if ownerIDs[r.ActorUserID] || actorName == "" {
+		if actorName == "" {
 			actorName = "—"
 		}
 		parentName := strings.TrimSpace(names[r.ParentUserID])

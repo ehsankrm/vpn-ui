@@ -2115,9 +2115,18 @@
         }
       },
       fmtUnix(ts) {
-        const n = Number(ts) || 0;
-        if (n <= 0) return '—';
-        return new Date(n * 1000).toLocaleString();
+        if (!ts) return '—';
+        let d;
+        if (typeof ts === 'string' && isNaN(Number(ts))) {
+          d = new Date(ts);
+        } else {
+          const n = Number(ts) || 0;
+          if (n <= 0) return '—';
+          d = new Date(n > 1e12 ? n : n * 1000);
+        }
+        if (!d || isNaN(d.getTime())) return '—';
+        const pad = (x) => String(x).padStart(2, '0');
+        return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
       },
       transferRowCurrency(record) {
         const tid = Number(record && record.targetUserId);
