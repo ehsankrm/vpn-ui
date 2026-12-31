@@ -130,6 +130,9 @@
         {{ if .caller_allow_reseller_activity }}
         <a-checkbox v-model="resellerModal.reseller.allowResellerActivity" style="margin:0;">{{ i18n "pages.activity.resellerAdminActivity" }}</a-checkbox>
         {{ end }}
+        {{ if .caller_allow_reseller_menu }}
+        <a-checkbox v-model="resellerModal.reseller.allowResellerMenu" style="margin:0;">{{ i18n "pages.resellers.title" }} &amp; {{ i18n "pages.subReseller.title" }}</a-checkbox>
+        {{ end }}
         {{ if .caller_can_create_resellers }}
         <a-checkbox v-model="resellerModal.reseller.canCreateResellers" style="margin:0;">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
         {{ end }}
@@ -182,7 +185,7 @@
       unlimited: false, allowanceGb: 0, daysPerGb: 0, minCreateGb: 0, minAddGb: 0,
       allowOverview: false, allowOverviewManage: false,
       canCreateResellers: false, allowTrustedDevice: false, telegramAllowed: false,
-      allowActivity: false, allowResellerActivity: false, allowClientActivity: false,
+      allowActivity: false, allowResellerActivity: false, allowResellerMenu: false, allowClientActivity: false,
       allowServerResources: false, allowFreezeClient: false, twoFactorRequired: false,
       groupIds: [],
     },
@@ -206,6 +209,7 @@
       {{ if .caller_allow_activity }}'allowActivity',{{ end }}
       {{ if .caller_allow_client_activity }}'allowClientActivity',{{ end }}
       {{ if .caller_allow_reseller_activity }}'allowResellerActivity',{{ end }}
+      {{ if .caller_allow_reseller_menu }}'allowResellerMenu',{{ end }}
       {{ if .caller_can_create_resellers }}'canCreateResellers',{{ end }}
       {{ if .caller_allow_trusted_device }}'allowTrustedDevice',{{ end }}
       {{ if .caller_allow_telegram_access }}'telegramAllowed',{{ end }}
@@ -280,6 +284,7 @@
           telegramAllowed: !!reseller.telegramAllowed,
           allowActivity: !!reseller.allowActivity,
           allowResellerActivity: !!reseller.allowResellerActivity,
+          allowResellerMenu: !!reseller.allowResellerMenu,
           allowFreezeClient: !!reseller.allowFreezeClient,
           allowClientActivity: !!reseller.allowClientActivity,
           allowServerResources: !!reseller.allowServerResources,
@@ -291,7 +296,7 @@
           unlimited: false, allowanceGb: 0, daysPerGb: 0, minCreateGb: 0, minAddGb: 0,
           allowOverview: false, allowOverviewManage: false,
           canCreateResellers: false, allowTrustedDevice: false, telegramAllowed: false,
-          allowActivity: false, allowResellerActivity: false, allowClientActivity: false,
+          allowActivity: false, allowResellerActivity: false, allowResellerMenu: false, allowClientActivity: false,
           allowServerResources: false, allowFreezeClient: false, twoFactorRequired: false,
           groupIds: [],
         };
@@ -334,6 +339,7 @@
         ...(this.panelOwner ? { telegramAllowed: !!reseller.telegramAllowed } : {}),
         ...(this.panelOwner ? { allowActivity: !!reseller.allowActivity } : {}),
         ...(this.panelOwner ? { allowResellerActivity: !!reseller.allowResellerActivity } : {}),
+        ...(this.panelOwner ? { allowResellerMenu: !!reseller.allowResellerMenu } : {}),
         ...(this.panelOwner ? { allowFreezeClient: !!reseller.allowFreezeClient } : {}),
         ...(this.panelOwner ? { allowClientActivity: !!reseller.allowClientActivity } : {}),
         ...(this.panelOwner ? { allowServerResources: !!reseller.allowServerResources } : {}),

@@ -57,6 +57,7 @@ type resellerForm struct {
 	TelegramAllowed       *bool `json:"telegramAllowed" form:"telegramAllowed"`
 	AllowActivity         *bool `json:"allowActivity" form:"allowActivity"`
 	AllowResellerActivity *bool `json:"allowResellerActivity" form:"allowResellerActivity"`
+	AllowResellerMenu     *bool `json:"allowResellerMenu" form:"allowResellerMenu"`
 	AllowFreezeClient     *bool `json:"allowFreezeClient" form:"allowFreezeClient"`
 	AllowClientActivity   *bool `json:"allowClientActivity" form:"allowClientActivity"`
 	AllowServerResources  *bool `json:"allowServerResources" form:"allowServerResources"`
@@ -248,6 +249,9 @@ func applyResellerDelegationFlags(caller *model.User, targetUserID int, form *re
 	}
 	if form.AllowResellerActivity != nil {
 		updates["allow_reseller_activity"] = *form.AllowResellerActivity
+	}
+	if form.AllowResellerMenu != nil {
+		updates["allow_reseller_menu"] = *form.AllowResellerMenu
 	}
 	if len(updates) > 0 {
 		_ = db.Model(&model.User{}).Where("id = ?", targetUserID).Updates(updates).Error
