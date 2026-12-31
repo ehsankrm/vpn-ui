@@ -93,11 +93,6 @@
         </a-row>
       </a-checkbox-group>
     </a-form-item>
-    <a-form-item v-if="adminModal.panelOwner && !adminModal.admin.isSuperAdmin && !adminModal.admin.isPanelOwner">
-      <div data-testid="allow-client-freeze">
-        <a-checkbox v-model="adminModal.admin.allowFreezeClient">{{ i18n "pages.admins.freezeClient" }}</a-checkbox>
-      </div>
-    </a-form-item>
     <a-form-item v-if="adminModal.panelOwner && !adminModal.admin.isPanelOwner">
       <div data-testid="allow-client-activity">
         <a-checkbox v-model="adminModal.admin.allowClientActivity">{{ i18n "pages.activity.clientConnections" }}</a-checkbox>

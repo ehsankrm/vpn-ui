@@ -237,7 +237,6 @@
                       <a-checkbox v-model="convertModal.canCreateResellers" style="margin:0;">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
                       <a-checkbox v-model="convertModal.allowTrustedDevice" style="margin:0;">{{ i18n "trustedDevice.title" }}</a-checkbox>
                       <a-checkbox v-model="convertModal.telegramAllowed" style="margin:0;">{{ i18n "pages.settings.TGBotSettings" }}</a-checkbox>
-                      <a-checkbox v-model="convertModal.allowFreezeClient" style="margin:0;">{{ i18n "pages.admins.freezeClient" }}</a-checkbox>
                       <a-checkbox v-model="convertModal.allowServerResources" style="margin:0;">{{ i18n "pages.resellers.allowServerResources" }}</a-checkbox>
                     </div>
                   </div>
@@ -303,14 +302,13 @@
     computed: {
       convertPermKeys() {
         return [
+          'allowActivity',
+          'allowClientActivity',
+          'allowResellerActivity',
+          'allowResellerMenu',
           'canCreateResellers',
           'allowTrustedDevice',
           'telegramAllowed',
-          'allowActivity',
-          'allowResellerActivity',
-          'allowResellerMenu',
-          'allowClientActivity',
-          'allowFreezeClient',
           'allowServerResources',
         ];
       },
