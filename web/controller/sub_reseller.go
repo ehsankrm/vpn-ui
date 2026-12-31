@@ -437,8 +437,29 @@ func createSubResellerHandler(c *gin.Context) {
 	}
 	caller := session.GetLoginUser(c)
 	parentID := caller.Id
-	if f.ParentUserID > 0 && isWalletSuperAdmin(caller) {
-		parentID = f.ParentUserID
+	if f.ParentUserID > 0 && f.ParentUserID != caller.Id {
+		if isWalletSuperAdmin(caller) {
+			parentID = f.ParentUserID
+		} else {
+			cur := f.ParentUserID
+			allowed := false
+			for depth := 0; depth < 32 && cur > 0; depth++ {
+				var w model.OwnerWallet
+				if qErr := db.Select("parent_user_id").Where("owner_user_id = ?", cur).First(&w).Error; qErr != nil {
+					break
+				}
+				if w.ParentUserID == caller.Id {
+					allowed = true
+					break
+				}
+				cur = w.ParentUserID
+			}
+			if !allowed {
+				c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: "زیرنمایندهٔ انتخاب‌شده متعلق به شاخهٔ شما نیست (Selected parent reseller is outside your branch)"})
+				return
+			}
+			parentID = f.ParentUserID
+		}
 	}
 	createdUserID := 0
 	if f.ChildUserID <= 0 && strings.TrimSpace(f.NewUsername) != "" {

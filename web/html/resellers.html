@@ -249,14 +249,12 @@
                   <!-- 2. Create Sub-Reseller -->
                   <div class="rs-subcard">
                     <h4>2. {{ i18n "pages.subReseller.createSubReseller" }}</h4>
-                    {{if .perms.superAdmin}}
                     <div>
                       <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "pages.wallet.parentResellerLabel" }}</div>
                       <a-select v-model="subCreateForm.parentUserId" allow-clear show-search option-filter-prop="children" style="width:100%;">
                         <a-select-option v-for="u in subOwnerOptions" :key="'rspr-' + u.id" :value="u.id">[[ u.username ]]</a-select-option>
                       </a-select>
                     </div>
-                    {{end}}
                     <div>
                       <div class="bo-muted" style="font-size:11.5px;margin-bottom:4px;">{{ i18n "username" }}</div>
                       <a-input v-model="subCreateForm.newUsername" placeholder="sub_reseller"></a-input>
@@ -297,12 +295,6 @@
                         </div>
                       </div>
                     </div>
-                    {{if not .perms.superAdmin}}
-                    <div style="min-height:54px;padding:8px 12px;border-radius:8px;border:1px solid rgba(58,211,186,0.28);background:rgba(0,135,113,0.08);display:flex;align-items:center;gap:8px;font-size:11.5px;line-height:1.45;color:var(--text-2,#b8c7dc);box-sizing:border-box;">
-                      <a-icon type="info-circle" style="color:#3ad3ba;flex:none;"></a-icon>
-                      <span>Only groups and inbounds assigned to your account are shown below. Select the groups this sub-reseller may use to create clients.</span>
-                    </div>
-                    {{end}}
                     <div style="margin-top:auto;">
                       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
                         <span class="bo-muted" style="font-size:11.5px;">{{ i18n "pages.groups.title" }}</span>
