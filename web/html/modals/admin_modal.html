@@ -101,13 +101,12 @@
       </div>
       <a-checkbox-group v-model="adminModal.admin.permissions" :disabled="adminModal.admin.isSuperAdmin" style="width:100%;">
         <div class="am-bento-perms-3col">
-          <div v-for="(col, cIdx) in adminModal.permissionColumns" :key="'am-col-' + cIdx">
-            <div v-for="grp in col" :key="grp.key" class="am-bento-perm-group">
-              <div class="am-bento-perm-group-title">[[ grp.title ]]</div>
-              <a-checkbox v-for="slug in grp.slugs" :key="slug" :value="slug">
-                [[ adminModal.permLabel(slug) ]]
-              </a-checkbox>
-            </div>
+          <div v-for="grp in adminModal.permissionGroups" :key="grp.key"
+            :class="['am-bento-perm-group', grp.topRow ? 'am-bento-perm-row-top' : '']">
+            <div class="am-bento-perm-group-title">[[ grp.title ]]</div>
+            <a-checkbox v-for="slug in grp.slugs" :key="slug" :value="slug">
+              [[ adminModal.permLabel(slug) ]]
+            </a-checkbox>
           </div>
         </div>
       </a-checkbox-group>
@@ -141,19 +140,15 @@
     manageOverview: '{{ i18n "pages.admins.manageOverview" }}',
   };
 
-  const ADMIN_PERMISSION_COLUMNS = [
-    [
-      { key: 'clients', title: '{{ i18n "pages.clients.title" }}', slugs: ['createClient', 'editClient', 'deleteClient', 'bulkOperation'] },
-      { key: 'inbounds', title: '{{ i18n "menu.inbounds" }}', slugs: ['accessInbounds', 'createInbound', 'editInbound', 'deleteInbound'] },
-    ],
-    [
-      { key: 'groups', title: '{{ i18n "pages.groups.title" }}', slugs: ['accessGroups', 'createGroup', 'editGroup', 'deleteGroup'] },
-      { key: 'overview', title: '{{ i18n "menu.dashboard" }}', slugs: ['accessOverview', 'manageOverview'] },
-    ],
-    [
-      { key: 'resellers', title: '{{ i18n "pages.resellers.title" }}', slugs: ['manageResellers', 'accessWallet', 'viewResellerActivity', 'manageCredits'] },
-      { key: 'settings', title: '{{ i18n "menu.settings" }}', slugs: ['accessCoreSettings', 'accessXraySettings', 'accessPanelSettings'] },
-    ],
+  const ADMIN_PERMISSION_GROUPS = [
+    // Row 1 (aligned bottom divider lines)
+    { key: 'overview', topRow: true, title: '{{ i18n "menu.dashboard" }}', slugs: ['accessOverview', 'manageOverview'] },
+    { key: 'clients', topRow: true, title: '{{ i18n "pages.clients.title" }}', slugs: ['createClient', 'editClient', 'deleteClient', 'bulkOperation'] },
+    { key: 'resellers', topRow: true, title: '{{ i18n "pages.resellers.title" }}', slugs: ['manageResellers', 'accessWallet', 'viewResellerActivity', 'manageCredits'] },
+    // Row 2
+    { key: 'inbounds', topRow: false, title: '{{ i18n "menu.inbounds" }}', slugs: ['accessInbounds', 'createInbound', 'editInbound', 'deleteInbound'] },
+    { key: 'groups', topRow: false, title: '{{ i18n "pages.groups.title" }}', slugs: ['accessGroups', 'createGroup', 'editGroup', 'deleteGroup'] },
+    { key: 'settings', topRow: false, title: '{{ i18n "menu.settings" }}', slugs: ['accessCoreSettings', 'accessXraySettings', 'accessPanelSettings'] },
   ];
 
   const adminModal = {
@@ -181,11 +176,12 @@
     get visiblePermSlugs() {
       return (this.allPermissions || []).filter(s => s !== 'manageNodes');
     },
-    get permissionColumns() {
+    get permissionGroups() {
       const avail = new Set(this.visiblePermSlugs);
-      return ADMIN_PERMISSION_COLUMNS.map(col =>
-        col.map(g => ({ ...g, slugs: g.slugs.filter(s => avail.has(s)) })).filter(g => g.slugs.length > 0)
-      );
+      return ADMIN_PERMISSION_GROUPS.map(g => ({
+        ...g,
+        slugs: g.slugs.filter(s => avail.has(s)),
+      })).filter(g => g.slugs.length > 0);
     },
     get allChecked() {
       return adminModal.allGroups.length > 0 &&
