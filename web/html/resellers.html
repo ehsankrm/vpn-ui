@@ -357,13 +357,12 @@
 
                 <a-tabs size="small" default-active-key="tree">
                   <a-tab-pane key="tree" tab="{{ i18n "pages.resellers.title" }}">
-                    <a-table :data-source="unifiedResellerRows" :columns="subResellerColumns" row-key="ownerUserId" size="small" :pagination="{ pageSize: 15 }" :scroll="{ x: 860 }">
+                    <a-table :data-source="unifiedResellerRows" :columns="subResellerColumns" row-key="ownerUserId" size="small" :pagination="{ pageSize: 15 }" :scroll="{ x: 930 }">
                       <template slot="srName" slot-scope="text, record">
                         <div style="min-height:38px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;">
                           <div style="display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;">
                             <strong>[[ record.ownerUsername ]]</strong>
                             <a-tag v-if="record.legacy && record.legacy.enable === false" color="red" style="margin:0;">{{ i18n "disabled" }}</a-tag>
-                            <a-tag v-if="record.legacy && record.legacy.twoFactorRequired" :color="record.legacy.twoFactorEnable ? 'green' : 'orange'" style="margin:0;">2FA</a-tag>
                           </div>
                           <div v-if="record.ownerNickname || (record.legacy && record.legacy.nickname)" class="bo-muted" style="font-size:11.5px;text-align:center;line-height:1.3;">[[ record.ownerNickname || record.legacy.nickname ]]</div>
                         </div>
@@ -378,18 +377,27 @@
                       <template slot="srGroups" slot-scope="text, record">
                         <template v-if="groupNamesList(record.displayGroupIds).length">
                           <div style="display:inline-flex;align-items:center;justify-content:center;gap:4px;flex-wrap:wrap;">
-                            <a-tag v-for="(gn, idx) in groupNamesList(record.displayGroupIds).slice(0, 2)" :key="'srg-' + record.ownerUserId + '-' + idx" style="margin:0;font-size:11px;">[[ gn ]]</a-tag>
-                            <a-popover v-if="groupNamesList(record.displayGroupIds).length > 2" trigger="click" placement="bottom">
+                            <a-tag v-for="(gn, idx) in groupNamesList(record.displayGroupIds).slice(0, 3)" :key="'srg-' + record.ownerUserId + '-' + idx" style="margin:0;font-size:11px;">[[ gn ]]</a-tag>
+                            <a-popover v-if="groupNamesList(record.displayGroupIds).length > 3" trigger="click" placement="bottom">
                               <template slot="content">
                                 <div style="max-width:260px;max-height:220px;overflow-y:auto;display:flex;flex-wrap:wrap;gap:4px;">
                                   <a-tag v-for="(gn, idx) in groupNamesList(record.displayGroupIds)" :key="'srgp-' + record.ownerUserId + '-' + idx" style="margin:0;font-size:11px;">[[ gn ]]</a-tag>
                                 </div>
                               </template>
-                              <a-tag color="cyan" style="margin:0;cursor:pointer;font-size:11px;font-weight:700;">+[[ groupNamesList(record.displayGroupIds).length - 2 ]]</a-tag>
+                              <a-tag color="cyan" style="margin:0;cursor:pointer;font-size:11px;font-weight:700;">+[[ groupNamesList(record.displayGroupIds).length - 3 ]]</a-tag>
                             </a-popover>
                           </div>
                         </template>
                         <span v-else style="opacity:.6;">—</span>
+                      </template>
+                      <template slot="srTwoFactor" slot-scope="text, record">
+                        <a-tooltip v-if="record.twoFactorRequired && record.twoFactorEnable" title="2FA required & enabled">
+                          <a-icon type="check-circle" theme="filled" style="color:#52c41a;font-size:16px;"></a-icon>
+                        </a-tooltip>
+                        <a-tooltip v-else-if="record.twoFactorRequired" title="2FA required (pending setup)">
+                          <a-icon type="check-circle" theme="filled" style="color:#fa8c16;font-size:16px;"></a-icon>
+                        </a-tooltip>
+                        <span v-else style="opacity:.45;">—</span>
                       </template>
                       <template slot="srActions" slot-scope="text, record">
                         <div style="display:flex;flex-wrap:nowrap;gap:6px;align-items:center;justify-content:center;">
@@ -967,11 +975,12 @@
         {{ if .caller_allow_reseller_menu }}'allowResellerMenu',{{ end }}
       ],
       subResellerColumns: [
-        { title: '{{ i18n "username" }}', key: 'ownerUsername', align: 'center', width: 135, scopedSlots: { customRender: 'srName' } },
-        { title: '{{ i18n "pages.wallet.parentResellerLabel" }}', key: 'parent', align: 'center', width: 110, scopedSlots: { customRender: 'srParent' } },
+        { title: '{{ i18n "username" }}', key: 'ownerUsername', align: 'center', width: 140, scopedSlots: { customRender: 'srName' } },
+        { title: '{{ i18n "pages.wallet.parentResellerLabel" }}', key: 'parent', align: 'center', width: 115, scopedSlots: { customRender: 'srParent' } },
         { title: 'Depth', dataIndex: 'resellerDepth', key: 'resellerDepth', align: 'center', width: 60 },
         { title: '{{ i18n "pages.resellers.accounts" }}', key: 'accounts', align: 'center', width: 75, scopedSlots: { customRender: 'srAccounts' } },
         { title: '{{ i18n "pages.groups.title" }}', key: 'groups', align: 'center', scopedSlots: { customRender: 'srGroups' } },
+        { title: '2FA', key: 'twoFactor', align: 'center', width: 68, scopedSlots: { customRender: 'srTwoFactor' } },
         { title: '{{ i18n "pages.core.actions" }}', key: 'actions', align: 'center', width: 320, scopedSlots: { customRender: 'srActions' } },
       ],
       subTrashColumns: [
@@ -1052,6 +1061,7 @@
             resellerDepth: 0,
             allowTrustedDevice: !!r.allowTrustedDevice,
             twoFactorRequired: !!r.twoFactorRequired,
+            twoFactorEnable: !!r.twoFactorEnable,
             telegramAllowed: false,
             canCreateResellers: false,
             allowActivity: !!r.allowActivity,
@@ -1075,6 +1085,7 @@
             existing.resellerDepth = Number(sr.resellerDepth) || 0;
             existing.allowTrustedDevice = !!sr.allowTrustedDevice;
             existing.twoFactorRequired = !!sr.twoFactorRequired;
+            existing.twoFactorEnable = !!sr.twoFactorEnable;
             existing.telegramAllowed = !!sr.telegramAllowed;
             existing.canCreateResellers = !!sr.canCreateResellers;
             existing.allowActivity = !!sr.allowActivity;
