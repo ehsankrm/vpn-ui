@@ -1267,9 +1267,18 @@
         if (msg && msg.success) this.allGroups = msg.obj || [];
       },
       fmtUnix(ts) {
-        const n = Number(ts) || 0;
-        if (n <= 0) return '-';
-        return new Date(n * 1000).toLocaleString();
+        if (!ts) return '-';
+        let d;
+        const n = Number(ts);
+        if (!isNaN(n) && n > 0) {
+          d = new Date(n > 1e12 ? n : n * 1000);
+        } else {
+          d = new Date(ts);
+        }
+        if (!d || isNaN(d.getTime())) return '-';
+        const date = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+        const time = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+        return date + ' ' + time;
       },
       async loadQuotaDashboard() {
         this.quotaDash.loading = true;
