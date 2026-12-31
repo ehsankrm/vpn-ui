@@ -494,6 +494,21 @@
                     <a-input-password v-model="subPolicyForm.newPassword" placeholder="Optional — resets 2FA if changed"></a-input-password>
                   </div>
                   <div style="display:flex;flex-direction:column;gap:6px;">
+                    {{ if .caller_allow_overview }}
+                    <a-checkbox v-model="subPolicyForm.allowOverview" style="margin:0;">{{ i18n "pages.resellers.allowOverview" }}</a-checkbox>
+                    {{ end }}
+                    {{ if .caller_allow_activity }}
+                    <a-checkbox v-model="subPolicyForm.allowActivity" style="margin:0;">{{ i18n "pages.activity.title" }}</a-checkbox>
+                    {{ end }}
+                    {{ if .caller_allow_client_activity }}
+                    <a-checkbox v-model="subPolicyForm.allowClientActivity" style="margin:0;">{{ i18n "pages.activity.clientConnections" }}</a-checkbox>
+                    {{ end }}
+                    {{ if .caller_allow_reseller_activity }}
+                    <a-checkbox v-model="subPolicyForm.allowResellerActivity" style="margin:0;">{{ i18n "pages.activity.resellerAdminActivity" }}</a-checkbox>
+                    {{ end }}
+                    {{ if .caller_allow_reseller_menu }}
+                    <a-checkbox v-model="subPolicyForm.allowResellerMenu" style="margin:0;">{{ i18n "pages.resellers.title" }} &amp; {{ i18n "pages.subReseller.title" }}</a-checkbox>
+                    {{ end }}
                     {{ if .caller_can_create_resellers }}
                     <a-checkbox v-model="subPolicyForm.canCreateResellers" style="margin:0;">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
                     {{ end }}
@@ -502,18 +517,6 @@
                     {{ end }}
                     {{ if .caller_allow_telegram_access }}
                     <a-checkbox v-model="subPolicyForm.telegramAllowed" style="margin:0;">{{ i18n "pages.settings.TGBotSettings" }}</a-checkbox>
-                    {{ end }}
-                    {{ if .caller_allow_activity }}
-                    <a-checkbox v-model="subPolicyForm.allowActivity" style="margin:0;">{{ i18n "pages.activity.title" }}</a-checkbox>
-                    {{ end }}
-                    {{ if .caller_allow_reseller_activity }}
-                    <a-checkbox v-model="subPolicyForm.allowResellerActivity" style="margin:0;">{{ i18n "pages.activity.resellerAdminActivity" }}</a-checkbox>
-                    {{ end }}
-                    {{ if .caller_allow_client_activity }}
-                    <a-checkbox v-model="subPolicyForm.allowClientActivity" style="margin:0;">{{ i18n "pages.activity.clientConnections" }}</a-checkbox>
-                    {{ end }}
-                    {{ if .caller_allow_reseller_menu }}
-                    <a-checkbox v-model="subPolicyForm.allowResellerMenu" style="margin:0;">{{ i18n "pages.resellers.title" }} &amp; {{ i18n "pages.subReseller.title" }}</a-checkbox>
                     {{ end }}
                   </div>
                   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">

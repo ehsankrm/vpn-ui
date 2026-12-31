@@ -121,6 +121,15 @@
         {{ if and (not .perms.superAdmin) (not .perms.adminManageResellers) .caller_allow_overview }}
         <a-checkbox v-model="resellerModal.reseller.allowOverview" style="margin:0;">{{ i18n "pages.resellers.allowOverview" }}</a-checkbox>
         {{ end }}
+        {{ if .caller_allow_activity }}
+        <a-checkbox v-model="resellerModal.reseller.allowActivity" style="margin:0;">{{ i18n "pages.activity.title" }}</a-checkbox>
+        {{ end }}
+        {{ if .caller_allow_client_activity }}
+        <span data-testid="allow-client-activity"><a-checkbox v-model="resellerModal.reseller.allowClientActivity" style="margin:0;">{{ i18n "pages.activity.clientConnections" }}</a-checkbox></span>
+        {{ end }}
+        {{ if .caller_allow_reseller_activity }}
+        <a-checkbox v-model="resellerModal.reseller.allowResellerActivity" style="margin:0;">{{ i18n "pages.activity.resellerAdminActivity" }}</a-checkbox>
+        {{ end }}
         {{ if .caller_can_create_resellers }}
         <a-checkbox v-model="resellerModal.reseller.canCreateResellers" style="margin:0;">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
         {{ end }}
@@ -129,15 +138,6 @@
         {{ end }}
         {{ if .caller_allow_telegram_access }}
         <a-checkbox v-model="resellerModal.reseller.telegramAllowed" style="margin:0;">{{ i18n "pages.settings.TGBotSettings" }}</a-checkbox>
-        {{ end }}
-        {{ if .caller_allow_activity }}
-        <a-checkbox v-model="resellerModal.reseller.allowActivity" style="margin:0;">{{ i18n "pages.activity.title" }}</a-checkbox>
-        {{ end }}
-        {{ if .caller_allow_reseller_activity }}
-        <a-checkbox v-model="resellerModal.reseller.allowResellerActivity" style="margin:0;">{{ i18n "pages.activity.resellerAdminActivity" }}</a-checkbox>
-        {{ end }}
-        {{ if .caller_allow_client_activity }}
-        <span data-testid="allow-client-activity"><a-checkbox v-model="resellerModal.reseller.allowClientActivity" style="margin:0;">{{ i18n "pages.activity.clientConnections" }}</a-checkbox></span>
         {{ end }}
         {{ if .perms.panelOwner }}
         <span data-testid="allow-client-freeze"><a-checkbox v-model="resellerModal.reseller.allowFreezeClient" style="margin:0;">{{ i18n "pages.admins.freezeClient" }}</a-checkbox></span>
