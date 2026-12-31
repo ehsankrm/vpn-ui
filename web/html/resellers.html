@@ -219,6 +219,18 @@
                           {{ if .caller_allow_overview }}
                           <a-checkbox v-model="subPolicyForm.allowOverview" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.resellers.allowOverview" }}</span></a-checkbox>
                           {{ end }}
+                          {{ if .caller_allow_activity }}
+                          <a-checkbox v-model="subPolicyForm.allowActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.title" }}</span></a-checkbox>
+                          {{ end }}
+                          {{ if .caller_allow_client_activity }}
+                          <a-checkbox v-model="subPolicyForm.allowClientActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.clientConnections" }}</span></a-checkbox>
+                          {{ end }}
+                          {{ if .caller_allow_reseller_activity }}
+                          <a-checkbox v-model="subPolicyForm.allowResellerActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.resellerAdminActivity" }}</span></a-checkbox>
+                          {{ end }}
+                          {{ if .caller_allow_reseller_menu }}
+                          <a-checkbox v-model="subPolicyForm.allowResellerMenu" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.resellers.title" }} &amp; {{ i18n "pages.subReseller.title" }}</span></a-checkbox>
+                          {{ end }}
                           {{ if .caller_can_create_resellers }}
                           <a-checkbox v-model="subPolicyForm.canCreateResellers" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.subReseller.canCreateResellers" }}</span></a-checkbox>
                           {{ end }}
@@ -227,18 +239,6 @@
                           {{ end }}
                           {{ if .caller_allow_telegram_access }}
                           <a-checkbox v-model="subPolicyForm.telegramAllowed" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.settings.TGBotSettings" }}</span></a-checkbox>
-                          {{ end }}
-                          {{ if .caller_allow_activity }}
-                          <a-checkbox v-model="subPolicyForm.allowActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.title" }}</span></a-checkbox>
-                          {{ end }}
-                          {{ if .caller_allow_reseller_activity }}
-                          <a-checkbox v-model="subPolicyForm.allowResellerActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.resellerAdminActivity" }}</span></a-checkbox>
-                          {{ end }}
-                          {{ if .caller_allow_client_activity }}
-                          <a-checkbox v-model="subPolicyForm.allowClientActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.clientConnections" }}</span></a-checkbox>
-                          {{ end }}
-                          {{ if .caller_allow_reseller_menu }}
-                          <a-checkbox v-model="subPolicyForm.allowResellerMenu" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.resellers.title" }} &amp; {{ i18n "pages.subReseller.title" }}</span></a-checkbox>
                           {{ end }}
                         </div>
                       </div>
@@ -327,6 +327,18 @@
                           {{ if .caller_allow_overview }}
                           <a-checkbox v-model="subCreateForm.allowOverview" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.resellers.allowOverview" }}</span></a-checkbox>
                           {{ end }}
+                          {{ if .caller_allow_activity }}
+                          <a-checkbox v-model="subCreateForm.allowActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.title" }}</span></a-checkbox>
+                          {{ end }}
+                          {{ if .caller_allow_client_activity }}
+                          <a-checkbox v-model="subCreateForm.allowClientActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.clientConnections" }}</span></a-checkbox>
+                          {{ end }}
+                          {{ if .caller_allow_reseller_activity }}
+                          <a-checkbox v-model="subCreateForm.allowResellerActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.resellerAdminActivity" }}</span></a-checkbox>
+                          {{ end }}
+                          {{ if .caller_allow_reseller_menu }}
+                          <a-checkbox v-model="subCreateForm.allowResellerMenu" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.resellers.title" }} &amp; {{ i18n "pages.subReseller.title" }}</span></a-checkbox>
+                          {{ end }}
                           {{ if .caller_can_create_resellers }}
                           <a-checkbox v-model="subCreateForm.canCreateResellers" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.subReseller.canCreateResellers" }}</span></a-checkbox>
                           {{ end }}
@@ -335,18 +347,6 @@
                           {{ end }}
                           {{ if .caller_allow_telegram_access }}
                           <a-checkbox v-model="subCreateForm.telegramAllowed" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.settings.TGBotSettings" }}</span></a-checkbox>
-                          {{ end }}
-                          {{ if .caller_allow_activity }}
-                          <a-checkbox v-model="subCreateForm.allowActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.title" }}</span></a-checkbox>
-                          {{ end }}
-                          {{ if .caller_allow_reseller_activity }}
-                          <a-checkbox v-model="subCreateForm.allowResellerActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.resellerAdminActivity" }}</span></a-checkbox>
-                          {{ end }}
-                          {{ if .caller_allow_client_activity }}
-                          <a-checkbox v-model="subCreateForm.allowClientActivity" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.activity.clientConnections" }}</span></a-checkbox>
-                          {{ end }}
-                          {{ if .caller_allow_reseller_menu }}
-                          <a-checkbox v-model="subCreateForm.allowResellerMenu" style="margin:0;display:flex;align-items:center;min-width:0;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ i18n "pages.resellers.title" }} &amp; {{ i18n "pages.subReseller.title" }}</span></a-checkbox>
                           {{ end }}
                         </div>
                       </div>
@@ -401,6 +401,18 @@
                                 {{ if .caller_allow_overview }}
                                 <a-button size="small" block :type="record.allowOverview ? 'primary' : 'default'" icon="dashboard" @click="toggleSubResellerFlag(record, 'allowOverview')">{{ i18n "pages.resellers.allowOverview" }}: [[ record.allowOverview ? 'ON' : 'OFF' ]]</a-button>
                                 {{ end }}
+                                {{ if .caller_allow_activity }}
+                                <a-button size="small" block :type="record.allowActivity ? 'primary' : 'default'" icon="bell" @click="toggleSubResellerFlag(record, 'allowActivity')">{{ i18n "pages.activity.title" }}: [[ record.allowActivity ? 'ON' : 'OFF' ]]</a-button>
+                                {{ end }}
+                                {{ if .caller_allow_client_activity }}
+                                <a-button size="small" block :type="record.allowClientActivity ? 'primary' : 'default'" icon="eye" @click="toggleSubResellerFlag(record, 'allowClientActivity')">{{ i18n "pages.activity.clientConnections" }}: [[ record.allowClientActivity ? 'ON' : 'OFF' ]]</a-button>
+                                {{ end }}
+                                {{ if .caller_allow_reseller_activity }}
+                                <a-button size="small" block :type="record.allowResellerActivity ? 'primary' : 'default'" icon="audit" @click="toggleSubResellerFlag(record, 'allowResellerActivity')">{{ i18n "pages.activity.resellerAdminActivity" }}: [[ record.allowResellerActivity ? 'ON' : 'OFF' ]]</a-button>
+                                {{ end }}
+                                {{ if .caller_allow_reseller_menu }}
+                                <a-button size="small" block :type="record.allowResellerMenu ? 'primary' : 'default'" icon="shop" @click="toggleSubResellerFlag(record, 'allowResellerMenu')">{{ i18n "pages.resellers.title" }} &amp; {{ i18n "pages.subReseller.title" }}: [[ record.allowResellerMenu ? 'ON' : 'OFF' ]]</a-button>
+                                {{ end }}
                                 {{ if .caller_can_create_resellers }}
                                 <a-button size="small" block :type="record.canCreateResellers ? 'primary' : 'default'" icon="usergroup-add" @click="toggleSubResellerFlag(record, 'canCreateResellers')">{{ i18n "pages.subReseller.canCreateResellers" }}: [[ record.canCreateResellers ? 'ON' : 'OFF' ]]</a-button>
                                 {{ end }}
@@ -409,18 +421,6 @@
                                 {{ end }}
                                 {{ if .caller_allow_telegram_access }}
                                 <a-button size="small" block :type="record.telegramAllowed ? 'primary' : 'default'" icon="message" @click="toggleSubResellerTelegram(record)">TG: [[ record.telegramAllowed ? 'ON' : 'OFF' ]]</a-button>
-                                {{ end }}
-                                {{ if .caller_allow_activity }}
-                                <a-button size="small" block :type="record.allowActivity ? 'primary' : 'default'" icon="bell" @click="toggleSubResellerFlag(record, 'allowActivity')">{{ i18n "pages.activity.title" }}: [[ record.allowActivity ? 'ON' : 'OFF' ]]</a-button>
-                                {{ end }}
-                                {{ if .caller_allow_reseller_activity }}
-                                <a-button size="small" block :type="record.allowResellerActivity ? 'primary' : 'default'" icon="audit" @click="toggleSubResellerFlag(record, 'allowResellerActivity')">{{ i18n "pages.activity.resellerAdminActivity" }}: [[ record.allowResellerActivity ? 'ON' : 'OFF' ]]</a-button>
-                                {{ end }}
-                                {{ if .caller_allow_client_activity }}
-                                <a-button size="small" block :type="record.allowClientActivity ? 'primary' : 'default'" icon="eye" @click="toggleSubResellerFlag(record, 'allowClientActivity')">{{ i18n "pages.activity.clientConnections" }}: [[ record.allowClientActivity ? 'ON' : 'OFF' ]]</a-button>
-                                {{ end }}
-                                {{ if .caller_allow_reseller_menu }}
-                                <a-button size="small" block :type="record.allowResellerMenu ? 'primary' : 'default'" icon="shop" @click="toggleSubResellerFlag(record, 'allowResellerMenu')">{{ i18n "pages.resellers.title" }} &amp; {{ i18n "pages.subReseller.title" }}: [[ record.allowResellerMenu ? 'ON' : 'OFF' ]]</a-button>
                                 {{ end }}
                               </div>
                             </template>
