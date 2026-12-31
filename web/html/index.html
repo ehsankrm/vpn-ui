@@ -299,8 +299,43 @@
     </article>
 
     <!-- ===== vitals ===== -->
+    {{ if and .perms.viewServerResources (or .reseller.isReseller (not .perms.panelOwner)) }}
+    <article class="bo-tile bo-t-sysbar" aria-label='{{ i18n "pages.index.systemStatus" }}'>
+      <div class="bo-tile-head"><h3 class="bo-tile-title">{{ i18n "pages.index.systemStatus" }}</h3></div>
+      <div class="bo-vit-list bo-vit-list--row">
+        <div class="bo-vit-item" v-for="v in vitals" :key="'sys-' + v.key">
+          <div class="bo-vit-row">
+            <div class="bo-ring-wrap">
+              <svg viewBox="0 0 40 40" aria-hidden="true">
+                <circle class="bo-ring-track" cx="20" cy="20" r="16"></circle>
+                <circle class="bo-ring-progress" :class="ringClass(v.percent)" cx="20" cy="20" r="16"
+                  :style="{ strokeDashoffset: ringOffset(v.percent) }"></circle>
+              </svg>
+              <span class="bo-ring-icon">
+                <svg class="bo-icon" aria-hidden="true"><use :href="'#bo-i-' + v.icon"></use></svg>
+              </span>
+            </div>
+            <div class="bo-vit-info">
+              <div class="bo-vit-top">
+                <span class="bo-vit-name">[[ v.label ]]</span>
+                <span class="bo-vit-pct num">[[ v.percent ]]%</span>
+              </div>
+              <p class="bo-vit-meta">[[ v.meta ]]</p>
+            </div>
+          </div>
+          <div class="bo-vit-spark">
+            <sparkline :data="history[v.key]" :vb-width="240" :height="24"
+              :max-points="HISTORY_POINTS" :fill-opacity="0.14" :stroke="chartColors.accent"
+              :show-grid="false" :show-marker="false" :stroke-width="1.5"
+              :fit="!v.rate" :min-span="10" :autoscale="!!v.rate" :log-scale="!!v.rate"
+              :padding-left="0" :padding-right="0" :padding-top="2" :padding-bottom="2" />
+          </div>
+        </div>
+      </div>
+    </article>
+    {{ end }}
     <article class="bo-tile bo-t-vit" aria-label='{{ i18n "pages.index.systemStatus" }}'>
-      {{ if .perms.viewServerResources }}
+      {{ if and .perms.viewServerResources (not (or .reseller.isReseller (not .perms.panelOwner))) }}
       <div class="bo-tile-head"><h3 class="bo-tile-title">{{ i18n "pages.index.systemStatus" }}</h3></div>
       <div class="bo-vit-list">
 

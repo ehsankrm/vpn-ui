@@ -333,7 +333,7 @@ body.dark .bo-theme-toggle .bo-i-moon { display:block; }
 .bo-bento {
   display:grid; grid-template-columns:1fr; gap:var(--gap-sm);
   grid-template-areas:
-    "ident" "flow" "xray" "users" "manage" "vpnui" "vit" "svc";
+    "ident" "flow" "xray" "users" "manage" "vpnui" "vit" "sysbar" "svc";
 }
 @media (min-width:760px) {
   .bo-bento {
@@ -344,6 +344,7 @@ body.dark .bo-theme-toggle .bo-i-moon { display:block; }
       "xray xray users users"
       "manage manage vpnui vpnui"
       "vit vit vit vit"
+      "sysbar sysbar sysbar sysbar"
       "svc svc svc svc";
   }
 }
@@ -377,11 +378,48 @@ body.dark .bo-theme-toggle .bo-i-moon { display:block; }
       "xray xray xray xray users users users users vpnui vpnui vpnui vpnui"
       "svc svc svc svc svc svc svc svc svc svc svc svc";
   }
+  .bo-bento.bo-bento--reseller:has(.bo-t-sysbar) {
+    grid-template-areas:
+      "ident ident ident ident flow flow flow flow vit vit vit vit"
+      "sysbar sysbar sysbar sysbar sysbar sysbar sysbar sysbar sysbar sysbar sysbar sysbar"
+      "xray xray xray xray users users users users vpnui vpnui vpnui vpnui"
+      "manage manage manage manage users users users users vpnui vpnui vpnui vpnui"
+      "svc svc svc svc svc svc svc svc svc svc svc svc";
+  }
+  .bo-bento.bo-bento--reseller:has(.bo-t-sysbar):not(:has(.bo-t-manage)) {
+    grid-template-areas:
+      "ident ident ident ident flow flow flow flow vit vit vit vit"
+      "sysbar sysbar sysbar sysbar sysbar sysbar sysbar sysbar sysbar sysbar sysbar sysbar"
+      "xray xray xray xray users users users users vpnui vpnui vpnui vpnui"
+      "xray xray xray xray users users users users vpnui vpnui vpnui vpnui"
+      "svc svc svc svc svc svc svc svc svc svc svc svc";
+  }
 }
 
 .bo-t-ident { grid-area:ident; }
 .bo-t-flow { grid-area:flow; }
 .bo-t-vit { grid-area:vit; }
+.bo-t-sysbar { grid-area:sysbar; }
+.bo-vit-list--row {
+  display:grid;
+  grid-template-columns:repeat(4, minmax(0, 1fr));
+  gap:14px 20px;
+}
+.bo-vit-list--row .bo-vit-item {
+  padding-right:16px;
+  border-right:1px solid rgba(148, 163, 184, 0.14);
+}
+.bo-vit-list--row .bo-vit-item:last-child {
+  padding-right:0;
+  border-right:none;
+}
+@media (max-width: 1179px) {
+  .bo-vit-list--row { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+  .bo-vit-list--row .bo-vit-item { padding-right:0; border-right:none; }
+}
+@media (max-width: 640px) {
+  .bo-vit-list--row { grid-template-columns:1fr; }
+}
 .bo-t-svc { grid-area:svc; }
 .bo-t-xray { grid-area:xray; }
 .bo-t-vpnui { grid-area:vpnui; }
