@@ -397,7 +397,6 @@
                           <a-popover trigger="click" placement="bottomRight">
                             <template slot="content">
                               <div style="display:flex;flex-direction:column;gap:6px;min-width:210px;">
-                                <a-button size="small" block :type="record.twoFactorRequired ? 'primary' : 'default'" icon="lock" @click="toggleSubResellerTwoFactor(record)">2FA: [[ record.twoFactorRequired ? 'ON' : 'OFF' ]]</a-button>
                                 {{ if .caller_allow_overview }}
                                 <a-button size="small" block :type="record.allowOverview ? 'primary' : 'default'" icon="dashboard" @click="toggleSubResellerFlag(record, 'allowOverview')">{{ i18n "pages.resellers.allowOverview" }}: [[ record.allowOverview ? 'ON' : 'OFF' ]]</a-button>
                                 {{ end }}
