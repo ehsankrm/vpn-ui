@@ -19,7 +19,7 @@
 {{template "page/shell_start" . }}
 <a-spin :spinning="loadingStates.spinning" :delay="200" :tip="loadingTip" size="large">
   <transition name="list" appear>
-    <a-alert type="error" v-if="showAlert && loadingStates.fetched" class="mb-10"
+    <a-alert type="error" v-if="showAlert && loadingStates.fetched" class="mb-12"
       message='{{ i18n "secAlertTitle" }}' color="red" show-icon closable>
       <template slot="description">
         <div>{{ i18n "secAlertSsl" }}</div>
