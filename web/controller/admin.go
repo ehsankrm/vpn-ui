@@ -549,8 +549,26 @@ func (a *AdminController) convertToReseller(c *gin.Context) {
 			AllowOverviewManage: req.AllowOverviewManage,
 			CreatedBy:           caller.Id,
 		}
-		if err := tx.Create(&prof).Error; err != nil {
-			return err
+		var existingProf model.ResellerProfile
+		if pErr := tx.Where("user_id = ?", u.Id).First(&existingProf).Error; pErr == nil {
+			if err := tx.Model(&model.ResellerProfile{}).Where("user_id = ?", u.Id).Updates(map[string]any{
+				"allowance_bytes":       allowanceBytes,
+				"unlimited":             false,
+				"days_per_gb":           req.DaysPerGB,
+				"min_create_gb":         req.MinCreateGB,
+				"min_add_gb":            req.MinAddGB,
+				"allow_overview":        req.AllowOverview,
+				"allow_overview_manage": req.AllowOverviewManage,
+				"created_by":            caller.Id,
+			}).Error; err != nil {
+				return err
+			}
+		} else if errors.Is(pErr, gorm.ErrRecordNotFound) {
+			if err := tx.Create(&prof).Error; err != nil {
+				return err
+			}
+		} else {
+			return pErr
 		}
 
 		// Sync group grants on user_groups if provided.
