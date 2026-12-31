@@ -109,22 +109,6 @@
                 <a-form-item label='{{ i18n "pages.admins.roleName" }}'><a-input v-model.trim="roleModal.name" :max-length="100"></a-input></a-form-item>
                 <a-form-item label='{{ i18n "pages.admins.permissions" }}'><a-checkbox-group v-model="roleModal.permissions" style="width:100%"><a-row><a-col :span="24" v-for="slug in allPermissions" :key="slug"><a-checkbox :value="slug">[[ permLabel(slug) ]]</a-checkbox></a-col></a-row></a-checkbox-group></a-form-item>
               </a-modal>
-              <style>
-                .cv-bento-wrap { display:flex; flex-direction:column; gap:12px; }
-                .cv-bento-card { background:rgba(10,18,34,0.65); border:1px solid var(--border,#2c3950); border-radius:10px; padding:12px 14px; }
-                .cv-bento-head { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:12px; font-weight:700; color:var(--text,#eef3f9); margin-bottom:10px; }
-                .cv-bento-head-title { display:inline-flex; align-items:center; gap:6px; }
-                .cv-bento-grid-2 { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.25fr); gap:12px; }
-                .cv-bento-toggle-bar { display:flex; flex-wrap:wrap; align-items:center; gap:16px; margin-top:10px; padding:8px 12px; border-radius:8px; background:rgba(15,23,42,0.75); border:1px solid rgba(44,57,80,0.75); }
-                .cv-bento-toggle-item { display:inline-flex; align-items:center; gap:8px; font-size:12.5px; color:var(--text,#eef3f9); }
-                .cv-bento-field-label { font-size:11.5px; color:var(--text-2,#9db0ca); margin-bottom:4px; }
-                .cv-bento-perms-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 16px; align-items:center; }
-                .cv-bento-groups-box { max-height:158px; overflow-y:auto; padding-right:4px; }
-                .cv-bento-groups-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 10px; width:100%; }
-                .cv-bento-groups-grid .ant-checkbox-wrapper { margin:0 !important; display:flex; align-items:center; min-width:0; }
-                .cv-bento-groups-grid .ant-checkbox-wrapper > span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-                @media (max-width:700px) { .cv-bento-grid-2, .cv-bento-perms-grid, .cv-bento-groups-grid { grid-template-columns:1fr; } }
-              </style>
               <a-modal id="convert-reseller-modal"
                 v-model="convertModal.visible"
                 :title="convertModal.title"
