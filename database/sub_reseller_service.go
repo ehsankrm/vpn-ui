@@ -908,8 +908,99 @@ func RestoreSubResellerFromTrash(db *gorm.DB, trashID int64, actorID int, actorI
 		w.MaxDownloadKbps = snap.Wallet.MaxDownloadKbps
 		w.MaxUploadKbps = snap.Wallet.MaxUploadKbps
 		w.MaxClients = snap.Wallet.MaxClients
+		w.CanCreateResellers = snap.Wallet.CanCreateResellers
+		w.MaxSubResellers = snap.Wallet.MaxSubResellers
+		w.MaxResellerDepth = snap.Wallet.MaxResellerDepth
+		w.DailySpendCap = snap.Wallet.DailySpendCap
+		w.MonthlySpendCap = snap.Wallet.MonthlySpendCap
+		if strings.TrimSpace(snap.Wallet.Currency) != "" {
+			w.Currency = snap.Wallet.Currency
+		}
 		if err := tx.Save(w).Error; err != nil {
 			return err
+		}
+
+		// Revert transferred or refunded free wallet credit back from recipient to restored child.
+		creditSrcID := 0
+		revertAmt := int64(0)
+		if snap.TransferredCredit > 0 && snap.TransferTargetUserID > 0 {
+			creditSrcID = snap.TransferTargetUserID
+			revertAmt = snap.TransferredCredit
+		} else if snap.RefundedToParent > 0 && snap.ParentUserID > 0 {
+			creditSrcID = snap.ParentUserID
+			revertAmt = snap.RefundedToParent
+		}
+		if creditSrcID > 0 && revertAmt > 0 {
+			src, sErr := GetOrCreateOwnerWalletTx(tx, creditSrcID)
+			if sErr == nil && src != nil {
+				take := revertAmt
+				if src.AvailableBalance < take {
+					take = src.AvailableBalance
+				}
+				if take > 0 {
+					_, _ = consumeBatchesFIFOTx(tx, creditSrcID, take, now)
+					src.AvailableBalance -= take
+					_ = tx.Save(src).Error
+					_ = restoreToActiveBatchTx(tx, snap.ChildUserID, take, now)
+					w.AvailableBalance += take
+					_ = tx.Save(w).Error
+					key := fmt.Sprintf("trash-restore:%d:%d", trashID, now.UnixNano())
+					_ = tx.Create(&model.WalletLedger{
+						IdempotencyKey: key + ":out",
+						OwnerUserID:    creditSrcID,
+						EventType:      model.WalletLedgerTransferOut,
+						Amount:         -take,
+						BalanceAfter:   src.AvailableBalance,
+						HeldAfter:      src.HeldBalance,
+						ActorUserID:    actorID,
+						Note:           fmt.Sprintf("trash restore clawback to sub-reseller #%d", snap.ChildUserID),
+						CreatedAt:      now,
+					}).Error
+					_ = tx.Create(&model.WalletLedger{
+						IdempotencyKey: key + ":in",
+						OwnerUserID:    snap.ChildUserID,
+						EventType:      model.WalletLedgerTransferIn,
+						Amount:         take,
+						BalanceAfter:   w.AvailableBalance,
+						HeldAfter:      w.HeldBalance,
+						ActorUserID:    actorID,
+						Note:           fmt.Sprintf("trash restore credit returned from user #%d", creditSrcID),
+						CreatedAt:      now,
+					}).Error
+				}
+			}
+		}
+
+		// Remove temporary groups/inbounds that were merged onto the transfer target during trash.
+		if snap.TransferTargetUserID > 0 && len(snap.AddedGroupIDs) > 0 {
+			removeSet := map[int]bool{}
+			for _, gid := range snap.AddedGroupIDs {
+				removeSet[gid] = true
+			}
+			if tx.Migrator().HasTable(&model.RepresentativeGroupAccess{}) {
+				_ = tx.Where("user_id = ? AND group_id IN ?", snap.TransferTargetUserID, snap.AddedGroupIDs).
+					Delete(&model.RepresentativeGroupAccess{}).Error
+			}
+			if dest, dErr := GetOrCreateOwnerWalletTx(tx, snap.TransferTargetUserID); dErr == nil && dest != nil {
+				var curGroups []int
+				if raw := strings.TrimSpace(dest.AllowedGroupIDsJSON); raw != "" && raw != "[]" {
+					_ = json.Unmarshal([]byte(raw), &curGroups)
+				}
+				filtered := make([]int, 0, len(curGroups))
+				for _, gid := range curGroups {
+					if !removeSet[gid] {
+						filtered = append(filtered, gid)
+					}
+				}
+				if b, mErr := json.Marshal(filtered); mErr == nil {
+					dest.AllowedGroupIDsJSON = string(b)
+					_ = tx.Save(dest).Error
+				}
+			}
+		}
+		if snap.TransferTargetUserID > 0 && len(snap.AddedInboundIDs) > 0 && tx.Migrator().HasTable(&model.InboundAccess{}) {
+			_ = tx.Where("user_id = ? AND inbound_id IN ?", snap.TransferTargetUserID, snap.AddedInboundIDs).
+				Delete(&model.InboundAccess{}).Error
 		}
 
 		// Revert transferred reseller_clients back to child.

@@ -1303,6 +1303,22 @@ func listWalletOwnersHandler(c *gin.Context) {
 	if len(allowedIDs) > 0 {
 		q = q.Where("id IN ?", allowedIDs)
 	}
+	if db.Migrator().HasTable(&model.PanelTrash{}) {
+		var trashedNames []string
+		if err := db.Model(&model.PanelTrash{}).Where("kind = ?", model.TrashKindSubReseller).Pluck("name", &trashedNames).Error; err == nil && len(trashedNames) > 0 {
+			var trashedIDs []int
+			for _, tn := range trashedNames {
+				if strings.HasPrefix(tn, "sub-reseller-") {
+					if tid, pErr := strconv.Atoi(strings.TrimPrefix(tn, "sub-reseller-")); pErr == nil && tid > 0 {
+						trashedIDs = append(trashedIDs, tid)
+					}
+				}
+			}
+			if len(trashedIDs) > 0 {
+				q = q.Where("id NOT IN ?", trashedIDs)
+			}
+		}
+	}
 	var users []model.User
 	if err := q.Find(&users).Error; err != nil {
 		jsonObj(c, nil, err)
