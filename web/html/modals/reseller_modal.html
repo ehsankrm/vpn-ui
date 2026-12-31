@@ -1,84 +1,153 @@
 {{define "modals/resellerModal"}}
+<style>
+  .rm-bento-wrap { display:flex; flex-direction:column; gap:12px; }
+  .rm-bento-card {
+    background:rgba(10,18,34,0.65);
+    border:1px solid var(--border,#2c3950);
+    border-radius:10px;
+    padding:12px 14px;
+  }
+  .rm-bento-head {
+    display:flex; align-items:center; justify-content:space-between; gap:8px;
+    font-size:12px; font-weight:700; letter-spacing:.02em;
+    color:var(--text,#eef3f9); margin-bottom:10px;
+  }
+  .rm-bento-head-title { display:inline-flex; align-items:center; gap:6px; }
+  .rm-bento-grid-3 { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+  .rm-bento-grid-2 { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.25fr); gap:12px; }
+  .rm-bento-toggle-bar {
+    display:flex; flex-wrap:wrap; align-items:center; gap:18px;
+    margin-top:10px; padding:8px 12px;
+    border-radius:8px; background:rgba(15,23,42,0.75);
+    border:1px solid rgba(44,57,80,0.75);
+  }
+  .rm-bento-toggle-item { display:inline-flex; align-items:center; gap:8px; font-size:12.5px; color:var(--text,#eef3f9); }
+  .rm-bento-switch-row { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:4px 0; font-size:12.5px; color:var(--text,#eef3f9); }
+  .rm-bento-field-label { display:flex; align-items:center; gap:5px; font-size:11.5px; color:var(--text-2,#9db0ca); margin-bottom:4px; }
+  .rm-bento-perms-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 16px; align-items:center; }
+  .rm-bento-groups-box { max-height:158px; overflow-y:auto; padding-right:4px; }
+  .rm-bento-groups-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 10px; width:100%; }
+  .rm-bento-groups-grid .ant-checkbox-wrapper { margin:0 !important; display:flex; align-items:center; min-width:0; }
+  .rm-bento-groups-grid .ant-checkbox-wrapper > span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  @media (max-width:700px) {
+    .rm-bento-grid-3, .rm-bento-grid-2, .rm-bento-perms-grid, .rm-bento-groups-grid { grid-template-columns:1fr; }
+  }
+</style>
 <a-modal id="reseller-modal" v-model="resellerModal.visible" :title="resellerModal.title" @ok="resellerModal.ok"
-  :width="580"
+  :width="820"
   :confirm-loading="resellerModal.confirmLoading" :closable="!resellerModal.confirmLoading" :mask-closable="false"
   :cancel-button-props="{ props: { disabled: resellerModal.confirmLoading } }"
   :ok-text="resellerModal.okText" cancel-text='{{ i18n "close" }}' :class="themeSwitcher.currentTheme">
-  <!-- label-col is 10, not 8: at 8 the longest labels ("Minimum Account (GB)",
-       "{{ i18n "pages.interfaceExtra.minimumTopUpGB" }}") are wider than the box and lose
-       their trailing characters and tooltip icon, since a form-item label does not
-       wrap. 10 covers the widest of them and takes the width from the gap between
-       the columns, so the controls keep the size they already had. -->
-  <a-form :colon="false" :label-col="{ md: { span: 10 } }" :wrapper-col="{ md: { span: 14 } }">
+  <div class="rm-bento-wrap">
+    <a-alert v-if="resellerModal.error" type="error" show-icon :message="resellerModal.error"></a-alert>
 
-    <a-alert v-if="resellerModal.error" type="error" show-icon :message="resellerModal.error"
-      :style="{ marginBottom: '16px' }"></a-alert>
+    <!-- Section 1: Account Information -->
+    <div class="rm-bento-card">
+      <div class="rm-bento-head">
+        <span class="rm-bento-head-title"><a-icon type="user" style="color:#3ad3ba;"></a-icon>{{ i18n "pages.resellers.username" }} / {{ i18n "pages.admins.nickname" }}</span>
+      </div>
+      <div class="rm-bento-grid-3">
+        <div>
+          <div class="rm-bento-field-label">{{ i18n "pages.resellers.username" }}</div>
+          <a-input v-model.trim="resellerModal.reseller.username" placeholder="username"></a-input>
+        </div>
+        <div>
+          <div class="rm-bento-field-label">
+            <span>{{ i18n "pages.resellers.password" }}</span>
+            <a-tooltip v-if="resellerModal.isEdit">
+              <template slot="title">{{ i18n "pages.resellers.passwordUnchangedHint" }}</template>
+              <a-icon type="question-circle"></a-icon>
+            </a-tooltip>
+          </div>
+          <a-input-password v-model="resellerModal.reseller.password"
+            :placeholder="resellerModal.isEdit ? '{{ i18n "pages.resellers.passwordUnchangedHint" }}' : 'min 4 chars'"></a-input-password>
+        </div>
+        <div>
+          <div class="rm-bento-field-label">{{ i18n "pages.resellers.nickname" }}</div>
+          <a-input v-model.trim="resellerModal.reseller.nickname" placeholder="Real name / display name"></a-input>
+        </div>
+      </div>
+      <div class="rm-bento-toggle-bar">
+        <span class="rm-bento-toggle-item">
+          <a-switch size="small" v-model="resellerModal.reseller.enable"></a-switch>
+          <span>{{ i18n "pages.resellers.enable" }}</span>
+        </span>
+        <span class="rm-bento-toggle-item">
+          <a-switch size="small" v-model="resellerModal.reseller.twoFactorRequired"></a-switch>
+          <span>{{ i18n "pages.accountSecurity.requireTwoFactor" }}</span>
+          <a-tooltip>
+            <template slot="title">{{ i18n "pages.accountSecurity.requireDesc" }}</template>
+            <a-icon type="info-circle" style="opacity:.7;"></a-icon>
+          </a-tooltip>
+        </span>
+      </div>
+    </div>
 
-    <a-form-item label='{{ i18n "pages.resellers.username" }}'>
-      <a-input v-model.trim="resellerModal.reseller.username"></a-input>
-    </a-form-item>
+    <!-- Section 2: Overview & Quota (left) + Groups (right) -->
+    <div :class="resellerModal.canManageResellers ? 'rm-bento-grid-2' : ''">
+      <div v-if="resellerModal.canManageResellers" class="rm-bento-card" style="display:flex;flex-direction:column;gap:6px;">
+        <div class="rm-bento-head">
+          <span class="rm-bento-head-title"><a-icon type="dashboard" style="color:#3ad3ba;"></a-icon>{{ i18n "menu.dashboard" }} &amp; {{ i18n "pages.resellers.totalTraffic" }}</span>
+        </div>
+        <div class="rm-bento-switch-row">
+          <span style="display:inline-flex;align-items:center;gap:5px;">
+            {{ i18n "pages.resellers.allowOverview" }}
+            <a-tooltip><template slot="title">{{ i18n "pages.resellers.allowOverviewDesc" }}</template><a-icon type="question-circle" style="opacity:.65;"></a-icon></a-tooltip>
+          </span>
+          <a-switch size="small" v-model="resellerModal.reseller.allowOverview" @change="resellerModal.onAllowOverviewChange"></a-switch>
+        </div>
+        <div class="rm-bento-switch-row">
+          <span style="display:inline-flex;align-items:center;gap:5px;">
+            {{ i18n "pages.resellers.allowOverviewManage" }}
+            <a-tooltip><template slot="title">{{ i18n "pages.resellers.allowOverviewManageDesc" }}</template><a-icon type="question-circle" style="opacity:.65;"></a-icon></a-tooltip>
+          </span>
+          <a-switch size="small" v-model="resellerModal.reseller.allowOverviewManage" :disabled="!resellerModal.reseller.allowOverview"></a-switch>
+        </div>
+        <div class="rm-bento-switch-row">
+          <span style="display:inline-flex;align-items:center;gap:5px;">
+            {{ i18n "pages.resellers.unlimited" }}
+            <a-tooltip><template slot="title">{{ i18n "pages.resellers.unlimitedDesc" }}</template><a-icon type="question-circle" style="opacity:.65;"></a-icon></a-tooltip>
+          </span>
+          <a-switch size="small" v-model="resellerModal.reseller.unlimited"></a-switch>
+        </div>
+        <div v-if="!resellerModal.reseller.unlimited" style="margin-top:auto;padding-top:6px;">
+          <div class="rm-bento-field-label">
+            <span>{{ i18n "pages.resellers.totalTraffic" }} (GB)</span>
+            <a-tooltip><template slot="title">{{ i18n "pages.resellers.totalTrafficDesc" }}</template><a-icon type="question-circle"></a-icon></a-tooltip>
+          </div>
+          <a-input-number v-model.number="resellerModal.reseller.allowanceGb" :min="0" style="width:100%;"></a-input-number>
+          <div v-if="resellerModal.isEdit" style="font-size:11px;color:#8c8c8c;margin-top:3px;">{{ i18n "pages.resellers.rechargeDesc" }}</div>
+        </div>
+      </div>
 
-    <a-form-item>
-      <template slot="label">
-        <a-tooltip v-if="resellerModal.isEdit">
-          <template slot="title">{{ i18n "pages.resellers.passwordUnchangedHint" }}</template>
-          {{ i18n "pages.resellers.password" }}
-          <a-icon type="question-circle"></a-icon>
-        </a-tooltip>
-        <span v-else>{{ i18n "pages.resellers.password" }}</span>
-      </template>
-      <a-input-password v-model="resellerModal.reseller.password"
-        :placeholder="resellerModal.isEdit ? '{{ i18n "pages.resellers.passwordUnchangedHint" }}' : ''"></a-input-password>
-    </a-form-item>
+      <div class="rm-bento-card" style="display:flex;flex-direction:column;">
+        <div class="rm-bento-head">
+          <span class="rm-bento-head-title">
+            <a-icon type="folder" style="color:#3ad3ba;"></a-icon>{{ i18n "pages.groups.title" }}
+            <a-tooltip><template slot="title">{{ i18n "pages.groups.representativeHint" }}</template><a-icon type="question-circle" style="opacity:.65;"></a-icon></a-tooltip>
+          </span>
+          <a-checkbox v-if="resellerModal.availableGroups.length" :checked="resellerModal.allChecked" :indeterminate="resellerModal.someChecked"
+            :disabled="resellerModal.rolesLoading" @change="resellerModal.toggleAll" style="margin:0;font-size:11.5px;font-weight:500;">
+            {{ i18n "pages.clients.selectAll" }}
+          </a-checkbox>
+        </div>
+        <a-alert v-if="!resellerModal.availableGroups.length" type="info" show-icon message='{{ i18n "pages.groups.noGroups" }}'></a-alert>
+        <div v-else class="rm-bento-groups-box">
+          <a-checkbox-group v-model="resellerModal.reseller.groupIds" :disabled="resellerModal.rolesLoading" class="rm-bento-groups-grid">
+            <a-checkbox v-for="ib in resellerModal.availableGroups" :key="ib.id" :value="ib.id">
+              <span>[[ ib.name ]]</span>
+            </a-checkbox>
+          </a-checkbox-group>
+        </div>
+      </div>
+    </div>
 
-    <a-form-item label='{{ i18n "pages.resellers.nickname" }}'>
-      <a-input v-model.trim="resellerModal.reseller.nickname"></a-input>
-    </a-form-item>
-
-    <a-form-item label='{{ i18n "pages.resellers.enable" }}'>
-      <a-switch v-model="resellerModal.reseller.enable"></a-switch>
-    </a-form-item>
-
-    <a-form-item :label-col="{ md: { span: 10 } }" :wrapper-col="{ md: { span: 14 } }">
-      <template slot="label">
-        <span style="white-space:normal;line-height:1.35;display:inline-block;">{{ i18n "pages.accountSecurity.requireTwoFactor" }}</span>
-      </template>
-      <a-switch v-model="resellerModal.reseller.twoFactorRequired"></a-switch>
-      <p class="bo-muted" style="margin:6px 0 0;line-height:1.45;">{{ i18n "pages.accountSecurity.requireDesc" }}</p>
-    </a-form-item>
-
-    <!-- Off by default: the overview reports the whole server (every inbound, total
-         traffic, system load), none of which is the reseller's to see. Granted only
-         where the reseller is trusted with that view. -->
-    <a-form-item v-if="resellerModal.canManageResellers">
-      <template slot="label">
-        <a-tooltip>
-          <template slot="title">{{ i18n "pages.resellers.allowOverviewDesc" }}</template>
-          {{ i18n "pages.resellers.allowOverview" }}
-          <a-icon type="question-circle"></a-icon>
-        </a-tooltip>
-      </template>
-      <a-switch v-model="resellerModal.reseller.allowOverview"
-        @change="resellerModal.onAllowOverviewChange"></a-switch>
-    </a-form-item>
-
-    <!-- Scopes the page above rather than a page of its own: with the overview
-         withheld there is nothing here to manage, so the switch is dead until it
-         is granted. The server reads it the same way and ignores this flag on its
-         own. -->
-    <a-form-item v-if="resellerModal.canManageResellers">
-      <template slot="label">
-        <a-tooltip>
-          <template slot="title">{{ i18n "pages.resellers.allowOverviewManageDesc" }}</template>
-          {{ i18n "pages.resellers.allowOverviewManage" }}
-          <a-icon type="question-circle"></a-icon>
-        </a-tooltip>
-      </template>
-      <a-switch v-model="resellerModal.reseller.allowOverviewManage"
-        :disabled="!resellerModal.reseller.allowOverview"></a-switch>
-    </a-form-item>
-    <a-form-item v-if="resellerModal.panelOwner || resellerModal.canCreateSubResellers" :wrapper-col="{ span: 24 }">
-      <div style="display:flex;flex-direction:column;gap:6px;">
+    <!-- Section 3: Permissions (2-column grid) -->
+    <div v-if="resellerModal.panelOwner || resellerModal.canCreateSubResellers" class="rm-bento-card">
+      <div class="rm-bento-head">
+        <span class="rm-bento-head-title"><a-icon type="lock" style="color:#3ad3ba;"></a-icon>{{ i18n "pages.admins.permissions" }}</span>
+      </div>
+      <div class="rm-bento-perms-grid">
         {{ if and (not .perms.superAdmin) (not .perms.adminManageResellers) .caller_allow_overview }}
         <a-checkbox v-model="resellerModal.reseller.allowOverview" style="margin:0;">{{ i18n "pages.resellers.allowOverview" }}</a-checkbox>
         {{ end }}
@@ -102,77 +171,11 @@
         {{ end }}
         {{ if .perms.panelOwner }}
         <span data-testid="allow-client-freeze"><a-checkbox v-model="resellerModal.reseller.allowFreezeClient" style="margin:0;">{{ i18n "pages.admins.freezeClient" }}</a-checkbox></span>
-        <span data-testid="allow-server-resources"><a-checkbox v-model="resellerModal.reseller.allowServerResources" style="margin:0;white-space:nowrap;">{{ i18n "pages.resellers.allowServerResources" }}</a-checkbox></span>
+        <span data-testid="allow-server-resources"><a-checkbox v-model="resellerModal.reseller.allowServerResources" style="margin:0;">{{ i18n "pages.resellers.allowServerResources" }}</a-checkbox></span>
         {{ end }}
       </div>
-    </a-form-item>
-
-    <a-form-item v-if="resellerModal.canManageResellers">
-      <template slot="label">
-        <a-tooltip>
-          <template slot="title">{{ i18n "pages.resellers.unlimitedDesc" }}</template>
-          {{ i18n "pages.resellers.unlimited" }}
-          <a-icon type="question-circle"></a-icon>
-        </a-tooltip>
-      </template>
-      <a-switch v-model="resellerModal.reseller.unlimited"></a-switch>
-    </a-form-item>
-
-    <!-- The balance is settable ONCE, at creation. On edit it is shown but not editable,
-         and Recharge (a delta) is the only way to move it: an admin typing over the total
-         would silently rewrite the history every outstanding account was sold out of, and
-         depending on which way they typed would either hand the reseller free traffic or
-         strand accounts that are already live and already paid for. A delta cannot do that.
-         Hidden entirely while unlimited is on, where a total means nothing. -->
-    <a-form-item v-if="resellerModal.canManageResellers && !resellerModal.reseller.unlimited">
-      <template slot="label">
-        <a-tooltip>
-          <template slot="title">{{ i18n "pages.resellers.totalTrafficDesc" }}</template>
-          {{ i18n "pages.resellers.totalTraffic" }}
-          <a-icon type="question-circle"></a-icon>
-        </a-tooltip>
-      </template>
-      <a-input-number v-model.number="resellerModal.reseller.allowanceGb" :min="0"
-        :style="{ width: '100%' }"></a-input-number>
-      <div v-if="resellerModal.isEdit" :style="{ fontSize: '12px', color: '#8c8c8c' }">
-        {{ i18n "pages.resellers.rechargeDesc" }}
-      </div>
-    </a-form-item>
-
-
-
-
-    <!-- Group grants are authoritative; their inbound union updates dynamically. -->
-    <a-form-item>
-      <template slot="label">
-        <a-tooltip>
-          <template slot="title">{{ i18n "pages.groups.representativeHint" }}</template>
-          {{ i18n "pages.groups.title" }}
-          <a-icon type="question-circle"></a-icon>
-        </a-tooltip>
-      </template>
-      <a-alert v-if="!resellerModal.availableGroups.length" type="info" show-icon
-        message='{{ i18n "pages.groups.noGroups" }}'></a-alert>
-      <template v-else>
-        <a-checkbox :checked="resellerModal.allChecked" :indeterminate="resellerModal.someChecked"
-          :disabled="resellerModal.rolesLoading" @change="resellerModal.toggleAll">
-          <span :style="{ fontWeight: 500 }">{{ i18n "pages.resellers.selectAllInbounds" }}</span>
-        </a-checkbox>
-        <a-divider :style="{ margin: '8px 0' }"></a-divider>
-        <div :style="{ maxHeight: '180px', overflowY: 'auto', border: '1px solid rgba(148, 163, 184, 0.35)', borderRadius: '8px', padding: '8px 10px', background: 'rgba(15, 23, 42, 0.35)' }">
-          <a-checkbox-group v-model="resellerModal.reseller.groupIds" :disabled="resellerModal.rolesLoading" :style="{ width: '100%' }">
-            <a-row>
-              <a-col :span="24" v-for="ib in resellerModal.availableGroups" :key="ib.id">
-                <a-checkbox :value="ib.id">
-                  [[ ib.name ]]
-                </a-checkbox>
-              </a-col>
-            </a-row>
-          </a-checkbox-group>
-        </div>
-      </template>
-    </a-form-item>
-  </a-form>
+    </div>
+  </div>
 </a-modal>
 
 <script>
