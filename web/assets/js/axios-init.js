@@ -21,7 +21,12 @@ axios.interceptors.response.use(
         if (error.response) {
             const obj = error.response.data && error.response.data.obj;
             if (obj && obj.twoFactorEnrollmentRequired && obj.redirect) {
-                window.location.assign(obj.redirect);
+                const norm = (p) => String(p || '').replace(/\/+$/, '');
+                let targetPath = obj.redirect;
+                try { targetPath = new URL(obj.redirect, window.location.origin).pathname; } catch (e) {}
+                if (norm(window.location.pathname) !== norm(targetPath)) {
+                    window.location.assign(obj.redirect);
+                }
                 return Promise.reject(error);
             }
             const statusCode = error.response.status;

@@ -47,7 +47,10 @@ Vue.component('panel-activity', {
                             }
                         }
                     } catch (error) {
-                        if (error.response?.status === 404) clearInterval(this.timer);
+                        const obj = error.response?.data?.obj;
+                        if (error.response?.status === 404 || obj?.twoFactorEnrollmentRequired) {
+                            clearInterval(this.timer);
+                        }
                     }
                 } while (this.refreshQueued && !document.hidden);
             } finally {
