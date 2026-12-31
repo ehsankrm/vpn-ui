@@ -2369,9 +2369,14 @@
         const n = Math.max(0, Math.round(Number(val) || 0));
         this.$set(this.previewTierVolumes, tierId, n);
       },
+      livePreviewUnitPrice(tier) {
+        if (!tier) return 0;
+        if (!this.isPanelOwner) return this.resellerDisplaySellingPrice(tier);
+        return Number(tier.pricePerGib) || 0;
+      },
       tierCalcSubtotal(tier) {
         const vol = Number(this.previewTierVolumes[tier.id]) || 0;
-        const price = Number(tier.pricePerGib) || 0;
+        const price = this.livePreviewUnitPrice(tier);
         return Math.round(vol * price);
       },
       resetTierCalc() {
