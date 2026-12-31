@@ -270,9 +270,23 @@ func (a *ResellerController) add(c *gin.Context) {
 	}
 	if form.RepresentativeRoleID <= 0 {
 		if db := database.GetDB(); db != nil {
-			var role model.RepresentativeRole
-			if err := db.Where("is_owner = ?", false).Order("id ASC").First(&role).Error; err == nil {
-				form.RepresentativeRoleID = role.ID
+			var roles []model.RepresentativeRole
+			if err := db.Where("is_owner = ?", false).Order("id ASC").Find(&roles).Error; err == nil && len(roles) > 0 {
+				picked := 0
+				for _, r := range roles {
+					raw := strings.TrimSpace(r.Access)
+					if raw == "" || raw == "{}" || !strings.Contains(raw, "allowed_group_ids") {
+						picked = r.ID
+						break
+					}
+				}
+				if picked == 0 {
+					caller := session.GetLoginUser(c)
+					if caller == nil || (!caller.IsPanelOwner && !caller.IsSuperAdmin) {
+						picked = roles[0].ID
+					}
+				}
+				form.RepresentativeRoleID = picked
 			}
 		}
 	}
