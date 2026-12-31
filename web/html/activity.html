@@ -93,7 +93,7 @@
             {{ i18n "pages.activity.trashManagers" }}
           </button>
         </div>
-        <a-popconfirm :key="scope" @confirm="writeTrash('empty')" title='{{ i18n "pages.activity.trashEmptyPrompt" }}'
+        <a-popconfirm v-if="owner || scope !== 'manager'" :key="scope" @confirm="writeTrash('empty')" title='{{ i18n "pages.activity.trashEmptyPrompt" }}'
           ok-text='{{ i18n "pages.activity.trashEmpty" }}' cancel-text='{{ i18n "cancel" }}'>
           <a-button type="danger" :disabled="busy || !rows.length" icon="delete">{{ i18n "pages.activity.trashEmpty" }}</a-button>
         </a-popconfirm>
@@ -330,7 +330,7 @@
                 <div class="panel-trash-actions">
                   <a-button v-if="scope === 'manager' || canRestoreClient" size="small" icon="rollback" :disabled="busy"
                     @click="openTrashRestore(row)">{{ i18n "pages.activity.trashRestore" }}</a-button>
-                  <a-popconfirm @confirm="writeTrash('delete', row.id)" title='{{ i18n "pages.activity.trashDeletePrompt" }}'
+                  <a-popconfirm v-if="owner || scope !== 'manager'" @confirm="writeTrash('delete', row.id)" title='{{ i18n "pages.activity.trashDeletePrompt" }}'
                     ok-text='{{ i18n "delete" }}' cancel-text='{{ i18n "cancel" }}'>
                     <a-button size="small" type="danger" :disabled="busy">{{ i18n "pages.activity.trashDelete" }}</a-button>
                   </a-popconfirm>
@@ -402,7 +402,7 @@
         roundrobin: '{{ i18n "pages.interface.roundRobin" }}',
         random: '{{ i18n "pages.interface.random" }}',
       },
-      scope: {{ if eq .activityMode "trash" }}'client'{{ else }}'all'{{ end }},
+      scope: {{ if eq .activityMode "trash" }}(new URLSearchParams(window.location.search).get('scope') === 'manager' ? 'manager' : 'client'){{ else }}'all'{{ end }},
       canRestoreClient: {{ .perms.createClient }}, enabled: true, renewalNotices: true, paymentsEnabled: false,
       trashDaysPerGB: {{ .trashDaysPerGB }},
       trashRestore: { visible: false, id: 0, name: '', quota: '', unit: 'GB', days: '' },
@@ -583,6 +583,18 @@
             this.more = false;
             return;
           }
+          if (this.mode === 'trash' && this.scope === 'manager' && !this.owner) {
+            const res = await HttpUtil.get('/panel/api/wallet/sub-resellers/trash');
+            const list = (res && res.success && Array.isArray(res.obj)) ? res.obj : [];
+            this.rows = list.map(item => ({
+              id: item.id,
+              name: item.childUsername || item.name || ('#' + (item.childUserId || item.id)),
+              clientCount: item.clientCount || 0,
+              deletedAt: item.deletedAt ? (item.deletedAt < 1e12 ? item.deletedAt * 1000 : item.deletedAt) : 0,
+            }));
+            this.more = false;
+            return;
+          }
           const path = this.mode === 'trash' ? 'trash/' + this.scope : this.mode;
           const before = this.cursors[this.cursors.length - 1];
           const latestHistory = this.mode === 'changes' && this.owner && this.month === this.months[0] && !this.clientOwner;
@@ -738,6 +750,12 @@
         if (this.busy) return;
         this.busy = true;
         try {
+          if (this.scope === 'manager' && !this.owner && action === 'restore' && id) {
+            const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/trash/' + Number(id) + '/restore', {});
+            const saved = !!(res && res.success);
+            if (saved) await this.resetPage();
+            return saved;
+          }
           const saved = await panelActivityWrite('trash/' + this.scope + '/' + action, id ? { id, ...plan } : { confirm: true });
           if (saved) await this.resetPage();
           return saved;

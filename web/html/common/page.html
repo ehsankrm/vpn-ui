@@ -214,7 +214,7 @@
               <a-menu-item key="ar-renewals"><a href="{{ .base_path }}panel/activity/renewals?scope=reseller">{{ i18n "pages.activity.renewals" }}</a></a-menu-item>
               <a-menu-item key="ar-clientConnections"><a href="{{ .base_path }}panel/activity/clientConnections?scope=reseller">{{ i18n "pages.activity.resellerClientConnections" }}</a></a-menu-item>
               {{ if or .perms.panelOwner .perms.viewResellerActivity .reseller.allowResellerActivity }}
-              <a-menu-item key="ar-trash"><a href="{{ .base_path }}panel/activity/trash">{{ i18n "pages.activity.trash" }}</a></a-menu-item>
+              <a-menu-item key="ar-trash"><a href="{{ .base_path }}panel/activity/trash?scope=manager">{{ i18n "pages.activity.trash" }}</a></a-menu-item>
               {{ end }}
               <a-menu-item key="ar-resellerChanges"><a href="{{ .base_path }}panel/activity/reseller-changes">{{ i18n "pages.activity.resellerChanges" }}</a></a-menu-item>
               <a-menu-item key="ar-changes"><a href="{{ .base_path }}panel/activity/changes?scope=reseller">{{ i18n "pages.activity.changes" }}</a></a-menu-item>
