@@ -30,8 +30,8 @@ type WalletAlertThresholds struct {
 // DefaultWalletAlertThresholds returns standard v1.1.6 thresholds.
 func DefaultWalletAlertThresholds() WalletAlertThresholds {
 	return WalletAlertThresholds{
-		LowBalance:       100000,
-		BalanceSteps:     []int64{100000, 50000, 10000},
+		LowBalance:       200000,
+		BalanceSteps:     []int64{200000, 100000, 50000, 10000},
 		ExpiryHoursLimit: 48,
 		ExpiryDays:       []int{2, 1},
 		MaxClientPct:     85,
