@@ -1839,6 +1839,28 @@
           },
         });
       },
+      applyResellerPatch(ownerUserId, patch) {
+        const oid = Number(ownerUserId);
+        if (!oid || !patch) return;
+        const srIdx = (this.subResellers || []).findIndex(x => Number(x.ownerUserId) === oid);
+        if (srIdx >= 0) {
+          this.subResellers.splice(srIdx, 1, Object.assign({}, this.subResellers[srIdx], patch));
+        }
+        const legIdx = (this.resellers || []).findIndex(x => Number(x.id) === oid);
+        if (legIdx >= 0) {
+          const legPatch = Object.assign({}, patch);
+          if (Array.isArray(patch.allowedGroupIds)) {
+            legPatch.groupIds = patch.allowedGroupIds.slice();
+          }
+          this.resellers.splice(legIdx, 1, Object.assign({}, this.resellers[legIdx], legPatch));
+        }
+        if (Number(this.subPolicyForm.ownerId) === oid) {
+          this.onSubPolicyOwnerChange(oid);
+        }
+        if (Number(this.subCreateForm.parentUserId) === oid) {
+          this.onSubCreateParentChange(oid);
+        }
+      },
       async saveSubResellerPolicy() {
         if (!this.subPolicyForm.ownerId) {
           this.$message.warning('Select a reseller first.');
@@ -1846,6 +1868,7 @@
         }
         this.subPolicySaving = true;
         try {
+          const oid = Number(this.subPolicyForm.ownerId);
           const payload = {
             nickname: String(this.subPolicyForm.nickname || '').trim(),
             canCreateResellers: !!this.subPolicyForm.canCreateResellers,
@@ -1866,17 +1889,35 @@
           if (this.subPolicyForm.newPassword && String(this.subPolicyForm.newPassword).trim() !== '') {
             payload.newPassword = String(this.subPolicyForm.newPassword);
           }
-          const res = await this.postJson('/panel/api/wallet/resellers/' + Number(this.subPolicyForm.ownerId) + '/policy', payload);
+          const res = await this.postJson('/panel/api/wallet/resellers/' + oid + '/policy', payload);
           if (res && res.success) {
             this.$message.success('{{ i18n "pages.wallet.delegationPolicySaved" }}');
             this.subPolicyForm.newPassword = '';
             this.subPolicyModalVisible = false;
+            this.applyResellerPatch(oid, {
+              ownerNickname: payload.nickname,
+              nickname: payload.nickname,
+              canCreateResellers: payload.canCreateResellers,
+              allowTrustedDevice: payload.allowTrustedDevice,
+              telegramAllowed: payload.telegramAllowed,
+              allowActivity: payload.allowActivity,
+              allowResellerActivity: payload.allowResellerActivity,
+              allowClientActivity: payload.allowClientActivity,
+              allowResellerMenu: payload.allowResellerMenu,
+              allowOverview: payload.allowOverview,
+              maxSubResellers: payload.maxSubResellers,
+              maxResellerDepth: payload.maxResellerDepth,
+              maxClients: payload.maxClients,
+              maxDownloadKbps: payload.maxDownloadKbps,
+              maxUploadKbps: payload.maxUploadKbps,
+              allowedGroupIds: payload.allowedGroupIds,
+            });
             await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
-            if (this.subPolicyForm.ownerId) {
-              this.onSubPolicyOwnerChange(this.subPolicyForm.ownerId);
-              if (Number(this.subCreateForm.parentUserId) === Number(this.subPolicyForm.ownerId)) {
-                this.onSubCreateParentChange(this.subCreateForm.parentUserId);
-              }
+            if (Number(this.subPolicyForm.ownerId) === oid) {
+              this.onSubPolicyOwnerChange(oid);
+            }
+            if (Number(this.subCreateForm.parentUserId) === oid) {
+              this.onSubCreateParentChange(oid);
             }
           }
         } finally {
@@ -1975,7 +2016,11 @@
             : field === 'allowResellerMenu' ? '{{ i18n "pages.resellers.title" }} & {{ i18n "pages.subReseller.title" }}'
             : field === 'allowOverview' ? '{{ i18n "pages.resellers.allowOverview" }}'
             : '{{ i18n "pages.activity.clientConnections" }}') + ': ' + (nextVal ? 'ON' : 'OFF'));
+          this.applyResellerPatch(record.ownerUserId, { [field]: nextVal });
           await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
+          if (Number(this.subPolicyForm.ownerId) === Number(record.ownerUserId)) {
+            this.onSubPolicyOwnerChange(record.ownerUserId);
+          }
           if (Number(this.subCreateForm.parentUserId) === Number(record.ownerUserId)) {
             this.onSubCreateParentChange(this.subCreateForm.parentUserId);
           }
@@ -1987,7 +2032,11 @@
         const res = await this.postJson('/panel/api/wallet/sub-resellers/' + Number(record.ownerUserId) + '/trusted-device', { allow: nextAllow });
         if (res && res.success) {
           this.$message.success('{{ i18n "trustedDevice.title" }}: ' + (nextAllow ? 'ON' : 'OFF'));
+          this.applyResellerPatch(record.ownerUserId, { allowTrustedDevice: nextAllow });
           await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
+          if (Number(this.subPolicyForm.ownerId) === Number(record.ownerUserId)) {
+            this.onSubPolicyOwnerChange(record.ownerUserId);
+          }
           if (Number(this.subCreateForm.parentUserId) === Number(record.ownerUserId)) {
             this.onSubCreateParentChange(this.subCreateForm.parentUserId);
           }
@@ -1999,6 +2048,7 @@
         const res = await this.postJson('/panel/api/wallet/sub-resellers/' + Number(record.ownerUserId) + '/two-factor-required', { required: nextReq });
         if (res && res.success) {
           this.$message.success('2FA Required: ' + (nextReq ? 'ON' : 'OFF'));
+          this.applyResellerPatch(record.ownerUserId, { twoFactorRequired: nextReq });
           await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
         }
       },
@@ -2008,7 +2058,11 @@
         const res = await this.postJson('/panel/api/wallet/sub-resellers/' + Number(record.ownerUserId) + '/telegram', { allow: nextAllow });
         if (res && res.success) {
           this.$message.success('Telegram: ' + (nextAllow ? 'ON' : 'OFF'));
+          this.applyResellerPatch(record.ownerUserId, { telegramAllowed: nextAllow });
           await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
+          if (Number(this.subPolicyForm.ownerId) === Number(record.ownerUserId)) {
+            this.onSubPolicyOwnerChange(record.ownerUserId);
+          }
           if (Number(this.subCreateForm.parentUserId) === Number(record.ownerUserId)) {
             this.onSubCreateParentChange(this.subCreateForm.parentUserId);
           }
