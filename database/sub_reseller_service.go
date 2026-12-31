@@ -516,6 +516,15 @@ func TrashSubReseller(db *gorm.DB, in TrashSubResellerInput) (*model.PanelTrash,
 		if !in.ActorIsOwner && child.ParentUserID != in.ParentUserID {
 			return ErrSubResellerAccessDenied
 		}
+		if tx.Migrator().HasTable(&model.PanelTrash{}) {
+			var existingTrash int64
+			_ = tx.Model(&model.PanelTrash{}).
+				Where("kind = ? AND name = ?", model.TrashKindSubReseller, fmt.Sprintf("sub-reseller-%d", in.ChildUserID)).
+				Count(&existingTrash).Error
+			if existingTrash > 0 {
+				return errors.New("sub-reseller is already in recycle bin")
+			}
+		}
 		parentID := child.ParentUserID
 		if parentID <= 0 {
 			parentID = in.ParentUserID

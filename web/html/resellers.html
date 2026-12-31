@@ -2151,7 +2151,7 @@
           onOk: async () => {
             const res = await this.postJson('/panel/api/wallet/sub-resellers/' + Number(childId) + '/trash', { refundFreeBalance: false });
             if (res && res.success) {
-              await this.loadSubResellers();
+              await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
             }
           },
         });
@@ -2159,7 +2159,7 @@
       async restoreSubReseller(trashId) {
         const res = await this.postJson('/panel/api/wallet/sub-resellers/trash/' + Number(trashId) + '/restore', {});
         if (res && res.success) {
-          await this.loadSubResellers();
+          await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
         }
       },
     },

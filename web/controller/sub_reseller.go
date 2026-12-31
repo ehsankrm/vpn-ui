@@ -325,9 +325,22 @@ func listSubResellersHandler(c *gin.Context) {
 		TwoFactorEnable       bool   `json:"twoFactorEnable"`
 		TelegramAllowed       bool   `json:"telegramAllowed"`
 	}
+	trashedIDs := map[int]bool{}
+	if db.Migrator().HasTable(&model.PanelTrash{}) {
+		var trashedNames []string
+		if err := db.Model(&model.PanelTrash{}).Where("kind = ?", model.TrashKindSubReseller).Pluck("name", &trashedNames).Error; err == nil {
+			for _, name := range trashedNames {
+				if strings.HasPrefix(name, "sub-reseller-") {
+					if tid, pErr := strconv.Atoi(strings.TrimPrefix(name, "sub-reseller-")); pErr == nil && tid > 0 {
+						trashedIDs[tid] = true
+					}
+				}
+			}
+		}
+	}
 	out := make([]subResellerRow, 0, len(rows))
 	for _, r := range rows {
-		if ownerIDs[r.OwnerUserID] || strings.TrimSpace(names[r.OwnerUserID]) == "" {
+		if ownerIDs[r.OwnerUserID] || strings.TrimSpace(names[r.OwnerUserID]) == "" || trashedIDs[r.OwnerUserID] {
 			continue
 		}
 		var gids []int
