@@ -814,7 +814,7 @@
              whiteSpace/height/lineHeight overrides let the descriptions wrap. -->
         <div v-if="del.step === 'transfer'">
           <div style="margin-bottom: 10px; font-weight: 500;">
-            Select the new owner for [[ del.clientCount ]] account(s) from <b>[[ del.username ]]</b>:
+            Select the new owner for accounts from <b>[[ del.username ]]</b>:
           </div>
           <a-select
             v-model="del.transferToUserId"
@@ -828,6 +828,9 @@
               [[ t.username ]]<span v-if="t.nickname && t.nickname !== t.username"> ([[ t.nickname ]])</span> — [[ t.role ]]
             </a-select-option>
           </a-select>
+          <div v-if="del.isSubReseller" class="bo-muted" style="margin-top: 10px; font-size: 12px;">
+            Clients, group/inbound accesses, wallet credit, and active holds will be transferred to the selected owner under their wallet rules.
+          </div>
         </div>
         <a-radio-group v-else v-model="del.mode" :style="{ display: 'flex', flexDirection: 'column', gap: '12px' }">
           <a-radio value="keep" :style="{ whiteSpace: 'normal', height: 'auto', lineHeight: '1.4' }">
@@ -959,7 +962,7 @@
       },
       // Cascade-or-keep choice for deleting a reseller that still owns accounts;
       // mode defaults to the non-destructive 'keep'.
-      del: { visible: false, confirmLoading: false, id: 0, username: '', clientCount: 0, mode: 'keep', step: 'choose', transferToUserId: undefined, transferTargets: [], loadingTargets: false },
+      del: { visible: false, confirmLoading: false, id: 0, username: '', clientCount: 0, mode: 'keep', step: 'choose', transferToUserId: undefined, transferTargets: [], loadingTargets: false, isSubReseller: false },
       quotaDash: { loading: false, migrating: false, ownerFilter: undefined, quotas: [], owners: [] },
       quotaCreate: {
         visible: false, saving: false, editingId: 0, state: 'active', ownerUserId: undefined, name: '',
@@ -1637,7 +1640,7 @@
           this.del = {
             visible: true, confirmLoading: false, id: reseller.id,
             username: reseller.username, clientCount: reseller.clientCount, mode: 'keep',
-            step: 'choose', transferToUserId: undefined, transferTargets: [], loadingTargets: false,
+            step: 'choose', transferToUserId: undefined, transferTargets: [], loadingTargets: false, isSubReseller: false,
           };
           return;
         }
@@ -1659,7 +1662,8 @@
       async loadTransferTargets(excludeId) {
         this.del.loadingTargets = true;
         try {
-          const msg = await HttpUtil.get('/panel/resellers/transfer-targets?excludeId=' + Number(excludeId || 0));
+          const base = this.del.isSubReseller ? '/panel/api/wallet/sub-resellers/transfer-targets' : '/panel/resellers/transfer-targets';
+          const msg = await HttpUtil.get(base + '?excludeId=' + Number(excludeId || 0));
           const list = (msg && msg.success && Array.isArray(msg.obj)) ? msg.obj : [];
           this.del.transferTargets = list;
           if (list.length > 0 && !this.del.transferToUserId) {
@@ -1686,35 +1690,45 @@
           const targetLabel = target
             ? (target.username + (target.nickname && target.nickname !== target.username ? ' (' + target.nickname + ')' : '') + ' — ' + target.role)
             : ('#' + targetId);
+          const transferDesc = this.del.isSubReseller
+            ? ('Are you sure you want to transfer all accounts, group accesses, wallet credit, and active holds from ' + this.del.username + ' to ' + targetLabel + '?')
+            : ('Are you sure you want to transfer all ' + this.del.clientCount + ' account(s) from ' + this.del.username + ' to ' + targetLabel + '?');
           this.$confirm({
             title: 'Confirm ownership transfer',
-            content: 'Are you sure you want to transfer all ' + this.del.clientCount + ' account(s) from ' + this.del.username + ' to ' + targetLabel + '?',
+            content: transferDesc,
             class: themeSwitcher.currentTheme,
             okText: '{{ i18n "confirm" }}',
             cancelText: '{{ i18n "cancel" }}',
             onOk: async () => {
               this.del.confirmLoading = true;
-              const msg = await HttpUtil.post('/panel/resellers/del/' + this.del.id, {
-                mode: 'keep',
-                transferToUserId: targetId,
-              });
+              const msg = this.del.isSubReseller
+                ? await this.postJson('/panel/api/wallet/sub-resellers/' + Number(this.del.id) + '/trash', {
+                    refundFreeBalance: false,
+                    transferToUserId: targetId,
+                  })
+                : await HttpUtil.post('/panel/resellers/del/' + this.del.id, {
+                    mode: 'keep',
+                    transferToUserId: targetId,
+                  });
               this.del.confirmLoading = false;
               if (msg && msg.success) {
                 this.del.visible = false;
-                await this.loadResellers();
-                if (this.loadSubResellers) await this.loadSubResellers();
+                await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
               }
             },
           });
           return;
         }
         this.del.confirmLoading = true;
-        const msg = await HttpUtil.post('/panel/resellers/del/' + this.del.id, { mode: this.del.mode });
+        const msg = this.del.isSubReseller
+          ? await this.postJson('/panel/api/wallet/sub-resellers/' + Number(this.del.id) + '/trash', {
+              refundFreeBalance: false,
+            })
+          : await HttpUtil.post('/panel/resellers/del/' + this.del.id, { mode: this.del.mode });
         this.del.confirmLoading = false;
         if (msg && msg.success) {
           this.del.visible = false;
-          await this.loadResellers();
-          if (this.loadSubResellers) await this.loadSubResellers();
+          await Promise.all([this.loadResellers(false), this.loadSubResellers()]);
         }
       },
       async loadSubResellers() {
@@ -2061,7 +2075,19 @@
           this.delReseller(record.legacy);
           return;
         }
-        this.trashSubReseller(record.ownerUserId, record.ownerUsername);
+        this.del = {
+          visible: true,
+          confirmLoading: false,
+          id: Number(record.ownerUserId),
+          username: record.ownerUsername || ('#' + record.ownerUserId),
+          clientCount: Number(record.clientCount) || 0,
+          mode: 'keep',
+          step: 'choose',
+          transferToUserId: undefined,
+          transferTargets: [],
+          loadingTargets: false,
+          isSubReseller: true,
+        };
       },
       async toggleSubResellerFlag(record, field) {
         if (!record || !record.ownerUserId) return;

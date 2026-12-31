@@ -35,6 +35,7 @@ func registerSubResellerRoutes(w *gin.RouterGroup) {
 	v.POST("/:childId/telegram", setSubResellerTelegramHandler)
 	v.POST("/:childId/username", setSubResellerUsernameHandler)
 	v.POST("/:childId/trash", trashSubResellerHandler)
+	v.GET("/transfer-targets", func(c *gin.Context) { (&ResellerController{}).transferTargets(c) })
 	v.GET("/trash", listTrashedSubResellersHandler)
 	v.POST("/trash/:trashId/restore", restoreSubResellerHandler)
 	v.GET("/audit", listSubResellerAuditHandler)
@@ -856,6 +857,7 @@ func transferSubResellerCreditHandler(c *gin.Context) {
 
 type trashSubResellerForm struct {
 	RefundFreeBalance bool   `json:"refundFreeBalance" form:"refundFreeBalance"`
+	TransferToUserID  int    `json:"transferToUserId" form:"transferToUserId"`
 	IdempotencyKey    string `json:"idempotencyKey" form:"idempotencyKey"`
 }
 
@@ -888,6 +890,7 @@ func trashSubResellerHandler(c *gin.Context) {
 		ActorUserID:               caller.Id,
 		ActorIsOwner:              isOwner,
 		RefundFreeBalanceToParent: f.RefundFreeBalance,
+		TransferToUserID:          f.TransferToUserID,
 		IdempotencyKey:            f.IdempotencyKey,
 	})
 	if errors.Is(err, database.ErrSubResellerAccessDenied) {

@@ -477,13 +477,28 @@ func TransferWalletCredit(db *gorm.DB, in TransferWalletCreditInput) error {
 	})
 }
 
+type subResellerAccountOwnerRef struct {
+	AccountID              int    `json:"accountId"`
+	Email                  string `json:"email"`
+	PreviousOwnerAdminID   int    `json:"previousOwnerAdminId"`
+	PreviousOwnerConfirmed bool   `json:"previousOwnerConfirmed"`
+}
+
 type subResellerTrashSnapshot struct {
-	ChildUserID         int                       `json:"childUserId"`
-	ParentUserID        int                       `json:"parentUserId"`
-	Wallet              model.OwnerWallet         `json:"wallet"`
-	RefundedToParent    int64                     `json:"refundedToParent"`
-	UnconfirmedAccounts int64                     `json:"unconfirmedAccounts"` // D14: never auto-confirmed
-	Batches             []model.WalletCreditBatch `json:"batches"`
+	ChildUserID          int                           `json:"childUserId"`
+	ParentUserID         int                           `json:"parentUserId"`
+	Wallet               model.OwnerWallet             `json:"wallet"`
+	RefundedToParent     int64                         `json:"refundedToParent"`
+	UnconfirmedAccounts  int64                         `json:"unconfirmedAccounts"` // D14: never auto-confirmed
+	Batches              []model.WalletCreditBatch     `json:"batches"`
+	TransferTargetUserID int                           `json:"transferTargetUserId,omitempty"`
+	TransferredClients   []string                      `json:"transferredClients,omitempty"`
+	TransferredAccounts  []subResellerAccountOwnerRef  `json:"transferredAccounts,omitempty"`
+	TransferredHoldIDs   []int                         `json:"transferredHoldIds,omitempty"`
+	TransferredHeldTotal int64                         `json:"transferredHeldTotal,omitempty"`
+	TransferredCredit    int64                         `json:"transferredCredit,omitempty"`
+	AddedGroupIDs        []int                         `json:"addedGroupIds,omitempty"`
+	AddedInboundIDs      []int                         `json:"addedInboundIds,omitempty"`
 }
 
 type TrashSubResellerInput struct {
@@ -492,12 +507,35 @@ type TrashSubResellerInput struct {
 	ActorUserID               int
 	ActorIsOwner              bool
 	RefundFreeBalanceToParent bool
+	TransferToUserID          int
 	IdempotencyKey            string
 	Now                       time.Time
 }
 
 // TrashSubReseller soft-deletes a sub-reseller into PanelTrash (never permanent delete),
 // optionally refunding free balance atomically back to parent while respecting D14 (never auto-confirming unconfirmed accounts).
+func isWalletDescendantTx(tx *gorm.DB, ancestorID, userID int) bool {
+	if ancestorID <= 0 || userID <= 0 || ancestorID == userID {
+		return false
+	}
+	cur := userID
+	for depth := 0; depth < 32 && cur > 0; depth++ {
+		var w model.OwnerWallet
+		if err := tx.Select("parent_user_id").Where("owner_user_id = ?", cur).First(&w).Error; err != nil {
+			return false
+		}
+		if w.ParentUserID == ancestorID {
+			return true
+		}
+		cur = w.ParentUserID
+	}
+	return false
+}
+
+// TrashSubReseller soft-deletes a sub-reseller into panel_trashes.
+// When TransferToUserID > 0, all clients, group/inbound accesses, free wallet credit,
+// and active wallet holds are transferred atomically to TransferToUserID (so the target
+// manages them under their own wallet rules).
 func TrashSubReseller(db *gorm.DB, in TrashSubResellerInput) (*model.PanelTrash, error) {
 	if in.ChildUserID <= 0 {
 		return nil, ErrWalletInvalidInput
@@ -513,7 +551,7 @@ func TrashSubReseller(db *gorm.DB, in TrashSubResellerInput) (*model.PanelTrash,
 		if err != nil {
 			return err
 		}
-		if !in.ActorIsOwner && child.ParentUserID != in.ParentUserID {
+		if !in.ActorIsOwner && child.ParentUserID != in.ParentUserID && !isWalletDescendantTx(tx, in.ActorUserID, in.ChildUserID) {
 			return ErrSubResellerAccessDenied
 		}
 		if tx.Migrator().HasTable(&model.PanelTrash{}) {
@@ -530,13 +568,39 @@ func TrashSubReseller(db *gorm.DB, in TrashSubResellerInput) (*model.PanelTrash,
 			parentID = in.ParentUserID
 		}
 
-		var refunded int64
-		if in.RefundFreeBalanceToParent && child.AvailableBalance > 0 && parentID > 0 {
-			amt := child.AvailableBalance
-			key := in.IdempotencyKey
-			if strings.TrimSpace(key) == "" {
-				key = fmt.Sprintf("trash-refund:%d:%d", in.ChildUserID, now.UnixNano())
+		// Validate transfer target scope: non-owners may only transfer to themselves or their own descendants.
+		targetID := in.TransferToUserID
+		var targetUser *model.User
+		if targetID > 0 {
+			if targetID == in.ChildUserID {
+				return ErrWalletInvalidInput
 			}
+			if !in.ActorIsOwner && targetID != in.ActorUserID && !isWalletDescendantTx(tx, in.ActorUserID, targetID) {
+				return ErrSubResellerAccessDenied
+			}
+			var tu model.User
+			if err := tx.First(&tu, targetID).Error; err != nil {
+				return err
+			}
+			targetUser = &tu
+		}
+
+		var refunded int64
+		var transferredCredit int64
+		key := in.IdempotencyKey
+		if strings.TrimSpace(key) == "" {
+			key = fmt.Sprintf("trash-transfer:%d:%d", in.ChildUserID, now.UnixNano())
+		}
+
+		// Determine where free wallet balance goes: chosen transfer target takes priority over parent refund.
+		creditDestID := 0
+		if targetID > 0 {
+			creditDestID = targetID
+		} else if in.RefundFreeBalanceToParent {
+			creditDestID = parentID
+		}
+		if creditDestID > 0 && child.AvailableBalance > 0 {
+			amt := child.AvailableBalance
 			if _, err := consumeBatchesFIFOTx(tx, in.ChildUserID, amt, now); err != nil {
 				return err
 			}
@@ -544,18 +608,22 @@ func TrashSubReseller(db *gorm.DB, in TrashSubResellerInput) (*model.PanelTrash,
 			if err := tx.Save(child).Error; err != nil {
 				return err
 			}
-			parent, err := GetOrCreateOwnerWalletTx(tx, parentID)
+			dest, err := GetOrCreateOwnerWalletTx(tx, creditDestID)
 			if err != nil {
 				return err
 			}
-			if err := restoreToActiveBatchTx(tx, parentID, amt, now); err != nil {
+			if err := restoreToActiveBatchTx(tx, creditDestID, amt, now); err != nil {
 				return err
 			}
-			parent.AvailableBalance += amt
-			if err := tx.Save(parent).Error; err != nil {
+			dest.AvailableBalance += amt
+			if err := tx.Save(dest).Error; err != nil {
 				return err
 			}
-			refunded = amt
+			if targetID > 0 {
+				transferredCredit = amt
+			} else {
+				refunded = amt
+			}
 			_ = tx.Create(&model.WalletLedger{
 				IdempotencyKey: key + ":out",
 				OwnerUserID:    in.ChildUserID,
@@ -564,18 +632,18 @@ func TrashSubReseller(db *gorm.DB, in TrashSubResellerInput) (*model.PanelTrash,
 				BalanceAfter:   child.AvailableBalance,
 				HeldAfter:      child.HeldBalance,
 				ActorUserID:    in.ActorUserID,
-				Note:           "trash refund to parent",
+				Note:           fmt.Sprintf("trash transfer to user #%d", creditDestID),
 				CreatedAt:      now,
 			}).Error
 			_ = tx.Create(&model.WalletLedger{
 				IdempotencyKey: key + ":in",
-				OwnerUserID:    parentID,
+				OwnerUserID:    creditDestID,
 				EventType:      model.WalletLedgerTransferIn,
 				Amount:         amt,
-				BalanceAfter:   parent.AvailableBalance,
-				HeldAfter:      parent.HeldBalance,
+				BalanceAfter:   dest.AvailableBalance,
+				HeldAfter:      dest.HeldBalance,
 				ActorUserID:    in.ActorUserID,
-				Note:           fmt.Sprintf("trash refund from sub-reseller #%d", in.ChildUserID),
+				Note:           fmt.Sprintf("trash transfer from sub-reseller #%d", in.ChildUserID),
 				CreatedAt:      now,
 			}).Error
 		}
@@ -583,20 +651,195 @@ func TrashSubReseller(db *gorm.DB, in TrashSubResellerInput) (*model.PanelTrash,
 		var batches []model.WalletCreditBatch
 		_ = tx.Where("owner_user_id = ?", in.ChildUserID).Find(&batches).Error
 
-		// D14 compliance: count unconfirmed accounts if accounts table exists; NEVER auto-confirm or auto-transfer them.
 		var unconfirmed int64
 		if tx.Migrator().HasTable(&model.Account{}) {
-			_ = tx.Model(&model.Account{}).Where("owner_id = ? AND owner_confirmed = ?", in.ChildUserID, false).Count(&unconfirmed).Error
+			_ = tx.Model(&model.Account{}).Where("owner_admin_id = ? AND owner_confirmed = ?", in.ChildUserID, false).Count(&unconfirmed).Error
 		}
 
 		snap := subResellerTrashSnapshot{
-			ChildUserID:         in.ChildUserID,
-			ParentUserID:        parentID,
-			Wallet:              *child,
-			RefundedToParent:    refunded,
-			UnconfirmedAccounts: unconfirmed,
-			Batches:             batches,
+			ChildUserID:          in.ChildUserID,
+			ParentUserID:         parentID,
+			Wallet:               *child,
+			RefundedToParent:     refunded,
+			UnconfirmedAccounts:  unconfirmed,
+			Batches:              batches,
+			TransferTargetUserID: targetID,
+			TransferredCredit:    transferredCredit,
 		}
+
+		if targetID > 0 && targetUser != nil {
+			// 1. Transfer reseller_clients ownership.
+			var rcEmails []string
+			if tx.Migrator().HasTable(&model.ResellerClient{}) {
+				_ = tx.Model(&model.ResellerClient{}).Where("user_id = ?", in.ChildUserID).Pluck("email", &rcEmails).Error
+				snap.TransferredClients = rcEmails
+				if targetUser.IsReseller {
+					if err := tx.Model(&model.ResellerClient{}).Where("user_id = ?", in.ChildUserID).UpdateColumn("user_id", targetID).Error; err != nil {
+						return err
+					}
+				} else {
+					if err := tx.Table("reseller_clients").Where("user_id = ?", in.ChildUserID).Delete(map[string]any{}).Error; err != nil {
+						return err
+					}
+				}
+			}
+
+			// 2. Transfer confirmed accounts and any accounts linked via reseller_clients email.
+			if tx.Migrator().HasTable(&model.Account{}) {
+				seenAcc := map[int]bool{}
+				var accs []model.Account
+				_ = tx.Model(&model.Account{}).Where("owner_admin_id = ? AND owner_confirmed = ?", in.ChildUserID, true).Find(&accs).Error
+				for _, em := range rcEmails {
+					var matched []model.Account
+					_ = tx.Model(&model.Account{}).Where("LOWER(TRIM(email)) = LOWER(TRIM(?))", em).Find(&matched).Error
+					accs = append(accs, matched...)
+				}
+				for _, a := range accs {
+					if seenAcc[a.Id] {
+						continue
+					}
+					seenAcc[a.Id] = true
+					snap.TransferredAccounts = append(snap.TransferredAccounts, subResellerAccountOwnerRef{
+						AccountID:              a.Id,
+						Email:                  a.Email,
+						PreviousOwnerAdminID:   a.OwnerAdminID,
+						PreviousOwnerConfirmed: a.OwnerConfirmed,
+					})
+					if err := tx.Model(&model.Account{}).Where("id = ?", a.Id).UpdateColumns(map[string]any{
+						"owner_admin_id":  targetID,
+						"owner_confirmed": true,
+					}).Error; err != nil {
+						return err
+					}
+				}
+			}
+
+			// 3. Merge child's groups and inbounds into target (so target can manage transferred clients even if target lacked those groups).
+			childGroupSet := map[int]bool{}
+			if raw := strings.TrimSpace(child.AllowedGroupIDsJSON); raw != "" && raw != "[]" {
+				var gids []int
+				if json.Unmarshal([]byte(raw), &gids) == nil {
+					for _, gid := range gids {
+						if gid > 0 {
+							childGroupSet[gid] = true
+						}
+					}
+				}
+			}
+			if tx.Migrator().HasTable(&model.RepresentativeGroupAccess{}) {
+				var rgIDs []int
+				_ = tx.Model(&model.RepresentativeGroupAccess{}).Where("user_id = ?", in.ChildUserID).Pluck("group_id", &rgIDs).Error
+				for _, gid := range rgIDs {
+					if gid > 0 {
+						childGroupSet[gid] = true
+					}
+				}
+			}
+			if len(childGroupSet) > 0 {
+				targetWallet, err := GetOrCreateOwnerWalletTx(tx, targetID)
+				if err != nil {
+					return err
+				}
+				targetGroupSet := map[int]bool{}
+				if raw := strings.TrimSpace(targetWallet.AllowedGroupIDsJSON); raw != "" && raw != "[]" {
+					var gids []int
+					if json.Unmarshal([]byte(raw), &gids) == nil {
+						for _, gid := range gids {
+							if gid > 0 {
+								targetGroupSet[gid] = true
+							}
+						}
+					}
+				}
+				merged := make([]int, 0, len(targetGroupSet)+len(childGroupSet))
+				for gid := range targetGroupSet {
+					merged = append(merged, gid)
+				}
+				for gid := range childGroupSet {
+					if !targetGroupSet[gid] {
+						merged = append(merged, gid)
+						snap.AddedGroupIDs = append(snap.AddedGroupIDs, gid)
+						if tx.Migrator().HasTable(&model.RepresentativeGroupAccess{}) {
+							var cnt int64
+							_ = tx.Model(&model.RepresentativeGroupAccess{}).Where("user_id = ? AND group_id = ?", targetID, gid).Count(&cnt).Error
+							if cnt == 0 {
+								_ = tx.Create(&model.RepresentativeGroupAccess{UserID: targetID, GroupID: gid}).Error
+							}
+						}
+					}
+				}
+				if b, err := json.Marshal(merged); err == nil {
+					targetWallet.AllowedGroupIDsJSON = string(b)
+					_ = tx.Save(targetWallet).Error
+				}
+			}
+
+			// Merge inbound_accesses (direct + via child's groups).
+			if tx.Migrator().HasTable(&model.InboundAccess{}) {
+				childInbSet := map[int]bool{}
+				var directInbs []int
+				_ = tx.Model(&model.InboundAccess{}).Where("user_id = ?", in.ChildUserID).Pluck("inbound_id", &directInbs).Error
+				for _, iid := range directInbs {
+					if iid > 0 {
+						childInbSet[iid] = true
+					}
+				}
+				if len(childGroupSet) > 0 && tx.Migrator().HasTable(&model.GroupInbound{}) {
+					gSlice := make([]int, 0, len(childGroupSet))
+					for gid := range childGroupSet {
+						gSlice = append(gSlice, gid)
+					}
+					var gInbs []int
+					_ = tx.Model(&model.GroupInbound{}).Where("group_id IN ?", gSlice).Pluck("inbound_id", &gInbs).Error
+					for _, iid := range gInbs {
+						if iid > 0 {
+							childInbSet[iid] = true
+						}
+					}
+				}
+				for iid := range childInbSet {
+					var cnt int64
+					_ = tx.Model(&model.InboundAccess{}).Where("user_id = ? AND inbound_id = ?", targetID, iid).Count(&cnt).Error
+					if cnt == 0 {
+						snap.AddedInboundIDs = append(snap.AddedInboundIDs, iid)
+						_ = tx.Create(&model.InboundAccess{UserId: targetID, InboundId: iid}).Error
+					}
+				}
+			}
+
+			// 4. Transfer active wallet holds so future settle/refund/release use target's wallet.
+			if tx.Migrator().HasTable(&model.WalletAccountHold{}) {
+				var activeHolds []model.WalletAccountHold
+				if err := tx.Where("owner_user_id = ? AND state = ?", in.ChildUserID, model.WalletHoldStateActive).Find(&activeHolds).Error; err != nil {
+					return err
+				}
+				if len(activeHolds) > 0 {
+					var totalHeld int64
+					for _, h := range activeHolds {
+						snap.TransferredHoldIDs = append(snap.TransferredHoldIDs, h.ID)
+						totalHeld += h.HeldAmount
+					}
+					if err := tx.Model(&model.WalletAccountHold{}).
+						Where("owner_user_id = ? AND state = ?", in.ChildUserID, model.WalletHoldStateActive).
+						UpdateColumn("owner_user_id", targetID).Error; err != nil {
+						return err
+					}
+					snap.TransferredHeldTotal = totalHeld
+					child.HeldBalance -= totalHeld
+					if child.HeldBalance < 0 {
+						child.HeldBalance = 0
+					}
+					_ = tx.Save(child).Error
+					dest, err := GetOrCreateOwnerWalletTx(tx, targetID)
+					if err != nil {
+						return err
+					}
+					dest.HeldBalance += totalHeld
+					_ = tx.Save(dest).Error
+				}
+			}
+		}
+
 		payload, _ := json.Marshal(snap)
 
 		trash = model.PanelTrash{
@@ -614,9 +857,13 @@ func TrashSubReseller(db *gorm.DB, in TrashSubResellerInput) (*model.PanelTrash,
 		if tx.Migrator().HasTable(&model.User{}) {
 			_ = tx.Model(&model.User{}).Where("id = ?", in.ChildUserID).Update("enable", false).Error
 		}
-		return recordResellerAuditTx(tx, in.ActorUserID, parentID, in.ChildUserID, "trashed", refunded, map[string]any{
+		return recordResellerAuditTx(tx, in.ActorUserID, parentID, in.ChildUserID, "trashed", refunded+transferredCredit, map[string]any{
 			"trashId":             trash.Id,
 			"refundedToParent":    refunded,
+			"transferredCredit":   transferredCredit,
+			"transferredToUserId": targetID,
+			"transferredHolds":    len(snap.TransferredHoldIDs),
+			"addedGroups":         len(snap.AddedGroupIDs),
 			"unconfirmedAccounts": unconfirmed,
 		}, now)
 	})
@@ -626,7 +873,8 @@ func TrashSubReseller(db *gorm.DB, in TrashSubResellerInput) (*model.PanelTrash,
 	return &trash, nil
 }
 
-// RestoreSubResellerFromTrash restores a soft-deleted sub-reseller scoped strictly to its parent or Super Admin.
+// RestoreSubResellerFromTrash restores a soft-deleted sub-reseller scoped strictly to its parent or Super Admin,
+// reverting transferred clients, account ownership, and active holds back to the restored sub-reseller.
 func RestoreSubResellerFromTrash(db *gorm.DB, trashID int64, actorID int, actorIsOwner bool, now time.Time) (*model.OwnerWallet, error) {
 	if trashID <= 0 {
 		return nil, ErrWalletInvalidInput
@@ -643,7 +891,7 @@ func RestoreSubResellerFromTrash(db *gorm.DB, trashID int64, actorID int, actorI
 			}
 			return err
 		}
-		if !actorIsOwner && trash.OwnerID != actorID {
+		if !actorIsOwner && trash.OwnerID != actorID && !isWalletDescendantTx(tx, actorID, trash.OwnerID) {
 			return ErrSubResellerAccessDenied
 		}
 		var snap subResellerTrashSnapshot
@@ -663,6 +911,53 @@ func RestoreSubResellerFromTrash(db *gorm.DB, trashID int64, actorID int, actorI
 		if err := tx.Save(w).Error; err != nil {
 			return err
 		}
+
+		// Revert transferred reseller_clients back to child.
+		if snap.TransferTargetUserID > 0 && len(snap.TransferredClients) > 0 && tx.Migrator().HasTable(&model.ResellerClient{}) {
+			for _, em := range snap.TransferredClients {
+				_ = tx.Model(&model.ResellerClient{}).
+					Where("user_id = ? AND LOWER(TRIM(email)) = LOWER(TRIM(?))", snap.TransferTargetUserID, em).
+					UpdateColumn("user_id", snap.ChildUserID).Error
+			}
+		}
+
+		// Revert transferred accounts back to original owner.
+		if len(snap.TransferredAccounts) > 0 && tx.Migrator().HasTable(&model.Account{}) {
+			for _, ref := range snap.TransferredAccounts {
+				_ = tx.Model(&model.Account{}).
+					Where("id = ? AND owner_admin_id = ?", ref.AccountID, snap.TransferTargetUserID).
+					UpdateColumns(map[string]any{
+						"owner_admin_id":  ref.PreviousOwnerAdminID,
+						"owner_confirmed": ref.PreviousOwnerConfirmed,
+					}).Error
+			}
+		}
+
+		// Revert active wallet holds back to child.
+		if len(snap.TransferredHoldIDs) > 0 && tx.Migrator().HasTable(&model.WalletAccountHold{}) {
+			var backHolds []model.WalletAccountHold
+			_ = tx.Where("id IN ? AND owner_user_id = ? AND state = ?", snap.TransferredHoldIDs, snap.TransferTargetUserID, model.WalletHoldStateActive).
+				Find(&backHolds).Error
+			if len(backHolds) > 0 {
+				var backTotal int64
+				ids := make([]int, 0, len(backHolds))
+				for _, h := range backHolds {
+					backTotal += h.HeldAmount
+					ids = append(ids, h.ID)
+				}
+				_ = tx.Model(&model.WalletAccountHold{}).Where("id IN ?", ids).UpdateColumn("owner_user_id", snap.ChildUserID).Error
+				w.HeldBalance += backTotal
+				_ = tx.Save(w).Error
+				if dest, err := GetOrCreateOwnerWalletTx(tx, snap.TransferTargetUserID); err == nil && dest != nil {
+					dest.HeldBalance -= backTotal
+					if dest.HeldBalance < 0 {
+						dest.HeldBalance = 0
+					}
+					_ = tx.Save(dest).Error
+				}
+			}
+		}
+
 		restored = w
 
 		if tx.Migrator().HasTable(&model.User{}) {

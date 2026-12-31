@@ -247,71 +247,141 @@ func (a *ResellerController) transferTargets(c *gin.Context) {
 	out := make([]targetItem, 0)
 	seen := map[int]bool{}
 	db := database.GetDB()
-	if db != nil && caller != nil && (caller.IsPanelOwner || caller.IsSuperAdmin) {
-		var owners []model.User
-		if err := db.Where("is_panel_owner = ? AND enable = ?", true, true).Order("id ASC").Find(&owners).Error; err == nil {
-			for _, u := range owners {
-				if u.Id == excludeID || seen[u.Id] {
+	isOwnerOrSuper := caller != nil && (caller.IsPanelOwner || caller.IsSuperAdmin)
+	if isOwnerOrSuper {
+		if db != nil {
+			var owners []model.User
+			if err := db.Where("is_panel_owner = ? AND enable = ?", true, true).Order("id ASC").Find(&owners).Error; err == nil {
+				for _, u := range owners {
+					if u.Id == excludeID || seen[u.Id] {
+						continue
+					}
+					seen[u.Id] = true
+					out = append(out, targetItem{
+						ID:           u.Id,
+						Username:     u.Username,
+						Nickname:     u.Nickname,
+						IsPanelOwner: true,
+						Role:         "Panel owner",
+					})
+				}
+			}
+		}
+		resellers, err := a.resellerService.GetResellers(caller)
+		if err == nil {
+			for _, r := range resellers {
+				if r.Id == excludeID || seen[r.Id] {
 					continue
 				}
-				seen[u.Id] = true
+				seen[r.Id] = true
 				out = append(out, targetItem{
-					ID:           u.Id,
-					Username:     u.Username,
-					Nickname:     u.Nickname,
-					IsPanelOwner: true,
-					Role:         "Panel owner",
+					ID:       r.Id,
+					Username: r.Username,
+					Nickname: r.Nickname,
+					Role:     "Reseller",
 				})
 			}
 		}
-	}
-	resellers, err := a.resellerService.GetResellers(caller)
-	if err == nil {
-		for _, r := range resellers {
-			if r.Id == excludeID || seen[r.Id] {
-				continue
-			}
-			seen[r.Id] = true
-			role := "Reseller"
-			out = append(out, targetItem{
-				ID:       r.Id,
-				Username: r.Username,
-				Nickname: r.Nickname,
-				Role:     role,
-			})
-		}
-	}
-	if db != nil && db.Migrator().HasTable(&model.OwnerWallet{}) {
-		var wallets []model.OwnerWallet
-		q := db.Model(&model.OwnerWallet{})
-		if caller != nil && !caller.IsPanelOwner && !caller.IsSuperAdmin {
-			q = q.Where("parent_user_id = ?", caller.Id)
-		}
-		if err := q.Order("owner_user_id ASC").Find(&wallets).Error; err == nil {
-			ids := make([]int, 0, len(wallets))
-			for _, w := range wallets {
-				if w.OwnerUserID != excludeID && !seen[w.OwnerUserID] {
-					ids = append(ids, w.OwnerUserID)
+		if db != nil && db.Migrator().HasTable(&model.OwnerWallet{}) {
+			var wallets []model.OwnerWallet
+			if err := db.Model(&model.OwnerWallet{}).Order("owner_user_id ASC").Find(&wallets).Error; err == nil {
+				ids := make([]int, 0, len(wallets))
+				for _, w := range wallets {
+					if w.OwnerUserID != excludeID && !seen[w.OwnerUserID] {
+						ids = append(ids, w.OwnerUserID)
+					}
+				}
+				if len(ids) > 0 {
+					var users []model.User
+					if err := db.Where("id IN ?", ids).Order("id ASC").Find(&users).Error; err == nil {
+						for _, u := range users {
+							if u.Id == excludeID || seen[u.Id] {
+								continue
+							}
+							seen[u.Id] = true
+							role := "Sub-reseller"
+							if u.IsPanelOwner {
+								role = "Panel owner"
+							}
+							out = append(out, targetItem{
+								ID:           u.Id,
+								Username:     u.Username,
+								Nickname:     u.Nickname,
+								IsPanelOwner: u.IsPanelOwner,
+								Role:         role,
+							})
+						}
+					}
 				}
 			}
-			if len(ids) > 0 {
+		}
+		jsonObj(c, out, nil)
+		return
+	}
+
+	// Non-owner rule: may ONLY transfer to themselves or descendants in their own branch.
+	if caller != nil && caller.Id != excludeID && !seen[caller.Id] {
+		seen[caller.Id] = true
+		out = append(out, targetItem{
+			ID:           caller.Id,
+			Username:     caller.Username,
+			Nickname:     caller.Nickname,
+			IsPanelOwner: caller.IsPanelOwner,
+			Role:         "You",
+		})
+	}
+	if db != nil && caller != nil && db.Migrator().HasTable(&model.OwnerWallet{}) {
+		var allWallets []model.OwnerWallet
+		if err := db.Select("owner_user_id, parent_user_id").Find(&allWallets).Error; err == nil {
+			childrenByParent := map[int][]int{}
+			for _, w := range allWallets {
+				if w.ParentUserID > 0 {
+					childrenByParent[w.ParentUserID] = append(childrenByParent[w.ParentUserID], w.OwnerUserID)
+				}
+			}
+			// BFS walk of caller's own branch.
+			trashedIDs := map[int]bool{}
+			if db.Migrator().HasTable(&model.PanelTrash{}) {
+				var tNames []string
+				_ = db.Model(&model.PanelTrash{}).Where("kind = ?", model.TrashKindSubReseller).Pluck("name", &tNames).Error
+				for _, tn := range tNames {
+					if strings.HasPrefix(tn, "sub-reseller-") {
+						if tid, pErr := strconv.Atoi(strings.TrimPrefix(tn, "sub-reseller-")); pErr == nil && tid > 0 {
+							trashedIDs[tid] = true
+						}
+					}
+				}
+			}
+			queue := []int{caller.Id}
+			visited := map[int]bool{caller.Id: true}
+			descIDs := []int{}
+			for len(queue) > 0 {
+				cur := queue[0]
+				queue = queue[1:]
+				for _, ch := range childrenByParent[cur] {
+					if visited[ch] {
+						continue
+					}
+					visited[ch] = true
+					queue = append(queue, ch)
+					if ch != excludeID && !trashedIDs[ch] && !seen[ch] {
+						descIDs = append(descIDs, ch)
+					}
+				}
+			}
+			if len(descIDs) > 0 {
 				var users []model.User
-				if err := db.Where("id IN ?", ids).Order("id ASC").Find(&users).Error; err == nil {
+				if err := db.Where("id IN ? AND enable = ?", descIDs, true).Order("id ASC").Find(&users).Error; err == nil {
 					for _, u := range users {
 						if u.Id == excludeID || seen[u.Id] {
 							continue
 						}
 						seen[u.Id] = true
-						role := "Sub-reseller"
-						if u.IsPanelOwner {
-							role = "Panel owner"
-						}
 						out = append(out, targetItem{
-							ID:           u.Id,
-							Username:     u.Username,
-							Nickname:     u.Nickname,
-							IsPanelOwner: u.IsPanelOwner,
-							Role:         role,
+							ID:       u.Id,
+							Username: u.Username,
+							Nickname: u.Nickname,
+							Role:     "Sub-reseller",
 						})
 					}
 				}
