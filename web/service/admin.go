@@ -184,6 +184,17 @@ func (s *AdminService) usernameTaken(db *gorm.DB, username string, exceptId int)
 			return true, nil
 		}
 	}
+	if db.Migrator().HasTable(&model.PanelTrash{}) {
+		var trashedNames []string
+		if err := db.Model(&model.PanelTrash{}).Where("kind = ?", TrashManager).Pluck("name", &trashedNames).Error; err != nil {
+			return false, err
+		}
+		for _, name := range trashedNames {
+			if strings.ToLower(normalizeUsername(name)) == key {
+				return true, nil
+			}
+		}
+	}
 	return false, nil
 }
 

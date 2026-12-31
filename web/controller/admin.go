@@ -216,13 +216,25 @@ func (a *AdminController) del(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.admins.del"), errSelfDelete)
 		return
 	}
-	if user := session.GetLoginUser(c); user != nil && user.IsPanelOwner && c.PostForm("mode") == "trash" {
-		ids, _, err := (service.TrashService{}).DeleteManager(user, id, false, service.DeleteModeCascade)
-		if err == nil && len(ids) != 0 {
-			(&InboundController{}).reconcileForInbounds(ids, true)
+	if user := session.GetLoginUser(c); user != nil && user.IsPanelOwner {
+		mode := c.PostForm("mode")
+		if mode == "keep" {
+			transferID, _ := strconv.Atoi(c.PostForm("transferToUserId"))
+			ids, _, err := (service.TrashService{}).DeleteManagerWithTransfer(user, id, false, service.DeleteModeKeep, transferID)
+			if err == nil && len(ids) != 0 {
+				(&InboundController{}).reconcileForInbounds(ids, true)
+			}
+			jsonMsg(c, I18nWeb(c, "pages.admins.del"), err)
+			return
 		}
-		jsonMsg(c, I18nWeb(c, "pages.admins.del"), err)
-		return
+		if mode == "trash" || mode == "cascade" {
+			ids, _, err := (service.TrashService{}).DeleteManager(user, id, false, service.DeleteModeCascade)
+			if err == nil && len(ids) != 0 {
+				(&InboundController{}).reconcileForInbounds(ids, true)
+			}
+			jsonMsg(c, I18nWeb(c, "pages.admins.del"), err)
+			return
+		}
 	}
 	if err := a.adminService.DeleteAdmin(id); err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.admins.del"), err)

@@ -477,6 +477,19 @@ func createSubResellerHandler(c *gin.Context) {
 			jsonObj(c, nil, errors.New("تو سرور همچین اسمی وجود داره (This username already exists on the server)"))
 			return
 		}
+		if db.Migrator().HasTable(&model.PanelTrash{}) {
+			var trashedCount int64
+			if err := db.Model(&model.PanelTrash{}).
+				Where("kind = ? AND LOWER(TRIM(name)) = LOWER(TRIM(?))", service.TrashManager, newUsername).
+				Count(&trashedCount).Error; err != nil {
+				jsonObj(c, nil, err)
+				return
+			}
+			if trashedCount > 0 {
+				jsonObj(c, nil, errors.New("این نام کاربری از قبل در سطل زباله وجود دارد (This username already exists in the recycle bin)"))
+				return
+			}
+		}
 		pwHash, err := crypto.HashPasswordAsBcrypt(f.NewPassword)
 		if err != nil {
 			jsonObj(c, nil, err)

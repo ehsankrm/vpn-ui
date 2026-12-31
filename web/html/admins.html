@@ -228,6 +228,44 @@
                   </div>
                 </div>
               </a-modal>
+              <a-modal id="delete-admin-modal"
+                :title="'{{ i18n "pages.admins.del" }}: ' + delAdminModal.username"
+                :visible="delAdminModal.visible"
+                :confirm-loading="delAdminModal.confirmLoading"
+                :ok-text="'{{ i18n "delete" }}'"
+                cancel-text='{{ i18n "cancel" }}'
+                :ok-button-props="{ props: { type: 'danger' } }"
+                :class="themeSwitcher.currentTheme"
+                @ok="submitAdminDelete"
+                @cancel="delAdminModal.visible = false">
+                <div v-if="delAdminModal.step === 'transfer'">
+                  <div style="margin-bottom: 10px; font-weight: 500;">
+                    Select the new owner for accounts from <b>[[ delAdminModal.username ]]</b>:
+                  </div>
+                  <a-select
+                    v-model="delAdminModal.transferToUserId"
+                    show-search
+                    option-filter-prop="children"
+                    :loading="delAdminModal.loadingTargets"
+                    placeholder="Select owner / reseller / sub-reseller"
+                    style="width: 100%;"
+                    :dropdown-class-name="themeSwitcher.currentTheme">
+                    <a-select-option v-for="t in delAdminModal.transferTargets" :key="'adel-target-' + t.id" :value="t.id">
+                      [[ t.username ]]<span v-if="t.nickname && t.nickname !== t.username"> ([[ t.nickname ]])</span> — [[ t.role ]]
+                    </a-select-option>
+                  </a-select>
+                </div>
+                <a-radio-group v-else v-model="delAdminModal.mode" :style="{ display: 'flex', flexDirection: 'column', gap: '12px' }">
+                  <a-radio value="keep" :style="{ whiteSpace: 'normal', height: 'auto', lineHeight: '1.4' }">
+                    <span :style="{ fontWeight: 600 }">{{ i18n "pages.resellers.deleteKeep" }}</span>
+                    <div class="bo-muted" :style="{ marginLeft: '24px' }">{{ i18n "pages.resellers.deleteKeepDesc" }}</div>
+                  </a-radio>
+                  <a-radio value="trash" :style="{ whiteSpace: 'normal', height: 'auto', lineHeight: '1.4' }">
+                    <span :style="{ fontWeight: 600, color: 'var(--error)' }">{{ i18n "pages.resellers.deleteCascade" }}</span>
+                    <div class="bo-muted" :style="{ marginLeft: '24px' }">{{ i18n "pages.activity.trashManagerPrompt" }}</div>
+                  </a-radio>
+                </a-radio-group>
+              </a-modal>
             </a-col>
           </a-row>
         </transition>
@@ -255,6 +293,17 @@
     mixins: [MediaQueryMixin],
     el: '#app',
     data: {
+      delAdminModal: {
+        visible: false,
+        confirmLoading: false,
+        id: 0,
+        username: '',
+        mode: 'keep',
+        step: 'choose',
+        transferToUserId: undefined,
+        transferTargets: [],
+        loadingTargets: false,
+      },
       themeSwitcher,
       pageTitle: '{{ i18n "menu.admins"}}',
       pageClass: '',
@@ -542,17 +591,90 @@
         });
       },
       delAdmin(admin) {
+        if (this.isPanelOwner) {
+          this.delAdminModal = {
+            visible: true,
+            confirmLoading: false,
+            id: admin.id,
+            username: admin.username,
+            mode: 'keep',
+            step: 'choose',
+            transferToUserId: undefined,
+            transferTargets: [],
+            loadingTargets: false,
+          };
+          return;
+        }
         this.$confirm({
           title: '{{ i18n "pages.admins.del" }}' + ': ' + admin.username,
-          content: this.isPanelOwner ? '{{ i18n "pages.activity.trashManagerPrompt" }}' : '{{ i18n "pages.admins.deleteConfirm" }}',
+          content: '{{ i18n "pages.admins.deleteConfirm" }}',
           class: themeSwitcher.currentTheme,
           okText: '{{ i18n "delete" }}',
           cancelText: '{{ i18n "cancel" }}',
           onOk: async () => {
-            const msg = await HttpUtil.post('/panel/admins/del/' + admin.id, this.isPanelOwner ? { mode: 'trash' } : {});
+            const msg = await HttpUtil.post('/panel/admins/del/' + admin.id, {});
             if (msg && msg.success) await this.loadAdmins();
           },
         });
+      },
+      async loadAdminTransferTargets(excludeId) {
+        this.delAdminModal.loadingTargets = true;
+        try {
+          const msg = await HttpUtil.get('/panel/resellers/transfer-targets?excludeId=' + Number(excludeId || 0));
+          const list = (msg && msg.success && Array.isArray(msg.obj)) ? msg.obj : [];
+          this.delAdminModal.transferTargets = list;
+          if (list.length > 0 && !this.delAdminModal.transferToUserId) {
+            const owner = list.find(t => t.isPanelOwner);
+            this.delAdminModal.transferToUserId = owner ? owner.id : list[0].id;
+          }
+        } finally {
+          this.delAdminModal.loadingTargets = false;
+        }
+      },
+      async submitAdminDelete() {
+        if (this.delAdminModal.mode === 'keep' && this.delAdminModal.step === 'choose') {
+          this.delAdminModal.step = 'transfer';
+          await this.loadAdminTransferTargets(this.delAdminModal.id);
+          return;
+        }
+        if (this.delAdminModal.mode === 'keep' && this.delAdminModal.step === 'transfer') {
+          const targetId = Number(this.delAdminModal.transferToUserId || 0);
+          if (!targetId) {
+            this.$message.warning('Please select a target owner.');
+            return;
+          }
+          const target = this.delAdminModal.transferTargets.find(t => Number(t.id) === targetId);
+          const targetLabel = target
+            ? (target.username + (target.nickname && target.nickname !== target.username ? ' (' + target.nickname + ')' : '') + ' — ' + target.role)
+            : ('#' + targetId);
+          this.$confirm({
+            title: 'Confirm ownership transfer',
+            content: 'Are you sure you want to transfer all accounts from ' + this.delAdminModal.username + ' to ' + targetLabel + '?',
+            class: themeSwitcher.currentTheme,
+            okText: '{{ i18n "confirm" }}',
+            cancelText: '{{ i18n "cancel" }}',
+            onOk: async () => {
+              this.delAdminModal.confirmLoading = true;
+              const msg = await HttpUtil.post('/panel/admins/del/' + this.delAdminModal.id, {
+                mode: 'keep',
+                transferToUserId: targetId,
+              });
+              this.delAdminModal.confirmLoading = false;
+              if (msg && msg.success) {
+                this.delAdminModal.visible = false;
+                await this.loadAdmins();
+              }
+            },
+          });
+          return;
+        }
+        this.delAdminModal.confirmLoading = true;
+        const msg = await HttpUtil.post('/panel/admins/del/' + this.delAdminModal.id, { mode: 'trash' });
+        this.delAdminModal.confirmLoading = false;
+        if (msg && msg.success) {
+          this.delAdminModal.visible = false;
+          await this.loadAdmins();
+        }
       },
     },
     async mounted() {
