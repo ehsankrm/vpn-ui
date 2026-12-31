@@ -1772,6 +1772,7 @@
         const row = (this.subResellers || []).find(x => Number(x.ownerUserId) === numId);
         const legacy = (this.resellers || []).find(x => Number(x.id) === numId);
         if (!row && !legacy) {
+          this.subCreateForm.groupIds = [];
           this.subCreateForm.allowOverview = false;
           this.subCreateForm.allowActivity = false;
           this.subCreateForm.allowClientActivity = false;
@@ -1782,6 +1783,10 @@
           this.subCreateForm.telegramAllowed = false;
           return;
         }
+        const srGroups = row && Array.isArray(row.allowedGroupIds) ? row.allowedGroupIds.map(Number) : [];
+        const legGroups = legacy && Array.isArray(legacy.groupIds) ? legacy.groupIds.map(Number) : [];
+        const validIds = new Set((this.allGroups || []).map(g => Number(g.id)));
+        this.subCreateForm.groupIds = (srGroups.length > 0 ? srGroups : legGroups).filter(id => !validIds.size || validIds.has(id));
         this.subCreateForm.allowOverview = !!((row && row.allowOverview) || (legacy && legacy.allowOverview));
         this.subCreateForm.allowActivity = !!((row && row.allowActivity) || (legacy && legacy.allowActivity));
         this.subCreateForm.allowClientActivity = !!((row && row.allowClientActivity) || (legacy && legacy.allowClientActivity));
