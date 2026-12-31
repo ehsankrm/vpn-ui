@@ -2124,6 +2124,11 @@ required = "Your administrator requires two-factor authentication. Set it up bef
 requireTwoFactor = "Require two-factor authentication"
 requireDesc = "The representative must set up their own authenticator before using the panel. Removing this requirement keeps any existing two-factor authentication enabled."
 pending = "Awaiting setup"
+setupGuideTitle = "How to set up two-factor authentication (2FA)"
+setupGuideStep1 = "Install an authenticator app on your phone (Google Authenticator, Authy, Microsoft Authenticator, or 2FAS)."
+setupGuideStep2 = "Turn on the \"Two-factor authentication\" switch below."
+setupGuideStep3 = "Scan the displayed QR code with your app, or enter the setup key manually."
+setupGuideStep4 = "Enter the 6-digit code shown in the app and confirm. You will be redirected to the panel automatically."
 
 [pages.groups]
 title = "Groups"

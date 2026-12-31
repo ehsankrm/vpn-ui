@@ -2120,6 +2120,11 @@ required = "O administrador exige autenticação de dois fatores. Configure ante
 requireTwoFactor = "Exigir autenticação de dois fatores"
 requireDesc = "O representante deve configurar seu próprio autenticador antes de usar o painel. Remover essa exigência mantém ativa a autenticação já configurada."
 pending = "Aguardando configuração"
+setupGuideTitle = "Como configurar a autenticação de dois fatores (2FA)"
+setupGuideStep1 = "Instale um aplicativo autenticador no celular (Google Authenticator, Authy, Microsoft Authenticator ou 2FAS)."
+setupGuideStep2 = "Ative a chave de «Autenticação de dois fatores» abaixo."
+setupGuideStep3 = "Escaneie o QR code exibido no aplicativo ou digite a chave de configuração manualmente."
+setupGuideStep4 = "Digite o código de 6 dígitos do aplicativo e confirme. Você será redirecionado ao painel automaticamente."
 
 [pages.groups]
 title = "Grupos"

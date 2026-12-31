@@ -2120,6 +2120,11 @@ required = "管理員要求啟用雙重驗證。請在使用面板前完成設�
 requireTwoFactor = "強制啟用雙重驗證"
 requireDesc = "代理必須在使用面板前設定自己的驗證器。取消此要求不會關閉已啟用的雙重驗證。"
 pending = "等待設定"
+setupGuideTitle = "如何設定雙因素驗證 (2FA)"
+setupGuideStep1 = "在手機上安裝驗證器應用程式（Google Authenticator、Authy、Microsoft Authenticator 或 2FAS）。"
+setupGuideStep2 = "開啟下方的「雙因素驗證」開關。"
+setupGuideStep3 = "使用驗證器掃描顯示的 QR Code，或手動輸入金鑰。"
+setupGuideStep4 = "輸入應用程式顯示的 6 位數驗證碼並確認，完成後將自動跳轉回面板。"
 
 [pages.groups]
 title = "群組"

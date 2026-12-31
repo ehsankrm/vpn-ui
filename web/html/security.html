@@ -34,8 +34,19 @@
 </a-card>
 {{ else }}
 <a-card title='{{ i18n "pages.accountSecurity.title" }}' :style="{ maxWidth: '720px', margin: '0 auto' }">
-  <a-alert v-if="required && !enabled" type="warning" show-icon :style="{ marginBottom: '24px' }"
+  <a-alert v-if="required && !enabled" type="warning" show-icon :style="{ marginBottom: '16px' }"
     message='{{ i18n "pages.accountSecurity.required" }}'></a-alert>
+  <a-collapse v-if="required && !enabled" v-model="twoFactorGuideOpen" :bordered="false"
+    :style="{ marginBottom: '20px', borderRadius: '8px', border: '1px solid rgba(58, 211, 186, 0.35)', background: 'rgba(15, 23, 42, 0.55)' }">
+    <a-collapse-panel key="guide" header='{{ i18n "pages.accountSecurity.setupGuideTitle" }}'>
+      <ol :style="{ margin: '0', paddingInlineStart: '20px', lineHeight: '1.9', fontSize: '13px' }">
+        <li>{{ i18n "pages.accountSecurity.setupGuideStep1" }}</li>
+        <li>{{ i18n "pages.accountSecurity.setupGuideStep2" }}</li>
+        <li>{{ i18n "pages.accountSecurity.setupGuideStep3" }}</li>
+        <li>{{ i18n "pages.accountSecurity.setupGuideStep4" }}</li>
+      </ol>
+    </a-collapse-panel>
+  </a-collapse>
   <a-alert v-else-if="required" type="info" show-icon :style="{ marginBottom: '24px' }"
     message='{{ i18n "pages.accountSecurity.requireTwoFactor" }}'></a-alert>
   <p>{{ i18n "pages.settings.security.twoFactorEnableDesc" }}</p>
@@ -102,6 +113,7 @@
       enabled: {{ .two_factor }},
       oldPassword: '', newPassword: '', code: '', changingPassword: false,
       required: {{ .two_factor_required }},
+      twoFactorGuideOpen: ['guide'],
       telegramManager: {},
       telegramBrandDraft: {},
       telegramBrandLoaded: false,

@@ -2121,6 +2121,11 @@ required = "El administrador exige autenticación de dos factores. Configúrala 
 requireTwoFactor = "Exigir autenticación de dos factores"
 requireDesc = "El representante debe configurar su propio autenticador antes de usar el panel. Quitar este requisito mantiene activa la autenticación ya configurada."
 pending = "Pendiente de configuración"
+setupGuideTitle = "Cómo configurar la autenticación en dos pasos (2FA)"
+setupGuideStep1 = "Instala una app de autenticación en tu teléfono (Google Authenticator, Authy, Microsoft Authenticator o 2FAS)."
+setupGuideStep2 = "Activa el interruptor de «Autenticación en dos pasos» abajo."
+setupGuideStep3 = "Escanea el código QR mostrado con tu app o introduce la clave de configuración manualmente."
+setupGuideStep4 = "Introduce el código de 6 dígitos de la app y confirma. Serás redirigido al panel automáticamente."
 
 [pages.groups]
 title = "Grupos"

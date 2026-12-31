@@ -2121,6 +2121,11 @@ required = "Quản trị viên yêu cầu xác thực hai yếu tố. Hãy thi�
 requireTwoFactor = "Yêu cầu xác thực hai yếu tố"
 requireDesc = "Đại lý phải thiết lập ứng dụng xác thực của mình trước khi dùng bảng điều khiển. Gỡ yêu cầu này không tắt xác thực đã được bật."
 pending = "Đang chờ thiết lập"
+setupGuideTitle = "Cách thiết lập xác thực hai yếu tố (2FA)"
+setupGuideStep1 = "Cài đặt ứng dụng xác thực trên điện thoại (Google Authenticator, Authy, Microsoft Authenticator hoặc 2FAS)."
+setupGuideStep2 = "Bật công tắc \"Xác thực hai yếu tố\" bên dưới."
+setupGuideStep3 = "Quét mã QR hiển thị bằng ứng dụng hoặc nhập khóa thiết lập thủ công."
+setupGuideStep4 = "Nhập mã 6 chữ số trong ứng dụng và xác nhận. Bạn sẽ được tự động chuyển về bảng điều khiển."
 
 [pages.groups]
 title = "Nhóm"

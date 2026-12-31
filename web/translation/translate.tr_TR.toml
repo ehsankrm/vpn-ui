@@ -2120,6 +2120,11 @@ required = "Yöneticiniz iki adımlı doğrulamayı zorunlu kılıyor. Paneli ku
 requireTwoFactor = "İki adımlı doğrulamayı zorunlu kıl"
 requireDesc = "Temsilci paneli kullanmadan önce kendi doğrulayıcısını ayarlamalıdır. Bu zorunluluğun kaldırılması mevcut doğrulamayı kapatmaz."
 pending = "Kurulum bekleniyor"
+setupGuideTitle = "İki faktörlü doğrulama (2FA) nasıl kurulur?"
+setupGuideStep1 = "Telefonunuza bir doğrulayıcı uygulama kurun (Google Authenticator, Authy, Microsoft Authenticator veya 2FAS)."
+setupGuideStep2 = "Aşağıdaki \"İki faktörlü doğrulama\" anahtarını açın."
+setupGuideStep3 = "Gösterilen QR kodunu uygulamayla tarayın veya kurulum anahtarını manuel olarak girin."
+setupGuideStep4 = "Uygulamada görünen 6 haneli kodu girin ve onaylayın; panele otomatik yönlendirilirsiniz."
 
 [pages.groups]
 title = "Gruplar"

@@ -2120,6 +2120,11 @@ required = "Administrator mewajibkan autentikasi dua faktor. Siapkan sebelum men
 requireTwoFactor = "Wajibkan autentikasi dua faktor"
 requireDesc = "Perwakilan harus menyiapkan aplikasi autentikator sendiri sebelum menggunakan panel. Menghapus kewajiban ini tidak menonaktifkan autentikasi yang sudah aktif."
 pending = "Menunggu penyiapan"
+setupGuideTitle = "Cara mengatur autentikasi dua faktor (2FA)"
+setupGuideStep1 = "Instal aplikasi autentikator di ponsel Anda (Google Authenticator, Authy, Microsoft Authenticator, atau 2FAS)."
+setupGuideStep2 = "Aktifkan tombol \"Autentikasi dua faktor\" di bawah."
+setupGuideStep3 = "Pindai kode QR yang ditampilkan dengan aplikasi, atau masukkan kunci pengaturan secara manual."
+setupGuideStep4 = "Masukkan kode 6 digit dari aplikasi lalu konfirmasi. Anda akan diarahkan otomatis ke panel."
 
 [pages.groups]
 title = "Grup"

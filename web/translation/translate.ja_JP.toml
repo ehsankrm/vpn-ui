@@ -2120,6 +2120,11 @@ required = "管理者により二要素認証が必須になっています。�
 requireTwoFactor = "二要素認証を必須にする"
 requireDesc = "代理店はパネルの使用前に自分の認証アプリを設定する必要があります。この要件を解除しても、設定済みの二要素認証は有効なままです。"
 pending = "設定待ち"
+setupGuideTitle = "二要素認証 (2FA) の設定方法"
+setupGuideStep1 = "スマートフォンに認証アプリ（Google Authenticator、Authy、Microsoft Authenticator、2FAS など）をインストールします。"
+setupGuideStep2 = "下の「二要素認証」スイッチをオンにします。"
+setupGuideStep3 = "表示された QR コードをアプリでスキャンするか、設定キーを手動で入力します。"
+setupGuideStep4 = "アプリに表示される 6 桁のコードを入力して確認すると、自動的にパネルへ移動します。"
 
 [pages.groups]
 title = "グループ"
