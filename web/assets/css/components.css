@@ -400,25 +400,25 @@ body.dark .bo-theme-toggle .bo-i-moon { display:block; }
 .bo-t-flow { grid-area:flow; }
 .bo-t-vit { grid-area:vit; }
 .bo-t-sysbar { grid-area:sysbar; }
-.bo-vit-list--row {
+.bo-vit-list.bo-vit-list--row {
   display:grid;
   grid-template-columns:repeat(4, minmax(0, 1fr));
   gap:14px 20px;
 }
-.bo-vit-list--row .bo-vit-item {
+.bo-vit-list.bo-vit-list--row .bo-vit-item {
   padding-right:16px;
   border-right:1px solid rgba(148, 163, 184, 0.14);
 }
-.bo-vit-list--row .bo-vit-item:last-child {
+.bo-vit-list.bo-vit-list--row .bo-vit-item:last-child {
   padding-right:0;
   border-right:none;
 }
 @media (max-width: 1179px) {
-  .bo-vit-list--row { grid-template-columns:repeat(2, minmax(0, 1fr)); }
-  .bo-vit-list--row .bo-vit-item { padding-right:0; border-right:none; }
+  .bo-vit-list.bo-vit-list--row { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+  .bo-vit-list.bo-vit-list--row .bo-vit-item { padding-right:0; border-right:none; }
 }
 @media (max-width: 640px) {
-  .bo-vit-list--row { grid-template-columns:1fr; }
+  .bo-vit-list.bo-vit-list--row { grid-template-columns:1fr; }
 }
 .bo-t-svc { grid-area:svc; }
 .bo-t-xray { grid-area:xray; }
@@ -471,7 +471,7 @@ body.dark .bo-theme-toggle .bo-i-moon { display:block; }
    read as a duplicate. */
 .bo-tile-head--sub { margin-top:12px; }
 .bo-tile-caption { font-size:var(--fs-sm); color:var(--text-3); line-height:var(--lh-base); }
-.bo-divider { height:1px; background:var(--border); margin:9px 0; }
+.bo-divider { height:0; border-top:1px solid var(--border); background:none; margin:9px 0; flex-shrink:0; }
 
 /* ================================================================== *
  * identity tile
