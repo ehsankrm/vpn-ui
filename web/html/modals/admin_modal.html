@@ -1,110 +1,121 @@
 {{define "modals/adminModal"}}
 <a-modal id="admin-modal" v-model="adminModal.visible" :title="adminModal.title" @ok="adminModal.ok"
+  :width="820"
   :confirm-loading="adminModal.confirmLoading" :closable="true" :mask-closable="false"
   :ok-text="adminModal.okText" cancel-text='{{ i18n "close" }}' :class="themeSwitcher.currentTheme">
-  <a-form :colon="false" :label-col="{ md: { span: 8 } }" :wrapper-col="{ md: { span: 14 } }">
+  <div class="rm-bento-wrap">
+    <a-alert v-if="adminModal.admin.isPanelOwner" type="info" message="{{ i18n "pages.admins.ownerDesc" }}" show-icon></a-alert>
 
-    <a-form-item label='{{ i18n "pages.admins.username" }}'>
-      <a-input v-model.trim="adminModal.admin.username" :disabled="adminModal.admin.isSuperAdmin && adminModal.isSelf"></a-input>
-    </a-form-item>
-
-    <a-form-item>
-      <template slot="label">
-        <a-tooltip v-if="adminModal.isEdit">
-          <template slot="title">{{ i18n "pages.admins.passwordUnchangedHint" }}</template>
-          {{ i18n "pages.admins.password" }}
-          <a-icon type="question-circle"></a-icon>
-        </a-tooltip>
-        <span v-else>{{ i18n "pages.admins.password" }}</span>
-      </template>
-      <a-input-password v-model="adminModal.admin.password"
-        :placeholder="adminModal.isEdit ? '{{ i18n "pages.admins.passwordUnchangedHint" }}' : ''"></a-input-password>
-    </a-form-item>
-
-    <a-form-item label='{{ i18n "pages.admins.nickname" }}'>
-      <a-input v-model.trim="adminModal.admin.nickname"></a-input>
-    </a-form-item>
-
-    <a-form-item label='{{ i18n "enable" }}'>
-      <a-switch v-model="adminModal.admin.enable" :disabled="adminModal.isSelf || adminModal.admin.isPanelOwner"></a-switch>
-    </a-form-item>
-
-    <a-form-item>
-      <template slot="label">
-        <a-tooltip>
-          <template slot="title">{{ i18n "pages.admins.superAdminDesc" }}</template>
-          {{ i18n "pages.admins.superAdmin" }}
-          <a-icon type="question-circle"></a-icon>
-        </a-tooltip>
-      </template>
-      <a-switch v-model="adminModal.admin.isSuperAdmin" :disabled="adminModal.isEdit && adminModal.admin.isSuperAdmin && !adminModal.canDemote" @change="adminModal.superChanged($event)"></a-switch>
-      <p v-if="adminModal.isEdit && adminModal.admin.isSuperAdmin && !adminModal.canDemote">{{ i18n "pages.admins.lastSuperHint" }}</p>
-    </a-form-item>
-
-
-
-    <!-- Group grants define scope; permissions separately define operations. -->
-    <a-form-item v-if="!adminModal.admin.isSuperAdmin">
-      <template slot="label">
-        <a-tooltip>
-          <template slot="title">{{ i18n "pages.groups.adminHint" }}</template>
-          {{ i18n "pages.groups.title" }}
-          <a-icon type="question-circle"></a-icon>
-        </a-tooltip>
-      </template>
-      <a-alert v-if="!adminModal.allGroups.length" type="info" show-icon
-        message='{{ i18n "pages.groups.noGroups" }}'></a-alert>
-      <template v-else>
-        <a-checkbox :checked="adminModal.allChecked" :indeterminate="adminModal.someChecked"
-          @change="adminModal.toggleAll">
-          <span :style="{ fontWeight: 500 }">{{ i18n "pages.admins.selectAllInbounds" }}</span>
-        </a-checkbox>
-        <a-divider :style="{ margin: '8px 0' }"></a-divider>
-        <div :style="{ maxHeight: '180px', overflowY: 'auto' }">
-          <a-checkbox-group v-model="adminModal.admin.groupIds" :style="{ width: '100%' }">
-            <a-row>
-              <a-col :span="24" v-for="group in adminModal.allGroups" :key="group.id">
-                <a-checkbox :value="group.id">
-                  [[ group.name ]] <a-tag v-if="group.disabled">{{ i18n "disabled" }}</a-tag>
-                </a-checkbox>
-              </a-col>
-            </a-row>
-          </a-checkbox-group>
-        </div>
-      </template>
-    </a-form-item>
-
-    <a-form-item v-if="!adminModal.admin.isSuperAdmin" label='{{ i18n "pages.admins.roleName" }}'>
-      <a-select v-model="adminModal.admin.adminRoleId" @change="adminModal.selectRole($event)" style="width:100%">
-        <a-select-option :value="0">{{ i18n "pages.admins.customPermissions" }}</a-select-option>
-        <a-select-option v-for="role in adminModal.allRoles" :key="role.id" :value="role.id">[[ role.name ]]</a-select-option>
-      </a-select>
-      <p v-if="adminModal.admin.adminRoleId">{{ i18n "pages.admins.roleInherited" }}</p>
-    </a-form-item>
-    <a-alert v-if="adminModal.admin.isPanelOwner" type="info" message="{{ i18n "pages.admins.ownerDesc" }}" style="margin-bottom:12px"></a-alert>
-
-    <!-- Super-admin permissions are shown checked and locked; ordinary roles inherit a live mask. -->
-    <a-form-item label='{{ i18n "pages.admins.permissions" }}'>
-      <a-checkbox-group v-model="adminModal.admin.permissions" :disabled="adminModal.admin.isSuperAdmin || !!adminModal.admin.adminRoleId" :style="{ width: '100%' }">
-        <a-row>
-          <a-col :span="24" v-for="slug in adminModal.allPermissions" :key="slug" v-if="slug !== 'manageNodes'">
-            <a-checkbox :value="slug">[[ adminModal.permLabel(slug) ]]</a-checkbox>
-          </a-col>
-        </a-row>
-      </a-checkbox-group>
-    </a-form-item>
-    <a-form-item v-if="adminModal.panelOwner && !adminModal.admin.isPanelOwner">
-      <div data-testid="allow-client-activity">
-        <a-checkbox v-model="adminModal.admin.allowClientActivity">{{ i18n "pages.activity.clientConnections" }}</a-checkbox>
+    <!-- Section 1: Account Info & Security Toggles -->
+    <div class="rm-bento-card">
+      <div class="rm-bento-head">
+        <span class="rm-bento-head-title"><a-icon type="user" style="color:#3ad3ba;"></a-icon>{{ i18n "pages.admins.username" }} / {{ i18n "pages.admins.nickname" }}</span>
       </div>
-    </a-form-item>
-  </a-form>
+      <div class="rm-bento-grid-3">
+        <div>
+          <div class="rm-bento-field-label">{{ i18n "pages.admins.username" }}</div>
+          <a-input v-model.trim="adminModal.admin.username" placeholder="username" :disabled="adminModal.admin.isSuperAdmin && adminModal.isSelf"></a-input>
+        </div>
+        <div>
+          <div class="rm-bento-field-label">
+            <span>{{ i18n "pages.admins.password" }}</span>
+            <a-tooltip v-if="adminModal.isEdit">
+              <template slot="title">{{ i18n "pages.admins.passwordUnchangedHint" }}</template>
+              <a-icon type="question-circle"></a-icon>
+            </a-tooltip>
+          </div>
+          <a-input-password v-model="adminModal.admin.password"
+            :placeholder="adminModal.isEdit ? '{{ i18n "pages.admins.passwordUnchangedHint" }}' : 'min 4 chars'"></a-input-password>
+        </div>
+        <div>
+          <div class="rm-bento-field-label">{{ i18n "pages.admins.nickname" }}</div>
+          <a-input v-model.trim="adminModal.admin.nickname" placeholder="Real name / display name"></a-input>
+        </div>
+      </div>
+      <div class="rm-bento-toggle-bar" style="gap:12px 22px;">
+        <span class="rm-bento-toggle-item">
+          <a-switch size="small" v-model="adminModal.admin.enable" :disabled="adminModal.isSelf || adminModal.admin.isPanelOwner"></a-switch>
+          <span>{{ i18n "enable" }}</span>
+        </span>
+        <span class="rm-bento-toggle-item">
+          <a-switch size="small" v-model="adminModal.admin.isSuperAdmin" :disabled="adminModal.isEdit && adminModal.admin.isSuperAdmin && !adminModal.canDemote" @change="adminModal.superChanged($event)"></a-switch>
+          <span>{{ i18n "pages.admins.superAdmin" }}</span>
+          <a-tooltip>
+            <template slot="title">{{ i18n "pages.admins.superAdminDesc" }}</template>
+            <a-icon type="question-circle" style="opacity:.65;"></a-icon>
+          </a-tooltip>
+        </span>
+        <span v-if="adminModal.panelOwner && !adminModal.admin.isPanelOwner" class="rm-bento-toggle-item">
+          <a-switch size="small" v-model="adminModal.admin.twoFactorRequired"></a-switch>
+          <span>{{ i18n "pages.accountSecurity.requireTwoFactor" }}</span>
+        </span>
+        <span v-if="adminModal.panelOwner && !adminModal.admin.isPanelOwner" class="rm-bento-toggle-item" data-testid="allow-client-activity">
+          <a-switch size="small" v-model="adminModal.admin.allowClientActivity"></a-switch>
+          <span>{{ i18n "pages.activity.clientConnections" }}</span>
+        </span>
+        <span v-if="adminModal.panelOwner && !adminModal.admin.isPanelOwner" class="rm-bento-toggle-item">
+          <a-switch size="small" v-model="adminModal.admin.allowTrustedDevice"></a-switch>
+          <span>{{ i18n "trustedDevice.title" }}</span>
+        </span>
+        <span v-if="adminModal.panelOwner && !adminModal.admin.isPanelOwner" class="rm-bento-toggle-item">
+          <a-switch size="small" v-model="adminModal.admin.telegramAllowed"></a-switch>
+          <span>{{ i18n "pages.settings.TGBotSettings" }}</span>
+        </span>
+      </div>
+      <div v-if="adminModal.isEdit && adminModal.admin.isSuperAdmin && !adminModal.canDemote" style="font-size:11.5px;color:#faad14;margin-top:6px;">
+        {{ i18n "pages.admins.lastSuperHint" }}
+      </div>
+    </div>
+
+    <!-- Section 2: Groups (3-column scrollable grid) -->
+    <div v-if="!adminModal.admin.isSuperAdmin" class="rm-bento-card">
+      <div class="rm-bento-head">
+        <span class="rm-bento-head-title">
+          <a-icon type="folder" style="color:#3ad3ba;"></a-icon>{{ i18n "pages.groups.title" }}
+          <a-tooltip><template slot="title">{{ i18n "pages.groups.adminHint" }}</template><a-icon type="question-circle" style="opacity:.65;"></a-icon></a-tooltip>
+        </span>
+        <a-checkbox v-if="adminModal.allGroups.length" :checked="adminModal.allChecked" :indeterminate="adminModal.someChecked"
+          @change="adminModal.toggleAll" style="margin:0;font-size:11.5px;font-weight:500;">
+          {{ i18n "pages.clients.selectAll" }}
+        </a-checkbox>
+      </div>
+      <a-alert v-if="!adminModal.allGroups.length" type="info" show-icon message='{{ i18n "pages.groups.noGroups" }}'></a-alert>
+      <div v-else class="am-bento-groups-box">
+        <a-checkbox-group v-model="adminModal.admin.groupIds" class="am-bento-groups-grid">
+          <a-checkbox v-for="group in adminModal.allGroups" :key="group.id" :value="group.id">
+            <span>[[ group.name ]] <a-tag v-if="group.disabled" style="margin-left:4px;font-size:10px;line-height:14px;">{{ i18n "disabled" }}</a-tag></span>
+          </a-checkbox>
+        </a-checkbox-group>
+      </div>
+    </div>
+
+    <!-- Section 3: Direct Permissions (3-column grouped layout, NO roles) -->
+    <div class="rm-bento-card">
+      <div class="rm-bento-head">
+        <span class="rm-bento-head-title"><a-icon type="lock" style="color:#3ad3ba;"></a-icon>{{ i18n "pages.admins.permissions" }}</span>
+        <a-checkbox v-if="!adminModal.admin.isSuperAdmin && adminModal.visiblePermSlugs.length"
+          :checked="adminModal.allPermsChecked" :indeterminate="adminModal.somePermsChecked"
+          @change="adminModal.toggleAllPerms" style="margin:0;font-size:11.5px;font-weight:500;">
+          {{ i18n "pages.clients.selectAll" }}
+        </a-checkbox>
+      </div>
+      <a-checkbox-group v-model="adminModal.admin.permissions" :disabled="adminModal.admin.isSuperAdmin" style="width:100%;">
+        <div class="am-bento-perms-3col">
+          <div v-for="(col, cIdx) in adminModal.permissionColumns" :key="'am-col-' + cIdx">
+            <div v-for="grp in col" :key="grp.key" class="am-bento-perm-group">
+              <div class="am-bento-perm-group-title">[[ grp.title ]]</div>
+              <a-checkbox v-for="slug in grp.slugs" :key="slug" :value="slug">
+                [[ adminModal.permLabel(slug) ]]
+              </a-checkbox>
+            </div>
+          </div>
+        </div>
+      </a-checkbox-group>
+    </div>
+  </div>
 </a-modal>
 
 <script>
-  // Labels for the permission slugs the server publishes. Keyed by slug so the
-  // server stays the source of truth for WHICH permissions exist; this only names
-  // them. An unknown slug falls back to the raw slug rather than rendering blank.
   const PERMISSION_LABELS = {
     accessInbounds: '{{ i18n "pages.admins.accessInbounds" }}',
     createInbound: '{{ i18n "pages.admins.createInbound" }}',
@@ -130,6 +141,21 @@
     manageOverview: '{{ i18n "pages.admins.manageOverview" }}',
   };
 
+  const ADMIN_PERMISSION_COLUMNS = [
+    [
+      { key: 'clients', title: '{{ i18n "pages.clients.title" }}', slugs: ['createClient', 'editClient', 'deleteClient', 'bulkOperation'] },
+      { key: 'inbounds', title: '{{ i18n "menu.inbounds" }}', slugs: ['accessInbounds', 'createInbound', 'editInbound', 'deleteInbound'] },
+    ],
+    [
+      { key: 'groups', title: '{{ i18n "pages.groups.title" }}', slugs: ['accessGroups', 'createGroup', 'editGroup', 'deleteGroup'] },
+      { key: 'overview', title: '{{ i18n "menu.dashboard" }}', slugs: ['accessOverview', 'manageOverview'] },
+    ],
+    [
+      { key: 'resellers', title: '{{ i18n "pages.resellers.title" }}', slugs: ['manageResellers', 'accessWallet', 'viewResellerActivity', 'manageCredits'] },
+      { key: 'settings', title: '{{ i18n "menu.settings" }}', slugs: ['accessCoreSettings', 'accessXraySettings', 'accessPanelSettings'] },
+    ],
+  ];
+
   const adminModal = {
     panelOwner: !!PERMS.panelOwner,
     title: '',
@@ -143,10 +169,23 @@
     allGroups: [],
     allRoles: [],
     canDemote: true,
-    admin: { id: 0, username: '', password: '', nickname: '', enable: true, isSuperAdmin: false, allowClientActivity: false, allowFreezeClient: false, permissions: [], groupIds: [] },
+    admin: {
+      id: 0, username: '', password: '', nickname: '', enable: true, isSuperAdmin: false,
+      twoFactorRequired: false, allowClientActivity: false, allowTrustedDevice: false, telegramAllowed: false,
+      permissions: [], groupIds: [],
+    },
 
     permLabel(slug) {
       return PERMISSION_LABELS[slug] || slug;
+    },
+    get visiblePermSlugs() {
+      return (this.allPermissions || []).filter(s => s !== 'manageNodes');
+    },
+    get permissionColumns() {
+      const avail = new Set(this.visiblePermSlugs);
+      return ADMIN_PERMISSION_COLUMNS.map(col =>
+        col.map(g => ({ ...g, slugs: g.slugs.filter(s => avail.has(s)) })).filter(g => g.slugs.length > 0)
+      );
     },
     get allChecked() {
       return adminModal.allGroups.length > 0 &&
@@ -159,6 +198,20 @@
     toggleAll(e) {
       adminModal.admin.groupIds = e.target.checked
         ? adminModal.allGroups.map(ib => ib.id)
+        : [];
+    },
+    get allPermsChecked() {
+      const list = adminModal.visiblePermSlugs;
+      return list.length > 0 && list.every(s => adminModal.admin.permissions.includes(s));
+    },
+    get somePermsChecked() {
+      const list = adminModal.visiblePermSlugs;
+      const n = list.filter(s => adminModal.admin.permissions.includes(s)).length;
+      return n > 0 && n < list.length;
+    },
+    toggleAllPerms(e) {
+      adminModal.admin.permissions = e.target.checked
+        ? adminModal.visiblePermSlugs.slice()
         : [];
     },
     ok() {
@@ -176,35 +229,34 @@
         this.admin = {
           id: admin.id,
           isPanelOwner: !!admin.isPanelOwner,
-          adminRoleId: admin.adminRoleId || 0,
           username: admin.username,
-          password: '', // blank means "keep the current one"
+          password: '',
           nickname: admin.nickname || '',
           enable: admin.enable,
           isSuperAdmin: admin.isSuperAdmin,
-          allowFreezeClient: !!admin.allowFreezeClient,
+          twoFactorRequired: !!admin.twoFactorRequired,
           allowClientActivity: !!admin.allowClientActivity,
-          permissions: admin.isSuperAdmin ? allPermissions.slice() : (admin.permissions || []).slice(),
-          groupIds: admin.isSuperAdmin ? allGroups.map(ib=>ib.id) : (admin.groupIds || []).slice(),
+          allowTrustedDevice: !!admin.allowTrustedDevice,
+          telegramAllowed: !!admin.telegramAllowed,
+          permissions: admin.isSuperAdmin ? allPermissions.slice() : (admin.permissions || []).filter(s => s !== 'manageNodes'),
+          groupIds: admin.isSuperAdmin ? allGroups.map(ib => ib.id) : (admin.groupIds || []).slice(),
         };
       } else {
-        this.admin = { adminRoleId: 0, isPanelOwner:false, id: 0, username: '', password: '', nickname: '', enable: true, isSuperAdmin: false, allowClientActivity: false, allowFreezeClient: false, permissions: [], groupIds: [] };
+        this.admin = {
+          isPanelOwner: false, id: 0, username: '', password: '', nickname: '', enable: true, isSuperAdmin: false,
+          twoFactorRequired: false, allowClientActivity: false, allowTrustedDevice: false, telegramAllowed: false,
+          permissions: [], groupIds: [],
+        };
       }
       this.canDemote = !admin || admin.canDemote !== false;
       this.isSelf = isEdit && admin && admin.id === app.currentAdminId;
       this.visible = true;
     },
-    selectRole(id) {
-      const role = this.allRoles.find(role=>role.id===id);
-      if (role) this.admin.permissions = role.permissions.slice();
-    },
     superChanged(enabled) {
-      if (enabled) { this.admin.adminRoleId=0;this.admin.permissions=this.allPermissions.slice(); }
+      if (enabled) {
+        this.admin.permissions = this.allPermissions.slice();
+      }
     },
-    // Bodies are form-urlencoded (a global axios interceptor Qs.stringify's them),
-    // and Qs emits an array as repeated keys, which is what Gin binds into []string.
-    // An empty array must still be sent as an explicit empty key, or removing every
-    // permission would omit the field and leave the old mask in place.
     toPayload(admin) {
       return {
         username: admin.username,
@@ -212,12 +264,15 @@
         nickname: admin.nickname,
         enable: admin.enable,
         isSuperAdmin: admin.isSuperAdmin,
-        adminRoleId: admin.isSuperAdmin ? 0 : (Number(admin.adminRoleId) || 0),
+        // Direct permissions only; legacy role assignment is cleared on save.
+        adminRoleId: 0,
         permissions: admin.isSuperAdmin ? [] : (admin.permissions.length ? admin.permissions : ['']),
-        ...(this.panelOwner && !admin.isSuperAdmin && !admin.isPanelOwner ? { allowFreezeClient: !!admin.allowFreezeClient } : {}),
-        ...(this.panelOwner && !admin.isPanelOwner ? { allowClientActivity: !!admin.allowClientActivity } : {}),
-        // A blank entry is how "none" is sent: an omitted key binds as nil server-side
-        // and cannot be told apart from "leave the existing grants alone".
+        ...(this.panelOwner && !admin.isPanelOwner ? {
+          twoFactorRequired: !!admin.twoFactorRequired,
+          allowClientActivity: !!admin.allowClientActivity,
+          allowTrustedDevice: !!admin.allowTrustedDevice,
+          telegramAllowed: !!admin.telegramAllowed,
+        } : {}),
         groupIds: admin.isSuperAdmin ? [''] : (admin.groupIds.length ? admin.groupIds : ['']),
       };
     },

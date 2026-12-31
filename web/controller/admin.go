@@ -34,6 +34,9 @@ type adminForm struct {
 	Permissions         []string `json:"permissions" form:"permissions"`
 	AllowFreezeClient   *bool    `json:"allowFreezeClient" form:"allowFreezeClient"`
 	AllowClientActivity *bool    `json:"allowClientActivity" form:"allowClientActivity"`
+	TwoFactorRequired   *bool    `json:"twoFactorRequired" form:"twoFactorRequired"`
+	AllowTrustedDevice  *bool    `json:"allowTrustedDevice" form:"allowTrustedDevice"`
+	TelegramAllowed     *bool    `json:"telegramAllowed" form:"telegramAllowed"`
 	// InboundIds is retained for legacy callers before the V3 group migration.
 	// GroupIDs uses a blank entry to revoke all; omission preserves existing grants.
 	InboundIds []string `json:"inboundIds" form:"inboundIds"`
@@ -65,6 +68,8 @@ func (f *adminForm) spec() service.AdminSpec {
 		Permissions:         model.PermissionsFromSlugs(f.Permissions),
 		AllowFreezeClient:   f.AllowFreezeClient,
 		AllowClientActivity: f.AllowClientActivity,
+		TwoFactorRequired:   f.TwoFactorRequired,
+		AllowTrustedDevice:  f.AllowTrustedDevice,
 		Enable:              f.Enable,
 		IsSuperAdmin:        f.IsSuperAdmin,
 		InboundIds:          f.inboundIds(),
@@ -144,14 +149,17 @@ func (a *AdminController) add(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.admins.add"), err)
 		return
 	}
-	if (form.AllowFreezeClient != nil || form.AllowClientActivity != nil) && !session.GetLoginUser(c).IsPanelOwner {
+	if (form.AllowFreezeClient != nil || form.AllowClientActivity != nil || form.TwoFactorRequired != nil || form.AllowTrustedDevice != nil || form.TelegramAllowed != nil) && !session.GetLoginUser(c).IsPanelOwner {
 		deny(c, http.StatusForbidden, "pages.admins.ownerOnly", landingPath(c))
 		return
 	}
-	_, err := a.adminService.AddAdmin(form.spec())
+	user, err := a.adminService.AddAdmin(form.spec())
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.admins.add"), err)
 		return
+	}
+	if form.TelegramAllowed != nil && user != nil {
+		_ = applySubResellerTelegram(database.GetDB(), session.GetLoginUser(c), user.Id, *form.TelegramAllowed)
 	}
 	jsonMsg(c, I18nWeb(c, "pages.admins.add"), nil)
 }
@@ -167,7 +175,7 @@ func (a *AdminController) update(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.admins.edit"), err)
 		return
 	}
-	if (form.AllowFreezeClient != nil || form.AllowClientActivity != nil) && !session.GetLoginUser(c).IsPanelOwner {
+	if (form.AllowFreezeClient != nil || form.AllowClientActivity != nil || form.TwoFactorRequired != nil || form.AllowTrustedDevice != nil || form.TelegramAllowed != nil) && !session.GetLoginUser(c).IsPanelOwner {
 		deny(c, http.StatusForbidden, "pages.admins.ownerOnly", landingPath(c))
 		return
 	}
@@ -187,6 +195,9 @@ func (a *AdminController) update(c *gin.Context) {
 	if err != nil {
 		adminRoleResult(c, err)
 		return
+	}
+	if form.TelegramAllowed != nil {
+		_ = applySubResellerTelegram(database.GetDB(), session.GetLoginUser(c), id, *form.TelegramAllowed)
 	}
 	jsonMsg(c, I18nWeb(c, "pages.admins.edit"), nil)
 }

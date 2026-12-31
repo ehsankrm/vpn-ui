@@ -39,6 +39,9 @@ type AdminView struct {
 	IsSuperAdmin        bool     `json:"isSuperAdmin"`
 	Enable              bool     `json:"enable"`
 	TwoFactorEnable     bool     `json:"twoFactorEnable"`
+	TwoFactorRequired   bool     `json:"twoFactorRequired"`
+	AllowTrustedDevice  bool     `json:"allowTrustedDevice"`
+	TelegramAllowed     bool     `json:"telegramAllowed"`
 	Permissions         []string `json:"permissions"`
 	AllowFreezeClient   bool     `json:"allowFreezeClient"`
 	AllowClientActivity bool     `json:"allowClientActivity"`
@@ -62,6 +65,8 @@ func toAdminView(u *model.User, inbounds int64, inboundIds []int) AdminView {
 		IsSuperAdmin:        u.IsSuperAdmin,
 		Enable:              u.Enable,
 		TwoFactorEnable:     u.TwoFactorEnable,
+		TwoFactorRequired:   u.TwoFactorRequired,
+		AllowTrustedDevice:  u.AllowTrustedDevice,
 		Permissions:         u.EffectivePermissions().Slugs(),
 		AllowFreezeClient:   u.AllowFreezeClient,
 		AllowClientActivity: u.AllowClientActivity,
@@ -134,6 +139,7 @@ func (s *AdminService) GetAdmins() ([]AdminView, error) {
 		}
 		u.AdminRole = byRole[u.AdminRoleID]
 		view := toAdminView(u, counts[u.Id], ids)
+		view.TelegramAllowed = (TelegramManagerFeatures(db, u) & TelegramFeatureLink) != 0
 		groupIDs, err := adminGroupIDs(db, u.Id)
 		if err != nil {
 			return nil, err
@@ -194,6 +200,8 @@ type AdminSpec struct {
 	Permissions                    model.Permission
 	AllowFreezeClient              *bool
 	AllowClientActivity            *bool
+	TwoFactorRequired              *bool
+	AllowTrustedDevice             *bool
 	Enable                         bool
 	IsSuperAdmin                   bool
 	// InboundIds is the exact set of inbounds this admin may see. Replaces whatever
@@ -235,6 +243,8 @@ func (s *AdminService) AddAdmin(spec AdminSpec) (*model.User, error) {
 		Permissions:         spec.Permissions,
 		AllowFreezeClient:   spec.AllowFreezeClient != nil && *spec.AllowFreezeClient,
 		AllowClientActivity: spec.AllowClientActivity != nil && *spec.AllowClientActivity,
+		TwoFactorRequired:   spec.TwoFactorRequired != nil && *spec.TwoFactorRequired,
+		AllowTrustedDevice:  spec.AllowTrustedDevice != nil && *spec.AllowTrustedDevice,
 		Enable:              spec.Enable,
 		IsSuperAdmin:        spec.IsSuperAdmin,
 	}
@@ -329,6 +339,12 @@ func (s *AdminService) UpdateAdmin(id int, spec AdminSpec) error {
 	}
 	if spec.AllowClientActivity != nil {
 		updates["allow_client_activity"] = *spec.AllowClientActivity
+	}
+	if spec.TwoFactorRequired != nil {
+		updates["two_factor_required"] = *spec.TwoFactorRequired
+	}
+	if spec.AllowTrustedDevice != nil {
+		updates["allow_trusted_device"] = *spec.AllowTrustedDevice
 	}
 	if !spec.Enable {
 		updates["session_version"] = gorm.Expr("session_version + 1")

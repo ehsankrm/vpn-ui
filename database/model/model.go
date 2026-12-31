@@ -136,10 +136,10 @@ type User struct {
 	AllowTrustedDevice bool `json:"allowTrustedDevice" gorm:"not null;default:0"`
 }
 
-// NeedsTwoFactorEnrollment restricts a representative to account security until
-// they prove possession of their authenticator. Administrator access is unchanged.
+// NeedsTwoFactorEnrollment restricts non-owner accounts with 2FA required to
+// account security until they prove possession of their authenticator.
 func (u *User) NeedsTwoFactorEnrollment() bool {
-	return u != nil && u.IsRepresentativeAccount() && u.TwoFactorRequired && !u.TwoFactorEnable
+	return u != nil && !u.IsPanelOwner && u.TwoFactorRequired && !u.TwoFactorEnable
 }
 
 // InboundAccess grants one admin access to one inbound.
