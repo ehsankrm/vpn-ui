@@ -849,7 +849,7 @@ func transferSubResellerCreditHandler(c *gin.Context) {
 		return
 	}
 	if errors.Is(err, database.ErrInsufficientWalletFunds) {
-		jsonMsg(c, "", errors.New("اعتبار نماینده مورد نظر کم است (Insufficient reseller balance)"))
+		jsonMsg(c, "", errors.New(I18nWeb(c, "pages.wallet.insufficientResellerBalance")))
 		return
 	}
 	jsonMsg(c, "", err)

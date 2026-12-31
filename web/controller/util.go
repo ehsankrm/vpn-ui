@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"net"
 	"net/http"
 	"strings"
@@ -45,8 +46,22 @@ func jsonMsgObj(c *gin.Context, msg string, obj any, err error) {
 	} else {
 		m.Success = false
 		errStr := err.Error()
+		if errors.Is(err, database.ErrInsufficientWalletFunds) {
+			errStr = I18nWeb(c, "pages.wallet.insufficientWalletBalance")
+		} else if errors.Is(err, service.ErrInsufficientBalance) {
+			localized := I18nWeb(c, "pages.wallet.insufficientTrafficBalance")
+			if idx := strings.Index(errStr, ":"); idx >= 0 {
+				errStr = localized + errStr[idx:]
+			} else {
+				errStr = localized
+			}
+		}
 		if errStr != "" {
-			m.Msg = msg + " (" + errStr + ")"
+			if msg != "" {
+				m.Msg = msg + " (" + errStr + ")"
+			} else {
+				m.Msg = errStr
+			}
 			logger.Warning(msg+" "+I18nWeb(c, "fail")+": ", err)
 		} else if msg != "" {
 			m.Msg = msg
