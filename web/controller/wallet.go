@@ -1389,10 +1389,7 @@ func listWalletOwnersHandler(c *gin.Context) {
 		if db.Migrator().HasTable(&model.WalletAccountHold{}) {
 			_ = db.Model(&model.WalletAccountHold{}).Where("owner_user_id = ? AND state = ?", u.Id, model.WalletHoldStateActive).Count(&activeCnt).Error
 		}
-		var parsedGroups []int
-		if strings.TrimSpace(w.AllowedGroupIDsJSON) != "" {
-			_ = json.Unmarshal([]byte(w.AllowedGroupIDsJSON), &parsedGroups)
-		}
+		parsedGroups := database.ResolveWalletAllowedGroupIDs(db, w.OwnerUserID, w.AllowedGroupIDsJSON)
 		if parsedGroups == nil {
 			parsedGroups = []int{}
 		}

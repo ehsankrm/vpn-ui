@@ -114,21 +114,18 @@ func configureResellerPolicyHandler(c *gin.Context) {
 			c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: "Trusted device access is not enabled for your account"})
 			return
 		}
-		if raw := strings.TrimSpace(callerWallet.AllowedGroupIDsJSON); raw != "" && raw != "[]" {
-			var allowed []int
-			if json.Unmarshal([]byte(raw), &allowed) == nil && len(allowed) > 0 {
-				allowedSet := map[int]bool{}
-				for _, gid := range allowed {
-					allowedSet[gid] = true
-				}
-				filtered := make([]int, 0, len(f.AllowedGroupIDs))
-				for _, gid := range f.AllowedGroupIDs {
-					if allowedSet[gid] {
-						filtered = append(filtered, gid)
-					}
-				}
-				f.AllowedGroupIDs = filtered
+		if allowed := database.ResolveWalletAllowedGroupIDs(db, caller.Id, callerWallet.AllowedGroupIDsJSON); len(allowed) > 0 {
+			allowedSet := map[int]bool{}
+			for _, gid := range allowed {
+				allowedSet[gid] = true
 			}
+			filtered := make([]int, 0, len(f.AllowedGroupIDs))
+			for _, gid := range f.AllowedGroupIDs {
+				if allowedSet[gid] {
+					filtered = append(filtered, gid)
+				}
+			}
+			f.AllowedGroupIDs = filtered
 		}
 	}
 	w, err := database.ConfigureResellerPolicy(db, database.ResellerPolicyInput{
@@ -346,10 +343,7 @@ func listSubResellersHandler(c *gin.Context) {
 		if ownerIDs[r.OwnerUserID] || strings.TrimSpace(names[r.OwnerUserID]) == "" || trashedIDs[r.OwnerUserID] {
 			continue
 		}
-		var gids []int
-		if raw := strings.TrimSpace(r.AllowedGroupIDsJSON); raw != "" && raw != "[]" {
-			_ = json.Unmarshal([]byte(raw), &gids)
-		}
+		gids := database.ResolveWalletAllowedGroupIDs(db, r.OwnerUserID, r.AllowedGroupIDsJSON)
 		if gids == nil {
 			gids = []int{}
 		}
