@@ -1085,3 +1085,57 @@ func RestoreSubResellerFromTrash(db *gorm.DB, trashID int64, actorID int, actorI
 	}
 	return restored, nil
 }
+
+// PurgeSubResellerFromTrash permanently removes a trashed sub-reseller entry and its
+// disabled user/wallet records so the username is freed for reuse.
+func PurgeSubResellerFromTrash(db *gorm.DB, trashID int64, actorID int, actorIsOwner bool, now time.Time) error {
+	if trashID <= 0 {
+		return ErrWalletInvalidInput
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		var trash model.PanelTrash
+		if err := tx.Where("id = ? AND kind = ?", trashID, model.TrashKindSubReseller).First(&trash).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrSubResellerTrashNotFound
+			}
+			return err
+		}
+		if !actorIsOwner && trash.OwnerID != actorID && !isWalletDescendantTx(tx, actorID, trash.OwnerID) {
+			return ErrSubResellerAccessDenied
+		}
+		var snap subResellerTrashSnapshot
+		_ = json.Unmarshal([]byte(trash.Payload), &snap)
+		childID := snap.ChildUserID
+		if err := tx.Delete(&trash).Error; err != nil {
+			return err
+		}
+		if childID > 0 {
+			for _, tbl := range []string{
+				"inbound_accesses",
+				"admin_group_accesses",
+				"representative_group_accesses",
+				"reseller_profiles",
+				"panel_activity_reads",
+			} {
+				if tx.Migrator().HasTable(tbl) {
+					_ = tx.Table(tbl).Where("user_id = ?", childID).Delete(map[string]any{}).Error
+				}
+			}
+			if tx.Migrator().HasTable(&model.WalletCreditBatch{}) {
+				_ = tx.Where("owner_user_id = ?", childID).Delete(&model.WalletCreditBatch{}).Error
+			}
+			if tx.Migrator().HasTable(&model.OwnerWallet{}) {
+				_ = tx.Where("owner_user_id = ?", childID).Delete(&model.OwnerWallet{}).Error
+			}
+			if tx.Migrator().HasTable(&model.User{}) {
+				_ = tx.Where("id = ? AND enable = ?", childID, false).Delete(&model.User{}).Error
+			}
+		}
+		return recordResellerAuditTx(tx, actorID, snap.ParentUserID, childID, "purged", 0, map[string]any{
+			"trashId": trashID,
+		}, now)
+	})
+}

@@ -38,6 +38,8 @@ func registerSubResellerRoutes(w *gin.RouterGroup) {
 	v.GET("/transfer-targets", func(c *gin.Context) { (&ResellerController{}).transferTargets(c) })
 	v.GET("/trash", listTrashedSubResellersHandler)
 	v.POST("/trash/:trashId/restore", restoreSubResellerHandler)
+	v.POST("/trash/:trashId/delete", deleteTrashedSubResellerHandler)
+	v.POST("/trash/empty", emptyTrashedSubResellersHandler)
 	v.GET("/audit", listSubResellerAuditHandler)
 }
 
@@ -985,6 +987,53 @@ func restoreSubResellerHandler(c *gin.Context) {
 		return
 	}
 	jsonObj(c, w, err)
+}
+
+func deleteTrashedSubResellerHandler(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	trashID, err := strconv.ParseInt(c.Param("trashId"), 10, 64)
+	if err != nil || trashID <= 0 {
+		jsonObj(c, nil, database.ErrWalletInvalidInput)
+		return
+	}
+	caller := session.GetLoginUser(c)
+	err = database.PurgeSubResellerFromTrash(db, trashID, caller.Id, isWalletSuperAdmin(caller), time.Now().UTC())
+	if errors.Is(err, database.ErrSubResellerAccessDenied) {
+		c.JSON(http.StatusForbidden, entity.Msg{Success: false, Msg: I18nWeb(c, "pages.admins.ownerOnly")})
+		return
+	}
+	jsonMsg(c, "", err)
+}
+
+func emptyTrashedSubResellersHandler(c *gin.Context) {
+	db := database.GetDB()
+	if db == nil {
+		jsonObj(c, nil, errors.New("database unavailable"))
+		return
+	}
+	caller := session.GetLoginUser(c)
+	isOwner := isWalletSuperAdmin(caller)
+	q := db.Model(&model.PanelTrash{}).Where("kind = ?", model.TrashKindSubReseller)
+	if !isOwner {
+		q = q.Where("owner_id = ?", caller.Id)
+	}
+	var rows []model.PanelTrash
+	if err := q.Find(&rows).Error; err != nil {
+		jsonMsg(c, "", err)
+		return
+	}
+	now := time.Now().UTC()
+	for _, r := range rows {
+		if err := database.PurgeSubResellerFromTrash(db, r.Id, caller.Id, isOwner, now); err != nil {
+			jsonMsg(c, "", err)
+			return
+		}
+	}
+	jsonMsg(c, "", nil)
 }
 
 func listSubResellerAuditHandler(c *gin.Context) {

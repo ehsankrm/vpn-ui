@@ -93,7 +93,7 @@
             {{ i18n "pages.activity.trashManagers" }}
           </button>
         </div>
-        <a-popconfirm v-if="owner || scope !== 'manager'" :key="scope" @confirm="writeTrash('empty')" title='{{ i18n "pages.activity.trashEmptyPrompt" }}'
+        <a-popconfirm :key="scope" @confirm="writeTrash('empty')" title='{{ i18n "pages.activity.trashEmptyPrompt" }}'
           ok-text='{{ i18n "pages.activity.trashEmpty" }}' cancel-text='{{ i18n "cancel" }}'>
           <a-button type="danger" :disabled="busy || !rows.length" icon="delete">{{ i18n "pages.activity.trashEmpty" }}</a-button>
         </a-popconfirm>
@@ -330,7 +330,7 @@
                 <div class="panel-trash-actions">
                   <a-button v-if="scope === 'manager' || canRestoreClient" size="small" icon="rollback" :disabled="busy"
                     @click="openTrashRestore(row)">{{ i18n "pages.activity.trashRestore" }}</a-button>
-                  <a-popconfirm v-if="(owner || scope !== 'manager') && row._trashKind !== 'sub_reseller'" @confirm="writeTrash('delete', row.id)" title='{{ i18n "pages.activity.trashDeletePrompt" }}'
+                  <a-popconfirm @confirm="writeTrash('delete', row.id, { _trashKind: row._trashKind || '' })" title='{{ i18n "pages.activity.trashDeletePrompt" }}'
                     ok-text='{{ i18n "delete" }}' cancel-text='{{ i18n "cancel" }}'>
                     <a-button size="small" type="danger" :disabled="busy">{{ i18n "pages.activity.trashDelete" }}</a-button>
                   </a-popconfirm>
@@ -759,7 +759,17 @@
         await this.resetPage();
       },
       openTrashRestore(row) {
-        if (this.scope === 'manager') return this.writeTrash('restore', row.id, { _trashKind: row._trashKind || '' });
+        if (this.scope === 'manager') {
+          this.$confirm({
+            title: '{{ i18n "pages.activity.trashRestore" }}' + ': ' + row.name,
+            content: 'Are you sure you want to restore ' + row.name + '?',
+            class: themeSwitcher.currentTheme,
+            okText: '{{ i18n "pages.activity.trashRestore" }}',
+            cancelText: '{{ i18n "cancel" }}',
+            onOk: () => this.writeTrash('restore', row.id, { _trashKind: row._trashKind || '' }),
+          });
+          return;
+        }
         this.trashRestore = { visible: true, id: row.id, name: row.name, quota: '', unit: 'GB', days: '' };
       },
       async submitTrashRestore() {
@@ -773,9 +783,24 @@
         if (this.busy) return;
         this.busy = true;
         try {
-          if (this.scope === 'manager' && action === 'restore' && id && (!this.owner || plan._trashKind === 'sub_reseller')) {
-            const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/trash/' + Number(id) + '/restore', {});
+          if (this.scope === 'manager' && (action === 'restore' || action === 'delete') && id && (!this.owner || plan._trashKind === 'sub_reseller')) {
+            const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/trash/' + Number(id) + '/' + action, {});
             const saved = !!(res && res.success);
+            if (saved) await this.resetPage();
+            return saved;
+          }
+          if (this.scope === 'manager' && action === 'empty') {
+            if (!this.owner) {
+              const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/trash/empty', {});
+              const saved = !!(res && res.success);
+              if (saved) await this.resetPage();
+              return saved;
+            }
+            const [resSub, savedMgr] = await Promise.all([
+              HttpUtil.post('/panel/api/wallet/sub-resellers/trash/empty', {}),
+              panelActivityWrite('trash/manager/empty', { confirm: true }),
+            ]);
+            const saved = !!(savedMgr || (resSub && resSub.success));
             if (saved) await this.resetPage();
             return saved;
           }
