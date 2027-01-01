@@ -438,7 +438,7 @@ func enforceAccountGroupQuotaCoverageTx(tx *gorm.DB, account *model.Account, gro
 		if err := tx.Select("id, is_panel_owner, is_reseller").Where("id = ?", ownerID).First(&ownerUser).Error; err == nil && !ownerUser.IsPanelOwner {
 			var walletCount int64
 			_ = tx.Model(&model.OwnerWallet{}).Where("owner_user_id = ?", ownerID).Count(&walletCount).Error
-			if walletCount > 0 || ownerUser.IsReseller {
+			if walletCount > 0 {
 				var globalTiered int64
 				_ = tx.Model(&model.ClientGroup{}).
 					Where("id IN ? AND tier_id IS NOT NULL AND tier_id > 0", sortedForKey).
