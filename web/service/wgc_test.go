@@ -141,8 +141,14 @@ func TestWgcXrayConfig(t *testing.T) {
 		}
 		t.Fatalf("xray -test FAILED: %v", err)
 	}
-	if strings.Contains(strings.ToLower(string(out)), "error") {
-		t.Fatalf("xray -test reported error")
+	outLower := strings.ToLower(string(out))
+	if !strings.Contains(outLower, "configuration ok.") {
+		t.Fatalf("xray -test did not report Configuration OK")
+	}
+	for _, line := range strings.Split(outLower, "\n") {
+		if strings.Contains(line, "[error]") || (strings.Contains(line, "error") && !strings.Contains(line, "common/errors:")) {
+			t.Fatalf("xray -test reported error line: %s", line)
+		}
 	}
 }
 

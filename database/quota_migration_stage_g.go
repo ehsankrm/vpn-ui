@@ -92,8 +92,9 @@ type StageGMigrationResult struct {
 	MigratedAllocations int                      `json:"migratedAllocations"`
 	CreatedQuotaIDs     []int                    `json:"createdQuotaIds,omitempty"`
 	CreatedLotIDs       []int                    `json:"createdLotIds,omitempty"`
-	CreatedAllocIDs     []int                    `json:"createdAllocIds,omitempty"`
-	Skipped             []StageGMigrationSkipped `json:"skipped,omitempty"`
+	CreatedAllocIDs               []int                    `json:"createdAllocIds,omitempty"`
+	DisabledUnallocatedAccountIDs []int                    `json:"disabledUnallocatedAccountIds,omitempty"`
+	Skipped                       []StageGMigrationSkipped `json:"skipped,omitempty"`
 }
 
 // MigrateLegacyQuotasToStageG performs an idempotent, non-destructive migration
@@ -750,6 +751,11 @@ func MigrateLegacyQuotasToStageG(db *gorm.DB, opts StageGMigrationOptions) (*Sta
 					}).Error; err != nil {
 						return err
 					}
+				} else if accID > 0 && hasAccountsTable {
+					if err := tx.Model(&model.Account{}).Where("id = ?", accID).Update("enable", false).Error; err != nil {
+						return fmt.Errorf("disable unallocated migrated account %d: %w", accID, err)
+					}
+					out.DisabledUnallocatedAccountIDs = append(out.DisabledUnallocatedAccountIDs, accID)
 				}
 				if err := tx.Create(&model.QuotaLedgerEntry{
 					IdempotencyKey: fmt.Sprintf("%s:alloc:%d:%d:%d", opKey, u.Id, rcIdx, alloc.Id),

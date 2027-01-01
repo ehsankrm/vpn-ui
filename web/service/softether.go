@@ -668,6 +668,19 @@ func InstallSoftEther(emit func(ProvisionStep), mode string) error {
 }
 
 func installOrUpgradeSoftEtherBinary(emit func(ProvisionStep), mode, arch string) error {
+	// Always prefer the embedded offline SoftEther 5.2.5192 bundle when present
+	// so Re-run setup works cleanly even with VPNUI_OFFLINE=1 or no internet.
+	if backend.HasSoftEtherBundle() && (!softetherInstalled() || mode == "reinstall" || mode == "update") {
+		if err := backend.ExtractSoftEtherBundle(); err != nil {
+			emit(ProvisionStep{Name: "softether bundle", OK: false, Msg: "failed to extract bundled SoftEther: " + err.Error()})
+			return fmt.Errorf("extract bundled softether: %w", err)
+		}
+		if softetherInstalled() {
+			emit(ProvisionStep{Name: "softether package", OK: true, Msg: "installed bundled SoftEther " + softetherAvailableVer + " (offline)"})
+			return nil
+		}
+	}
+
 	if config.IsOffline() && !softetherInstalled() {
 		err := fmt.Errorf("offline mode: preinstall SoftEther vpnserver/vpncmd into %s", softetherInstallDir)
 		emit(ProvisionStep{Name: "softether package", OK: false, Msg: err.Error()})

@@ -26,12 +26,12 @@ func TestRepresentativeOverviewHidesInboundManagementAndUpdates(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := strings.ReplaceAll(page.String(), `\/`, `/`)
-	for _, forbidden := range []string{"@click=\"checkForUpdate(true)\"", "key: '/test/panel/inbounds'", `class="bo-tile bo-t-flow"`} {
+	for _, forbidden := range []string{"@click=\"checkForUpdate(true)\"", "key: '/test/panel/inbounds'", "v-model=\"ifaceFilter\"", "status.netTraffic.sent", "status.netTraffic.recv"} {
 		if strings.Contains(body, forbidden) {
 			t.Fatalf("representative page exposed %s", forbidden)
 		}
 	}
-	for _, required := range []string{"data-testid=\"representative-quota\"", "quotaBalance.allowanceBytes", "quotaBalance.availableBytes", "key: '/test/panel/clients'"} {
+	for _, required := range []string{"data-testid=\"representative-quota\"", "quotaBalance.allowanceBytes", "quotaBalance.availableBytes", "key: '/test/panel/clients'", "resellerTraffic.upRate", "resellerTraffic.downRate", "userStats.upBytes", "userStats.downBytes"} {
 		if !strings.Contains(body, required) {
 			t.Fatalf("representative page missing %s", required)
 		}

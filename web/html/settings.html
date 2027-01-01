@@ -1273,7 +1273,7 @@
         if (this.saveBtnDisable) return;
         this.loading(true);
         try {
-          const brandChanged = (this.allSetting.brandName.trim() || 'VPN-UI') !== PANEL_BRAND;
+          const brandChanged = (this.allSetting.brandName.trim() || 'ALPHA PANEL') !== PANEL_BRAND;
           const changed = this.settingKeys.filter(key => this.allSetting[key] !== this.oldAllSetting[key]);
           const payload = Object.fromEntries(changed.map(key => [key, this.allSetting[key]]));
           const msg = await HttpUtil.post("/panel/setting/update?returnSettings=1", payload);
@@ -1326,38 +1326,49 @@
         if (!msg.success) return;
 
         this.loading(true);
-        await PromiseUtil.sleep(5000);
-
         const { webDomain, webPort, webBasePath, webCertFile, webKeyFile } = this.allSetting;
         const newProtocol = (webCertFile || webKeyFile) ? "https:" : "http:";
 
         let base = webBasePath ? webBasePath.replace(/^\//, "") : "";
         if (base && !base.endsWith("/")) base += "/";
 
+        let targetUrl;
         if (!this.entryIsIP) {
           const url = new URL(window.location.href);
           url.pathname = `/${base}panel/settings`;
           url.protocol = newProtocol;
-          window.location.replace(url.toString());
-          return;
+          targetUrl = url.toString();
+        } else {
+          let finalHost = this.entryHost;
+          let finalPort = this.entryPort || "";
+          if (webDomain && this._isIp(webDomain)) {
+            finalHost = webDomain;
+          }
+          if (webPort && Number(webPort) !== Number(this.entryPort)) {
+            finalPort = String(webPort);
+          }
+          const url = new URL(`${newProtocol}//${finalHost}`);
+          if (finalPort) url.port = finalPort;
+          url.pathname = `/${base}panel/settings`;
+          targetUrl = url.toString();
         }
 
-        let finalHost = this.entryHost;
-        let finalPort = this.entryPort || "";
-
-        if (webDomain && this._isIp(webDomain)) {
-          finalHost = webDomain;
+        // Backend delays shutdown by 3s before restarting; wait 4s then poll
+        // until the server actually accepts connections again (up to 45s).
+        await PromiseUtil.sleep(4000);
+        const deadline = Date.now() + 45000;
+        while (Date.now() < deadline) {
+          try {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 2500);
+            await fetch(targetUrl, { method: 'GET', cache: 'no-store', mode: 'no-cors', signal: ctrl.signal });
+            clearTimeout(timer);
+            break;
+          } catch (e) {
+            await PromiseUtil.sleep(1000);
+          }
         }
-
-        if (webPort && Number(webPort) !== Number(this.entryPort)) {
-          finalPort = String(webPort);
-        }
-
-        const url = new URL(`${newProtocol}//${finalHost}`);
-        if (finalPort) url.port = finalPort;
-        url.pathname = `/${base}panel/settings`;
-
-        window.location.replace(url.toString());
+        window.location.replace(targetUrl);
       },
       // Two-factor is per-admin and lives on the admin's own row, not in the shared
       // settings blob (which was readable by every logged-in admin). So this saves

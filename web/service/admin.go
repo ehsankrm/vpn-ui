@@ -39,6 +39,9 @@ type AdminView struct {
 	IsSuperAdmin        bool     `json:"isSuperAdmin"`
 	Enable              bool     `json:"enable"`
 	TwoFactorEnable     bool     `json:"twoFactorEnable"`
+	TwoFactorRequired   bool     `json:"twoFactorRequired"`
+	AllowTrustedDevice  bool     `json:"allowTrustedDevice"`
+	TelegramAllowed     bool     `json:"telegramAllowed"`
 	Permissions         []string `json:"permissions"`
 	AllowFreezeClient   bool     `json:"allowFreezeClient"`
 	AllowClientActivity bool     `json:"allowClientActivity"`
@@ -62,6 +65,8 @@ func toAdminView(u *model.User, inbounds int64, inboundIds []int) AdminView {
 		IsSuperAdmin:        u.IsSuperAdmin,
 		Enable:              u.Enable,
 		TwoFactorEnable:     u.TwoFactorEnable,
+		TwoFactorRequired:   u.TwoFactorRequired,
+		AllowTrustedDevice:  u.AllowTrustedDevice,
 		Permissions:         u.EffectivePermissions().Slugs(),
 		AllowFreezeClient:   u.AllowFreezeClient,
 		AllowClientActivity: u.AllowClientActivity,
@@ -134,6 +139,7 @@ func (s *AdminService) GetAdmins() ([]AdminView, error) {
 		}
 		u.AdminRole = byRole[u.AdminRoleID]
 		view := toAdminView(u, counts[u.Id], ids)
+		view.TelegramAllowed = (TelegramManagerFeatures(db, u) & TelegramFeatureLink) != 0
 		groupIDs, err := adminGroupIDs(db, u.Id)
 		if err != nil {
 			return nil, err
@@ -178,6 +184,17 @@ func (s *AdminService) usernameTaken(db *gorm.DB, username string, exceptId int)
 			return true, nil
 		}
 	}
+	if db.Migrator().HasTable(&model.PanelTrash{}) {
+		var trashedNames []string
+		if err := db.Model(&model.PanelTrash{}).Where("kind = ?", TrashManager).Pluck("name", &trashedNames).Error; err != nil {
+			return false, err
+		}
+		for _, name := range trashedNames {
+			if strings.ToLower(normalizeUsername(name)) == key {
+				return true, nil
+			}
+		}
+	}
 	return false, nil
 }
 
@@ -194,6 +211,8 @@ type AdminSpec struct {
 	Permissions                    model.Permission
 	AllowFreezeClient              *bool
 	AllowClientActivity            *bool
+	TwoFactorRequired              *bool
+	AllowTrustedDevice             *bool
 	Enable                         bool
 	IsSuperAdmin                   bool
 	// InboundIds is the exact set of inbounds this admin may see. Replaces whatever
@@ -235,6 +254,8 @@ func (s *AdminService) AddAdmin(spec AdminSpec) (*model.User, error) {
 		Permissions:         spec.Permissions,
 		AllowFreezeClient:   spec.AllowFreezeClient != nil && *spec.AllowFreezeClient,
 		AllowClientActivity: spec.AllowClientActivity != nil && *spec.AllowClientActivity,
+		TwoFactorRequired:   spec.TwoFactorRequired != nil && *spec.TwoFactorRequired,
+		AllowTrustedDevice:  spec.AllowTrustedDevice != nil && *spec.AllowTrustedDevice,
 		Enable:              spec.Enable,
 		IsSuperAdmin:        spec.IsSuperAdmin,
 	}
@@ -329,6 +350,12 @@ func (s *AdminService) UpdateAdmin(id int, spec AdminSpec) error {
 	}
 	if spec.AllowClientActivity != nil {
 		updates["allow_client_activity"] = *spec.AllowClientActivity
+	}
+	if spec.TwoFactorRequired != nil {
+		updates["two_factor_required"] = *spec.TwoFactorRequired
+	}
+	if spec.AllowTrustedDevice != nil {
+		updates["allow_trusted_device"] = *spec.AllowTrustedDevice
 	}
 	if !spec.Enable {
 		updates["session_version"] = gorm.Expr("session_version + 1")
@@ -437,7 +464,33 @@ func (s *AdminService) DeleteAdmin(id int) error {
 		if owned > 0 {
 			return fmt.Errorf("this admin still owns %d client account(s); transfer them first", owned)
 		}
-		_, _, err := archiveAndRemoveManager(tx, existing, true)
+		if tx.Migrator().HasTable(&model.OwnerWallet{}) {
+			var w model.OwnerWallet
+			if err := tx.Where("owner_user_id = ?", id).First(&w).Error; err == nil {
+				if w.AvailableBalance > 0 || w.HeldBalance > 0 {
+					return fmt.Errorf("this admin still has wallet credit (available: %d, held: %d %s); clear or adjust it first", w.AvailableBalance, w.HeldBalance, w.Currency)
+				}
+			}
+			var subCount int64
+			if err := tx.Model(&model.OwnerWallet{}).Where("parent_user_id = ?", id).Count(&subCount).Error; err != nil {
+				return err
+			}
+			if subCount > 0 {
+				return fmt.Errorf("this admin still has %d sub-reseller(s); reassign or remove them first", subCount)
+			}
+		}
+		if tx.Migrator().HasTable(&model.WalletCreditBatch{}) {
+			var queuedCount int64
+			if err := tx.Model(&model.WalletCreditBatch{}).
+				Where("owner_user_id = ? AND state = ? AND remaining_amount > 0", id, model.WalletBatchStateQueued).
+				Count(&queuedCount).Error; err != nil {
+				return err
+			}
+			if queuedCount > 0 {
+				return fmt.Errorf("this admin still has %d queued credit batch(es); cancel them first", queuedCount)
+			}
+		}
+		_, _, err := archiveAndRemoveManager(tx, existing, true, 0)
 		return err
 	})
 }
@@ -810,4 +863,54 @@ func (s *AdminService) MigrationOverviewAccess() {
 		// permission comes back on every restart.
 		logger.Warning("MigrationOverviewAccess - recording the backfill failed, it will run again: ", err)
 	}
+}
+
+// MigrationFlattenAdminRoles copies legacy AdminRole permissions directly onto
+// each non-super, non-reseller admin and clears admin_role_id. Safe to run on
+// every startup and after any DB import/restore because rows with
+// admin_role_id = 0 are untouched.
+func (s *AdminService) MigrationFlattenAdminRoles() {
+	db := database.GetDB()
+	if db == nil || !db.Migrator().HasTable(&model.AdminRole{}) {
+		return
+	}
+	var users []model.User
+	if err := db.Model(&model.User{}).
+		Where("admin_role_id > 0 AND is_super_admin = ? AND is_reseller = ?", false, false).
+		Find(&users).Error; err != nil {
+		logger.Warning("MigrationFlattenAdminRoles - listing role-backed admins failed: ", err)
+		return
+	}
+	if len(users) == 0 {
+		return
+	}
+	var roles []model.AdminRole
+	if err := db.Find(&roles).Error; err != nil {
+		logger.Warning("MigrationFlattenAdminRoles - loading admin roles failed: ", err)
+		return
+	}
+	byRole := make(map[int]model.Permission, len(roles))
+	for _, r := range roles {
+		byRole[r.ID] = r.Permissions
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		for _, u := range users {
+			rolePerms, ok := byRole[u.AdminRoleID]
+			merged := u.Permissions
+			if ok {
+				merged |= rolePerms
+			}
+			if err := tx.Model(&model.User{}).Where("id = ?", u.Id).Updates(map[string]any{
+				"permissions":   merged,
+				"admin_role_id": 0,
+			}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		logger.Warning("MigrationFlattenAdminRoles - flattening admin roles failed: ", err)
+		return
+	}
+	logger.Infof("MigrationFlattenAdminRoles - flattened %d legacy role-backed admin(s)", len(users))
 }

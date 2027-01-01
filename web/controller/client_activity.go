@@ -26,7 +26,15 @@ func requireClientActivity(c *gin.Context) {
 }
 
 func clientActivityPage(c *gin.Context) {
-	html(c, "client_activity.html", "pages.activity.clientConnections", gin.H{"onlineGeo": service.ClientActivityOnlineGeoEnabled()})
+	resellerScope := c.Query("scope") == "reseller"
+	titleKey := "pages.activity.clientConnections"
+	if resellerScope {
+		titleKey = "pages.activity.resellerClientConnections"
+	}
+	html(c, "client_activity.html", titleKey, gin.H{
+		"onlineGeo":     service.ClientActivityOnlineGeoEnabled(),
+		"resellerScope": resellerScope,
+	})
 }
 
 func registerClientActivityRoutes(g *gin.RouterGroup) {
@@ -38,7 +46,7 @@ func registerClientActivityRoutes(g *gin.RouterGroup) {
 			pureJsonMsg(c, http.StatusBadRequest, false, I18nWeb(c, "somethingWentWrong"))
 			return
 		}
-		rows, err := service.ClientActivityList(session.GetLoginUser(c), before, search)
+		rows, err := service.ClientActivityListScoped(session.GetLoginUser(c), before, search, c.Query("scope") == "reseller")
 		activityRows(c, rows, err)
 	})
 	g.GET("/preference/:email", func(c *gin.Context) {
@@ -189,4 +197,45 @@ func applyActivityPreference(c *gin.Context, email string) error {
 		return service.SetClientActivity(session.GetLoginUser(c), email, enabled.(bool))
 	}
 	return nil
+}
+
+const (
+	unpaidCutoffEnabledKey = "unpaidCutoffEnabled"
+	unpaidCutoffGBKey      = "unpaidCutoffGB"
+)
+
+func readUnpaidCutoffPreference(c *gin.Context) bool {
+	raw, present := c.GetQuery(unpaidCutoffEnabledKey)
+	if !present {
+		return true
+	}
+	enabled, err := strconv.ParseBool(raw)
+	if err != nil {
+		pureJsonMsg(c, http.StatusBadRequest, false, I18nWeb(c, "somethingWentWrong"))
+		return false
+	}
+	gb := service.DefaultUnpaidCutoffGB
+	if rawGB, ok := c.GetQuery(unpaidCutoffGBKey); ok && strings.TrimSpace(rawGB) != "" {
+		parsed, err := strconv.ParseFloat(rawGB, 64)
+		if err != nil || parsed <= 0 {
+			gb = service.DefaultUnpaidCutoffGB
+		} else {
+			gb = parsed
+		}
+	}
+	c.Set(unpaidCutoffEnabledKey, enabled)
+	c.Set(unpaidCutoffGBKey, gb)
+	return true
+}
+
+func applyUnpaidCutoffPreference(c *gin.Context, email string) error {
+	enabled, present := c.Get(unpaidCutoffEnabledKey)
+	if !present {
+		return nil
+	}
+	gb := service.DefaultUnpaidCutoffGB
+	if val, ok := c.Get(unpaidCutoffGBKey); ok {
+		gb = val.(float64)
+	}
+	return service.ApplyUnpaidCutoff(email, enabled.(bool), gb, false)
 }

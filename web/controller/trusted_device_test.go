@@ -29,8 +29,8 @@ func TestTrustedDeviceSessionAuthorization(t *testing.T) {
 	}
 	users := []*model.User{
 		{Username: "owner-device-test", Password: hash, IsPanelOwner: true, Enable: true},
-		{Username: "admin-device-test", Password: hash, Enable: true},
-		{Username: "reseller-device-test", Password: hash, IsReseller: true, Enable: true},
+		{Username: "admin-device-test", Password: hash, Enable: true, AllowTrustedDevice: true},
+		{Username: "reseller-device-test", Password: hash, IsReseller: true, Enable: true, AllowTrustedDevice: true},
 	}
 	for _, u := range users {
 		if err := db.Create(u).Error; err != nil {

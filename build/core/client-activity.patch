@@ -1,16 +1,16 @@
 diff --git a/app/dispatcher/default.go b/app/dispatcher/default.go
-index ba82f84..c8baaa4 100644
+index a3766050..ac5c01ad 100644
 --- a/app/dispatcher/default.go
 +++ b/app/dispatcher/default.go
-@@ -9,6 +9,7 @@ import (
- 
+@@ -17,6 +17,7 @@ import (
+ 	"github.com/xtls/xray-core/app/stats"
  	"github.com/xtls/xray-core/common"
  	"github.com/xtls/xray-core/common/buf"
 +	"github.com/xtls/xray-core/common/clientactivity"
  	"github.com/xtls/xray-core/common/errors"
  	"github.com/xtls/xray-core/common/log"
  	"github.com/xtls/xray-core/common/net"
-@@ -133,6 +134,7 @@ func (*DefaultDispatcher) Type() interface{} {
+@@ -118,6 +119,7 @@ func (d *DefaultDispatcher) Init(om outbound.Manager, router *router.Router, pm
  
  // Start implements common.Runnable.
  func (*DefaultDispatcher) Start() error {
@@ -18,31 +18,29 @@ index ba82f84..c8baaa4 100644
  	return nil
  }
  
-@@ -165,24 +167,31 @@ func (d *DefaultDispatcher) getLink(ctx context.Context) (*transport.Link, *tran
- 		if p.Stats.UserUplink || p.Stats.UserDownlink {
- 			trackMembershipOnline(ctx, d.stats, sessionInbound.Tag, user.Email)
- 		}
+@@ -147,24 +149,30 @@ func (d *DefaultDispatcher) getLink(ctx context.Context) (*buf.Link, *buf.Link)
+ 
+ 	if user != nil && len(user.Email) > 0 {
+ 		p := d.policy.ForLevel(user.Level)
 +		var up, down stats.Counter
  		if p.Stats.UserUplink {
  			name := "user>>>" + user.Email + ">>>traffic>>>uplink"
--			if c, _ := stats.GetOrRegisterCounter(d.stats, name); c != nil {
--				inboundLink.Writer = &SizeStatWriter{
+ 			if c, _ := d.stats.GetOrRegisterCounter(name); c != nil {
+-				inboundLink.Writer = &buf.SizeStatWriter{
 -					Counter: withMembershipTrafficCounter(d.stats, c, sessionInbound.Tag, user.Email, "uplink"),
 -					Writer:  inboundLink.Writer,
 -				}
-+			if account, _ := stats.GetOrRegisterCounter(d.stats, name); account != nil {
-+				up = withMembershipTrafficCounter(d.stats, account, sessionInbound.Tag, user.Email, "uplink")
++				up = withMembershipTrafficCounter(d.stats, c, sessionInbound.Tag, user.Email, "uplink")
  			}
  		}
  		if p.Stats.UserDownlink {
  			name := "user>>>" + user.Email + ">>>traffic>>>downlink"
--			if c, _ := stats.GetOrRegisterCounter(d.stats, name); c != nil {
--				outboundLink.Writer = &SizeStatWriter{
+ 			if c, _ := d.stats.GetOrRegisterCounter(name); c != nil {
+-				outboundLink.Writer = &buf.SizeStatWriter{
 -					Counter: withMembershipTrafficCounter(d.stats, c, sessionInbound.Tag, user.Email, "downlink"),
 -					Writer:  outboundLink.Writer,
 -				}
-+			if account, _ := stats.GetOrRegisterCounter(d.stats, name); account != nil {
-+				down = withMembershipTrafficCounter(d.stats, account, sessionInbound.Tag, user.Email, "downlink")
++				down = withMembershipTrafficCounter(d.stats, c, sessionInbound.Tag, user.Email, "downlink")
  			}
  		}
 +		if sessionInbound.Source.Address != nil && sessionInbound.Source.Address.Family().IsIP() {
@@ -50,57 +48,47 @@ index ba82f84..c8baaa4 100644
 +				sessionInbound.Source.Address.String(), sessionInbound.Tag, sessionInbound.Name)
 +			up, down = clientactivity.JoinCounter(up, connectionUp), clientactivity.JoinCounter(down, connectionDown)
 +		}
-+
 +		if up != nil {
-+			inboundLink.Writer = &SizeStatWriter{Counter: up, Writer: inboundLink.Writer}
++			inboundLink.Writer = &buf.SizeStatWriter{Counter: up, Writer: inboundLink.Writer}
 +		}
 +		if down != nil {
-+			outboundLink.Writer = &SizeStatWriter{Counter: down, Writer: outboundLink.Writer}
++			outboundLink.Writer = &buf.SizeStatWriter{Counter: down, Writer: outboundLink.Writer}
 +		}
  
- 		if p.Stats.UserOnline {
- 			trackOnlineIP(ctx, d.stats, user.Email, sessionInbound.Source.Address.String())
-@@ -226,21 +235,32 @@ func WrapLink(ctx context.Context, policyManager policy.Manager, statsManager st
  		if p.Stats.UserUplink || p.Stats.UserDownlink {
- 			trackMembershipOnline(ctx, statsManager, sessionInbound.Tag, user.Email)
- 		}
-+		var up, down stats.Counter
+ 			trackMembershipOnline(ctx, d.stats, sessionInbound.Tag, user.Email)
+@@ -214,6 +222,7 @@ func WrapLink(ctx context.Context, policyManager *policy.Instance, statsManager
+ 
+ 	if user != nil && len(user.Email) > 0 {
+ 		p := policyManager.ForLevel(user.Level)
++		var downCounter stats.Counter
  		if p.Stats.UserUplink {
  			name := "user>>>" + user.Email + ">>>traffic>>>uplink"
--			if c, _ := stats.GetOrRegisterCounter(statsManager, name); c != nil {
--				link.Reader.(*buf.TimeoutWrapperReader).Counter = withMembershipTrafficCounter(statsManager, c, sessionInbound.Tag, user.Email, "uplink")
-+			if account, _ := stats.GetOrRegisterCounter(statsManager, name); account != nil {
-+				up = withMembershipTrafficCounter(statsManager, account, sessionInbound.Tag, user.Email, "uplink")
- 			}
- 		}
+ 			if c, _ := statsManager.GetOrRegisterCounter(name); c != nil {
+@@ -223,12 +232,18 @@ func WrapLink(ctx context.Context, policyManager *policy.Instance, statsManager
  		if p.Stats.UserDownlink {
  			name := "user>>>" + user.Email + ">>>traffic>>>downlink"
--			if c, _ := stats.GetOrRegisterCounter(statsManager, name); c != nil {
--				link.Writer = &SizeStatWriter{
+ 			if c, _ := statsManager.GetOrRegisterCounter(name); c != nil {
+-				link.Writer = &buf.SizeStatWriter{
 -					Counter: withMembershipTrafficCounter(statsManager, c, sessionInbound.Tag, user.Email, "downlink"),
 -					Writer:  link.Writer,
 -				}
-+			if account, _ := stats.GetOrRegisterCounter(statsManager, name); account != nil {
-+				down = withMembershipTrafficCounter(statsManager, account, sessionInbound.Tag, user.Email, "downlink")
++				downCounter = withMembershipTrafficCounter(statsManager, c, sessionInbound.Tag, user.Email, "downlink")
  			}
  		}
 +		if sessionInbound.Source.Address != nil && sessionInbound.Source.Address.Family().IsIP() {
 +			connectionUp, connectionDown := clientactivity.ConnectionCounters(ctx, user.Email,
 +				sessionInbound.Source.Address.String(), sessionInbound.Tag, sessionInbound.Name)
-+			up, down = clientactivity.JoinCounter(up, connectionUp), clientactivity.JoinCounter(down, connectionDown)
++			uplinkCounter = clientactivity.JoinCounter(uplinkCounter, connectionUp)
++			downCounter = clientactivity.JoinCounter(downCounter, connectionDown)
 +		}
-+
-+		if up != nil {
-+			link.Reader.(*buf.TimeoutWrapperReader).Counter = up
++		if downCounter != nil {
++			link.Writer = &buf.SizeStatWriter{Counter: downCounter, Writer: link.Writer}
 +		}
-+		if down != nil {
-+			link.Writer = &SizeStatWriter{Counter: down, Writer: link.Writer}
-+		}
-+
- 		if p.Stats.UserOnline {
- 			trackOnlineIP(ctx, statsManager, user.Email, sessionInbound.Source.Address.String())
+ 		if p.Stats.UserUplink || p.Stats.UserDownlink {
+ 			trackMembershipOnline(ctx, statsManager, sessionInbound.Tag, user.Email)
  		}
-@@ -557,5 +577,22 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *transport.
+@@ -550,5 +565,22 @@ func (d *DefaultDispatcher) routedDispatch(ctx context.Context, link *buf.Link,
  		log.Record(accessMessage)
  	}
  
@@ -124,21 +112,21 @@ index ba82f84..c8baaa4 100644
  	handler.Dispatch(ctx, link)
  }
 diff --git a/app/proxyman/inbound/worker.go b/app/proxyman/inbound/worker.go
-index f1274a4..b55ce6f 100644
+index eb9fc222..a7a294a1 100644
 --- a/app/proxyman/inbound/worker.go
 +++ b/app/proxyman/inbound/worker.go
-@@ -8,6 +8,7 @@ import (
+@@ -5,6 +5,7 @@ import (
+ 	"sync"
  
- 	"github.com/xtls/xray-core/common"
- 	"github.com/xtls/xray-core/common/buf"
-+	"github.com/xtls/xray-core/common/clientactivity"
  	c "github.com/xtls/xray-core/common/ctx"
++	"github.com/xtls/xray-core/common/clientactivity"
  	"github.com/xtls/xray-core/common/errors"
  	"github.com/xtls/xray-core/common/net"
-@@ -102,6 +103,16 @@ func (w *tcpWorker) callback(conn stat.Connection) {
- 	}
- 	ctx = session.ContextWithOutbounds(ctx, outbounds)
- 
+ 	"github.com/xtls/xray-core/common/session"
+@@ -110,6 +111,15 @@ func (w *inboundWorker) handle(connCtx context.Context, conn stat.Connection) {
+ 	ctx = session.ContextWithInbound(ctx, inbound)
+ 	ctx = session.ContextWithOutbounds(ctx, []*session.Outbound{{Target: target}})
+ 	ctx = session.ContextWithContent(ctx, &session.Content{SniffingRequest: w.handler.SniffingRequest})
 +	if parent, ok := conn.(interface {
 +		ActivityConnectionScope() *clientactivity.ConnectionScope
 +	}); ok {
@@ -148,30 +136,12 @@ index f1274a4..b55ce6f 100644
 +		ctx, finishActivity = clientactivity.OpenConnectionScope(ctx)
 +		defer finishActivity()
 +	}
-+
- 	if w.uplinkCounter != nil || w.downlinkCounter != nil {
- 		conn = &stat.CounterConnection{
- 			Connection:   conn,
-@@ -120,7 +131,6 @@ func (w *tcpWorker) callback(conn stat.Connection) {
- 	content := new(session.Content)
- 	content.SniffingRequest = w.sniffingRequest
- 	ctx = session.ContextWithContent(ctx, content)
--
- 	if err := w.proxy.Process(ctx, net.Network_TCP, conn, w.dispatcher); err != nil {
+ 	if err := w.handler.Proxy.Process(ctx, w.gateway.Network, conn, w.handler.dispatcher); err != nil {
  		errors.LogInfoInner(ctx, err, "connection ends")
  	}
-@@ -370,6 +380,8 @@ func (w *udpWorker) callback(b *buf.Buffer, source net.Destination, originalDest
- 			content := new(session.Content)
- 			content.SniffingRequest = w.sniffingRequest
- 			ctx = session.ContextWithContent(ctx, content)
-+			ctx, finishActivity := clientactivity.OpenConnectionScope(ctx)
-+			defer finishActivity()
- 			if err := w.proxy.Process(ctx, net.Network_UDP, conn, w.dispatcher); err != nil {
- 				errors.LogInfoInner(ctx, err, "connection ends")
- 			}
 diff --git a/common/clientactivity/activity.go b/common/clientactivity/activity.go
 new file mode 100644
-index 0000000..71e5e23
+index 00000000..71e5e233
 --- /dev/null
 +++ b/common/clientactivity/activity.go
 @@ -0,0 +1,202 @@
@@ -379,7 +349,7 @@ index 0000000..71e5e23
 +}
 diff --git a/common/clientactivity/activity_test.go b/common/clientactivity/activity_test.go
 new file mode 100644
-index 0000000..8e67b57
+index 00000000..8e67b57a
 --- /dev/null
 +++ b/common/clientactivity/activity_test.go
 @@ -0,0 +1,77 @@
@@ -462,7 +432,7 @@ index 0000000..8e67b57
 +}
 diff --git a/common/clientactivity/connections.go b/common/clientactivity/connections.go
 new file mode 100644
-index 0000000..6bbfeda
+index 00000000..bf7ae788
 --- /dev/null
 +++ b/common/clientactivity/connections.go
 @@ -0,0 +1,164 @@
@@ -476,7 +446,7 @@ index 0000000..6bbfeda
 +	"sync/atomic"
 +	"time"
 +
-+	"github.com/xtls/xray-core/features/stats"
++	"github.com/xtls/xray-core/app/stats"
 +)
 +
 +type connectionScopeKey struct{}
@@ -630,277 +600,3 @@ index 0000000..6bbfeda
 +		return true
 +	})
 +}
-diff --git a/common/mux/client.go b/common/mux/client.go
-index 2838033..35f9224 100644
---- a/common/mux/client.go
-+++ b/common/mux/client.go
-@@ -9,6 +9,7 @@ import (
- 
- 	"github.com/xtls/xray-core/common"
- 	"github.com/xtls/xray-core/common/buf"
-+	"github.com/xtls/xray-core/common/clientactivity"
- 	"github.com/xtls/xray-core/common/errors"
- 	"github.com/xtls/xray-core/common/net"
- 	"github.com/xtls/xray-core/common/protocol"
-@@ -320,6 +321,7 @@ func (m *ClientWorker) Dispatch(ctx context.Context, link *transport.Link) bool
- 	}
- 	s.input = link.Reader
- 	s.output = link.Writer
-+	s.activityDone = clientactivity.TakeCompletion(ctx)
- 	go fetchInput(ctx, s, m.link.Writer)
- 	if _, ok := link.Reader.(*pipe.Reader); !ok {
- 		select {
-diff --git a/common/mux/session.go b/common/mux/session.go
-index 66b9674..e2a4828 100644
---- a/common/mux/session.go
-+++ b/common/mux/session.go
-@@ -161,6 +161,7 @@ type Session struct {
- 	ID           uint16
- 	transferType protocol.TransferType
- 	closed       bool
-+	activityDone func()
- 	done         *done.Instance
- 	XUDP         *XUDP
- }
-@@ -176,6 +177,9 @@ func (s *Session) Close(locked bool) error {
- 		return nil
- 	}
- 	s.closed = true
-+	if s.activityDone != nil {
-+		s.activityDone()
-+	}
- 	if s.done != nil {
- 		s.done.Close()
- 	}
-diff --git a/proxy/naive/server.go b/proxy/naive/server.go
-index 6c97ee5..002855a 100644
---- a/proxy/naive/server.go
-+++ b/proxy/naive/server.go
-@@ -10,6 +10,7 @@ import (
- 
- 	"github.com/xtls/xray-core/common"
- 	"github.com/xtls/xray-core/common/buf"
-+	"github.com/xtls/xray-core/common/clientactivity"
- 	"github.com/xtls/xray-core/common/errors"
- 	"github.com/xtls/xray-core/common/log"
- 	"github.com/xtls/xray-core/common/net"
-@@ -292,7 +293,8 @@ func (s *Server) serve(connCtx context.Context, w http.ResponseWriter, r *http.R
- 
- 	paddingType := NegotiateServerPadding(r.Header)
- 
--	ctx := s.subContext(connCtx, user)
-+	ctx, finishActivity := clientactivity.OpenConnectionScope(s.subContext(connCtx, user))
-+	defer finishActivity()
- 	ctx = log.ContextWithAccessMessage(ctx, &log.AccessMessage{
- 		From:   r.RemoteAddr,
- 		To:     dest,
-diff --git a/transport/internet/hysteria/conn.go b/transport/internet/hysteria/conn.go
-index cf0920d..66cf61f 100644
---- a/transport/internet/hysteria/conn.go
-+++ b/transport/internet/hysteria/conn.go
-@@ -8,6 +8,7 @@ import (
- 
- 	"github.com/apernet/quic-go"
- 	"github.com/apernet/quic-go/quicvarint"
-+	"github.com/xtls/xray-core/common/clientactivity"
- 	"github.com/xtls/xray-core/common/net"
- 	"github.com/xtls/xray-core/common/protocol"
- )
-@@ -20,9 +21,12 @@ type interConn struct {
- 	client bool
- 	mutex  sync.Mutex
- 
--	user *protocol.MemoryUser
-+	activity *clientactivity.ConnectionScope
-+	user     *protocol.MemoryUser
- }
- 
-+func (i *interConn) ActivityConnectionScope() *clientactivity.ConnectionScope { return i.activity }
-+
- func (i *interConn) User() *protocol.MemoryUser {
- 	return i.user
- }
-@@ -90,9 +94,12 @@ type InterUdpConn struct {
- 	last  time.Time
- 	mutex sync.Mutex
- 
--	user *protocol.MemoryUser
-+	activity *clientactivity.ConnectionScope
-+	user     *protocol.MemoryUser
- }
- 
-+func (i *InterUdpConn) ActivityConnectionScope() *clientactivity.ConnectionScope { return i.activity }
-+
- func (i *InterUdpConn) User() *protocol.MemoryUser {
- 	return i.user
- }
-diff --git a/transport/internet/hysteria/hub.go b/transport/internet/hysteria/hub.go
-index d64d119..7d7777a 100644
---- a/transport/internet/hysteria/hub.go
-+++ b/transport/internet/hysteria/hub.go
-@@ -16,6 +16,7 @@ import (
- 	"github.com/apernet/quic-go/http3"
- 	"github.com/apernet/quic-go/quicvarint"
- 	"github.com/xtls/xray-core/common"
-+	"github.com/xtls/xray-core/common/clientactivity"
- 	"github.com/xtls/xray-core/common/errors"
- 	"github.com/xtls/xray-core/common/net"
- 	"github.com/xtls/xray-core/common/protocol"
-@@ -28,6 +29,7 @@ import (
- )
- 
- type udpSessionManagerServer struct {
-+	activity       *clientactivity.ConnectionScope
- 	conn           *quic.Conn
- 	m              map[uint32]*InterUdpConn
- 	addConn        internet.ConnHandler
-@@ -125,9 +127,10 @@ func (m *udpSessionManagerServer) feed(id uint32, d []byte) {
- 	udpConn, ok = m.m[id]
- 	if !ok {
- 		udpConn = &InterUdpConn{
--			conn:   m.conn,
--			local:  m.conn.LocalAddr(),
--			remote: m.conn.RemoteAddr(),
-+			activity: m.activity,
-+			conn:     m.conn,
-+			local:    m.conn.LocalAddr(),
-+			remote:   m.conn.RemoteAddr(),
- 
- 			id:   id,
- 			ch:   make(chan []byte, udpMessageChanSize),
-@@ -151,9 +154,10 @@ func (m *udpSessionManagerServer) feed(id uint32, d []byte) {
- }
- 
- type httpHandler struct {
--	ctx     context.Context
--	conn    *quic.Conn
--	addConn internet.ConnHandler
-+	activity *clientactivity.ConnectionScope
-+	ctx      context.Context
-+	conn     *quic.Conn
-+	addConn  internet.ConnHandler
- 
- 	config      *Config
- 	quicParams  *internet.QuicParams
-@@ -220,6 +224,7 @@ func (h *httpHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
- 
- 			if hyCtx.RequireDatagramFromContext(h.ctx) {
- 				udpSM := &udpSessionManagerServer{
-+					activity:       h.activity,
- 					conn:           h.conn,
- 					m:              make(map[uint32]*InterUdpConn),
- 					addConn:        h.addConn,
-@@ -260,9 +265,10 @@ func (h *httpHandler) StreamDispatcher(ft http3.FrameType, stream *quic.Stream,
- 		}
- 
- 		h.addConn(&interConn{
--			stream: stream,
--			local:  h.conn.LocalAddr(),
--			remote: h.conn.RemoteAddr(),
-+			activity: h.activity,
-+			stream:   stream,
-+			local:    h.conn.LocalAddr(),
-+			remote:   h.conn.RemoteAddr(),
- 
- 			user: user,
- 		})
-@@ -286,9 +292,10 @@ type Listener struct {
- 
- func (l *Listener) handleClient(conn *quic.Conn) {
- 	handler := &httpHandler{
--		ctx:     l.ctx,
--		conn:    conn,
--		addConn: l.addConn,
-+		activity: clientactivity.TrackConnection(conn.Context()),
-+		ctx:      l.ctx,
-+		conn:     conn,
-+		addConn:  l.addConn,
- 
- 		config:      l.config,
- 		quicParams:  l.quicParams,
-diff --git a/transport/internet/tuic/packet.go b/transport/internet/tuic/packet.go
-index cf0293f..f945e4b 100644
---- a/transport/internet/tuic/packet.go
-+++ b/transport/internet/tuic/packet.go
-@@ -15,6 +15,7 @@ import (
- 
- 	"github.com/apernet/quic-go"
- 
-+	"github.com/xtls/xray-core/common/clientactivity"
- 	"github.com/xtls/xray-core/common/errors"
- 	xnet "github.com/xtls/xray-core/common/net"
- 	"github.com/xtls/xray-core/common/protocol"
-@@ -95,7 +96,10 @@ func fragUDPMessage(message *udpMessage, maxPacketSize int) []*udpMessage {
- 
- var _ PacketConn = (*udpPacketConn)(nil)
- 
-+func (c *udpPacketConn) ActivityConnectionScope() *clientactivity.ConnectionScope { return c.activity }
-+
- type udpPacketConn struct {
-+	activity     *clientactivity.ConnectionScope
- 	ctx          context.Context
- 	cancel       context.CancelCauseFunc
- 	sessionID    uint16
-diff --git a/transport/internet/tuic/service.go b/transport/internet/tuic/service.go
-index 7f9a95f..ae4e072 100644
---- a/transport/internet/tuic/service.go
-+++ b/transport/internet/tuic/service.go
-@@ -13,6 +13,7 @@ import (
- 
- 	"github.com/apernet/quic-go"
- 
-+	"github.com/xtls/xray-core/common/clientactivity"
- 	"github.com/xtls/xray-core/common/errors"
- 	"github.com/xtls/xray-core/common/protocol"
- 	"github.com/xtls/xray-core/transport/internet"
-@@ -140,6 +141,7 @@ func (s *serverService) handleConnection(conn *quic.Conn) {
- 	s.setCongestion(conn)
- 	session := &serverSession{
- 		serverService: s,
-+		activity:      clientactivity.TrackConnection(conn.Context()),
- 		ctx:           s.ctx,
- 		quicConn:      conn,
- 		connDone:      make(chan struct{}),
-@@ -167,6 +169,7 @@ func (s *serverService) setCongestion(conn *quic.Conn) {
- 
- type serverSession struct {
- 	*serverService
-+	activity      *clientactivity.ConnectionScope
- 	ctx           context.Context
- 	quicConn      *quic.Conn
- 	connAccess    sync.Mutex
-@@ -373,10 +376,11 @@ func (s *serverSession) handlePendingStream(stream *quic.Stream) error {
- 		return err
- 	}
- 	conn := &streamConn{
--		Stream: stream,
--		local:  s.localAddr,
--		remote: s.quicConn.RemoteAddr(),
--		user:   s.authUser,
-+		activity: s.activity,
-+		Stream:   stream,
-+		local:    s.localAddr,
-+		remote:   s.quicConn.RemoteAddr(),
-+		user:     s.authUser,
- 	}
- 	errors.LogDebug(s.ctx, "TUIC accepting TCP relay stream from ", s.quicConn.RemoteAddr(), " user=", s.authUser.Email)
- 	s.handler(conn)
-@@ -438,6 +442,7 @@ func (s *serverSession) handleUDPMessage(message *udpMessage, udpStream bool) {
- 			delete(s.udpConnMap, message.sessionID)
- 			s.udpAccess.Unlock()
- 		})
-+		newUDPConn.activity = s.activity
- 		newUDPConn.sessionID = message.sessionID
- 		s.udpAccess.Lock()
- 		udpConn = s.udpConnMap[message.sessionID]
-@@ -524,7 +529,10 @@ func (s *serverSession) closeWithError(err error) {
- 	_ = s.quicConn.CloseWithError(0, "")
- }
- 
-+func (c *streamConn) ActivityConnectionScope() *clientactivity.ConnectionScope { return c.activity }
-+
- type streamConn struct {
-+	activity *clientactivity.ConnectionScope
- 	*quic.Stream
- 	local  stdnet.Addr
- 	remote stdnet.Addr

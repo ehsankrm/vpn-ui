@@ -29,7 +29,10 @@
     <ul class="connection-clients" v-if="rows.length">
       <li v-for="row in rows" :key="row.id" class="connection-client">
         <div class="connection-client-name">
-          <strong><bdi v-text="row.email"></bdi></strong>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <strong><bdi v-text="row.email"></bdi></strong>
+            <a-tag v-if="row.owner" color="blue" style="margin:0;font-size:11px;line-height:18px;">[[ row.owner ]]</a-tag>
+          </div>
           <small v-if="row.comment" v-text="row.comment"></small>
         </div>
         <dl class="connection-client-stat connection-client-status">
@@ -214,6 +217,7 @@
         details: { enabled: false, interval: 30, unit: 'seconds' },
       },
       onlineGeo: {{ if .onlineGeo }}true{{ else }}false{{ end }}, savingGeo: false, savingRecording: null,
+      resellerScope: {{ if .resellerScope }}true{{ else }}false{{ end }},
       labels: {
         recording: '{{ i18n "pages.activity.recordClientConnections" }}',
         onlineGeo: '{{ i18n "pages.activity.connectionOnlineGeo" }}',
@@ -286,7 +290,9 @@
         this.busy = true;
         this.failed = false;
         try {
-          const result = await HttpUtil.get(connectionActivityURL, { before: target[target.length - 1], search: this.filter });
+          const params = { before: target[target.length - 1], search: this.filter };
+          if (this.resellerScope) params.scope = 'reseller';
+          const result = await HttpUtil.get(connectionActivityURL, params);
           if (!result.success) { this.failed = true; return; }
           this.rows = result.obj.rows;
           this.more = result.obj.more;

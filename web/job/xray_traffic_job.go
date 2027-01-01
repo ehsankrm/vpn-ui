@@ -365,7 +365,11 @@ func (j *XrayTrafficJob) Run() {
 	} else if err != nil {
 		logger.Warning("get ExternalTrafficInformEnable failed:", err)
 	}
-	if needRestart0 || needRestart1 {
+	needRestart2, err := service.EnforceUnpaidPaymentCutoffs()
+	if err != nil {
+		logger.Warning("enforce unpaid payment cutoffs failed:", err)
+	}
+	if needRestart0 || needRestart1 || needRestart2 {
 		j.xrayService.SetToNeedRestart()
 	}
 

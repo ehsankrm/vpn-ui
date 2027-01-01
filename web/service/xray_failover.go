@@ -129,7 +129,7 @@ func compileFailoverBalancers(config *xray.Config) error {
 		observatory["probeInterval"] = marshal(customProbeInterval)
 	}
 	for key, value := range map[string]any{
-		"probeInterval": "5s", "probeURL": "https://www.google.com/generate_204", "enableConcurrency": true,
+		"probeInterval": "15s", "probeURL": "https://www.google.com/generate_204", "enableConcurrency": true,
 	} {
 		if len(observatory[key]) == 0 {
 			observatory[key] = marshal(value)

@@ -488,6 +488,18 @@
         <p v-else>{{ i18n "pages.clients.renewDays" }}:
           [[ renewal.duration > 0 ? renewal.duration / 86400000 : '{{ i18n "unlimited" }}' ]]</p>
         <p>{{ i18n "pages.clients.renewBalanceHint" }}</p>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0 6px;border-top:1px solid rgba(148,163,184,0.22);margin-top:8px;">
+          <div>
+            <div style="font-weight:600;font-size:13px;">{{ i18n "pages.activity.unpaidCutoff" }}</div>
+            <div style="font-size:12px;opacity:0.78;">{{ i18n "pages.activity.unpaidCutoffDesc" }}</div>
+          </div>
+          <a-switch v-model="renewal.unpaidCutoffEnabled" size="small"></a-switch>
+        </div>
+        <div v-if="renewal.unpaidCutoffEnabled" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 0 2px;">
+          <span style="font-size:12px;opacity:0.88;">{{ i18n "pages.activity.unpaidCutoffGB" }}</span>
+          <a-input-number v-model="renewal.unpaidCutoffGB" :min="0.1" :step="0.5"
+            :style="{ width: '110px' }"></a-input-number>
+        </div>
       </a-modal>
 <a-modal v-model="expiredDelete.visible" title='{{ i18n "pages.inbounds.delDepletedClientsTitle" }}'
     @ok="submitExpiredDelete" :confirm-loading="expiredDelete.loading" :class="themeSwitcher.currentTheme"
@@ -559,7 +571,7 @@
       pageClass: 'clients-page',
       persianDatepicker,
       spinning: false,
-      renewal: { visible: false, loading: false, row: null, duration: 0, needsDays: false, days: null },
+      renewal: { visible: false, loading: false, row: null, duration: 0, needsDays: false, days: null, unpaidCutoffEnabled: false, unpaidCutoffGB: 1 },
       // The account rows this page lists, and the raw inbounds behind them. Both
       // are needed: the rows carry the account-level totals the server computed,
       // the inbounds carry the per-protocol client objects every action works on.
@@ -863,8 +875,16 @@
       openRenew(row) {
         const duration = row.expiryTime === 0 ? 0 : (Number(row.renewalDuration) ||
           (row.expiryTime < 0 && row.enable ? -row.expiryTime : 0));
-        this.renewal = { visible: true, loading: false, row, duration,
-          needsDays: row.expiryTime !== 0 && duration <= 0, days: null };
+        const cutoffEnabled = !!row.unpaidCutoffEnabled;
+        const cutoffGB = Number(row.unpaidCutoffGB) > 0 ? Number(row.unpaidCutoffGB) : 1;
+        this.renewal = {
+          visible: true, loading: false, row, duration,
+          needsDays: row.expiryTime !== 0 && duration <= 0, days: null,
+          unpaidCutoffEnabled: cutoffEnabled,
+          unpaidCutoffGB: cutoffGB,
+          savedUnpaidCutoffEnabled: cutoffEnabled,
+          savedUnpaidCutoffGB: cutoffGB,
+        };
       },
       async renewAccount() {
         const state = this.renewal;
@@ -873,11 +893,17 @@
           this.$message.warning('{{ i18n "pages.clients.renewUnknown" }}');
           return;
         }
+        const cutoffGB = Number(state.unpaidCutoffGB) > 0 ? Number(state.unpaidCutoffGB) : 1;
+        const payload = {
+          renewalDuration: state.needsDays ? state.days * 86400000 : state.duration,
+        };
+        if (!!state.unpaidCutoffEnabled || state.savedUnpaidCutoffEnabled || cutoffGB !== state.savedUnpaidCutoffGB) {
+          payload.unpaidCutoffEnabled = !!state.unpaidCutoffEnabled;
+          payload.unpaidCutoffGB = cutoffGB;
+        }
         state.loading = true;
         try {
-          const msg = await HttpUtil.post('/panel/api/inbounds/renewClient/' + encodeURIComponent(state.row.email), {
-            renewalDuration: state.needsDays ? state.days * 86400000 : state.duration,
-          });
+          const msg = await HttpUtil.post('/panel/api/inbounds/renewClient/' + encodeURIComponent(state.row.email), payload);
           if (msg && msg.success) {
             state.visible = false;
             await this.getDBInbounds();

@@ -50,6 +50,7 @@ func (a *XraySettingController) initRouter(g *gin.RouterGroup) {
 	g.POST("/update", a.updateSetting)
 	g.POST("/resetOutboundsTraffic", a.resetOutboundsTraffic)
 	g.POST("/testOutbound", a.testOutbound)
+	g.POST("/testAllOutbounds", a.testAllOutbounds)
 }
 
 // getXraySetting retrieves the Xray configuration template, inbound tags, and outbound test URL.
@@ -396,4 +397,33 @@ func (a *XraySettingController) testOutbound(c *gin.Context) {
 	}
 
 	jsonObj(c, result, nil)
+}
+
+// testAllOutbounds tests multiple outbounds concurrently through a single shared
+// temporary Xray instance and returns a map of tag -> TestOutboundResult.
+func (a *XraySettingController) testAllOutbounds(c *gin.Context) {
+	allOutboundsJSON := c.PostForm("allOutbounds")
+	tagsJSON := c.PostForm("tags")
+	if allOutboundsJSON == "" {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), common.NewError("allOutbounds parameter is required"))
+		return
+	}
+	var tags []string
+	if tagsJSON != "" {
+		if err := json.Unmarshal([]byte(tagsJSON), &tags); err != nil {
+			jsonMsg(c, I18nWeb(c, "somethingWentWrong"), common.NewErrorf("invalid tags parameter: %v", err))
+			return
+		}
+	}
+	testURL, err := a.SettingService.GetXrayOutboundTestUrl()
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	results, err := a.OutboundService.TestAllOutbounds(tags, testURL, allOutboundsJSON)
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	jsonObj(c, results, nil)
 }

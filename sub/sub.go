@@ -240,27 +240,23 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 		}
 
 		// Add middleware to handle dynamic asset paths with subid
-		if LinksPath != "/" {
-			engine.Use(func(c *gin.Context) {
-				path := c.Request.URL.Path
-				// Check if this is an asset request with subid pattern: /sub/path/{subid}/assets/...
-				pathPrefix := strings.TrimRight(LinksPath, "/") + "/"
-				if strings.HasPrefix(path, pathPrefix) && strings.Contains(path, "/assets/") {
-					// Extract the asset path after /assets/
-					assetsIndex := strings.Index(path, "/assets/")
-					if assetsIndex != -1 {
-						assetPath := path[assetsIndex+8:] // +8 to skip "/assets/"
-						if assetPath != "" {
-							// Serve the asset file
-							c.FileFromFS(assetPath, assetsFS)
-							c.Abort()
-							return
-						}
+		// Handles both /sub/{subid}/assets/... and /{subid}/assets/... when subPath is "/"
+		engine.Use(func(c *gin.Context) {
+			path := c.Request.URL.Path
+			pathPrefix := strings.TrimRight(LinksPath, "/") + "/"
+			if strings.HasPrefix(path, pathPrefix) && strings.Contains(path, "/assets/") {
+				assetsIndex := strings.Index(path, "/assets/")
+				if assetsIndex != -1 {
+					assetPath := path[assetsIndex+8:] // +8 to skip "/assets/"
+					if assetPath != "" {
+						c.FileFromFS(assetPath, assetsFS)
+						c.Abort()
+						return
 					}
 				}
-				c.Next()
-			})
-		}
+			}
+			c.Next()
+		})
 	}
 
 	g := engine.Group("/")
@@ -288,7 +284,7 @@ func (s *Server) getHtmlFiles() ([]string, error) {
 		files = append(files, theme)
 	}
 	// page itself
-	page := filepath.Join(dir, "web", "html", "subpage.html")
+	page := filepath.Join(dir, "web", "html", "settings", "panel", "subscription", "subpage.html")
 	if _, err := os.Stat(page); err == nil {
 		files = append(files, page)
 	} else {

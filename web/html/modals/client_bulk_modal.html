@@ -199,6 +199,21 @@
           <a-input-number v-model="clientsBulkModal.reset" :min="0"
             :style="{ width: '96px' }"></a-input-number>
         </div>
+        <div class="bo-cf-switch">
+          <div>
+            <div class="bo-cf-t">{{ i18n "pages.activity.unpaidCutoff" }}</div>
+            <div class="bo-cf-d">{{ i18n "pages.activity.unpaidCutoffDesc" }}</div>
+          </div>
+          <a-switch v-model="clientsBulkModal.unpaidCutoffEnabled"></a-switch>
+        </div>
+        <div class="bo-cf-switch" :style="{ opacity: clientsBulkModal.unpaidCutoffEnabled ? 1 : 0.6 }">
+          <div>
+            <div class="bo-cf-t">{{ i18n "pages.activity.unpaidCutoffGB" }}</div>
+          </div>
+          <a-input-number v-model="clientsBulkModal.unpaidCutoffGB" :min="0.1" :step="0.5"
+            :disabled="!clientsBulkModal.unpaidCutoffEnabled"
+            :style="{ width: '96px' }"></a-input-number>
+        </div>
       </template>
 
       <!-- Inbounds: the same checklist the single form uses, for the same reason.
@@ -315,6 +330,8 @@
     // Where toggleDatePicker looks for the picker it just revealed.
     pickerRoot: '#client-bulk-modal',
     reset: 0,
+    unpaidCutoffEnabled: false,
+    unpaidCutoffGB: 1,
     // Every email already in use panel-wide, handed in by the page as a map. Only
     // method 4 produces names that could hit one, because every other method puts
     // eight random characters in front.
@@ -602,7 +619,12 @@
       // would charge a reseller once per inbound for one set of accounts, and the
       // second request would be refused outright for duplicate emails.
       this.confirmLoading = true;
-      const msg = await HttpUtil.post('/panel/api/inbounds/addClient',
+      const cutoffGB = Number(this.unpaidCutoffGB) > 0 ? Number(this.unpaidCutoffGB) : 1;
+      const addUrl = (this.unpaidCutoffEnabled || cutoffGB !== 1)
+        ? '/panel/api/inbounds/addClient?unpaidCutoffEnabled=' + (!!this.unpaidCutoffEnabled) +
+          '&unpaidCutoffGB=' + encodeURIComponent(String(cutoffGB))
+        : '/panel/api/inbounds/addClient';
+      const msg = await HttpUtil.post(addUrl,
         { id: ids[0], inboundIds: ids, groupIds: this.selectedGroups.length ? this.selectedGroups : [''], settings: JSON.stringify({ clients }) });
       this.confirmLoading = false;
       if (msg && msg.success) {
@@ -637,6 +659,8 @@
       this.delayedStart = false;
       this.pickDate = false;
       this.reset = 0;
+      this.unpaidCutoffEnabled = false;
+      this.unpaidCutoffGB = 1;
       this.selected = [];
       this.visible = true;
     },

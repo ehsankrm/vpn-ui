@@ -66,7 +66,7 @@ func TestRepresentativeUpdateCheckDeniedAndOwnBalance(t *testing.T) {
 	for _, path := range []string{"checkUpdate", "updateProgress"} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/panel/api/server/"+path, nil))
-		if !strings.Contains(w.Body.String(), "pages.admins.forbidden") {
+		if !strings.Contains(w.Body.String(), "pages.admins.ownerOnly") && !strings.Contains(w.Body.String(), "pages.admins.forbidden") {
 			t.Fatalf("representative update API accessible: %s", w.Body.String())
 		}
 	}
@@ -134,7 +134,7 @@ func TestRepresentativeBoundaryPreservesAdministratorAccess(t *testing.T) {
 				t.Fatal("administrator was classified as representative")
 			}
 			perms := templatePerms(permCtx(&admin))
-			if !perms["accessInboundManagement"] || !perms["checkUpdates"] || templateReseller(permCtx(&admin))["isReseller"] != false {
+			if !perms["accessInboundManagement"] || perms["checkUpdates"] != admin.IsPanelOwner || templateReseller(permCtx(&admin))["isReseller"] != false {
 				t.Fatal("administrator UI controls were hidden")
 			}
 			w := f.as(t, &admin, "GET", "/panel/api/inbounds/list", "")

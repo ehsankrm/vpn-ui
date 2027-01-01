@@ -280,10 +280,21 @@
           {{ i18n "pages.clients.historyUnavailable" }}
         </p>
         <div v-for="event in accountInfoModal.history.events" :key="event.id" class="account-client-history-row">
-          <div><strong v-text="eventName(event.kind)"></strong> · <time v-text="historyDate(event.at)"></time></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div><strong v-text="eventName(event.kind)"></strong> · <time v-text="historyDate(event.at)"></time></div>
+            <span v-if="event.paymentStatus === 'paid'" style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:700;padding:1px 8px;border-radius:999px;background:rgba(58,211,186,0.16);color:#3ad3ba;border:1px solid rgba(58,211,186,0.45);">
+              <a-icon type="check-circle"></a-icon> {{ i18n "pages.activity.paymentStatusPaid" }}
+            </span>
+            <span v-else-if="event.paymentStatus === 'free'" style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:700;padding:1px 8px;border-radius:999px;background:rgba(82,159,255,0.16);color:#60a5fa;border:1px solid rgba(82,159,255,0.45);">
+              {{ i18n "pages.activity.paymentStatusFree" }}
+            </span>
+            <span v-else-if="event.paymentStatus === 'pending'" style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:700;padding:1px 8px;border-radius:999px;background:rgba(255,95,86,0.16);color:#ff5f56;border:1px solid rgba(255,95,86,0.45);">
+              <a-icon type="close-circle"></a-icon> {{ i18n "pages.activity.paymentStatusUnpaid" }}
+            </span>
+          </div>
           <div v-if="event.actor">{{ i18n "pages.activity.changedBy" }} <span dir="auto" v-text="event.actor"></span></div>
           <details v-if="eventLines(event).length" class="panel-activity-detail-box">
-            <summary v-text="eventSummary(event)"></summary>
+            <summary v-text="eventSummary(event)" style="cursor:pointer;"></summary>
             <ul class="panel-activity-details">
               <li v-for="(line, index) in eventLines(event)" :key="index" v-text="line"></li>
             </ul>

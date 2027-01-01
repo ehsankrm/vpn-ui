@@ -104,23 +104,26 @@ func (a *IndexController) login(c *gin.Context) {
 		// same question BEFORE the password (which is what the old pre-auth
 		// getTwoFactorEnable did once 2FA became per-admin) would hand an
 		// unauthenticated caller an oracle for which usernames exist.
-		if errors.Is(checkErr, service.ErrInvalidTwoFactorCode) && form.TwoFactorCode == "" {
+		if errors.Is(checkErr, service.ErrInvalidTwoFactorCode) {
+			msgKey := "pages.login.toasts.twoFactorRequired"
 			c.JSON(http.StatusOK, entity.Msg{
 				Success: false,
-				Msg:     I18nWeb(c, "pages.login.toasts.twoFactorRequired"),
+				Msg:     I18nWeb(c, msgKey),
 				Obj:     gin.H{"twoFactorRequired": true},
 			})
 			return
 		}
 
 		logger.Warningf("failed login for username %q, IP %q", safeUser, getRemoteIp(c))
-		a.tgbot.UserLoginNotify(safeUser, getRemoteIp(c), attemptedAt, service.LoginFail)
+		loginIP := getRemoteIp(c)
+		go a.tgbot.UserLoginNotify(safeUser, loginIP, attemptedAt, service.LoginFail)
 		pureJsonMsg(c, http.StatusOK, false, I18nWeb(c, "pages.login.toasts.wrongUsernameOrPassword"))
 		return
 	}
 
 	logger.Infof("%s logged in successfully, Ip Address: %s\n", safeUser, getRemoteIp(c))
-	a.tgbot.UserLoginNotify(safeUser, getRemoteIp(c), attemptedAt, service.LoginSuccess)
+	loginIP := getRemoteIp(c)
+	go a.tgbot.UserLoginNotify(safeUser, loginIP, attemptedAt, service.LoginSuccess)
 
 	session.SetLoginUser(c, user)
 	if err := session.AttachBrowserDevice(c, user.Id); err != nil {

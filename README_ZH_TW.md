@@ -1,8 +1,8 @@
-# VPN-UI v1.1.2 — 第一款穩定版本
+# ALPHA PANEL v1.1.2 — 第一款穩定版本
 
 [English](README.md) | [فارسی](README_FA.md) | [العربية](README_AR.md) | [Español](README_ES.md) | [Bahasa Indonesia](README_ID.md) | [日本語](README_JA.md) | [Português (Brasil)](README_PT_BR.md) | [Русский](README_RU.md) | [Türkçe](README_TR.md) | [Українська](README_UK.md) | [Tiếng Việt](README_VI.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH_TW.md)
 
-VPN-UI 是一個多協定 VPN 管理面板。 **v1.1.2 是該分支的第一個穩定版本。 ** 來源、安裝程式和更新來自 [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui)，基於 [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) 和 [3X-UI](https://github.com/MHSanaei/3x-ui)。
+ALPHA PANEL 是一個多協定 VPN 管理面板。 **v1.1.2 是該分支的第一個穩定版本。 ** 來源、安裝程式和更新來自 [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui)，基於 [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) 和 [3X-UI](https://github.com/MHSanaei/3x-ui)。
 
 ## 十三種語言
 
@@ -152,7 +152,7 @@ cd vpn-ui
 
 ## Telegram 銷售機器人
 
-可在 Ubuntu 或 Debian 上安裝選用的 VPN-UI Telegram 銷售與服務管理機器人，支援錢包。全新安裝會建立本機資料庫，不會匯入 Cloudflare 資料。[機器人指南](telegram-bot/README-SALES-BOT.md)。
+可在 Ubuntu 或 Debian 上安裝選用的 ALPHA PANEL Telegram 銷售與服務管理機器人，支援錢包。全新安裝會建立本機資料庫，不會匯入 Cloudflare 資料。[機器人指南](telegram-bot/README-SALES-BOT.md)。
 
 獨立銷售機器人使用波斯語，支援多個面板、分類、累加續費及選用遷移。[API](docs/REPRESENTATIVE-BOT-API.fa.md) · [遷移指南](docs/BOT-LOCATION-MIGRATION.fa.md)。
 

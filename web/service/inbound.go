@@ -632,12 +632,16 @@ func normalizeClientEmails(settings string) string {
 // holderIsParkedAccount stands in for "the holder is an account on no inbound", which
 // has no inbound name to print and so cannot go through the "on inbound %s" wording.
 const holderIsParkedAccount = "\x00parked"
+const holderIsTrashedClient = "\x00trashed"
 
 func duplicateEmailError(email string, holders ...string) error {
 	if len(holders) == 1 && holders[0] == holderIsParkedAccount {
 		return common.NewErrorf("Duplicate email: %q already belongs to a client that is not "+
 			"attached to any inbound. Open that client and attach this inbound to it, or pick "+
 			"another email.", email)
+	}
+	if len(holders) == 1 && holders[0] == holderIsTrashedClient {
+		return common.NewErrorf("این نام از قبل وجود دارد (در سطل زباله است) — Duplicate email: %q already exists in the recycle bin. Restore it or delete it from the recycle bin first.", email)
 	}
 	switch len(holders) {
 	case 0:
@@ -668,6 +672,9 @@ func (s *InboundService) emailHolders(email string) []string {
 	// hunting through inbound lists for an entry that is not in any of them.
 	if len(rows) == 0 && s.emailIsParked(email) {
 		return []string{holderIsParkedAccount}
+	}
+	if len(rows) == 0 && s.emailIsTrashed(email) {
+		return []string{holderIsTrashedClient}
 	}
 	seen := map[int]bool{}
 	var out []string
@@ -737,7 +744,54 @@ func (s *InboundService) getAllEmailsExcludingInbound(ignoreInboundId int) ([]st
 		logger.Warning("listing accounts on no inbound for the duplicate-email check: ", err)
 		return emails, nil
 	}
-	return append(emails, parked...), nil
+	return append(append(emails, parked...), trashedClientEmails(db)...), nil
+}
+
+// trashedClientEmails returns client emails currently held in the Activity recycle bin,
+// covering both standalone deleted clients and clients archived inside a trashed manager.
+func trashedClientEmails(db *gorm.DB) []string {
+	if db == nil || !db.Migrator().HasTable(&model.PanelTrash{}) {
+		return nil
+	}
+	var out []string
+	var clientNames []string
+	if err := db.Model(&model.PanelTrash{}).Where("kind = ?", TrashClient).Pluck("name", &clientNames).Error; err == nil {
+		for _, name := range clientNames {
+			if strings.TrimSpace(name) != "" {
+				out = append(out, name)
+			}
+		}
+	}
+	var mgrPayloads []string
+	if err := db.Model(&model.PanelTrash{}).Where("kind = ? AND client_count > 0", TrashManager).Pluck("payload", &mgrPayloads).Error; err == nil {
+		for _, payload := range mgrPayloads {
+			var snap trashSnapshot
+			if err := json.Unmarshal([]byte(payload), &snap); err != nil {
+				continue
+			}
+			for _, cl := range snap.Clients {
+				if e := strings.TrimSpace(cl.Account.string("email")); e != "" {
+					out = append(out, e)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// emailIsTrashed reports whether an email currently exists in the Activity recycle bin.
+func (s *InboundService) emailIsTrashed(email string) bool {
+	db := database.GetDB()
+	key := accountKey(email)
+	if db == nil || key == "" {
+		return false
+	}
+	for _, trashed := range trashedClientEmails(db) {
+		if accountKey(trashed) == key {
+			return true
+		}
+	}
+	return false
 }
 
 // emailIsParked reports whether an email belongs to an account no inbound serves.
@@ -6051,6 +6105,9 @@ type ClientStatsSummary struct {
 	Expired       int      `json:"expired"`
 	ExpiredEmails []string `json:"expiredEmails"`
 	Expiring      int      `json:"expiring"`
+	UpBytes       int64    `json:"upBytes"`
+	DownBytes     int64    `json:"downBytes"`
+	TotalBytes    int64    `json:"totalBytes"`
 }
 
 // GetClientStatsFor uses the same account visibility as the Clients page. Each
@@ -6115,6 +6172,15 @@ func (s *InboundService) GetClientStatsFor(user *model.User) (*ClientStatsSummar
 		stat, ok := usage[key]
 		if !ok {
 			stat = xray.ClientTraffic{Enable: account.Enable, Total: account.TotalGB, ExpiryTime: account.ExpiryTime}
+		}
+		if stat.Up > 0 {
+			summary.UpBytes += stat.Up
+		}
+		if stat.Down > 0 {
+			summary.DownBytes += stat.Down
+		}
+		if stat.Total > 0 {
+			summary.TotalBytes += stat.Total
 		}
 		if !stat.Enable {
 			summary.Disabled++

@@ -84,6 +84,24 @@
 }
 :is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-table-content,
 :is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-table-body { background:var(--surface); }
+:is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-table-small {
+  border:1px solid var(--border);
+  border-radius:var(--radius-md,8px);
+  overflow:hidden;
+  background:var(--surface);
+}
+:is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-table-small > .ant-table-content > .ant-table-header > table,
+:is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-table-small > .ant-table-content > .ant-table-body > table,
+:is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-table-small > .ant-table-content > .ant-table-scroll > .ant-table-header > table,
+:is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-table-small > .ant-table-content > .ant-table-scroll > .ant-table-body > table,
+:is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-table-small .ant-table-thead > tr > th,
+:is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-table-small .ant-table-tbody > tr > td,
+:is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-table-placeholder {
+  border-color:var(--border);
+}
+:is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-table-small .ant-table-tbody > tr:last-child > td {
+  border-bottom:0;
+}
 
 /* Deliberately NOT uppercase with letter-spacing, unlike .bo-tile-title.
    Table columns are narrow and ant sizes them from content, so the extra
@@ -117,7 +135,7 @@ body.dark #group-modal .ant-form-item-label > label { color:var(--text-2); }
   padding:12px 14px;
   transition:background var(--dur-fast) var(--ease);
 }
-:is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-table-tbody > tr:last-child > td { border-bottom:none; }
+:is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-table-tbody > tr:last-child > td { border-bottom:1px solid var(--border); }
 :is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-table-tbody > tr:hover > td,
 :is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-table-tbody > tr.ant-table-row-hover > td { background:var(--accent-weak); }
 :is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-table-tbody > tr.ant-table-row-selected > td {
@@ -234,6 +252,14 @@ body.dark #group-modal .ant-form-item-label > label { color:var(--text-2); }
   background:var(--surface-2);
   border:1px solid var(--border);
   color:var(--text-2);
+}
+:is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-input-password-icon,
+:is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-input-suffix .anticon {
+  color:var(--text-2);
+  transition:color var(--dur-fast) var(--ease);
+}
+:is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-input-password-icon:hover {
+  color:var(--text);
 }
 
 :is(.bo-shell,.login-app,.ant-modal,.ant-drawer,.ant-select-dropdown,.ant-dropdown,.ant-popover) .ant-form-item-label > label { color:var(--text-2); font-weight:var(--fw-medium); }

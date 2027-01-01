@@ -17,6 +17,10 @@
         </div>
         <div class="ob-toolbar-secondary">
             <a-button-group v-if="!nodeContext">
+                <a-button icon="thunderbolt" :loading="testingAllOutbounds"
+                    :disabled="testingAllOutbounds" @click="testAllOutbounds()">
+                    <span v-if="!isMobile">{{ i18n "pages.xray.outbound.testAll" }}</span>
+                </a-button>
                 <a-button icon="sync" @click="refreshOutboundTraffic()"
                     :loading="refreshing"></a-button>
                 <a-popconfirm placement="topRight"

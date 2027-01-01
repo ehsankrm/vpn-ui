@@ -47,6 +47,11 @@ func TestNodeProcessHelper(t *testing.T) {
 	defer stop()
 	ctx, cancel := context.WithTimeout(signalCtx, 7*time.Minute)
 	defer cancel()
+	defer func() {
+		for _, line := range logger.GetLogs(60, "debug") {
+			t.Log("WLOG:", line)
+		}
+	}()
 	if err = a.Run(ctx); err != nil && ctx.Err() == nil {
 		t.Fatal(err)
 	}
@@ -123,7 +128,7 @@ func TestNodeRealDataPlane(t *testing.T) {
 			// The target is a loopback test server; stock routing deliberately blocks
 			// private destinations. Permit them only in this synthetic fixture.
 			snap.Template = strings.ReplaceAll(snap.Template, `"outboundTag": "blocked"`, `"outboundTag": "direct"`)
-			snap.Template = strings.ReplaceAll(snap.Template, `"domainStrategy": "AsIs"`, `"domainStrategy": "AsIs", "ipsBlocked": []`)
+			snap.Template = strings.ReplaceAll(snap.Template, `"domainStrategy": "AsIs"`, `"domainStrategy": "AsIs", "ipsBlocked": [], "finalRules": [{"action": "allow", "ip": ["127.0.0.1/32"]}]`)
 			json.NewEncoder(w).Encode(snap)
 			return
 		}
@@ -154,9 +159,56 @@ func TestNodeRealDataPlane(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
+		if t.Failed() {
+			var probe xray.XrayAPI
+			if err := probe.Init(62790); err != nil {
+				t.Logf("DIAG live xrayAPI.Init(62790) err=%v", err)
+			} else {
+				traffics, clients, err := probe.GetTraffic(false)
+				t.Logf("DIAG live xrayAPI.GetTraffic err=%v nTraffics=%d nClients=%d", err, len(traffics), len(clients))
+				for i, tr := range traffics {
+					if tr != nil {
+						t.Logf("DIAG live traffic[%d]=%+v", i, *tr)
+					}
+				}
+				for i, cl := range clients {
+					if cl != nil {
+						t.Logf("DIAG live client[%d]=%+v", i, *cl)
+					}
+				}
+				probe.Close()
+			}
+		}
 		child.Process.Signal(os.Interrupt)
 		child.Wait()
 		if t.Failed() {
+			var tr xray.ClientTraffic
+			db.Where("email = ?", email).First(&tr)
+			var counters []model.NodeCounter
+			db.Where("node_id = ?", node.ID).Find(&counters)
+			var rn model.RemoteNode
+			db.First(&rn, node.ID)
+			t.Logf("DIAG central client_traffic=%+v counters=%+v nodeLastError=%q", tr, counters, rn.LastError)
+			if wdb, err := sql.Open("sqlite3", filepath.Join(folder, "vpn-ui.db")+"?_busy_timeout=1000"); err == nil {
+				var wUp, wDown, wAll int64
+				_ = wdb.QueryRow("SELECT up,down,all_time FROM client_traffics WHERE email = ?", email).Scan(&wUp, &wDown, &wAll)
+				var iUp, iDown, iAll int64
+				var iTag string
+				_ = wdb.QueryRow("SELECT tag,up,down,all_time FROM inbounds WHERE id = ?", in.Id).Scan(&iTag, &iUp, &iDown, &iAll)
+				var pending string
+				_ = wdb.QueryRow("SELECT value FROM settings WHERE key = 'nodePendingReport'").Scan(&pending)
+				t.Logf("DIAG worker client_traffic up=%d down=%d all=%d inbound tag=%q up=%d down=%d all=%d pending=%s", wUp, wDown, wAll, iTag, iUp, iDown, iAll, pending)
+				if rows, err := wdb.Query("SELECT stream_key,last_up,last_down FROM collector_checkpoints"); err == nil {
+					for rows.Next() {
+						var k string
+						var lu, ld int64
+						_ = rows.Scan(&k, &lu, &ld)
+						t.Logf("DIAG worker checkpoint key=%q up=%d down=%d", k, lu, ld)
+					}
+					_ = rows.Close()
+				}
+				_ = wdb.Close()
+			}
 			raw, _ := os.ReadFile(agentLog.Name())
 			t.Log(string(raw))
 			configRaw, _ := os.ReadFile(filepath.Join(folder, "bin", "config.json"))
@@ -185,7 +237,7 @@ func TestNodeRealDataPlane(t *testing.T) {
 		t.Fatal(err)
 	}
 	socksPort := availablePort(t)
-	clientConf := fmt.Sprintf(`{"log":{"loglevel":"warning"},"inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":"socks","settings":{"auth":"noauth","udp":true}}],"outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"127.0.0.1","port":%d,"users":[{"id":"%s","encryption":"none"}]}]},"streamSettings":{"network":"tcp","security":"none"}}]}`, socksPort, port, uuid)
+	clientConf := fmt.Sprintf(`{"log":{"loglevel":"warning"},"inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":"socks","settings":{"auth":"noauth","udp":true}}],"outbounds":[{"protocol":"vless","settings":{"address":"127.0.0.1","port":%d,"id":"%s","encryption":"none"},"streamSettings":{"network":"tcp","security":"none"}}]}`, socksPort, port, uuid)
 	clientPath := filepath.Join(folder, "client.json")
 	os.WriteFile(clientPath, []byte(clientConf), 0600)
 	client := exec.Command(clientBin, "run", "-c", clientPath)

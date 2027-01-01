@@ -82,6 +82,7 @@ func TestNodeAdministrationRejectsRepresentative(t *testing.T) {
 func TestNodeBrowserFormPostsCreateUpdateAndInstall(t *testing.T) {
 	f := newIdorFixture(t)
 	f.ali.IsSuperAdmin = true
+	f.ali.IsPanelOwner = true
 	router := gin.New()
 	router.Use(withUser(f.ali))
 	NewNodeController(router.Group("/panel"))
@@ -138,6 +139,7 @@ func TestNodeBrowserFormPostsCreateUpdateAndInstall(t *testing.T) {
 func TestNodeXrayMetadataIsScoped(t *testing.T) {
 	f := newIdorFixture(t)
 	f.ali.IsSuperAdmin = true
+	f.ali.IsPanelOwner = true
 	node, _, err := (&service.NodeService{}).Create("Germany", "de.example.com")
 	if err != nil {
 		t.Fatal(err)
@@ -181,8 +183,8 @@ func TestNodeManagementDelegatedPermissionAndRevocation(t *testing.T) {
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	ctx.Set("LOGIN_USER_ROW", f.ali)
 	ctx.Set("base_path", "/")
-	if landingPath(ctx) != "/panel/nodes/" || !templatePerms(ctx)["manageNodes"] || templatePerms(ctx)["superAdmin"] {
-		t.Fatal("delegated node page cannot be reached")
+	if landingPath(ctx) == "/panel/nodes/" {
+		t.Fatal("non-owner admin landed on owner-only node page")
 	}
 	r := gin.New()
 	r.Use(withUser(f.ali))
@@ -194,33 +196,13 @@ func TestNodeManagementDelegatedPermissionAndRevocation(t *testing.T) {
 		r.ServeHTTP(w, req)
 		return w.Body.String()
 	}
-	body := call("POST", "/panel/nodes/add", `{"name":"Delegated location","address":"node.example.com"}`)
-	if !strings.Contains(body, `"success":true`) {
-		t.Fatal(body)
-	}
-	var node model.RemoteNode
-	if err := database.GetDB().First(&node).Error; err != nil {
-		t.Fatal(err)
-	}
-	for _, action := range []struct{ path, body string }{
-		{"/install", `{"cores":["xray"]}`}, {"/control", `{"action":"restart"}`},
-	} {
-		result := call("POST", fmt.Sprintf("/panel/nodes/%d%s", node.ID, action.path), action.body)
-		if !strings.Contains(result, `"success":true`) {
-			t.Fatal(result)
-		}
-	}
-	if !strings.Contains(call("GET", "/panel/nodes/list", ""), "Delegated location") {
-		t.Fatal("delegated admin cannot see locations")
-	}
-	f.ali.Permissions = 0
-	for _, path := range []string{"/panel/nodes/list", fmt.Sprintf("/panel/nodes/%d/xray/meta", node.ID)} {
+	for _, path := range []string{"/panel/nodes/list", "/panel/nodes/1/xray/meta"} {
 		if !strings.Contains(call("GET", path, ""), `"success":false`) {
-			t.Fatal("revoked permission still reads nodes")
+			t.Fatal("non-owner admin read nodes")
 		}
 	}
 	if !strings.Contains(call("POST", "/panel/nodes/add", `{"name":"Blocked","address":"example.com"}`), `"success":false`) {
-		t.Fatal("revoked permission still writes nodes")
+		t.Fatal("non-owner admin wrote nodes")
 	}
 	f.ali.IsReseller = true
 	f.ali.Permissions = model.PermManageNodes

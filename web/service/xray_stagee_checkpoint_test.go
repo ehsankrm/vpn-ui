@@ -264,7 +264,7 @@ func TestStageEXrayRealCoreCheckpointRollbackReplayAndCoreRestart(t *testing.T) 
 		"outbounds": []any{
 			map[string]any{
 				"tag": "vmess-out", "protocol": "vmess",
-				"settings": map[string]any{"vnext": []any{map[string]any{"address": "127.0.0.1", "port": vmessPort, "users": []any{map[string]any{"id": uuid, "security": "aes-128-gcm"}}}}},
+				"settings": map[string]any{"address": "127.0.0.1", "port": vmessPort, "id": uuid, "security": "aes-128-gcm"},
 			},
 		},
 		"routing": map[string]any{

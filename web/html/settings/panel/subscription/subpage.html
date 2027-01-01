@@ -6,23 +6,662 @@
 <script src="{{ .base_path }}assets/js/util/index.js?{{ .asset_ver }}"></script>
 <script src="{{ .base_path }}assets/qrcode/qrious2.min.js?{{ .asset_ver }}"></script>
 <style>
-    .subscription-page tr-qr-box.qr-box {
+    /* Unified v1.1.6 Subscriber Portal Bento Theme */
+    .subscription-page {
+        --sub-bg: #070f1d;
+        --sub-card: #0f1a2b;
+        --sub-card-alt: #111f33;
+        --sub-border: #1e3048;
+        --sub-border-soft: #17263b;
+        --sub-accent: #008771;
+        --sub-accent-hi: #3ad3ba;
+        --sub-warn: #ffa031;
+        --sub-blue: #529fff;
+        --sub-text: #eef3f9;
+        --sub-muted: #93a7c2;
+        min-height: 100vh;
+        background: var(--sub-bg);
+        color: var(--sub-text);
+        font-family: 'Vazirmatn UI NL', system-ui, -apple-system, sans-serif;
+    }
+
+    .light.subscription-page {
+        --sub-bg: #f3f6fa;
+        --sub-card: #ffffff;
+        --sub-card-alt: #f8fafc;
+        --sub-border: #d8e1ec;
+        --sub-border-soft: #e6ecf4;
+        --sub-text: #102033;
+        --sub-muted: #52647c;
+    }
+
+    .sub-shell {
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 16px 14px 36px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+    }
+
+    /* White-label top header */
+    .sub-topbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        background: var(--sub-card);
+        border: 1px solid var(--sub-border);
+        border-radius: 14px;
+        padding: 10px 16px;
+    }
+    .sub-brand-wrap {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+    }
+    .sub-brand-logo {
+        position: relative;
         display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 44px;
+        height: 44px;
+        flex: none;
+    }
+    .sub-brand-logo .alpha-logo-base {
+        display: block; width: 100%; height: 100%; object-fit: contain;
+    }
+    .sub-brand-logo .alpha-logo-edge-shine {
+        position: absolute; inset: 0; pointer-events: none;
+        -webkit-mask-size: contain; -webkit-mask-repeat: no-repeat; -webkit-mask-position: center;
+        mask-size: contain; mask-repeat: no-repeat; mask-position: center;
+        mix-blend-mode: screen; overflow: hidden;
+    }
+    .sub-brand-logo .alpha-logo-edge-shine::before {
+        content: ""; position: absolute; inset: 0;
+        background: linear-gradient(
+            115deg,
+            transparent 0%, transparent 36%,
+            rgba(167,243,208,0.85) 42%, rgba(255,255,255,0.95) 43.2%, rgba(52,211,153,0) 45%,
+            transparent 50%,
+            rgba(167,243,208,0.75) 52.5%, rgba(255,255,255,0.9) 53.7%, rgba(0,229,160,0) 56%,
+            transparent 100%
+        );
+        background-size: 260% 100%;
+        background-position: 140% 0;
+        animation: alphaEdgeGleam 5s ease-in-out infinite;
+    }
+    @keyframes alphaEdgeGleam {
+        0% { background-position: 140% 0; opacity: .25; }
+        35% { opacity: 1; }
+        75% { background-position: -140% 0; opacity: .9; }
+        100% { background-position: -140% 0; opacity: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .sub-brand-logo .alpha-logo-edge-shine::before { animation: none; }
+    }
+    .sub-brand-title {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        font-size: 16px;
+        font-weight: 700;
+        color: var(--sub-text);
+        line-height: 1.25;
+    }
+    .sub-brand-sub {
+        font-size: 12px;
+        color: var(--sub-muted);
+    }
+    .sub-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .sub-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        min-height: 30px;
+        padding: 4px 10px;
+        border-radius: 8px;
+        border: 1px solid var(--sub-border);
+        background: var(--sub-card-alt);
+        color: var(--sub-text);
+        font-size: 11.5px;
+        font-weight: 600;
+        text-decoration: none;
+        cursor: pointer;
+        transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+    }
+    .sub-btn:hover, .sub-btn:focus-visible {
+        border-color: var(--sub-accent-hi);
+        color: var(--sub-accent-hi);
+    }
+    .sub-btn-primary {
+        background: var(--sub-accent);
+        border-color: var(--sub-accent);
+        color: #fff;
+    }
+    .sub-btn-primary:hover, .sub-btn-primary:focus-visible {
+        background: #009c83;
+        border-color: #3ad3ba;
+        color: #fff;
+    }
+    .sub-btn-warn {
+        border-color: var(--sub-warn);
+        color: var(--sub-warn);
+        background: rgba(255, 160, 49, 0.08);
+    }
+    .sub-btn-warn:hover, .sub-btn-warn:focus-visible {
+        border-color: #ffc071;
+        color: #ffc071;
+    }
+
+    /* Bento cards & rows */
+    .sub-bento-card {
+        background: var(--sub-card);
+        border: 1px solid var(--sub-border);
+        border-radius: 14px;
+        padding: 16px;
+        min-width: 0;
+    }
+    .sub-bento-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 12px;
+    }
+    .sub-bento-title {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 700;
+        color: var(--sub-text);
+    }
+    .sub-bento-desc {
+        font-size: 12px;
+        color: var(--sub-muted);
+        margin-top: 2px;
+    }
+    .sub-bento-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 14px;
+    }
+    @media (min-width: 820px) {
+        .sub-bento-row-2 {
+            grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+        }
+        .sub-bento-row-equal {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+    }
+
+    /* Chips / badges */
+    .sub-chips {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+    }
+    .sub-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 600;
+        background: var(--sub-border-soft);
+        border: 1px solid var(--sub-border);
+        color: var(--sub-blue);
+    }
+    .sub-chip-ok {
+        color: var(--sub-accent-hi);
+        border-color: var(--sub-accent);
+        background: rgba(0, 135, 113, 0.14);
+    }
+    .sub-chip-gold {
+        color: var(--sub-warn);
+        border-color: var(--sub-warn);
+        background: rgba(255, 160, 49, 0.12);
+    }
+    .sub-chip-muted {
+        color: var(--sub-muted);
+    }
+
+    /* Hero summary */
+    .sub-hero-top {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 10px;
+    }
+    .sub-hero-name {
+        font-size: 20px;
+        font-weight: 800;
+        color: var(--sub-text);
+        line-height: 1.25;
+        overflow-wrap: anywhere;
+    }
+    .sub-progress-wrap {
+        margin: 10px 0 12px;
+    }
+    .sub-progress-meta {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 12px;
+        color: var(--sub-muted);
+        margin-bottom: 6px;
+    }
+    .sub-progress-track {
+        height: 10px;
+        border-radius: 999px;
+        background: #0a1424;
+        border: 1px solid var(--sub-border-soft);
+        overflow: hidden;
+    }
+    .sub-progress-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #008771, #3ad3ba);
+        box-shadow: 0 0 10px rgba(58, 211, 186, 0.35);
+        transition: width 0.25s ease;
+    }
+
+    /* Renewal alert banner */
+    .sub-alert-banner {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        border: 1px solid var(--sub-warn);
+        background: rgba(255, 160, 49, 0.08);
+        border-radius: 12px;
+        padding: 10px 14px;
+        margin: 12px 0;
+        font-size: 12px;
+        color: var(--sub-text);
+    }
+
+    /* Descriptions transformed into sleek horizontal Bento stat strip matching reference */
+    .subscription-page .ant-descriptions-bordered .ant-descriptions-view {
+        border: none;
+        border-radius: 0;
+        overflow: visible;
+    }
+    .subscription-page .ant-descriptions-bordered .ant-descriptions-view table {
+        width: 100%;
+        display: block;
+    }
+    .subscription-page .ant-descriptions-bordered .ant-descriptions-view tbody {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+    }
+    @media (min-width: 640px) {
+        .subscription-page .ant-descriptions-bordered .ant-descriptions-view tbody {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+    }
+    @media (min-width: 920px) {
+        .subscription-page .ant-descriptions-bordered .ant-descriptions-view tbody {
+            grid-template-columns: repeat(5, minmax(0, 1fr));
+        }
+    }
+    .subscription-page .ant-descriptions-bordered .ant-descriptions-row {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 4px;
+        background: #0b1526;
+        border: 1px solid var(--sub-border);
+        border-radius: 10px;
+        padding: 9px 12px;
+        min-width: 0;
+    }
+    .light.subscription-page .ant-descriptions-bordered .ant-descriptions-row {
+        background: var(--sub-card-alt);
+    }
+    .subscription-page .ant-descriptions-bordered .ant-descriptions-item-label {
+        background: transparent;
+        color: var(--sub-muted);
+        border: none;
+        padding: 0;
+        font-size: 10.5px;
+        font-weight: 500;
+        width: auto;
+        line-height: 1.3;
+    }
+    .subscription-page .ant-descriptions-bordered .ant-descriptions-item-content {
+        background: transparent;
+        color: var(--sub-text);
+        border: none;
+        padding: 0;
+        font-size: 13.5px;
+        font-weight: 700;
+        line-height: 1.3;
+        overflow-wrap: anywhere;
+    }
+
+    /* QR section — crisp reference-style cards with subtle bottom label + buttons */
+    .sub-qr-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+        gap: 10px;
+        justify-items: stretch;
+        margin-top: 8px;
+    }
+    .subscription-page tr-qr-box.qr-box {
+        display: flex;
         flex-direction: column;
         align-items: center;
-        width: 220px;
-    }
-
-    .subscription-page tr-qr-box.qr-box .qr-tag {
+        justify-content: space-between;
+        gap: 8px;
         width: 100%;
-        justify-content: center;
+        max-width: none;
+        background: #0b1526;
+        border: 1px solid var(--sub-border);
+        border-radius: 12px;
+        padding: 12px 10px 10px;
+        min-width: 0;
     }
-
+    .light.subscription-page tr-qr-box.qr-box {
+        background: var(--sub-card-alt);
+    }
+    .subscription-page tr-qr-box.qr-box .qr-tag {
+        order: 2;
+        width: 100%;
+        text-align: center;
+        justify-content: center;
+        margin: 0;
+        padding: 0 4px;
+        border: none !important;
+        background: transparent !important;
+        color: var(--sub-text) !important;
+        font-size: 12px;
+        font-weight: 700;
+        line-height: 1.3;
+    }
     .subscription-page tr-qr-box.qr-box .qr-bg,
     .subscription-page tr-qr-box.qr-box .qr-bg-sub {
-        margin-inline: auto;
+        order: 1;
+        background: none !important;
+        box-shadow: none !important;
+        width: auto !important;
+        height: auto !important;
+        min-width: 0 !important;
+        min-height: 0 !important;
+        padding: 0 !important;
+        margin: 0 auto !important;
+        border: none !important;
+        display: flex !important;
+        align-items: center;
+        justify-content: center;
+        overflow: visible;
+    }
+    .subscription-page tr-qr-box.qr-box .sub-qr-actions {
+        order: 3;
+        width: 100%;
+        display: flex;
+        gap: 6px;
+    }
+    .subscription-page tr-qr-box.qr-box .qr-bg-sub::before,
+    .subscription-page tr-qr-box.qr-box .qr-bg-sub::after {
+        display: none !important;
+        content: none !important;
     }
 
+    /* 7-day usage chart */
+    .sub-chart {
+        display: grid;
+        grid-template-columns: repeat(7, minmax(0, 1fr));
+        gap: 8px;
+        align-items: end;
+        height: 170px;
+        padding: 14px 10px 8px;
+        background: #0b1526;
+        border: 1px solid var(--sub-border-soft);
+        border-radius: 12px;
+    }
+    .light.subscription-page .sub-chart {
+        background: var(--sub-card-alt);
+    }
+    .sub-bar-wrap {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 6px;
+        height: 100%;
+    }
+    .sub-bar {
+        width: 100%;
+        max-width: 28px;
+        min-height: 8px;
+        border-radius: 8px 8px 4px 4px;
+        background: linear-gradient(180deg, #3ad3ba 0%, #008771 100%);
+        box-shadow: 0 0 12px rgba(58, 211, 186, 0.2);
+    }
+    .sub-bar-label {
+        font-size: 11px;
+        color: var(--sub-muted);
+        white-space: nowrap;
+    }
+
+    /* Separated protocol cards & links (compact 4-col on wide desktop matching design) */
+    .sub-proto-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 10px;
+    }
+    @media (min-width: 600px) {
+        .sub-proto-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+    }
+    @media (min-width: 880px) {
+        .sub-proto-grid {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+    }
+    @media (min-width: 1060px) {
+        .sub-proto-grid {
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+        }
+    }
+    .sub-proto-card {
+        background: #0b1526;
+        border: 1px solid var(--sub-border);
+        border-radius: 12px;
+        padding: 11px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        min-width: 0;
+        transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    .light.subscription-page .sub-proto-card {
+        background: var(--sub-card-alt);
+    }
+    .sub-proto-card:hover {
+        border-color: var(--sub-accent-hi);
+        box-shadow: 0 6px 18px rgba(0, 135, 113, 0.12);
+        transform: translateY(-1px);
+    }
+    .sub-proto-card .qr-box {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        width: 100%;
+        min-width: 0;
+    }
+    .sub-proto-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        min-width: 0;
+    }
+    .sub-proto-id {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        min-width: 0;
+        flex: 1;
+    }
+    .sub-proto-badge {
+        width: 44px;
+        height: 44px;
+        border-radius: 12px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.02em;
+        flex: none;
+        background: rgba(7, 15, 29, 0.72);
+        border: 1px solid rgba(56, 189, 248, 0.16);
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+        overflow: hidden;
+    }
+    .sub-proto-badge-img {
+        width: 38px;
+        height: 38px;
+        object-fit: contain;
+        display: block;
+        filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.22));
+    }
+    .sub-proto-badge-sm {
+        width: 34px;
+        height: 34px;
+        border-radius: 10px;
+    }
+    .sub-proto-badge-sm .sub-proto-badge-img {
+        width: 28px;
+        height: 28px;
+    }
+    .sub-proto-title {
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--sub-text);
+        line-height: 1.25;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .sub-proto-sub {
+        display: block;
+        max-width: 100%;
+        margin: 1px 0 0 !important;
+        padding: 0 !important;
+        border: none !important;
+        background: transparent !important;
+        color: var(--sub-muted) !important;
+        font-size: 10.5px !important;
+        line-height: 1.25 !important;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .sub-proto-card .sub-btn {
+        min-height: 28px;
+        padding: 2px 6px;
+        font-size: 10.5px;
+        border-radius: 7px;
+        background: #122036;
+        border-color: #21344f;
+        color: var(--sub-text);
+        white-space: nowrap;
+    }
+    .light.subscription-page .sub-proto-card .sub-btn {
+        background: var(--sub-card);
+        border-color: var(--sub-border);
+    }
+    .sub-proto-card .sub-btn:hover {
+        border-color: var(--sub-accent-hi);
+        color: var(--sub-accent-hi);
+    }
+    .sub-proto-card .sub-btn-primary {
+        background: rgba(0, 135, 113, 0.22);
+        border-color: rgba(58, 211, 186, 0.45);
+        color: #7eead9;
+    }
+    .light.subscription-page .sub-proto-card .sub-btn-primary {
+        background: var(--sub-accent);
+        border-color: var(--sub-accent);
+        color: #fff;
+    }
+    .sub-proto-card .sub-btn-primary:hover {
+        background: var(--sub-accent);
+        border-color: var(--sub-accent-hi);
+        color: #fff;
+    }
+    .sub-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--sub-accent-hi);
+        box-shadow: 0 0 8px rgba(58, 211, 186, 0.75);
+        display: inline-block;
+        flex: none;
+    }
+    .sub-dot-warn {
+        background: var(--sub-warn);
+    }
+    .subscription-page .subscription-link-box {
+        cursor: pointer;
+        border-radius: 6px;
+        padding: 2px 7px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-size: 9.5px;
+        line-height: 1.5;
+        text-align: left;
+        direction: ltr;
+        opacity: 0.72;
+        font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+        background: rgba(7, 15, 29, 0.55);
+        border: 1px solid var(--sub-border-soft);
+        color: var(--sub-muted);
+        transition: border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+    }
+    .light.subscription-page .subscription-link-box {
+        background: var(--sub-bg);
+    }
+    .subscription-page .subscription-link-box:hover {
+        opacity: 1;
+        border-color: var(--sub-accent-hi);
+        color: var(--sub-text);
+    }
+    .sub-preview {
+        font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+        font-size: 11px;
+        color: var(--sub-muted);
+        background: var(--sub-bg);
+        border: 1px solid var(--sub-border-soft);
+        border-radius: 8px;
+        padding: 8px 10px;
+        overflow-wrap: anywhere;
+    }
+
+    /* Native VPN, OpenVPN, File downloads (preserve test selectors & colors) */
     .sub-native-grid, .sub-openvpn-list, .sub-config-grid, .sub-file-downloads {
         display: grid;
         grid-template-columns: minmax(0, 1fr);
@@ -34,7 +673,32 @@
         .sub-native-grid, .sub-config-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .sub-native-grid > :only-child { grid-column: 1 / -1; }
     }
-
+    @media (min-width: 1080px) {
+        .sub-native-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+    .sub-native-card.sub-card-compact {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 10px;
+        background: var(--sub-card);
+        border: 1px solid var(--sub-border);
+        border-radius: 13px;
+        padding: 11px 12px;
+        transition: border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+    .sub-native-card.sub-card-compact:hover {
+        border-color: var(--sub-accent-hi);
+        box-shadow: 0 0 0 1px rgba(58, 211, 186, 0.22);
+    }
+    .sub-native-card.sub-card-compact > h3 {
+        margin: 0;
+        font-size: 13px;
+        line-height: 1.3;
+    }
+    .sub-native-card.sub-card-compact > dl {
+        display: none;
+    }
     .subscription-page .sub-config-btn {
         display: inline-flex;
         align-items: center;
@@ -42,13 +706,13 @@
         gap: var(--sp-2);
         width: 100%;
         height: auto;
-        min-height: 36px;
+        min-height: 38px;
         padding: var(--sp-2) var(--sp-3);
         white-space: normal;
         overflow-wrap: anywhere;
         line-height: var(--lh-tight);
         text-align: center;
-        border-radius: var(--radius-sm);
+        border-radius: 10px;
         background: var(--accent-weak);
         border: 1px solid var(--border);
         color: var(--text);
@@ -56,331 +720,840 @@
         transition: background var(--dur-fast) var(--ease),
             border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
     }
-
     .subscription-page .sub-config-btn:hover,
     .subscription-page .sub-config-btn:focus {
         background: var(--surface);
         border-color: var(--accent);
         color: var(--accent);
     }
-
     .sub-download-icon {
         color: var(--accent);
         flex: none;
     }
-
-    .subscription-page .subscription-link-box {
-        cursor: pointer;
-        border-radius: 12px;
-        padding: 25px 20px 15px 20px;
-        margin-top: -12px;
-        word-break: break-all;
-        font-size: 13px;
-        line-height: 1.5;
-        text-align: left;
-        font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
-        transition: all 0.3s;
-        box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-    }
-
-    .dark.subscription-page .subscription-link-box {
-        background: rgba(0, 0, 0, 0.2);
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        color: #fff;
-    }
-
-    .dark.subscription-page .subscription-link-box:hover {
-        background: rgba(0, 0, 0, 0.3);
-        border-color: rgba(255, 255, 255, 0.2);
-    }
-
-    .light.subscription-page .subscription-link-box {
-        background: rgba(0, 0, 0, 0.03);
-        border: 1px solid rgba(0, 0, 0, 0.08);
-        color: rgba(0, 0, 0, 0.85);
-    }
-
     :is(.sub-native-card, .sub-renewal-card) {
-        min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 10px;
-        color: var(--text-2); overflow-wrap: anywhere;
+        min-width: 0;
+        padding: 12px 14px;
+        background: var(--sub-card-alt);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        color: var(--text-2);
+        overflow-wrap: anywhere;
     }
-    :is(.sub-native-card, .sub-renewal-card) h3 { margin: 0 0 8px; color: var(--text-2); }
-    :is(.sub-native-card, .sub-renewal-card) dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 6px 10px; margin: 0; }
-    :is(.sub-native-card, .sub-renewal-card) dd { margin: 0; text-align: start; }
+    :is(.sub-native-card, .sub-renewal-card) h3 {
+        margin: 0 0 8px;
+        color: var(--text-2);
+        font-size: 14px;
+        font-weight: 700;
+    }
+    :is(.sub-native-card, .sub-renewal-card) dl {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+        gap: 6px 10px;
+        margin: 0;
+    }
+    :is(.sub-native-card, .sub-renewal-card) dd {
+        margin: 0;
+        text-align: start;
+    }
     .sub-native-card .sub-config-grid { margin-bottom: 0; }
-    .sub-renewal-card { margin-block:12px; color:var(--text); }
-    .sub-renewal-card dt { color:var(--text-2); }
-    .sub-renewal-account { margin:0 0 8px; overflow-wrap:anywhere; }
+    .sub-renewal-card { margin-block: 12px; color: var(--text); }
+    .sub-renewal-card dt { color: var(--text-2); }
+    .sub-renewal-account { margin: 0 0 8px; overflow-wrap: anywhere; font-weight: 600; }
 
+    /* App download disclosure menus */
     .sub-apps {
-        display: flex; align-items: flex-start; justify-content: center; gap: 12px; margin-top: 12px;
+        display: flex;
+        align-items: flex-start;
+        justify-content: center;
+        gap: 12px;
+        margin-top: 12px;
     }
     .sub-app-menu { flex: 1 1 0; min-width: 0; text-align: center; }
     .sub-app-menu summary {
-        display: inline-flex; align-items: center; justify-content: center; gap: 10px;
-        min-height: 38px; padding: 6px 20px; border-radius: var(--radius-pill);
-        background: var(--accent-strong); color: var(--on-accent);
-        font-weight: var(--fw-semibold); cursor: pointer; list-style: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        min-height: 40px;
+        padding: 6px 22px;
+        border-radius: var(--radius-pill);
+        background: var(--accent-strong);
+        color: var(--on-accent);
+        font-weight: var(--fw-semibold);
+        cursor: pointer;
+        list-style: none;
     }
     .sub-app-menu summary::-webkit-details-marker { display: none; }
     .sub-app-menu summary::after {
-        content: ""; width: 6px; height: 6px; border-right: 1.5px solid; border-bottom: 1.5px solid;
+        content: "";
+        width: 6px;
+        height: 6px;
+        border-right: 1.5px solid;
+        border-bottom: 1.5px solid;
         transform: translateY(-2px) rotate(45deg);
     }
     .sub-app-menu[open] summary::after { transform: translateY(2px) rotate(225deg); }
     .sub-app-menu summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
     .sub-app-menu ul {
-        display: block; width: 100%; max-width: 240px;
-        padding: 4px; margin: 8px auto 0; list-style: none;
-        background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
+        display: block;
+        width: 100%;
+        max-width: 260px;
+        padding: 6px;
+        margin: 8px auto 0;
+        list-style: none;
+        background: var(--surface-2);
+        border: 1px solid var(--border);
+        border-radius: 10px;
     }
     .sub-app-menu a {
-        display: block; padding: 6px 8px; border-radius: var(--radius-sm);
-        color: var(--text); overflow-wrap: anywhere;
+        display: block;
+        padding: 7px 10px;
+        border-radius: 8px;
+        color: var(--text);
+        overflow-wrap: anywhere;
     }
-    .sub-app-menu a:hover, .sub-app-menu a:focus-visible { color: var(--accent); background: var(--surface); }
+    .sub-app-menu a:hover, .sub-app-menu a:focus-visible {
+        color: var(--accent);
+        background: var(--surface);
+    }
     @media (max-width: 479px) {
         .sub-apps { flex-direction: column; }
-        .sub-app-menu { width: 100%; }
-        .sub-app-menu summary { width: 100%; }
+        .sub-app-menu, .sub-app-menu summary { width: 100%; }
     }
 
-    .light.subscription-page .subscription-link-box:hover {
-        background: rgba(0, 0, 0, 0.05);
-        border-color: rgba(0, 0, 0, 0.14);
+    /* Dividers */
+    .subscription-page .ant-divider {
+        color: var(--sub-text);
+        border-top-color: var(--sub-border);
+        font-weight: 700;
+        font-size: 14px;
+        margin: 18px 0 12px;
+    }
+
+    /* Recent renewals table & troubleshooting */
+    .sub-table-wrap { overflow-x: auto; }
+    .sub-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+    }
+    .sub-table th, .sub-table td {
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--sub-border-soft);
+        text-align: start;
+        white-space: nowrap;
+    }
+    .sub-table th {
+        color: var(--sub-muted);
+        font-weight: 600;
+        background: var(--sub-card-alt);
+    }
+    .subscription-page tr-qr-box.qr-box .qr-bg-sub-inner {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: #ffffff;
+        padding: 6px;
+        border-radius: 10px;
+    }
+    .subscription-page tr-qr-box.qr-box canvas.qr-cv {
+        display: block;
+        width: 88px !important;
+        height: 88px !important;
+        cursor: pointer;
+    }
+    .sub-steps {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        counter-reset: sub-step;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        font-size: 12.5px;
+        line-height: 1.65;
+        color: var(--sub-muted);
+    }
+    .sub-steps li {
+        counter-increment: sub-step;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+    }
+    .sub-steps li::before {
+        content: counter(sub-step);
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 11px;
+        font-weight: 800;
+        background: rgba(0, 135, 113, 0.25);
+        border: 1px solid rgba(58, 211, 186, 0.55);
+        color: #3ad3ba;
+    }
+    .sub-steps strong { color: var(--sub-text); }
+
+    /* Footer security bar */
+    .sub-footer-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        background: var(--sub-card);
+        border: 1px solid var(--sub-border);
+        border-radius: 14px;
+        padding: 12px 16px;
+        font-size: 12px;
+        color: var(--sub-muted);
+    }
+
+    /* Config group header bar & multi-file download modal */
+    .sub-config-group-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin: 12px 0 8px;
+        padding: 8px 12px;
+        border-radius: 12px;
+        background: var(--sub-card-2);
+        border: 1px solid var(--sub-border);
+    }
+    .sub-config-group-bar:first-child { margin-top: 0; }
+    .sub-config-group-id {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        min-width: 0;
+    }
+    .sub-config-group-title {
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--sub-text);
+    }
+    .sub-file-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        max-height: 55vh;
+        overflow-y: auto;
+        padding: 2px 0;
+    }
+    .sub-file-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 9px 11px;
+        border-radius: 10px;
+        background: var(--sub-card-2);
+        border: 1px solid var(--sub-border);
+    }
+    .sub-file-ext {
+        flex: none;
+        min-width: 44px;
+        height: 30px;
+        padding: 0 6px;
+        border-radius: 8px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        background: rgba(58, 211, 186, 0.14);
+        border: 1px solid rgba(58, 211, 186, 0.35);
+        color: #3ad3ba;
+    }
+    .sub-file-meta {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+    }
+    .sub-file-name {
+        font-size: 12.5px;
+        font-weight: 700;
+        color: var(--sub-text);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .sub-file-sub {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 11px;
+        color: var(--sub-muted);
+    }
+    .sub-file-filename {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        min-width: 0;
+    }
+    .sub-file-size {
+        flex: none;
+        padding: 1px 6px;
+        border-radius: 6px;
+        font-size: 10.5px;
+        font-weight: 600;
+        background: rgba(148, 163, 184, 0.14);
+        color: var(--sub-text);
+    }
+    .sub-info-list {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+    }
+    .sub-info-row {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+    .sub-info-label {
+        font-size: 11px;
+        font-weight: 700;
+        color: var(--sub-muted);
+    }
+    .sub-info-val-wrap {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+    .sub-info-val {
+        flex: 1;
+        min-width: 0;
+        padding: 7px 10px;
+        border-radius: 9px;
+        background: var(--sub-card-2);
+        border: 1px solid var(--sub-border);
+        color: var(--sub-text);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 12px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        direction: ltr;
+        text-align: left;
+    }
+    .sub-info-icon-btn {
+        flex: none;
+        width: 34px;
+        height: 34px;
+        padding: 0;
+        border-radius: 9px;
+        border: 1px solid var(--sub-border);
+        background: var(--sub-card-2);
+        color: var(--sub-text);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+    }
+    .sub-info-icon-btn:hover {
+        border-color: rgba(58, 211, 186, 0.55);
+        color: #3ad3ba;
+    }
+    .sub-info-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-top: 14px;
     }
 </style>
 {{ template "page/head_end" .}}
 
 {{ template "page/body_start" .}}
-<a-layout id="app" v-cloak :class="themeSwitcher.currentTheme + ' subscription-page'">
-    <a-layout-content class="p-2">
-        <a-row type="flex" justify="center" class="mt-2">
-            <a-col :xs="24" :sm="22" :md="18" :lg="14" :xl="12">
-                <a-card hoverable class="subscription-card">
-                    <template #title>
-                        <a-space>
-                            <span v-pre>{{ or .brand_name "VPN-UI" }}</span>
-                            <span>{{ i18n "subscription.title" }}</span>
-                            <a-tag>{{ .sId }}</a-tag>
+<div id="app" v-cloak :dir="lang && (lang.toLowerCase().startsWith('fa') || lang.toLowerCase().startsWith('ar')) ? 'rtl' : 'ltr'" :class="themeSwitcher.currentTheme + ' subscription-page'">
+    <div class="sub-shell">
+        <!-- 1. White-label top header -->
+        <header class="sub-topbar">
+            <div class="sub-brand-wrap">
+                <span class="sub-brand-logo" role="img" aria-label="ALPHA PANEL">
+                    <img class="alpha-logo-base" src="{{ .base_path }}assets/img/alpha-logo-3d.png?{{ .asset_ver }}" alt="ALPHA PANEL">
+                    <span class="alpha-logo-edge-shine" style="-webkit-mask-image:url('{{ .base_path }}assets/img/alpha-logo-3d.png?{{ .asset_ver }}');mask-image:url('{{ .base_path }}assets/img/alpha-logo-3d.png?{{ .asset_ver }}');" aria-hidden="true"></span>
+                </span>
+                <div style="min-width:0;">
+                    <div class="sub-brand-title">
+                        <span v-pre>{{ if and .portal .portal.OwnerBrand }}{{ .portal.OwnerBrand }}{{ else }}{{ or .brand_name "ALPHA PANEL" }}{{ end }}</span>
+                        <a-tag :color="isActive ? 'green' : 'red'" style="margin:0;">[[ isActive ? '{{ i18n "subscription.active" }}' : '{{ i18n "subscription.inactive" }}' ]]</a-tag>
+                    </div>
+                    <div class="sub-brand-sub">{{ i18n "subscription.title" }} · <bdi dir="ltr">{{ .sId }}</bdi></div>
+                </div>
+            </div>
+            <div class="sub-actions">
+                <a class="sub-btn" href="?lang=fa-IR">فارسی</a>
+                <a class="sub-btn" href="?lang=en-US">EN</a>
+                {{ if .portal }}
+                <button type="button" class="sub-btn" id="sub-tg-alert-btn" v-pre
+                    onclick="fetch('{{ .portal.TgAlertEndpoint }}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:{{ if .portal.TgAlertEnabled }}false{{ else }}true{{ end }}})}).then(function(){location.reload();})">
+                    {{ i18n "subscription.portal.tgAlert" }}
+                </button>
+                {{ if .portal.OwnerSupportURL }}
+                <a class="sub-btn sub-btn-primary" v-pre href="{{ .portal.OwnerSupportURL }}" target="_blank" rel="noopener noreferrer">{{ i18n "subscription.portal.support" }}</a>
+                {{ end }}
+                {{ end }}
+                <a-popover :overlay-class-name="themeSwitcher.currentTheme" title='{{ i18n "menu.settings" }}'
+                    placement="bottomRight" trigger="click">
+                    <template #content>
+                        <a-space direction="vertical" :size="10">
+                            <a-theme-switch-login></a-theme-switch-login>
+                            <span>{{ i18n "pages.settings.language" }}</span>
+                            <a-select ref="selectLang" class="w-100" v-model="lang"
+                                @change="setSubscriptionLanguage"
+                                :dropdown-class-name="themeSwitcher.currentTheme">
+                                <a-select-option :value="l.value" label="English"
+                                    v-for="l in LanguageManager.supportedLanguages" :key="l.value">
+                                    <span role="img" :aria-label="l.name" v-text="l.icon"></span>
+                                    &nbsp;&nbsp;<span v-text="l.name"></span>
+                                </a-select-option>
+                            </a-select>
                         </a-space>
                     </template>
-                    <template #extra>
-                        <a-popover :overlay-class-name="themeSwitcher.currentTheme" title='{{ i18n "menu.settings" }}'
-                            placement="bottomRight" trigger="click">
-                            <template #content>
-                                <a-space direction="vertical" :size="10">
-                                    <a-theme-switch-login></a-theme-switch-login>
-                                    <span>{{ i18n "pages.settings.language"
-                                        }}</span>
-                                    <a-select ref="selectLang" class="w-100" v-model="lang"
-                                        @change="setSubscriptionLanguage"
-                                        :dropdown-class-name="themeSwitcher.currentTheme">
-                                        <a-select-option :value="l.value" label="English"
-                                            v-for="l in LanguageManager.supportedLanguages" :key="l.value">
-                                            <span role="img" :aria-label="l.name" v-text="l.icon"></span>
-                                            &nbsp;&nbsp;<span v-text="l.name"></span>
-                                        </a-select-option>
-                                    </a-select>
-                                </a-space>
-                            </template>
-                            <a-button shape="circle" icon="setting"></a-button>
-                        </a-popover>
-                    </template>
+                    <a-button shape="circle" icon="setting" aria-label='{{ i18n "menu.settings" }}'></a-button>
+                </a-popover>
+            </div>
+        </header>
 
-                    <a-form layout="vertical">
-                        <a-form-item>
-                            <a-space direction="vertical" align="center">
-                                <a-row type="flex" :gutter="[8,8]" justify="center" style="width:100%">
-                                    <a-col :xs="24" :sm="app.subJsonUrl || app.subClashUrl ? 12 : 24" style="text-align:center;">
-                                        <tr-qr-box class="qr-box">
-                                            <a-tag color="purple" class="qr-tag">
-                                                <span>{{ i18n
-                                                    "pages.settings.subSettings"}}</span>
-                                            </a-tag>
-                                            <tr-qr-bg class="qr-bg-sub">
-                                                <tr-qr-bg-inner class="qr-bg-sub-inner">
-                                                    <canvas id="qrcode" class="qr-cv" title='{{ i18n "copy" }}'
-                                                        @click="copy(app.subUrl)"></canvas>
-                                                </tr-qr-bg-inner>
-                                            </tr-qr-bg>
-                                        </tr-qr-box>
-                                    </a-col>
-                                    <a-col v-if="app.subJsonUrl" :xs="24" :sm="12" style="text-align:center;">
-                                        <tr-qr-box class="qr-box">
-                                            <a-tag color="purple" class="qr-tag">
-                                                <span>{{ i18n
-                                                    "pages.settings.subSettings"}}
-                                                    Json</span>
-                                            </a-tag>
-                                            <tr-qr-bg class="qr-bg-sub">
-                                                <tr-qr-bg-inner class="qr-bg-sub-inner">
-                                                    <canvas id="qrcode-subjson" class="qr-cv" title='{{ i18n "copy" }}'
-                                                        @click="copy(app.subJsonUrl)"></canvas>
-                                                </tr-qr-bg-inner>
-                                            </tr-qr-bg>
-                                        </tr-qr-box>
-                                    </a-col>
-                                    <a-col v-if="app.subClashUrl" :xs="24" :sm="12" style="text-align:center;">
-                                        <tr-qr-box class="qr-box">
-                                            <a-tag color="purple" class="qr-tag">
-                                                <span>Clash / Mihomo</span>
-                                            </a-tag>
-                                            <tr-qr-bg class="qr-bg-sub">
-                                                <tr-qr-bg-inner class="qr-bg-sub-inner">
-                                                    <canvas id="qrcode-subclash" class="qr-cv" title='{{ i18n "copy" }}'
-                                                        @click="copy(app.subClashUrl)"></canvas>
-                                                </tr-qr-bg-inner>
-                                            </tr-qr-bg>
-                                        </tr-qr-box>
-                                    </a-col>
-                                </a-row>
-                            </a-space>
-                        </a-form-item>
-
-                        <a-form-item>
-                            <a-descriptions bordered :column="1" size="small">
-                                <a-descriptions-item label='{{ i18n "subscription.subId" }}'>[[
-                                    app.sId
-                                    ]]</a-descriptions-item>
-                                <a-descriptions-item label='{{ i18n "subscription.status" }}'>
-                                    <a-tag :color="isActive ? 'green' : 'red'">[[
-                                        isActive ? '{{ i18n
-                                        "subscription.active" }}' : '{{ i18n
-                                        "subscription.inactive" }}'
-                                        ]]</a-tag>
-                                </a-descriptions-item>
-                                <a-descriptions-item label='{{ i18n "subscription.downloaded" }}'>[[
-                                    app.download
-                                    ]]</a-descriptions-item>
-                                <a-descriptions-item label='{{ i18n "subscription.uploaded" }}'>[[
-                                    app.upload
-                                    ]]</a-descriptions-item>
-                                <a-descriptions-item label='{{ i18n "usage" }}'>[[ app.used
-                                    ]]</a-descriptions-item>
-                                <a-descriptions-item label='{{ i18n "subscription.totalQuota" }}'>[[
-                                    app.total
-                                    ]]</a-descriptions-item>
-                                <a-descriptions-item v-if="app.totalByte > 0" label='{{ i18n "remained" }}'>[[
-                                    app.remained ]]</a-descriptions-item>
-                                <a-descriptions-item label='{{ i18n "lastOnline" }}'>
-                                    <template v-if="app.lastOnlineMs > 0">
-                                        [[ IntlUtil.formatDate(app.lastOnlineMs) ]]
-                                    </template>
-                                    <template v-else>
-                                        <span>-</span>
-                                    </template>
-                                </a-descriptions-item>
-                                <a-descriptions-item label='{{ i18n "subscription.expiry" }}'>
-                                    <template v-if="app.expireMs === 0">
-                                        {{ i18n "subscription.noExpiry" }}
-                                    </template>
-                                    <template v-else>
-                                        [[ IntlUtil.formatDate(app.expireMs) ]]
-                                    </template>
-                                </a-descriptions-item>
-                            </a-descriptions>
-                        </a-form-item>
-                    </a-form>
-
-                    {{ range .renewalPlans }}
-                    <section class="sub-renewal-card" v-pre>
-                        <h3>{{ i18n "pages.clients.autoRenew" }}</h3>
-                        {{ if .Email }}<p class="sub-renewal-account"><bdi>{{ .Email }}</bdi></p>{{ end }}
-                        <dl>
-                            <dt>{{ i18n "subscription.totalQuota" }}</dt>
-                            <dd>{{ if .Quota }}<bdi>{{ .Quota }}</bdi>{{ else }}{{ i18n "subscription.unlimited" }}{{ end }}</dd>
-                            <dt>{{ i18n "pages.clients.renewDays" }}</dt>
-                            <dd>{{ if .UnlimitedTime }}{{ i18n "subscription.noExpiry" }}{{ else if .Days }}<bdi>{{ .Days }}</bdi>{{ else }}—{{ end }}</dd>
-                            <dt>{{ i18n "pages.clients.autoRenewLimit" }}</dt>
-                            <dd>{{ if .Limit }}<bdi>{{ .Limit }}</bdi>{{ else }}{{ i18n "subscription.unlimited" }}{{ end }}</dd>
-                            {{ if .Used }}
-                            <dt>{{ i18n "pages.clients.autoRenewUsed" }}</dt>
-                            <dd><bdi>{{ .Used }}</bdi></dd>
-                            {{ end }}
-                        </dl>
-                    </section>
+        <!-- 2. Account Hero Summary Card -->
+        <section class="sub-bento-card">
+            <div class="sub-hero-top">
+                <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+                    <span style="width:42px;height:42px;border-radius:50%;flex:none;display:inline-flex;align-items:center;justify-content:center;background:rgba(58,211,186,0.12);border:1px solid rgba(58,211,186,0.35);color:#3ad3ba;" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+                    </span>
+                    <div style="min-width:0;">
+                        <div class="sub-hero-name" v-pre>
+                            <bdi dir="auto">{{ if and .portal .portal.AccountName }}{{ .portal.AccountName }}{{ else }}{{ .sId }}{{ end }}</bdi>
+                        </div>
+                        {{ if and .portal .portal.Tags }}
+                        <div class="sub-chips" style="margin-top:6px;" v-pre>
+                            {{ range .portal.Tags }}<span class="sub-chip">{{ . }}</span>{{ end }}
+                        </div>
+                        {{ end }}
+                    </div>
+                </div>
+                {{ if .portal }}
+                <div class="sub-chips" v-pre>
+                    <span class="sub-chip sub-chip-ok" dir="auto"><bdi>{{ i18n "subscription.portal.estimatedDaysLeft" }}</bdi>: {{ if gt .portal.EstimatedDaysLeft 0 }}<bdi dir="ltr">{{ .portal.EstimatedDaysLeft }}</bdi>{{ else }}-{{ end }}</span>
+                    <span class="sub-chip sub-chip-muted" dir="auto"><bdi>{{ i18n "subscription.portal.speedCap" }}</bdi>: {{ if gt .portal.EffectiveSpeedKbps 0 }}<bdi dir="ltr">{{ .portal.EffectiveSpeedKbps }} kbps</bdi>{{ else }}<bdi>{{ i18n "subscription.unlimited" }}</bdi>{{ end }}</span>
+                    <span class="sub-chip sub-chip-muted" dir="auto"><bdi>{{ i18n "subscription.portal.devices" }}</bdi>: <bdi dir="ltr">{{ .portal.OnlineDevices }} / {{ if gt .portal.MaxDevices 0 }}{{ .portal.MaxDevices }}{{ else }}∞{{ end }}</bdi></span>
+                    {{ if .portal.LastSeenSafe }}
+                    <span class="sub-chip sub-chip-muted" dir="auto"><bdi>{{ i18n "subscription.portal.lastSeenSafe" }}</bdi>: <bdi dir="ltr">{{ .portal.LastSeenSafe }}</bdi></span>
                     {{ end }}
+                </div>
+                {{ end }}
+            </div>
 
-                    {{ range .fairUsePolicies }}
-                    <section class="sub-renewal-card" v-pre>
-                        <h3>{{ i18n "fairUse.title" }}</h3>
-                        {{ if .Email }}<p class="sub-renewal-account"><bdi>{{ .Email }}</bdi></p>{{ end }}
-                        <dl>
-                            <dt>{{ i18n "fairUse.threshold" }}</dt><dd><bdi>{{ .Threshold }}</bdi></dd>
-                            <dt>{{ i18n "fairUse.download" }}</dt><dd><bdi>{{ .Download }} Mbps</bdi></dd>
-                            <dt>{{ i18n "fairUse.upload" }}</dt><dd><bdi>{{ .Upload }} Mbps</bdi></dd>
-                            <dt>{{ i18n "subscription.status" }}</dt><dd>{{ if .Active }}{{ i18n "fairUse.active" }}{{ else }}{{ i18n "fairUse.inactive" }}{{ end }}</dd>
-                        </dl>
-                    </section>
+            <div class="sub-progress-wrap" v-if="app.totalByte > 0">
+                <div class="sub-progress-meta">
+                    <span dir="auto"><bdi>{{ i18n "usage" }}</bdi>: <bdi dir="ltr">[[ app.used ]] / [[ app.total ]]</bdi></span>
+                    <span dir="auto" style="color:var(--sub-accent-hi);font-weight:700;"><bdi dir="ltr">[[ usagePercent ]]%</bdi> · <bdi>{{ i18n "remained" }}</bdi>: <bdi dir="ltr">[[ app.remained ]]</bdi></span>
+                </div>
+                <div class="sub-progress-track">
+                    <div class="sub-progress-fill" :style="{ width: usagePercent + '%' }"></div>
+                </div>
+            </div>
+
+            <a-descriptions bordered :column="1" size="small">
+                <a-descriptions-item label='{{ i18n "subscription.subId" }}'>[[ app.sId ]]</a-descriptions-item>
+                <a-descriptions-item label='{{ i18n "subscription.status" }}'>
+                    <a-tag :color="isActive ? 'green' : 'red'">[[ isActive ? '{{ i18n "subscription.active" }}' : '{{ i18n "subscription.inactive" }}' ]]</a-tag>
+                </a-descriptions-item>
+                <a-descriptions-item label='{{ i18n "subscription.downloaded" }}'>[[ app.download ]]</a-descriptions-item>
+                <a-descriptions-item label='{{ i18n "subscription.uploaded" }}'>[[ app.upload ]]</a-descriptions-item>
+                <a-descriptions-item label='{{ i18n "usage" }}'>[[ app.used ]]</a-descriptions-item>
+                <a-descriptions-item label='{{ i18n "subscription.totalQuota" }}'>[[ app.total ]]</a-descriptions-item>
+                <a-descriptions-item v-if="app.totalByte > 0" label='{{ i18n "remained" }}'>[[ app.remained ]]</a-descriptions-item>
+                <a-descriptions-item label='{{ i18n "lastOnline" }}'>
+                    <template v-if="app.lastOnlineMs > 0">[[ IntlUtil.formatDate(app.lastOnlineMs) ]]</template>
+                    <template v-else><span>-</span></template>
+                </a-descriptions-item>
+                <a-descriptions-item label='{{ i18n "subscription.expiry" }}'>
+                    <template v-if="app.expireMs === 0">{{ i18n "subscription.noExpiry" }}</template>
+                    <template v-else>[[ IntlUtil.formatDate(app.expireMs) ]]</template>
+                </a-descriptions-item>
+            </a-descriptions>
+
+            {{ if and .portal .portal.RenewalAlertNeeded }}
+            <div class="sub-alert-banner" v-pre>
+                <span>{{ i18n "subscription.portal.renewalBanner" }}</span>
+                {{ if .portal.RenewalRequestURL }}
+                <a class="sub-btn sub-btn-warn" href="{{ .portal.RenewalRequestURL }}" target="_blank" rel="noopener noreferrer">{{ i18n "subscription.portal.requestRenewal" }}</a>
+                {{ end }}
+            </div>
+            {{ end }}
+
+            {{ range .renewalPlans }}
+            <section class="sub-renewal-card" v-pre>
+                <h3>{{ i18n "pages.clients.autoRenew" }}</h3>
+                {{ if .Email }}<p class="sub-renewal-account"><bdi>{{ .Email }}</bdi></p>{{ end }}
+                <dl>
+                    <dt>{{ i18n "subscription.totalQuota" }}</dt>
+                    <dd>{{ if .Quota }}<bdi>{{ .Quota }}</bdi>{{ else }}{{ i18n "subscription.unlimited" }}{{ end }}</dd>
+                    <dt>{{ i18n "pages.clients.renewDays" }}</dt>
+                    <dd>{{ if .UnlimitedTime }}{{ i18n "subscription.noExpiry" }}{{ else if .Days }}<bdi>{{ .Days }}</bdi>{{ else }}—{{ end }}</dd>
+                    <dt>{{ i18n "pages.clients.autoRenewLimit" }}</dt>
+                    <dd>{{ if .Limit }}<bdi>{{ .Limit }}</bdi>{{ else }}{{ i18n "subscription.unlimited" }}{{ end }}</dd>
+                    {{ if .Used }}
+                    <dt>{{ i18n "pages.clients.autoRenewUsed" }}</dt>
+                    <dd><bdi>{{ .Used }}</bdi></dd>
                     {{ end }}
+                </dl>
+            </section>
+            {{ end }}
 
-                    <br />
-                    <div v-for="(link, idx) in links" :key="link"
-                        style="position: relative; margin-bottom: 20px; text-align: center;">
-                        <div class="qr-box" style="display: inline-block; width: 100%; max-width: 100%;">
-                            <a-tag color="purple"
-                                style="margin-bottom: -10px; position: relative; z-index: 2; box-shadow: 0 2px 4px rgba(0,0,0,0.2);">
-                                <bdi dir="auto">[[ linkName(link, idx) ]]</bdi>
-                            </a-tag>
-                            <div @click="copy(link)" class="subscription-link-box">
-                                [[ link ]]
+            {{ range .fairUsePolicies }}
+            <section class="sub-renewal-card" v-pre>
+                <h3>{{ i18n "fairUse.title" }}</h3>
+                {{ if .Email }}<p class="sub-renewal-account"><bdi>{{ .Email }}</bdi></p>{{ end }}
+                <dl>
+                    <dt>{{ i18n "fairUse.threshold" }}</dt><dd><bdi>{{ .Threshold }}</bdi></dd>
+                    <dt>{{ i18n "fairUse.download" }}</dt><dd><bdi>{{ .Download }} Mbps</bdi></dd>
+                    <dt>{{ i18n "fairUse.upload" }}</dt><dd><bdi>{{ .Upload }} Mbps</bdi></dd>
+                    <dt>{{ i18n "subscription.status" }}</dt><dd>{{ if .Active }}{{ i18n "fairUse.active" }}{{ else }}{{ i18n "fairUse.inactive" }}{{ end }}</dd>
+                </dl>
+            </section>
+            {{ end }}
+        </section>
+
+        <!-- 3. Smart Link Filter & QR Codes + 7-Day Usage Chart -->
+        <div class="sub-bento-row {{ if and .portal .portal.DailyUsage }}sub-bento-row-2{{ end }}">
+            <section class="sub-bento-card">
+                <div class="sub-bento-head">
+                    <div>
+                        <h2 class="sub-bento-title">{{ i18n "pages.settings.subSettings" }}</h2>
+                    </div>
+                    <div class="sub-actions">
+                        <button type="button" class="sub-btn sub-btn-primary" @click="copy(app.subUrl)">{{ i18n "copy" }}</button>
+                    </div>
+                </div>
+
+                {{ if .portal }}
+                <div class="sub-actions" style="margin-bottom:10px;" v-pre>
+                    <a class="sub-btn{{ if not .portal.ActiveTierFilter }} sub-btn-primary{{ end }}" href="?">{{ i18n "subscription.portal.filterAll" }}</a>
+                    <a class="sub-btn{{ if eq .portal.ActiveTierFilter "gold" }} sub-btn-primary{{ end }}" href="?tier=gold">{{ i18n "subscription.portal.tierGold" }}</a>
+                    <a class="sub-btn{{ if eq .portal.ActiveTierFilter "silver" }} sub-btn-primary{{ end }}" href="?tier=silver">{{ i18n "subscription.portal.tierSilver" }}</a>
+                    <a class="sub-btn{{ if eq .portal.ActiveTierFilter "bronze" }} sub-btn-primary{{ end }}" href="?tier=bronze">{{ i18n "subscription.portal.tierBronze" }}</a>
+                    <a class="sub-btn{{ if eq .portal.ActiveTierFilter "eco" }} sub-btn-primary{{ end }}" href="?tier=eco">{{ i18n "subscription.portal.tierEco" }}</a>
+                    <a class="sub-btn{{ if .portal.ActiveOnlineOnly }} sub-btn-primary{{ end }}" href="?online=1">{{ i18n "subscription.portal.filterOnline" }}</a>
+                    <a class="sub-btn{{ if .portal.ActiveLowPing }} sub-btn-primary{{ end }}" href="?lowping=1">{{ i18n "subscription.portal.filterLowPing" }}</a>
+                </div>
+                {{ end }}
+
+                <div class="sub-qr-grid">
+                    <tr-qr-box class="qr-box">
+                        <a-tag class="qr-tag">
+                            <span>{{ i18n "pages.settings.subSettings" }}</span>
+                        </a-tag>
+                        <tr-qr-bg class="qr-bg-sub">
+                            <tr-qr-bg-inner class="qr-bg-sub-inner">
+                                <canvas id="qrcode" class="qr-cv" title='{{ i18n "copy" }}' @click="copy(app.subUrl)"></canvas>
+                            </tr-qr-bg-inner>
+                        </tr-qr-bg>
+                        <div class="sub-qr-actions">
+                            <button type="button" class="sub-btn sub-btn-primary" style="flex:1;min-height:28px;font-size:11px;" @click="copy(app.subUrl)">{{ i18n "copy" }}</button>
+                            <button type="button" class="sub-btn" style="min-height:28px;font-size:11px;padding:0 8px;" @click="showQrModal(app.subUrl, '{{ i18n "pages.settings.subSettings" }}')">QR</button>
+                        </div>
+                    </tr-qr-box>
+                    <tr-qr-box class="qr-box" v-if="app.subJsonUrl">
+                        <a-tag class="qr-tag">
+                            <span>{{ i18n "pages.settings.subSettings" }} Json</span>
+                        </a-tag>
+                        <tr-qr-bg class="qr-bg-sub">
+                            <tr-qr-bg-inner class="qr-bg-sub-inner">
+                                <canvas id="qrcode-subjson" class="qr-cv" title='{{ i18n "copy" }}' @click="copy(app.subJsonUrl)"></canvas>
+                            </tr-qr-bg-inner>
+                        </tr-qr-bg>
+                        <div class="sub-qr-actions">
+                            <button type="button" class="sub-btn sub-btn-primary" style="flex:1;min-height:28px;font-size:11px;" @click="copy(app.subJsonUrl)">{{ i18n "copy" }}</button>
+                            <button type="button" class="sub-btn" style="min-height:28px;font-size:11px;padding:0 8px;" @click="showQrModal(app.subJsonUrl, 'JSON')">QR</button>
+                        </div>
+                    </tr-qr-box>
+                    <tr-qr-box class="qr-box" v-if="app.subClashUrl">
+                        <a-tag class="qr-tag">
+                            <span>Clash / Mihomo</span>
+                        </a-tag>
+                        <tr-qr-bg class="qr-bg-sub">
+                            <tr-qr-bg-inner class="qr-bg-sub-inner">
+                                <canvas id="qrcode-subclash" class="qr-cv" title='{{ i18n "copy" }}' @click="copy(app.subClashUrl)"></canvas>
+                            </tr-qr-bg-inner>
+                        </tr-qr-bg>
+                        <div class="sub-qr-actions">
+                            <button type="button" class="sub-btn sub-btn-primary" style="flex:1;min-height:28px;font-size:11px;" @click="copy(app.subClashUrl)">{{ i18n "copy" }}</button>
+                            <button type="button" class="sub-btn" style="min-height:28px;font-size:11px;padding:0 8px;" @click="showQrModal(app.subClashUrl, 'Clash / Mihomo')">QR</button>
+                        </div>
+                    </tr-qr-box>
+                </div>
+            </section>
+
+            {{ if and .portal .portal.DailyUsage }}
+            <section class="sub-bento-card" v-pre>
+                <div class="sub-bento-head">
+                    <div>
+                        <h2 class="sub-bento-title">{{ i18n "subscription.portal.chart7d" }}</h2>
+                    </div>
+                </div>
+                <div class="sub-chart">
+                    {{ range .portal.DailyUsage }}
+                    <div class="sub-bar-wrap">
+                        <div class="sub-bar" style="height:{{ if gt .Percent 8 }}{{ .Percent }}{{ else }}8{{ end }}%;"></div>
+                        <span class="sub-bar-label">{{ .Label }}</span>
+                    </div>
+                    {{ end }}
+                </div>
+            </section>
+            {{ end }}
+        </div>
+
+        <!-- 4. Unified Protocol Grid (URI links + Manual/Info + IKEv2 + OpenVPN + Config Files) -->
+        <section class="sub-bento-card" id="sub-all-protocols" v-show="totalProtocolCount > 0">
+            <div class="sub-bento-head">
+                <div>
+                    <h2 class="sub-bento-title">{{ i18n "subscription.portal.protocolsTitle" }}</h2>
+                </div>
+                <span class="sub-chip sub-chip-ok">[[ totalProtocolCount ]]</span>
+            </div>
+            <div class="sub-proto-grid" id="sub-unified-grid">
+                <article v-for="(link, idx) in links" :key="link" class="sub-proto-card">
+                    <div class="qr-box">
+                        <div class="sub-proto-head">
+                            <div class="sub-proto-id">
+                                <span class="sub-proto-badge" :style="{ background: linkProto(link).bg, color: linkProto(link).fg }" v-html="linkProto(link).svg"></span>
+                                <div style="min-width:0;flex:1;">
+                                    <div class="sub-proto-title">[[ linkProto(link).label ]]</div>
+                                    <a-tag class="sub-proto-sub">
+                                        <bdi dir="auto">[[ linkName(link, idx) ]]</bdi>
+                                    </a-tag>
+                                </div>
                             </div>
+                            <span class="sub-dot" title="Online"></span>
+                        </div>
+                        <div @click="copy(link)" class="subscription-link-box" :title="'{{ i18n "copy" }}'">
+                            [[ link ]]
+                        </div>
+                        <div class="sub-actions" style="gap:5px;">
+                            <button type="button" class="sub-btn sub-btn-primary" style="flex:1;" @click="copy(link)">
+                                <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                                {{ i18n "copy" }}
+                            </button>
+                            <button type="button" class="sub-btn" style="flex:1;" @click="showQrModal(link, linkName(link, idx))">
+                                <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3M14 20h7"/></svg>
+                                QR
+                            </button>
+                            <button v-if="filesForLink(link).length > 0" type="button" class="sub-btn" style="flex:1;"
+                                @click="handleProtocolDownload(linkProto(link).label + ' · ' + linkName(link, idx), filesForLink(link))">
+                                <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>
+                                {{ i18n "download" }}<template v-if="filesForLink(link).length > 1"> ([[ filesForLink(link).length ]])</template>
+                            </button>
                         </div>
                     </div>
-                    <br />
+                </article>
+            </div>
+        </section>
 
-                    {{ if .connections.Manual }}
-                    <a-divider><bdi dir="auto">{{ i18n "pages.activity.nativeVPN" }}</bdi></a-divider>
-                    <div class="sub-native-grid" v-pre>
-                        {{ range .connections.Manual }}{{ template "subscription/native-card" . }}{{ end }}
-                    </div>
-                    {{ end }}
+        <!-- Hidden server-rendered source data unified into #sub-unified-grid by subscription.js -->
+        <div id="sub-raw-sources" style="display:none;" aria-hidden="true" v-pre>
+            {{ if .connections.Manual }}
+            <div class="sub-native-grid">
+                {{ range .connections.Manual }}{{ template "subscription/native-card" . }}{{ end }}
+            </div>
+            {{ end }}
+            {{ if and .portal .portal.Ikev2Tabs }}
+            <div class="sub-ikev2-sources">
+                {{ range .portal.Ikev2Tabs }}
+                <section class="sub-ikev2-source" data-mode="{{ .Mode }}" data-server="{{ .Server }}" data-username="{{ .Username }}" data-mobilecfg="{{ .MobileCfg }}" data-ca="{{ .CADownload }}"></section>
+                {{ end }}
+            </div>
+            {{ end }}
+            {{ if .connections.OpenVPN }}
+            <div class="sub-openvpn-list">
+                {{ range .connections.OpenVPN }}{{ template "subscription/native-card" . }}{{ end }}
+            </div>
+            {{ end }}
+            {{ if or .connections.Files .connections.GRE }}
+            <div class="sub-file-downloads">
+                {{ with .connections.Files }}{{ template "subscription/config-grid" . }}{{ end }}
+                {{ with .connections.GRE }}{{ template "subscription/config-grid" . }}{{ end }}
+            </div>
+            {{ end }}
+        </div>
 
-                    {{ if or .connections.OpenVPN .connections.Files .connections.GRE }}
-                    <a-divider>{{ i18n "subscription.configFiles" }}</a-divider>
-                    {{ if .connections.OpenVPN }}
-                    <div class="sub-openvpn-list" v-pre>
-                        {{ range .connections.OpenVPN }}{{ template "subscription/native-card" . }}{{ end }}
-                    </div>
-                    {{ end }}
-                    {{ if or .connections.Files .connections.GRE }}
-                    <div class="sub-file-downloads" v-pre>
-                        {{ with .connections.Files }}{{ template "subscription/config-grid" . }}{{ end }}
-                        {{ with .connections.GRE }}{{ template "subscription/config-grid" . }}{{ end }}
-                    </div>
-                    {{ end }}
-                    {{ end }}
+        <!-- 7. App Downloads -->
+        {{ if or .androidApps .iosApps .windowsApps .macosApps }}
+        <section class="sub-bento-card">
+            <a-divider style="margin-top:0;">{{ i18n "pages.activity.apps" }}</a-divider>
+            <div class="sub-apps" style="flex-wrap:wrap;">
+                {{ if .androidApps }}
+                <details class="sub-app-menu">
+                    <summary><a-icon type="android" aria-hidden="true"></a-icon>Android</summary>
+                    {{ template "subscription/app-links" .androidApps }}
+                </details>
+                {{ end }}
+                {{ if .iosApps }}
+                <details class="sub-app-menu">
+                    <summary><a-icon type="apple" aria-hidden="true"></a-icon>iOS</summary>
+                    {{ template "subscription/app-links" .iosApps }}
+                </details>
+                {{ end }}
+                {{ if .windowsApps }}
+                <details class="sub-app-menu">
+                    <summary><a-icon type="windows" aria-hidden="true"></a-icon>Windows</summary>
+                    {{ template "subscription/app-links" .windowsApps }}
+                </details>
+                {{ end }}
+                {{ if .macosApps }}
+                <details class="sub-app-menu">
+                    <summary><a-icon type="desktop" aria-hidden="true"></a-icon>macOS</summary>
+                    {{ template "subscription/app-links" .macosApps }}
+                </details>
+                {{ end }}
+            </div>
+        </section>
+        {{ end }}
 
-                    {{ if or .androidApps .iosApps }}
-                    <a-divider>{{ i18n "pages.activity.apps" }}</a-divider>
-                    <div class="sub-apps">
-                        {{ if .androidApps }}
-                        <details class="sub-app-menu">
-                            <summary><a-icon type="android" aria-hidden="true"></a-icon>Android</summary>
-                            {{ template "subscription/app-links" .androidApps }}
-                        </details>
-                        {{ end }}
-                        {{ if .iosApps }}
-                        <details class="sub-app-menu">
-                            <summary><a-icon type="apple" aria-hidden="true"></a-icon>iOS</summary>
-                            {{ template "subscription/app-links" .iosApps }}
-                        </details>
-                        {{ end }}
+        <!-- 8. Troubleshooting & Recent 10 Renewals -->
+        {{ if .portal }}
+        <div class="sub-bento-row sub-bento-row-equal">
+            <section class="sub-bento-card" v-pre>
+                <div class="sub-bento-head">
+                    <h2 class="sub-bento-title">{{ i18n "subscription.portal.troubleshootTitle" }}</h2>
+                </div>
+                <ol class="sub-steps">
+                    <li>{{ i18n "subscription.portal.troubleshootStep1" }} ({{ .portal.FallbackProtocol }})</li>
+                    <li>{{ i18n "subscription.portal.troubleshootStep2" }}</li>
+                    <li>{{ i18n "subscription.portal.troubleshootStep3" }}</li>
+                </ol>
+            </section>
+
+            <section class="sub-bento-card" v-pre>
+                <div class="sub-bento-head">
+                    <h2 class="sub-bento-title">{{ i18n "subscription.portal.recentRenewals" }}</h2>
+                </div>
+                <div class="sub-table-wrap">
+                    <table class="sub-table">
+                        <thead>
+                            <tr>
+                                <th>{{ i18n "subscription.portal.colDate" }}</th>
+                                <th>{{ i18n "subscription.portal.colQuota" }}</th>
+                                <th>{{ i18n "subscription.portal.colActor" }}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {{ if .portal.RecentRenewals }}
+                            {{ range .portal.RecentRenewals }}
+                            <tr>
+                                <td dir="ltr">{{ .At }}</td>
+                                <td dir="ltr">{{ .AddGB }} GiB</td>
+                                <td>{{ .Actor }}</td>
+                            </tr>
+                            {{ end }}
+                            {{ else }}
+                            <tr>
+                                <td colspan="3" style="text-align:center;opacity:.65;padding:12px 8px;">—</td>
+                            </tr>
+                            {{ end }}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        </div>
+
+        <!-- 9. Self-Service Security Bar -->
+        <footer class="sub-footer-bar" v-pre>
+            <span>{{ i18n "subscription.portal.rotateLink" }}</span>
+            <button type="button" class="sub-btn sub-btn-warn" id="sub-rotate-link-btn"
+                onclick="if(confirm('{{ i18n "subscription.portal.rotateConfirm" }}')){var b=this;b.disabled=true;fetch('{{ .portal.RotateEndpoint }}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true})}).then(function(r){return r.json()}).then(function(d){if(d&&d.success&&d.newUrl){location.href=d.newUrl;}else{b.disabled=false;alert((d&&d.msg)||'Error');}}).catch(function(){b.disabled=false;alert('Error');})}">
+                {{ i18n "subscription.portal.rotateLink" }}
+            </button>
+        </footer>
+        {{ end }}
+    </div>
+
+    <!-- QR Preview Modal for individual links -->
+    <a-modal :visible="qrModalVisible" :title="qrModalTitle" :footer="null" :mask-closable="true" centered
+        :wrap-class-name="themeSwitcher.currentTheme" @cancel="closeQrModal">
+        <div style="display:flex;flex-direction:column;align-items:center;gap:12px;padding:8px 0;">
+            <div style="background:#fff;padding:12px;border-radius:12px;">
+                <canvas id="qrcode-modal"></canvas>
+            </div>
+            <button type="button" class="sub-btn sub-btn-primary" @click="copy(qrModalValue)">{{ i18n "copy" }}</button>
+        </div>
+    </a-modal>
+
+    <!-- Multi-file Download Modal -->
+    <a-modal :visible="filesModalVisible" :title="filesModalTitle" :footer="null" :mask-closable="true"
+        centered :width="440" :wrap-class-name="themeSwitcher.currentTheme" @cancel="closeFilesModal">
+        <div class="sub-file-list">
+            <div v-for="(file, fIdx) in filesModalItems" :key="file.url + fIdx" class="sub-file-row">
+                <span class="sub-file-ext">[[ fileExt(file.filename) ]]</span>
+                <div class="sub-file-meta">
+                    <div class="sub-file-name"><bdi dir="auto">[[ file.label || file.filename ]]</bdi></div>
+                    <div class="sub-file-sub">
+                        <span dir="ltr" class="sub-file-filename">[[ file.filename ]]</span>
+                        <span class="sub-file-size" dir="ltr">[[ file.sizeText || '—' ]]</span>
                     </div>
-                    {{ end }}
-                </a-card>
-            </a-col>
-        </a-row>
-    </a-layout-content>
-</a-layout>
+                </div>
+                <a class="sub-btn sub-btn-primary" :href="file.url" :download="file.filename"
+                    style="flex:none;min-height:30px;padding:0 12px;font-size:11.5px;">↓ {{ i18n "download" }}</a>
+            </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;margin-top:14px;">
+            <button type="button" class="sub-btn" @click="closeFilesModal">{{ i18n "close" }}</button>
+        </div>
+    </a-modal>
+
+    <!-- Connection Info Modal for native / credential protocols -->
+    <a-modal :visible="infoModalVisible" :title="infoModalTitle" :footer="null" :mask-closable="true"
+        centered :width="440" :wrap-class-name="themeSwitcher.currentTheme" @cancel="closeInfoModal">
+        <div class="sub-info-list">
+            <div v-for="(field, iIdx) in infoModalFields" :key="field.label + '-' + iIdx" class="sub-info-row">
+                <div class="sub-info-label"><bdi dir="auto">[[ field.label ]]</bdi></div>
+                <div class="sub-info-val-wrap">
+                    <div class="sub-info-val" dir="ltr" :title="field.secret && !field.revealed ? '' : field.value">
+                        [[ field.secret && !field.revealed ? '••••••••' : field.value ]]
+                    </div>
+                    <button v-if="field.secret" type="button" class="sub-info-icon-btn"
+                        :aria-label="field.revealed ? 'Hide' : 'Show'" @click="toggleInfoSecret(iIdx)">
+                        <svg v-if="!field.revealed" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>
+                        <svg v-else viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-7 0-11-7-11-7a21.77 21.77 0 0 1 5.06-5.94"/><path d="M9.9 4.24A10.94 10.94 0 0 1 12 5c7 0 11 7 11 7a21.77 21.77 0 0 1-2.16 3.19"/><path d="M1 1l22 22"/></svg>
+                    </button>
+                    <button type="button" class="sub-btn sub-btn-primary"
+                        style="flex:none;min-height:34px;padding:0 12px;font-size:11.5px;display:inline-flex;align-items:center;gap:4px;"
+                        @click="copy(field.value)">
+                        <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                        {{ i18n "copy" }}
+                    </button>
+                </div>
+            </div>
+        </div>
+        <div class="sub-info-footer">
+            <div>
+                <button v-if="infoModalFiles.length > 0" type="button" class="sub-btn sub-btn-primary"
+                    @click="handleProtocolDownload(infoModalTitle, infoModalFiles)">
+                    ↓ {{ i18n "download" }}<template v-if="infoModalFiles.length > 1"> ([[ infoModalFiles.length ]])</template>
+                </button>
+            </div>
+            <button type="button" class="sub-btn" @click="closeInfoModal">{{ i18n "close" }}</button>
+        </div>
+    </a-modal>
+</div>
 
 <!-- Bootstrap data for external JS -->
 <template id="subscription-data" data-sid="{{ .sId }}" data-sub-url="{{ .subUrl }}" data-subjson-url="{{ .subJsonUrl }}" data-subclash-url="{{ .subClashUrl }}"
     data-download="{{ .download }}" data-upload="{{ .upload }}" data-used="{{ .used }}" data-total="{{ .total }}"
     data-remained="{{ .remained }}" data-expire="{{ .expire }}" data-lastonline="{{ .lastOnline }}"
     data-downloadbyte="{{ .downloadByte }}" data-uploadbyte="{{ .uploadByte }}" data-totalbyte="{{ .totalByte }}"
-    data-datepicker="{{ .datepicker }}" data-enabled="{{ .enabled }}"></template>
+    data-datepicker="{{ .datepicker }}" data-enabled="{{ .enabled }}" data-download-label='{{ i18n "download" }}'
+    data-base-path="{{ .base_path }}" data-asset-ver="{{ .asset_ver }}"></template>
 <textarea id="subscription-links" style="display:none">{{ range .result }}{{ . }}
 {{ end }}</textarea>
 

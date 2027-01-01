@@ -354,6 +354,7 @@ if (window.nodeXrayId) axios.interceptors.request.use(config => {
       vpnOutKindList: null,
       outboundsTraffic: [],
       outboundTestStates: {}, // Track testing state and results for each outbound
+      testingAllOutbounds: false,
       refreshing: false,
       restartResult: '',
       showAlert: false,
@@ -1185,9 +1186,12 @@ if (window.nodeXrayId) axios.interceptors.request.use(config => {
       async deleteOutbound(index) {
         const outbounds = this.templateSettings.outbounds;
         const gone = outbounds[index];
-        if (gone && this.balancersData.some(b => b.strategy === 'gateway' &&
-            [b.primaryTag, ...b.selector, ...(b.gatewaySettings?.emergencyTags || [])].includes(gone.tag))) {
-          this.$message.warning('{{ i18n "pages.xray.balancer.gatewayInUse" }}');
+        const blockingGateways = gone ? this.balancersData.filter(b => b.strategy === 'gateway' &&
+            [b.primaryTag, ...(b.selector || []), ...(b.gatewaySettings?.emergencyTags || [])].includes(gone.tag)) : [];
+        if (blockingGateways.length) {
+          const tags = blockingGateways.map(b => b.tag).filter(Boolean).join(', ');
+          const msg = '{{ i18n "pages.xray.balancer.gatewayInUse" }}';
+          this.$message.warning(tags ? `${msg} (${tags})` : msg);
           return;
         }
         outbounds.splice(index, 1);
@@ -1286,6 +1290,55 @@ if (window.nodeXrayId) axios.interceptors.request.use(config => {
             error: error.message || '{{ i18n "pages.xray.outbound.testError" }}'
           });
           Vue.prototype.$message.error('{{ i18n "pages.xray.outbound.testError" }}: ' + error.message);
+        }
+      },
+      async testAllOutbounds() {
+        if (this.nodeContext || this.testingAllOutbounds) return;
+        const outbounds = this.templateSettings.outbounds || [];
+        const targets = [];
+        outbounds.forEach((ob, idx) => {
+          if (!ob || !ob.tag || ob.protocol === 'blackhole' || ob.tag === 'blocked') return;
+          targets.push({ tag: ob.tag, idx });
+          if (!this.outboundTestStates[idx]) {
+            this.$set(this.outboundTestStates, idx, { testing: true, result: null });
+          } else {
+            this.$set(this.outboundTestStates[idx], 'testing', true);
+            this.$set(this.outboundTestStates[idx], 'result', null);
+          }
+        });
+        if (!targets.length) return;
+        this.testingAllOutbounds = true;
+        try {
+          const msg = await HttpUtil.post("/panel/xray/testAllOutbounds", {
+            tags: JSON.stringify(targets.map(t => t.tag)),
+            allOutbounds: JSON.stringify(outbounds),
+          });
+          if (msg.success && msg.obj) {
+            let ok = 0;
+            targets.forEach(({ tag, idx }) => {
+              const res = msg.obj[tag] || { success: false, error: '{{ i18n "pages.xray.outbound.testError" }}' };
+              if (res.success) ok++;
+              this.$set(this.outboundTestStates[idx], 'testing', false);
+              this.$set(this.outboundTestStates[idx], 'result', res);
+            });
+            Vue.prototype.$message.success(`{{ i18n "pages.xray.outbound.testSuccess" }}: ${ok} / ${targets.length}`);
+          } else {
+            const errMsg = msg.msg || '{{ i18n "pages.xray.outbound.testError" }}';
+            targets.forEach(({ idx }) => {
+              this.$set(this.outboundTestStates[idx], 'testing', false);
+              this.$set(this.outboundTestStates[idx], 'result', { success: false, error: errMsg });
+            });
+            Vue.prototype.$message.error(errMsg);
+          }
+        } catch (error) {
+          const errMsg = error.message || '{{ i18n "pages.xray.outbound.testError" }}';
+          targets.forEach(({ idx }) => {
+            this.$set(this.outboundTestStates[idx], 'testing', false);
+            this.$set(this.outboundTestStates[idx], 'result', { success: false, error: errMsg });
+          });
+          Vue.prototype.$message.error('{{ i18n "pages.xray.outbound.testError" }}: ' + errMsg);
+        } finally {
+          this.testingAllOutbounds = false;
         }
       },
       addReverse() {

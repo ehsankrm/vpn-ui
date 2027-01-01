@@ -61,8 +61,11 @@ func (a *XUIController) initRouter(g *gin.RouterGroup) {
 	g.GET("/activity/clientConnections", requireClientActivity, clientActivityPage)
 	g.GET("/activity/trash", activityPage("trash"))
 	g.GET("/activity/changes", activityPage("changes"))
+	g.GET("/activity/reseller-changes", requireResellerActivity, activityPage("reseller-changes"))
 	g.GET("/activity/balancers", requirePanelOwner(), activityPage("balancers"))
 	g.GET("/activity/payments", requirePerm(model.PermAccessInbounds), activityPage("payments"))
+	g.GET("/activity/topups", activityPage("topups"))
+	g.GET("/activity/topup-requests", activityPage("topup-requests"))
 	g.GET("/activity/lowQuota", requirePerm(model.PermAccessInbounds), activityPage("lowQuota"))
 	g.GET("/activity/lowValidity", requirePerm(model.PermAccessInbounds), activityPage("lowValidity"))
 	g.GET("/activity/apps", requirePanelOwner(), activityPage("apps"))
@@ -75,7 +78,13 @@ func (a *XUIController) initRouter(g *gin.RouterGroup) {
 	// Resellers is a permission and not requireSuperAdmin(), so a delegated admin can
 	// run their own resellers. The escalation that opens (assigning someone else's
 	// inbound to a reseller you then log in as) is closed in the service.
-	g.GET("/resellers", requirePerm(model.PermManageResellers), a.resellers)
+	g.GET("/resellers", requireResellersAccess(), a.resellers)
+	g.GET("/wallet", requireWalletViewer(), func(c *gin.Context) {
+		actor := session.GetLoginUser(c)
+		html(c, "wallet.html", "pages.wallet.title", gin.H{
+			"is_panel_owner": isWalletSuperAdmin(actor),
+		})
+	})
 
 	a.settingController = NewSettingController(g)
 	a.xraySettingController = NewXraySettingController(g)
@@ -103,9 +112,41 @@ func (a *XUIController) index(c *gin.Context) {
 	var serverService service.ServerService
 	panelName, domain := serverService.BackupNameParts(browserHost(c))
 
+	managerName := ""
+	managerIsOwner := false
+	if caller := session.GetLoginUser(c); caller != nil && (!caller.IsPanelOwner || caller.IsReseller) {
+		if db := database.GetDB(); db != nil {
+			parentID := 0
+			if db.Migrator().HasTable(&model.OwnerWallet{}) {
+				var w model.OwnerWallet
+				if err := db.Select("parent_user_id").Where("owner_user_id = ?", caller.Id).First(&w).Error; err == nil {
+					parentID = w.ParentUserID
+				}
+			}
+			var mgr model.User
+			found := false
+			if parentID > 0 {
+				if err := db.Select("username, is_panel_owner").Where("id = ?", parentID).First(&mgr).Error; err == nil {
+					found = true
+				}
+			}
+			if !found {
+				if err := db.Select("username, is_panel_owner").Where("is_panel_owner = ?", true).Order("id ASC").First(&mgr).Error; err == nil {
+					found = true
+				}
+			}
+			if found {
+				managerName = mgr.Username
+				managerIsOwner = mgr.IsPanelOwner
+			}
+		}
+	}
+
 	html(c, "index.html", "pages.index.title", gin.H{
 		"backup_panel_name": panelName,
 		"backup_domain":     domain,
+		"manager_name":      managerName,
+		"manager_is_owner":  managerIsOwner,
 	})
 }
 
@@ -157,5 +198,52 @@ func (a *XUIController) admins(c *gin.Context) {
 
 // resellers renders the Resellers management page.
 func (a *XUIController) resellers(c *gin.Context) {
-	html(c, "resellers.html", "pages.resellers.title", nil)
+	callerCanCreate := false
+	callerAllowTrusted := false
+	callerAllowTelegram := false
+	callerAllowActivity := false
+	callerAllowResellerActivity := false
+	callerAllowClientActivity := false
+	callerAllowResellerMenu := false
+	callerAllowOverview := false
+	if u := session.GetLoginUser(c); u != nil {
+		if u.IsPanelOwner || u.IsSuperAdmin {
+			callerCanCreate = true
+			callerAllowTrusted = true
+			callerAllowTelegram = true
+			callerAllowActivity = true
+			callerAllowResellerActivity = true
+			callerAllowClientActivity = true
+			callerAllowResellerMenu = true
+			callerAllowOverview = true
+		} else {
+			callerAllowTrusted = u.AllowTrustedDevice
+			callerAllowActivity = u.AllowActivity
+			callerAllowResellerActivity = u.AllowResellerActivity
+			callerAllowClientActivity = u.AllowClientActivity
+			callerAllowResellerMenu = u.AllowResellerMenu
+			callerAllowOverview = overviewAccess(u)
+			if db := database.GetDB(); db != nil {
+				if (service.TelegramManagerFeatures(db, u) & service.TelegramFeatureLink) != 0 {
+					callerAllowTelegram = true
+				}
+				if db.Migrator().HasTable(&model.OwnerWallet{}) {
+					var w model.OwnerWallet
+					if err := db.Select("can_create_resellers").Where("owner_user_id = ?", u.Id).First(&w).Error; err == nil {
+						callerCanCreate = w.CanCreateResellers
+					}
+				}
+			}
+		}
+	}
+	html(c, "resellers.html", "pages.resellers.title", gin.H{
+		"caller_can_create_resellers":    callerCanCreate,
+		"caller_allow_trusted_device":    callerAllowTrusted,
+		"caller_allow_telegram_access":   callerAllowTelegram,
+		"caller_allow_activity":          callerAllowActivity,
+		"caller_allow_reseller_activity": callerAllowResellerActivity,
+		"caller_allow_client_activity":   callerAllowClientActivity,
+		"caller_allow_reseller_menu":     callerAllowResellerMenu,
+		"caller_allow_overview":          callerAllowOverview,
+	})
 }

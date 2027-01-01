@@ -22,7 +22,14 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-var db *gorm.DB
+var (
+	db          *gorm.DB
+	fastInitCLI bool
+)
+
+// SetFastCLI enables skipping redundant AutoMigrate checks on existing tables
+// during short-lived CLI commands such as password or setting updates.
+func SetFastCLI(v bool) { fastInitCLI = v }
 
 const (
 	defaultUsername = "admin"
@@ -112,9 +119,22 @@ func initModels() error {
 		&model.RadiusRequestDedup{},
 		&model.QuotaAlertSetting{},
 		&model.QuotaNotification{},
+		// v1.1.6 Tiered Group Wallet Billing models (additive, backward compatible).
+		&model.GroupTier{},
+		&model.OwnerTierPrice{},
+		&model.ResellerTierPrice{},
+		&model.OwnerWallet{},
+		&model.WalletCreditBatch{},
+		&model.WalletLedger{},
+		&model.WalletTopupRequest{},
+		&model.WalletAccountHold{},
+		&model.ResellerAuditEvent{},
 	}
-	for _, model := range models {
-		if err := db.AutoMigrate(model); err != nil {
+	for _, m := range models {
+		if fastInitCLI && db.Migrator().HasTable(m) {
+			continue
+		}
+		if err := db.AutoMigrate(m); err != nil {
 			log.Printf("Error auto migrating model: %v", err)
 			return err
 		}

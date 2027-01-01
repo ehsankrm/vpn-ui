@@ -57,6 +57,7 @@
             <a-select-option value="eap-mschapv2">{{ i18n "pages.inboundForm.eapMschapv2UsernamePassword" }}</a-select-option>
             <a-select-option value="psk">{{ i18n "pages.inboundForm.pskSharedSecret" }}</a-select-option>
             <a-select-option value="eap-tls">{{ i18n "pages.inboundForm.mutualCertificateEapTls" }}</a-select-option>
+            <a-select-option value="rsa">{{ i18n "pages.inboundForm.ipsecRsaPubkey" }}</a-select-option>
         </a-select>
     </a-form-item>
     <a-alert
@@ -76,6 +77,12 @@
             ></a-input>
             <a-button :style="{ width: '90px' }" @click="generateIkev2Psk">{{ i18n "pages.inboundForm.generate" }}</a-button>
         </a-input-group>
+    </a-form-item>
+    <a-form-item v-if="inbound.settings.authMode === 'psk'" label="{{ i18n "pages.inboundForm.ipsecIdentifierOptional" }}">
+        <a-input
+            v-model.trim="inbound.settings.pskId"
+            placeholder="vpn.example.com"
+        ></a-input>
     </a-form-item>
     <a-form-item label="{{ i18n "pages.interface.serverAddressSAN" }}">
         <a-input

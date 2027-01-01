@@ -39,8 +39,9 @@ func registerGroups(g *gin.RouterGroup) {
 			disabled = append(disabled, *form.Disabled)
 		}
 		row, touched, err := (&service.GroupService{}).Save(session.GetLoginUser(c), form.ID, form.Name, form.InboundIDs, disabled...)
-		if err == nil {
-			(&InboundController{}).reconcileForInbounds(touched, true)
+		if err == nil && len(touched) > 0 {
+			ids := append([]int(nil), touched...)
+			go (&InboundController{}).reconcileForInbounds(ids, true)
 		}
 		jsonObj(c, row, err)
 	})

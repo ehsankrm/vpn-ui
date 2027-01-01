@@ -83,7 +83,8 @@ func checkLiveFairUse(t *testing.T, binary string, protocol model.Protocol) {
 	clientSettings := map[string]any{"vnext": []any{destination}}
 	switch protocol {
 	case model.VLESS:
-		serverSettings["decryption"], serverClient["id"], outboundUser["encryption"] = "none", uuid, "none"
+		serverSettings["decryption"], serverClient["id"] = "none", uuid
+		clientSettings = map[string]any{"address": "127.0.0.1", "port": serverPort, "id": uuid, "encryption": "none"}
 	case model.VMESS:
 		serverClient["id"], outboundUser["security"] = uuid, "aes-128-gcm"
 	case model.Trojan:
@@ -99,7 +100,7 @@ func checkLiveFairUse(t *testing.T, binary string, protocol model.Protocol) {
 	}
 	server := map[string]any{
 		"inbounds":  []any{map[string]any{"port": serverPort, "tag": "fair-use", "listen": "127.0.0.1", "protocol": protocol, "settings": serverSettings}},
-		"outbounds": []any{map[string]any{"protocol": "freedom", "settings": map[string]any{"ipsBlocked": []string{}}}},
+		"outbounds": []any{map[string]any{"protocol": "freedom", "settings": map[string]any{"ipsBlocked": []string{}, "finalRules": []any{map[string]any{"action": "allow", "ip": []string{"127.0.0.1/32"}}}}}},
 	}
 	client := map[string]any{
 		"inbounds": []any{map[string]any{"port": clientPort, "listen": "127.0.0.1", "protocol": "dokodemo-door",

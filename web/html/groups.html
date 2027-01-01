@@ -11,7 +11,7 @@
         <a-tag v-for="id in group.inboundIds" :key="id">[[ inboundName(id) ]]</a-tag>
       </div>
       <a-button {{if not .perms.editGroup}}disabled{{end}} slot="actions" @click="edit(group)">{{ i18n "edit" }}</a-button>
-      <a-popconfirm {{if not .perms.deleteGroup}}disabled{{end}} slot="actions" title='{{ i18n "delete" }}؟' @confirm="remove(group)"><a-button {{if not .perms.deleteGroup}}disabled{{end}} type="danger">{{ i18n "delete" }}</a-button></a-popconfirm>
+      <a-popconfirm {{if not .perms.deleteGroup}}disabled{{end}} slot="actions" title='{{ i18n "delete" }}?' @confirm="remove(group)"><a-button {{if not .perms.deleteGroup}}disabled{{end}} type="danger">{{ i18n "delete" }}</a-button></a-popconfirm>
     </a-list-item>
   </a-list>
 </a-card>

@@ -35,7 +35,7 @@ install_bot(){
  unset BOT_SETUP_TOKEN BOT_SETUP_ADMIN bot_token
  cat > /etc/systemd/system/vpn-ui-telegram-bot.service <<UNIT
 [Unit]
-Description=VPN-UI Telegram bot
+Description=ALPHA PANEL Telegram bot
 After=network-online.target
 Wants=network-online.target
 [Service]
@@ -181,7 +181,7 @@ configure_auto_backup(){
    [[ -x "$APP/manage-server.sh" ]] || { echo 'اسکریپت مدیریت نصب نشده است.'; return 1; }
    cat > /etc/systemd/system/vpn-ui-bot-backup.service <<UNIT
 [Unit]
-Description=VPN-UI bot database backup to Telegram
+Description=ALPHA PANEL bot database backup to Telegram
 Wants=network-online.target
 After=network-online.target
 [Service]
@@ -190,7 +190,7 @@ ExecStart=$APP/manage-server.sh --auto-backup
 UNIT
    cat > /etc/systemd/system/vpn-ui-bot-backup.timer <<UNIT
 [Unit]
-Description=Schedule VPN-UI bot backups
+Description=Schedule ALPHA PANEL bot backups
 [Timer]
 OnActiveSec=${seconds}s
 OnUnitActiveSec=${seconds}s
@@ -327,7 +327,7 @@ remove_webhook(){
 if [[ "${1:-}" == --auto-backup ]]; then automatic_backup; exit $?; fi
 if [[ "${1:-}" == --update ]]; then update_bot; exit $?; fi
 while true; do
- printf '\nمدیریت ربات VPN-UI\n1) نصب تازه\n2) وضعیت\n3) شروع\n4) توقف\n5) راه‌اندازی مجدد\n6) نمایش لاگ\n7) انتقال از وب‌هوک به سرور\n8) بکاپ دیتابیس\n9) آپدیت ربات\n10) حذف ربات\n11) آمار دیتابیس ربات\n12) ریستور بکاپ\n13) بکاپ خودکار تلگرام\n0) خروج\n'
+ printf '\nمدیریت ربات ALPHA PANEL\n1) نصب تازه\n2) وضعیت\n3) شروع\n4) توقف\n5) راه‌اندازی مجدد\n6) نمایش لاگ\n7) انتقال از وب‌هوک به سرور\n8) بکاپ دیتابیس\n9) آپدیت ربات\n10) حذف ربات\n11) آمار دیتابیس ربات\n12) ریستور بکاپ\n13) بکاپ خودکار تلگرام\n0) خروج\n'
  read -r -p 'انتخاب: ' choice || exit 0
  case "$choice" in
   1) install_bot || echo 'نصب کامل نشد.';;

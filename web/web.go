@@ -511,8 +511,8 @@ func (s *Server) startRuntimeTasks() {
 	go func() {
 		select {
 		case <-time.After(time.Second * 5):
-			// Statistics every 10 seconds, start the delay for 5 seconds for the first time, and staggered with the time to restart xray
-			s.cron.AddJob("@every 10s", cron.SkipIfStillRunning(cron.DefaultLogger)(job.NewXrayTrafficJob(&s.radiusService)))
+			// Statistics every 3 seconds (SkipIfStillRunning prevents overlap), start the delay for 5 seconds for the first time
+			s.cron.AddJob("@every 3s", cron.SkipIfStillRunning(cron.DefaultLogger)(job.NewXrayTrafficJob(&s.radiusService)))
 		case <-s.ctx.Done():
 		}
 	}()
@@ -628,6 +628,9 @@ func (s *Server) startTask() {
 	// Process quota-renewal outbox independently of report/backup scheduling.
 	// The worker is inert while the Telegram bot is stopped and never retries unknown deliveries.
 	s.cron.AddJob("@every 5s", cron.SkipIfStillRunning(cron.DefaultLogger)(cron.FuncJob((&service.Tgbot{}).SendQuotaRenewalNotices)))
+	// Periodically deliver deduplicated reseller/sub-reseller wallet low-balance (100k/50k/10k)
+	// and near-expiry (<2 days) alerts through the active Telegram bot.
+	s.cron.AddJob("@every 5m", cron.SkipIfStillRunning(cron.DefaultLogger)(cron.FuncJob((&service.Tgbot{}).SendWalletAlerts)))
 
 	// Run Telegram reports and optional backups on the configured schedule.
 	if enabled, err := s.settingService.GetTgbotEnabled(); err == nil && enabled {

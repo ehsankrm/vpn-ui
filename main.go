@@ -240,6 +240,7 @@ func runWebServer() {
 	// a setting so a later revoke stays revoked (see MigrationOverviewAccess).
 	adminMigrations := &service.AdminService{}
 	adminMigrations.MigrationOverviewAccess()
+	adminMigrations.MigrationFlattenAdminRoles()
 	// Give every Xray-native wireguard inbound its device keypair, its clients array
 	// and one tunnel address per client device. Idempotent and cheap (it touches
 	// nothing that is already right), so it runs on every start rather than behind a
@@ -1769,6 +1770,7 @@ func updateTgbotSetting(tgBotToken string, tgBotChatid string, tgBotRuntime stri
 
 // updateSetting updates various panel settings including port, credentials, base path, listen IP, and two-factor authentication.
 func updateSetting(port int, username string, password string, webBasePath string, listenIP string, resetTwoFactor bool) error {
+	database.SetFastCLI(true)
 	err := database.InitDB(config.GetDBPath())
 	if err != nil {
 		fmt.Println("Database initialization failed:", err)

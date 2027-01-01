@@ -28,22 +28,28 @@
     </a-alert>
   </transition>
 
+  {{ if .manager_name }}
+  <div v-pre style="display:inline-flex;align-items:center;gap:8px;margin-bottom:12px;padding:7px 14px;border-radius:999px;background:rgba(0,135,113,0.12);border:1px solid rgba(58,211,186,0.35);color:var(--text,#eef3f9);font-size:12.5px;">
+    <svg class="bo-icon bo-icon-14" aria-hidden="true" style="color:#3ad3ba;flex:none;"><use href="#bo-i-user"></use></svg>
+    <span style="color:var(--text-2,#9db0ca);">{{ i18n "pages.wallet.yourManager" }}:</span>
+    <bdi dir="auto" style="font-weight:700;color:#3ad3ba;">{{ .manager_name }}</bdi>
+    <span style="font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;background:rgba(58,211,186,0.16);color:#7eead9;">{{ if .manager_is_owner }}{{ i18n "pages.wallet.panelOwnerBadge" }}{{ else }}{{ i18n "pages.wallet.resellerLabel" }}{{ end }}</span>
+  </div>
+  {{ end }}
+
   <!-- Reserve the viewport height on first paint so the bento grid does not
        pop in against a collapsed container. -->
   <div v-if="!loadingStates.fetched" :style="{ minHeight: 'calc(100vh - 160px)' }"></div>
 
-  <div class="bo-bento" v-else>
+  <div class="bo-bento{{ if or .reseller.isReseller (not .perms.panelOwner) }} bo-bento--reseller{{ end }}" v-else>
 
     <!-- ===== identity ===== -->
     <article class="bo-tile bo-t-ident" aria-label='{{ i18n "pages.index.systemStatus" }}'>
       <div class="bo-ident-top">
-        <!-- The mark is painted as a CSS mask rather than an <svg><use>, so the
-             brand colour lives in components.css (where dark mode can override
-             the few brands that vanish on a dark surface) and only the one
-             logo the machine actually needs is ever fetched. -->
-        <span class="bo-ident-logo bo-distro" :class="'bo-distro--' + distroKey"
-          :style="{ maskImage: distroMask, WebkitMaskImage: distroMask }"
-          role="img" :aria-label="status.osName || 'Linux'"></span>
+        <span class="alpha-logo-stage bo-ident-logo" style="width:58px;height:58px;flex:0 0 auto;" role="img" aria-label="{{ or .brand_name "ALPHA PANEL" }}">
+          <img class="alpha-logo-base" src="{{ .base_path }}assets/img/alpha-logo-3d.png" alt="ALPHA PANEL" />
+          <span class="alpha-logo-edge-shine" style="-webkit-mask-image:url('{{ .base_path }}assets/img/alpha-logo-3d.png');mask-image:url('{{ .base_path }}assets/img/alpha-logo-3d.png');" aria-hidden="true"></span>
+        </span>
         <div class="bo-ident-name">
           <div class="bo-ident-nameline">
             <p class="bo-ident-os">[[ serverLabel ]]</p>
@@ -60,7 +66,6 @@
             </button>
             {{ end }}
           </div>
-          <p class="bo-ident-sub" v-if="status.osName">[[ status.osName ]] [[ status.osVersion ]]</p>
         </div>
       </div>
 
@@ -97,6 +102,14 @@
           <dd class="bo-spec-val num" :class="allCoresHealthy ? 'bo-ok' : 'bo-warn'">[[ healthSummary ]]</dd>
         </div>
         {{ end }}
+        {{ if not .perms.panelOwner }}
+        <div class="bo-spec-row">
+          <span class="bo-spec-ico bo-spec-ico--panel"><svg class="bo-icon bo-icon-14" aria-hidden="true"><use href="#bo-i-info"></use></svg></span>
+          <dt class="bo-spec-key">{{ or .brand_name "ALPHA PANEL" }}</dt>
+          <dd class="bo-spec-val num">v{{ .cur_ver }}</dd>
+        </div>
+        {{ end }}
+        {{ if .perms.viewServerResources }}
         <div class="bo-spec-row" v-if="status.cpuModel">
           <span class="bo-spec-ico bo-spec-ico--cpu"><svg class="bo-icon bo-icon-14" aria-hidden="true"><use href="#bo-i-cpu"></use></svg></span>
           <dt class="bo-spec-key">{{ i18n "pages.index.cpu" }}</dt>
@@ -129,6 +142,7 @@
           <dt class="bo-spec-key">{{ i18n "pages.index.virtualized" }}</dt>
           <dd class="bo-spec-val">[[ virtText ]]</dd>
         </div>
+        {{ end }}
       </dl>
     </article>
 
@@ -196,6 +210,58 @@
       </div>
     </article>
 
+    {{ else }}
+    <!-- ===== reseller client traffic (scoped to own clients only) ===== -->
+    <article class="bo-tile bo-t-flow" aria-label='{{ i18n "pages.index.overallSpeed" }}'>
+      <div class="bo-tile-head">
+        <h3 class="bo-tile-title">{{ i18n "pages.index.overallSpeed" }}</h3>
+        <span class="bo-tile-meta">{{ i18n "clients" }}</span>
+      </div>
+      <div class="bo-flow-cols">
+        <div class="bo-flow-col bo-flow-col--up">
+          <div class="bo-flow-label">
+            <svg class="bo-icon bo-icon-16" aria-hidden="true"><use href="#bo-i-arrow-up"></use></svg>
+            {{ i18n "pages.index.upload" }}
+          </div>
+          <div class="bo-flow-value num" aria-live="polite">
+            [[ SizeFormatter.sizeFormat(resellerTraffic.upRate) ]]<span class="bo-unit">/s</span>
+          </div>
+          <div class="bo-flow-chart">
+            <sparkline :data="resellerTraffic.historyUp" :vb-width="420" :height="96" :autoscale="true" :log-scale="true"
+              :max-points="HISTORY_POINTS" :fill-opacity="0.14" :stroke="chartColors.accent"
+              :show-grid="false" :padding-left="2" :padding-right="2"
+              :padding-top="6" :padding-bottom="6" />
+          </div>
+        </div>
+        <div class="bo-flow-col bo-flow-col--down">
+          <div class="bo-flow-label">
+            <svg class="bo-icon bo-icon-16" aria-hidden="true"><use href="#bo-i-arrow-down"></use></svg>
+            {{ i18n "pages.index.download" }}
+          </div>
+          <div class="bo-flow-value num" aria-live="polite">
+            [[ SizeFormatter.sizeFormat(resellerTraffic.downRate) ]]<span class="bo-unit">/s</span>
+          </div>
+          <div class="bo-flow-chart">
+            <sparkline :data="resellerTraffic.historyDown" :vb-width="420" :height="96" :autoscale="true" :log-scale="true"
+              :max-points="HISTORY_POINTS" :fill-opacity="0.14" :stroke="chartColors.info"
+              :show-grid="false" :padding-left="2" :padding-right="2"
+              :padding-top="6" :padding-bottom="6" />
+          </div>
+        </div>
+      </div>
+      <div class="bo-divider"></div>
+      <div class="bo-flow-footer">
+        <div class="bo-mini-stat">
+          <span class="bo-mini-stat-label">{{ i18n "pages.index.sent" }}</span>
+          <span class="bo-mini-stat-value num">[[ SizeFormatter.sizeFormat(userStats.upBytes || 0) ]]</span>
+        </div>
+        <div class="bo-mini-stat bo-mini-stat--end">
+          <span class="bo-mini-stat-label">{{ i18n "pages.index.received" }}</span>
+          <span class="bo-mini-stat-value num">[[ SizeFormatter.sizeFormat(userStats.downBytes || 0) ]]</span>
+        </div>
+      </div>
+    </article>
+
     {{ end }}
     <!-- ===== user status ===== -->
     <article class="bo-tile bo-t-users" aria-label='{{ i18n "clients" }}'>
@@ -217,10 +283,59 @@
           <span class="bo-person-key">{{ i18n "disabled" }}</span>
         </div>
       </div>
+      {{ if .reseller.isReseller }}
+      <div class="bo-divider" style="margin:2px 0;"></div>
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;border:1px solid rgba(58,211,186,0.22);border-radius:8px;padding:6px 10px;background:rgba(15,23,42,0.35);font-size:11.5px;">
+          <span class="bo-kv-label">{{ i18n "enabled" }}</span>
+          <b class="num" style="color:var(--accent,#3ad3ba);">[[ Math.max(0, (userStats.total || 0) - (userStats.disabled || 0)) ]]</b>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;border:1px solid rgba(148,163,184,0.2);border-radius:8px;padding:6px 10px;background:rgba(15,23,42,0.35);font-size:11.5px;">
+          <span class="bo-kv-label">{{ i18n "online" }} %</span>
+          <b class="num" style="color:var(--text,#eef3f9);">[[ (userStats.total || 0) > 0 ? Math.round(((userStats.online || 0) / userStats.total) * 100) : 0 ]]%</b>
+        </div>
+      </div>
+      {{ end }}
     </article>
 
     <!-- ===== vitals ===== -->
+    {{ if and .perms.viewServerResources (or .reseller.isReseller (not .perms.panelOwner)) }}
+    <article class="bo-tile bo-t-sysbar" aria-label='{{ i18n "pages.index.systemStatus" }}'>
+      <div class="bo-tile-head"><h3 class="bo-tile-title">{{ i18n "pages.index.systemStatus" }}</h3></div>
+      <div class="bo-vit-list bo-vit-list--row">
+        <div class="bo-vit-item" v-for="v in vitals" :key="'sys-' + v.key">
+          <div class="bo-vit-row">
+            <div class="bo-ring-wrap">
+              <svg viewBox="0 0 40 40" aria-hidden="true">
+                <circle class="bo-ring-track" cx="20" cy="20" r="16"></circle>
+                <circle class="bo-ring-progress" :class="ringClass(v.percent)" cx="20" cy="20" r="16"
+                  :style="{ strokeDashoffset: ringOffset(v.percent) }"></circle>
+              </svg>
+              <span class="bo-ring-icon">
+                <svg class="bo-icon" aria-hidden="true"><use :href="'#bo-i-' + v.icon"></use></svg>
+              </span>
+            </div>
+            <div class="bo-vit-info">
+              <div class="bo-vit-top">
+                <span class="bo-vit-name">[[ v.label ]]</span>
+                <span class="bo-vit-pct num">[[ v.percent ]]%</span>
+              </div>
+              <p class="bo-vit-meta">[[ v.meta ]]</p>
+            </div>
+          </div>
+          <div class="bo-vit-spark">
+            <sparkline :data="history[v.key]" :vb-width="240" :height="24"
+              :max-points="HISTORY_POINTS" :fill-opacity="0.14" :stroke="chartColors.accent"
+              :show-grid="false" :show-marker="false" :stroke-width="1.5"
+              :fit="!v.rate" :min-span="10" :autoscale="!!v.rate" :log-scale="!!v.rate"
+              :padding-left="0" :padding-right="0" :padding-top="2" :padding-bottom="2" />
+          </div>
+        </div>
+      </div>
+    </article>
+    {{ end }}
     <article class="bo-tile bo-t-vit" aria-label='{{ i18n "pages.index.systemStatus" }}'>
+      {{ if and .perms.viewServerResources (not (or .reseller.isReseller (not .perms.panelOwner))) }}
       <div class="bo-tile-head"><h3 class="bo-tile-title">{{ i18n "pages.index.systemStatus" }}</h3></div>
       <div class="bo-vit-list">
 
@@ -262,6 +377,7 @@
 
       </div>
       <div class="bo-divider"></div>
+      {{ end }}
       <div class="bo-tile-head bo-tile-head--sub"><h3 class="bo-tile-title">{{ i18n "pages.index.connectionCount" }}</h3></div>
       <div class="bo-conn-body">
         <div class="bo-conn-stat bo-conn-stat--tcp">
@@ -362,6 +478,16 @@
         <span class="bo-kv-label">{{ i18n "pages.index.operationHours" }}</span>
         <span class="bo-kv-value num">[[ TimeFormatter.formatUptime(status.appStats.uptime) ]]</span>
       </div>
+      {{ if .reseller.isReseller }}
+      <div class="bo-kv-row">
+        <span class="bo-kv-label">TCP / UDP</span>
+        <span class="bo-kv-value num">[[ (status.tcpCount || 0) + ' / ' + (status.udpCount || 0) ]]</span>
+      </div>
+      <div class="bo-kv-row">
+        <span class="bo-kv-label">{{ i18n "pages.index.serverUptime" }}</span>
+        <span class="bo-kv-value num">[[ TimeFormatter.formatUptime(status.uptime) ]]</span>
+      </div>
+      {{ end }}
       <div class="bo-divider"></div>
       <div class="bo-btn-row">
         <!-- Xray's own output, the same source Core Settings reads. This tile's log
@@ -422,30 +548,166 @@
         </button>
       </div>
     </article>
+    {{ else if or .perms.viewResellerActivity (and .reseller.isReseller .reseller.allowResellerActivity) }}
+    <article class="bo-tile bo-t-manage" aria-label='{{ i18n "pages.wallet.pendingRequests" }}'>
+      <div class="bo-tile-head">
+        <h3 class="bo-tile-title" style="display:flex;align-items:center;gap:6px;">
+          <span>{{ i18n "pages.wallet.pendingRequests" }}</span>
+          <span v-if="pendingTopupRequests.length" style="font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px;background:rgba(168,85,247,0.2);color:#c084fc;">[[ pendingTopupRequests.length ]]</span>
+        </h3>
+        <a :href="basePath + 'panel/activity/topup-requests'" style="font-size:11.5px;color:#c084fc;white-space:nowrap;">{{ i18n "pages.activity.topupRequests" }}</a>
+      </div>
+      <div style="flex:1;max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;justify-content:flex-start;">
+        <div v-if="!pendingTopupRequests.length" style="flex:1;display:flex;align-items:center;justify-content:center;font-size:12px;opacity:.6;border:1px dashed rgba(148,163,184,0.22);border-radius:10px;padding:14px;">—</div>
+        <div v-for="r in pendingTopupRequests" :key="'ov-req-' + r.id" style="border:1px solid rgba(168,85,247,0.3);border-radius:10px;padding:9px 11px;font-size:12px;background:rgba(15,23,42,0.45);">
+          <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
+            <b>[[ r.ownerUsername || ('#' + r.ownerUserId) ]]</b>
+            <b dir="ltr" style="color:#c084fc;">[[ fmtTopupReqAmount(r.amount, r.currency) ]] <span v-if="r.durationDays" style="opacity:.7;font-weight:400;">([[ r.durationDays ]]d)</span></b>
+          </div>
+          <div v-if="r.trackingCode" style="opacity:.8;font-size:11px;margin-top:2px;"># [[ r.trackingCode ]]</div>
+          <div v-if="r.note" style="margin-top:4px;white-space:pre-wrap;color:#cbd5e1;font-size:11px;background:rgba(10,18,34,0.55);border-radius:6px;padding:4px 6px;">[[ r.note ]]</div>
+          <div v-if="r.receiptData" style="margin-top:4px;">
+            <a :href="r.receiptData" :download="r.receiptName || ('receipt-' + r.id)" style="color:#3ad3ba;font-size:11px;font-weight:600;">📎 [[ r.receiptName || 'Receipt' ]]</a>
+          </div>
+          <div style="display:flex;gap:5px;margin-top:7px;flex-wrap:wrap;">
+            <a-button size="small" type="primary" @click="approveOverviewTopupReq(r.id, 'active')">{{ i18n "pages.wallet.approveActive" }}</a-button>
+            <a-button size="small" @click="approveOverviewTopupReq(r.id, 'queued')">{{ i18n "pages.wallet.approveQueued" }}</a-button>
+            <a-button size="small" type="danger" @click="rejectOverviewTopupReq(r.id)">{{ i18n "pages.wallet.reject" }}</a-button>
+          </div>
+        </div>
+      </div>
+    </article>
     {{ end }}
 
     {{ if .reseller.isReseller }}
-    <article class="bo-tile bo-t-vpnui" data-testid="representative-quota" aria-label='{{ i18n "pages.resellers.totalTraffic" }}'>
-      <div class="bo-tile-head"><h3 class="bo-tile-title">{{ i18n "pages.resellers.totalTraffic" }}</h3></div>
-      <div class="bo-vpnui-body">
-        <div class="ai-kv"><span class="k">{{ i18n "pages.resellers.totalTraffic" }}</span>
-          <span class="v num">[[ quotaBalance.unlimited ? '{{ i18n "pages.resellers.unlimited" }}' : SizeFormatter.sizeFormat(quotaBalance.allowanceBytes || 0) ]]</span></div>
-        <div class="ai-kv"><span class="k">{{ i18n "pages.resellers.used" }}</span>
-          <span class="v num">[[ SizeFormatter.sizeFormat(quotaBalance.spentBytes || 0) ]]</span></div>
-        <div class="ai-kv"><span class="k">{{ i18n "pages.resellers.available" }}</span>
-          <span class="v num">[[ quotaBalance.unlimited ? '{{ i18n "pages.resellers.unlimited" }}' : SizeFormatter.sizeFormat(quotaBalance.availableBytes || 0) ]]</span></div>
+    <article v-if="resellerQuotas.length || (walletSummary && walletSummary.wallet) || quotaBalance.unlimited || (quotaBalance.allowanceBytes || 0) > 0 || (quotaBalance.spentBytes || 0) > 0"
+      class="bo-tile bo-t-vpnui" data-testid="representative-quota" aria-label='{{ i18n "pages.resellers.totalTraffic" }}'>
+      <div class="bo-tile-head">
+        <h3 class="bo-tile-title" v-if="resellerQuotas.length">{{ i18n "pages.resellers.totalTraffic" }}</h3>
+        <h3 class="bo-tile-title" v-else-if="walletSummary && walletSummary.wallet && !quotaBalance.unlimited && !(quotaBalance.allowanceBytes || 0) && !(quotaBalance.spentBytes || 0)">{{ i18n "pages.wallet.title" }}</h3>
+        <h3 class="bo-tile-title" v-else>{{ i18n "pages.resellers.totalTraffic" }}</h3>
+        <span v-if="walletSummary && walletSummary.wallet" class="bo-tile-meta">[[ walletCurLabel(walletSummary.wallet.currency) ]]</span>
+      </div>
+      <div class="bo-vpnui-body" style="display:flex;flex-direction:column;gap:10px;">
+        <!-- Named volume quota packages: strictly hidden (both box and title) when none are assigned -->
+        <div v-if="resellerQuotas.length" style="display:flex;flex-direction:column;gap:8px;">
+          <div v-for="q in resellerQuotas" :key="'ov-q-' + q.quotaId"
+            style="border:1px solid rgba(58,211,186,0.28);border-radius:10px;padding:9px 11px;background:rgba(15,23,42,0.42);">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+              <strong style="font-size:12.5px;color:#eef3f9;">[[ q.name ]]</strong>
+              <span class="num" style="font-size:11.5px;font-weight:700;color:#3ad3ba;" dir="ltr">
+                [[ SizeFormatter.sizeFormat(q.unallocatedBalanceBytes || 0) ]] / [[ SizeFormatter.sizeFormat(q.initialCreditBytes || q.totalBalanceBytes || 0) ]]
+              </span>
+            </div>
+            <div style="display:flex;justify-content:space-between;font-size:11px;opacity:.78;margin-bottom:5px;">
+              <span>{{ i18n "pages.resellers.used" }}: <b class="num">[[ SizeFormatter.sizeFormat(q.consumedBytes || 0) ]]</b></span>
+              <span>{{ i18n "pages.resellers.available" }}: <b class="num">[[ SizeFormatter.sizeFormat(q.unallocatedBalanceBytes || 0) ]]</b></span>
+            </div>
+            <div v-if="(q.initialCreditBytes || 0) > 0" style="height:5px;border-radius:999px;background:rgba(148,163,184,0.2);overflow:hidden;">
+              <div :style="{ width: Math.min(100, Math.round(((q.consumedBytes || 0) / q.initialCreditBytes) * 100)) + '%', height:'100%', background: ((q.consumedBytes || 0) / q.initialCreditBytes) >= 0.85 ? '#ffa031' : '#3ad3ba' }"></div>
+            </div>
+          </div>
+        </div>
+        <div v-else-if="quotaBalance.unlimited || (quotaBalance.allowanceBytes || 0) > 0 || (quotaBalance.spentBytes || 0) > 0"
+          style="display:grid;grid-template-columns:repeat(3, minmax(0, 1fr));gap:8px;">
+          <div style="border:1px solid rgba(148,163,184,0.2);border-radius:9px;padding:8px 10px;background:rgba(15,23,42,0.4);">
+            <div style="font-size:10.5px;opacity:.7;">{{ i18n "pages.resellers.totalTraffic" }}</div>
+            <div class="num" style="font-size:12.5px;font-weight:700;margin-top:2px;">[[ quotaBalance.unlimited ? '{{ i18n "pages.resellers.unlimited" }}' : SizeFormatter.sizeFormat(quotaBalance.allowanceBytes || 0) ]]</div>
+          </div>
+          <div style="border:1px solid rgba(148,163,184,0.2);border-radius:9px;padding:8px 10px;background:rgba(15,23,42,0.4);">
+            <div style="font-size:10.5px;opacity:.7;">{{ i18n "pages.resellers.used" }}</div>
+            <div class="num" style="font-size:12.5px;font-weight:700;margin-top:2px;">[[ SizeFormatter.sizeFormat(quotaBalance.spentBytes || 0) ]]</div>
+          </div>
+          <div style="border:1px solid rgba(148,163,184,0.2);border-radius:9px;padding:8px 10px;background:rgba(15,23,42,0.4);">
+            <div style="font-size:10.5px;opacity:.7;">{{ i18n "pages.resellers.available" }}</div>
+            <div class="num" style="font-size:12.5px;font-weight:700;color:#3ad3ba;margin-top:2px;">[[ quotaBalance.unlimited ? '{{ i18n "pages.resellers.unlimited" }}' : SizeFormatter.sizeFormat(quotaBalance.availableBytes || 0) ]]</div>
+          </div>
+        </div>
+        <!-- Wallet credit sits neatly beneath any assigned volume quotas -->
+        <template v-if="walletSummary && walletSummary.wallet">
+          <div v-if="resellerQuotas.length || quotaBalance.unlimited || (quotaBalance.allowanceBytes || 0) > 0 || (quotaBalance.spentBytes || 0) > 0" class="bo-divider" style="margin:2px 0;"></div>
+          <div style="display:grid;grid-template-columns:repeat(3, minmax(0, 1fr));gap:8px;">
+            <div style="border:1px solid rgba(58,211,186,0.28);border-radius:9px;padding:8px 10px;background:rgba(15,23,42,0.42);">
+              <div style="font-size:10.5px;opacity:.72;">{{ i18n "pages.wallet.availableBalance" }}</div>
+              <div class="num" dir="ltr" style="font-size:12.5px;font-weight:700;color:#3ad3ba;margin-top:2px;">[[ fmtWalletNum(walletSummary.wallet.availableBalance) ]]</div>
+            </div>
+            <div style="border:1px solid rgba(255,160,49,0.28);border-radius:9px;padding:8px 10px;background:rgba(15,23,42,0.42);">
+              <div style="font-size:10.5px;opacity:.72;">{{ i18n "pages.wallet.heldBalance" }}</div>
+              <div class="num" dir="ltr" style="font-size:12.5px;font-weight:700;color:#ffa031;margin-top:2px;">[[ fmtWalletNum(walletSummary.wallet.heldBalance) ]]</div>
+            </div>
+            <div style="border:1px solid rgba(148,163,184,0.22);border-radius:9px;padding:8px 10px;background:rgba(15,23,42,0.42);">
+              <div style="font-size:10.5px;opacity:.72;">{{ i18n "pages.wallet.totalSpent" }}</div>
+              <div class="num" dir="ltr" style="font-size:12.5px;font-weight:700;margin-top:2px;">[[ fmtWalletNum(walletSummary.wallet.totalSpent) ]]</div>
+            </div>
+          </div>
+          <div v-if="walletSummary.wallet.maxClients > 0" class="ai-kv" style="padding:2px 2px 0;">
+            <span class="k">{{ i18n "pages.wallet.maxClients" }}</span>
+            <span class="v num">[[ walletSummary.activeClientsCount || 0 ]] / [[ walletSummary.wallet.maxClients ]]</span>
+          </div>
+          <div v-if="walletSummary.tiers && walletSummary.tiers.length">
+            <div style="font-size:11px;font-weight:700;opacity:.8;margin-bottom:6px;text-align:center;">{{ i18n "pages.wallet.tierPowerTitle" }}</div>
+            <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:6px;">
+              <span v-for="t in walletSummary.tiers" :key="'ov-tier-' + t.id"
+                style="display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:8px;font-size:11.5px;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.45);">
+                <span :style="{ width:'7px', height:'7px', borderRadius:'50%', background: t.colorHex || '#3ad3ba', display:'inline-block' }"></span>
+                <span>[[ t.name ]]</span>
+                <b class="num" style="color:#3ad3ba;" dir="ltr">[[ tierMaxGib(t, walletSummary.wallet.availableBalance) ]] GiB</b>
+              </span>
+            </div>
+          </div>
+        </template>
       </div>
     </article>
-    {{ else }}
-    <!-- ===== VPN-UI panel + updater ===== -->
-    <article class="bo-tile bo-t-vpnui" aria-label="{{ or .brand_name "VPN-UI" }}">
+    {{ else if not .perms.panelOwner }}
+    <article v-if="walletSummary && walletSummary.wallet" class="bo-tile bo-t-vpnui" aria-label='{{ i18n "pages.wallet.title" }}'>
       <div class="bo-tile-head">
-        <h3 class="bo-tile-title" v-pre>{{ or .brand_name "VPN-UI" }}</h3>
+        <h3 class="bo-tile-title">{{ i18n "pages.wallet.title" }}</h3>
+        <span class="bo-tile-meta">[[ walletCurLabel(walletSummary.wallet.currency) ]]</span>
+      </div>
+      <div class="bo-vpnui-body" style="display:flex;flex-direction:column;gap:10px;">
+        <div style="display:grid;grid-template-columns:repeat(3, minmax(0, 1fr));gap:8px;">
+          <div style="border:1px solid rgba(58,211,186,0.28);border-radius:9px;padding:8px 10px;background:rgba(15,23,42,0.42);">
+            <div style="font-size:10.5px;opacity:.72;">{{ i18n "pages.wallet.availableBalance" }}</div>
+            <div class="num" dir="ltr" style="font-size:12.5px;font-weight:700;color:#3ad3ba;margin-top:2px;">[[ fmtWalletNum(walletSummary.wallet.availableBalance) ]]</div>
+          </div>
+          <div style="border:1px solid rgba(255,160,49,0.28);border-radius:9px;padding:8px 10px;background:rgba(15,23,42,0.42);">
+            <div style="font-size:10.5px;opacity:.72;">{{ i18n "pages.wallet.heldBalance" }}</div>
+            <div class="num" dir="ltr" style="font-size:12.5px;font-weight:700;color:#ffa031;margin-top:2px;">[[ fmtWalletNum(walletSummary.wallet.heldBalance) ]]</div>
+          </div>
+          <div style="border:1px solid rgba(148,163,184,0.22);border-radius:9px;padding:8px 10px;background:rgba(15,23,42,0.42);">
+            <div style="font-size:10.5px;opacity:.72;">{{ i18n "pages.wallet.totalSpent" }}</div>
+            <div class="num" dir="ltr" style="font-size:12.5px;font-weight:700;margin-top:2px;">[[ fmtWalletNum(walletSummary.wallet.totalSpent) ]]</div>
+          </div>
+        </div>
+        <div v-if="walletSummary.wallet.maxClients > 0" class="ai-kv" style="padding:2px 2px 0;">
+          <span class="k">{{ i18n "pages.wallet.maxClients" }}</span>
+          <span class="v num">[[ walletSummary.activeClientsCount || 0 ]] / [[ walletSummary.wallet.maxClients ]]</span>
+        </div>
+        <div v-if="walletSummary.tiers && walletSummary.tiers.length">
+          <div style="font-size:11px;font-weight:700;opacity:.8;margin-bottom:6px;text-align:center;">{{ i18n "pages.wallet.tierPowerTitle" }}</div>
+          <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:6px;">
+            <span v-for="t in walletSummary.tiers" :key="'ov-tier2-' + t.id"
+              style="display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:8px;font-size:11.5px;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.45);">
+              <span :style="{ width:'7px', height:'7px', borderRadius:'50%', background: t.colorHex || '#3ad3ba', display:'inline-block' }"></span>
+              <span>[[ t.name ]]</span>
+              <b class="num" style="color:#3ad3ba;" dir="ltr">[[ tierMaxGib(t, walletSummary.wallet.availableBalance) ]] GiB</b>
+            </span>
+          </div>
+        </div>
+      </div>
+    </article>
+    {{ else if .perms.panelOwner }}
+    <!-- ===== VPN-UI panel + updater ===== -->
+    <article class="bo-tile bo-t-vpnui" aria-label="{{ or .brand_name "ALPHA PANEL" }}">
+      <div class="bo-tile-head">
+        <h3 class="bo-tile-title" v-pre>{{ or .brand_name "ALPHA PANEL" }}</h3>
+        {{ if .perms.panelOwner }}
         <button type="button" class="bo-icon-btn bo-icon-btn--accent"
           :disabled="panelUpdate.checking" @click="checkForUpdate(true)">
           <svg class="bo-icon bo-icon-14" aria-hidden="true"><use href="#bo-i-refresh"></use></svg>
           {{ i18n "pages.index.checkUpdate" }}
         </button>
+        {{ end }}
       </div>
       <div class="bo-vpnui-body">
         <div>
@@ -499,7 +761,7 @@
              notes first, so the operator reads what is about to replace the
              running binary before agreeing to it. -->
         <div class="bo-btn-row">
-          {{ if .perms.manageOverview }}
+          {{ if .perms.panelOwner }}
           <button type="button" class="bo-btn bo-btn--primary"
             v-if="panelUpdate.available && !panelUpdate.updating"
             @click="openUpdateModal">{{ i18n "pages.index.updateNow" }}</button>
@@ -513,7 +775,7 @@
                labels, and the sentence that says so does not fit on a tile button.
                The file input is hidden and driven by that dialog so the tile keeps
                its own styling. -->
-          {{ if .perms.manageOverview }}
+          {{ if .perms.panelOwner }}
           <button type="button" class="bo-btn bo-btn--ghost bo-btn--icon"
             v-if="!panelUpdate.updating" @click="manualModal.visible = true">
             <svg class="bo-icon bo-icon-14" aria-hidden="true"><use href="#bo-i-download"></use></svg>
@@ -531,6 +793,120 @@
     <!-- ===== connections ===== -->
 
   </div>
+
+  {{ if not .perms.panelOwner }}
+  <section style="display:flex;flex-direction:column;gap:14px;margin-top:16px;" aria-label="Reseller Dashboard Summary">
+    <!-- 1. Quick Actions Bar -->
+    <div class="bo-tile" style="padding:12px 16px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
+      <strong style="font-size:13.5px;color:var(--text);">{{ i18n "pages.wallet.quickActions" }}</strong>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;">
+        <a href="{{ .base_path }}panel/clients" class="bo-icon-btn bo-icon-btn--accent" style="text-decoration:none;">
+          <a-icon type="team"></a-icon> {{ i18n "pages.clients.title" }}
+        </a>
+        <a href="{{ .base_path }}panel/wallet" class="bo-icon-btn" style="text-decoration:none;">
+          <a-icon type="wallet"></a-icon> {{ i18n "pages.wallet.title" }}
+        </a>
+        <a href="{{ .base_path }}panel/inbounds" class="bo-icon-btn" style="text-decoration:none;">
+          <a-icon type="cluster"></a-icon> {{ i18n "pages.inbounds.title" }}
+        </a>
+      </div>
+    </div>
+
+    <!-- 2. Four Equal KPI Mini-Cards -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;">
+      <div class="bo-tile" style="padding:14px 16px;display:flex;flex-direction:column;gap:4px;">
+        <span style="font-size:11.5px;color:var(--text-3);">{{ i18n "pages.clients.title" }}</span>
+        <strong class="num" style="font-size:22px;color:var(--text);">[[ userStats.total || 0 ]]</strong>
+      </div>
+      <div class="bo-tile" style="padding:14px 16px;display:flex;flex-direction:column;gap:4px;">
+        <span style="font-size:11.5px;color:var(--text-3);display:inline-flex;align-items:center;gap:6px;">
+          <span style="width:8px;height:8px;border-radius:50%;background:#10b981;display:inline-block;box-shadow:0 0 8px rgba(16,185,129,.7);"></span>
+          {{ i18n "online" }}
+        </span>
+        <strong class="num" style="font-size:22px;color:#34d399;">[[ userStats.online || 0 ]]</strong>
+      </div>
+      <div class="bo-tile" style="padding:14px 16px;display:flex;flex-direction:column;gap:4px;">
+        <span style="font-size:11.5px;color:var(--text-3);">{{ i18n "disabled" }}</span>
+        <strong class="num" style="font-size:22px;color:#f59e0b;">[[ userStats.disabled || 0 ]]</strong>
+      </div>
+      <div class="bo-tile" style="padding:14px 16px;display:flex;flex-direction:column;gap:4px;" v-if="walletSummary && walletSummary.wallet">
+        <span style="font-size:11.5px;color:var(--text-3);">{{ i18n "pages.wallet.availableBalance" }}</span>
+        <strong class="num" style="font-size:20px;color:#3ad3ba;" dir="ltr">[[ fmtWalletNum(walletSummary.wallet.availableBalance) ]] <span style="font-size:12px;font-weight:600;opacity:.85;">[[ walletCurLabel(walletSummary.wallet.currency) ]]</span></strong>
+      </div>
+    </div>
+
+    <!-- 3. Balanced 2-Column Row: Account Limits & Tier Power -->
+    <div v-if="walletSummary && walletSummary.wallet" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;align-items:stretch;">
+      <article class="bo-tile" style="padding:16px 18px;display:flex;flex-direction:column;gap:10px;height:100%;">
+        <div class="bo-tile-head" style="margin-bottom:2px;">
+          <h3 class="bo-tile-title">{{ i18n "pages.wallet.accountLimits" }}</h3>
+          <span class="bo-tile-meta">[[ walletCurLabel(walletSummary.wallet.currency) ]]</span>
+        </div>
+        <div class="ai-kv"><span class="k">{{ i18n "pages.wallet.heldBalance" }}</span>
+          <span class="v num" style="color:#ffa031;">[[ fmtWalletNum(walletSummary.wallet.heldBalance) ]] [[ walletCurLabel(walletSummary.wallet.currency) ]]</span></div>
+        <div class="ai-kv"><span class="k">{{ i18n "pages.wallet.totalSpent" }}</span>
+          <span class="v num">[[ fmtWalletNum(walletSummary.wallet.totalSpent) ]] [[ walletCurLabel(walletSummary.wallet.currency) ]]</span></div>
+        <div class="ai-kv"><span class="k">{{ i18n "pages.wallet.speedLimit" }} (↓ / ↑)</span>
+          <span class="v num" dir="ltr" style="color:#60a5fa;font-weight:700;">[[ fmtWalletKbps(walletSummary.wallet.maxDownloadKbps) ]] / [[ fmtWalletKbps(walletSummary.wallet.maxUploadKbps) ]]</span></div>
+        <div class="ai-kv"><span class="k">{{ i18n "pages.wallet.maxClients" }}</span>
+          <span class="v num" dir="ltr">[[ walletSummary.activeClientsCount || 0 ]] / [[ walletSummary.wallet.maxClients > 0 ? walletSummary.wallet.maxClients : '∞' ]]</span></div>
+        <div v-if="walletSummary.wallet.maxClients > 0" style="width:100%;height:7px;border-radius:999px;background:rgba(148,163,184,0.18);overflow:hidden;">
+          <div :style="{ width: Math.min(100, Math.round(((walletSummary.activeClientsCount || 0) / walletSummary.wallet.maxClients) * 100)) + '%', height: '100%', background: 'linear-gradient(90deg,#10b981,#3ad3ba)' }"></div>
+        </div>
+        <div class="ai-kv" v-if="walletSummary.queuedBatches && walletSummary.queuedBatches.length"><span class="k">{{ i18n "pages.wallet.queuedReserve" }}</span>
+          <span class="v num" style="color:#a78bfa;">[[ walletSummary.queuedBatches.length ]]</span></div>
+      </article>
+
+      <article class="bo-tile" style="padding:16px 18px;display:flex;flex-direction:column;gap:8px;height:100%;">
+        <div class="bo-tile-head" style="margin-bottom:2px;">
+          <h3 class="bo-tile-title">{{ i18n "pages.wallet.tierPowerTitle" }}</h3>
+        </div>
+        <div v-if="walletSummary.tiers && walletSummary.tiers.length" style="display:flex;flex-direction:column;gap:7px;">
+          <div v-for="t in walletSummary.tiers" :key="'ov-bar-' + t.id"
+            style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;border-radius:10px;border:1px solid rgba(148,163,184,0.18);background:rgba(15,23,42,0.38);">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+              <span :style="{ width:'9px', height:'9px', borderRadius:'50%', background: t.colorHex || '#3ad3ba', flex:'none' }"></span>
+              <span style="font-weight:700;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">[[ t.name ]]</span>
+            </div>
+            <span style="flex:none;min-width:136px;text-align:center;font-size:11.5px;font-weight:700;padding:2px 9px;border-radius:999px;background:rgba(58,211,186,0.14);color:#3ad3ba;border:1px solid rgba(58,211,186,0.38);" dir="ltr">
+              [[ tierMaxGib(t, walletSummary.wallet.availableBalance) ]] GiB
+              <span v-if="tierMaxGib(t, walletSummary.wallet.availableBalance) >= 10" style="opacity:.82;font-weight:600;">(≈[[ Math.floor(tierMaxGib(t, walletSummary.wallet.availableBalance) / 10) ]]×10G)</span>
+            </span>
+          </div>
+        </div>
+        <div v-else style="font-size:12px;color:var(--text-3);padding:12px 0;text-align:center;">—</div>
+      </article>
+    </div>
+
+    <!-- 4. Recent Wallet Activity Feed -->
+    <article v-if="walletLedger && walletLedger.length" class="bo-tile" style="padding:14px 18px;">
+      <div class="bo-tile-head" style="margin-bottom:8px;">
+        <h3 class="bo-tile-title">{{ i18n "pages.wallet.recentWalletActivity" }}</h3>
+        <a href="{{ .base_path }}panel/wallet" style="font-size:11.5px;color:#3ad3ba;text-decoration:none;">{{ i18n "pages.wallet.title" }} →</a>
+      </div>
+      <div style="overflow-x:auto;">
+        <table style="width:100%;border-collapse:collapse;font-size:12px;">
+          <thead>
+            <tr style="border-bottom:1px solid rgba(148,163,184,0.18);color:var(--text-3);text-align:start;">
+              <th style="padding:6px 8px;">{{ i18n "pages.wallet.colEvent" }}</th>
+              <th style="padding:6px 8px;">{{ i18n "pages.wallet.colAmount" }}</th>
+              <th style="padding:6px 8px;">Balance</th>
+              <th style="padding:6px 8px;">Time</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in walletLedger" :key="'ov-led-' + row.id" style="border-bottom:1px solid rgba(148,163,184,0.1);">
+              <td style="padding:6px 8px;font-weight:600;">[[ row.eventType ]]</td>
+              <td class="num" dir="ltr" :style="{ padding:'6px 8px', color: row.amount >= 0 ? '#3ad3ba' : '#ffa031', fontWeight:'700' }">[[ (row.amount > 0 ? '+' : '') + fmtWalletNum(row.amount) ]]</td>
+              <td class="num" dir="ltr" style="padding:6px 8px;">[[ fmtWalletNum(row.balanceAfter) ]]</td>
+              <td class="num" dir="ltr" style="padding:6px 8px;opacity:.75;font-size:11px;">[[ fmtWalletDate(row.createdAt) ]]</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </article>
+  </section>
+  {{ end }}
 </a-spin>
   <!-- Panel update confirmation. The release notes are the whole point of the
        dialog: replacing the running binary and restarting is not something to
@@ -1863,8 +2239,13 @@
       // '' means every interface, which is what the aggregate netIO already is.
       ifaceFilter: '',
       quotaBalance: Object.assign({}, RESELLER),
+      walletSummary: null,
+      walletLedger: [],
+      pendingTopupRequests: [],
+      resellerQuotas: [],
       overviewRevoked: false,
-      userStats: { total: 0, online: 0, disabled: 0 },
+      userStats: { total: 0, online: 0, disabled: 0, upBytes: 0, downBytes: 0, totalBytes: 0 },
+      resellerTraffic: { upRate: 0, downRate: 0, lastUp: null, lastDown: null, lastTs: 0, historyUp: [], historyDown: [] },
       userStatsTimer: null,
       userStatsLoading: false,
     },
@@ -1999,7 +2380,8 @@
       },
       releaseDateText() {
         const d = this.panelUpdate.publishedAt ? new Date(this.panelUpdate.publishedAt) : null;
-        return d && !isNaN(d.getTime()) ? d.toLocaleDateString() : '';
+        if (!d || isNaN(d.getTime())) return '';
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
       },
       // A downgrade has to be spelled out before OK arms. Every other direction is a
       // plain confirmation, because installing a newer or identical build is not the
@@ -2266,6 +2648,91 @@
           if (msg && msg.success && msg.obj) this.serverName = msg.obj.serverName || '';
         } catch (e) { /* best-effort */ }
       },
+      fmtWalletNum(v) {
+        const n = Math.trunc(Number(v || 0));
+        const sign = n < 0 ? '-' : '';
+        return sign + String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+      },
+      walletCurLabel(cur) {
+        const c = String(cur || 'IRT').toUpperCase();
+        return c === 'IRT' ? '{{ i18n "pages.wallet.currencyToman" }}' : c;
+      },
+      tierMaxGib(tier, balance) {
+        const price = Number(tier && tier.pricePerGib) || 0;
+        if (price <= 0) return '∞';
+        return Math.max(0, Math.floor((Number(balance) || 0) / price));
+      },
+      fmtWalletKbps(kbps) {
+        const n = Number(kbps) || 0;
+        if (n <= 0) return '∞';
+        if (n >= 1000000 && n % 1000000 === 0) return (n / 1000000) + ' Gbps';
+        if (n >= 1000 && n % 1000 === 0) return (n / 1000) + ' Mbps';
+        return n + ' Kbps';
+      },
+      fmtWalletDate(s) {
+        if (!s) return '—';
+        try {
+          const d = new Date(s);
+          if (isNaN(d.getTime())) return s;
+          const date = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+          return date + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        } catch (e) { return s; }
+      },
+      async fetchWalletSummary() {
+        {{ if .perms.panelOwner }}
+        return;
+        {{ else }}
+        if (this._walletPending) return;
+        this._walletPending = true;
+        try {
+          const [msg, led, reqRes, quotaRes] = await Promise.all([
+            HttpUtil.get('/panel/api/wallet/dashboard'),
+            HttpUtil.get('/panel/api/wallet/ledger?eventType=all'),
+            HttpUtil.get('/panel/api/wallet/topup-requests'),
+            RESELLER.isReseller ? HttpUtil.get('/panel/api/quota/dashboard') : Promise.resolve(null),
+          ]);
+          if (msg && msg.success && msg.obj && msg.obj.wallet) this.walletSummary = msg.obj;
+          if (led && led.success && Array.isArray(led.obj)) this.walletLedger = led.obj.slice(0, 6);
+          if (reqRes && reqRes.success && Array.isArray(reqRes.obj)) {
+            this.pendingTopupRequests = reqRes.obj.filter(x => x.state === 'pending' && x.isIncoming);
+          }
+          if (quotaRes && quotaRes.success && quotaRes.obj && Array.isArray(quotaRes.obj.quotas)) {
+            this.resellerQuotas = quotaRes.obj.quotas.filter(q => (q.initialCreditBytes || 0) > 0 || (q.totalBalanceBytes || 0) > 0);
+          } else {
+            this.resellerQuotas = [];
+          }
+        } catch (e) { /* best-effort */ }
+        finally { this._walletPending = false; }
+        {{ end }}
+      },
+      fmtTopupReqAmount(minor, cur) {
+        const c = String(cur || 'IRT').toUpperCase();
+        const label = c === 'IRT' ? '{{ i18n "pages.wallet.currencyToman" }}' : c;
+        const n = Number(minor || 0);
+        if (c === 'USD' || c === 'EUR' || c === 'GBP') {
+          const trimmed = (Math.abs(n) / 100).toFixed(2).replace(/\.?0+$/, '');
+          return (n < 0 ? '-' : '') + (trimmed || '0') + ' ' + label;
+        }
+        return (Math.trunc(n) < 0 ? '-' : '') + String(Math.abs(Math.trunc(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ' ' + label;
+      },
+      async approveOverviewTopupReq(id, mode) {
+        const res = await HttpUtil.post('/panel/api/wallet/topup-requests/' + id + '/approve', { mode });
+        if (res && res.success) {
+          this.$message.success('OK');
+          this.fetchWalletSummary();
+        } else {
+          this.$message.error((res && res.msg) || 'Failed');
+        }
+      },
+      async rejectOverviewTopupReq(id) {
+        const res = await HttpUtil.post('/panel/api/wallet/topup-requests/' + id + '/reject', {});
+        if (res && res.success) {
+          this.$message.success('OK');
+          this.fetchWalletSummary();
+        } else {
+          this.$message.error((res && res.msg) || 'Failed');
+        }
+      },
       async fetchQuotaBalance() {
         if (!RESELLER.isReseller || this._quotaPending) return;
         this._quotaPending = true;
@@ -2276,11 +2743,33 @@
       },
       async fetchUserStats() {
         this.fetchQuotaBalance().catch(() => {});
+        this.fetchWalletSummary().catch(() => {});
         if (this.userStatsLoading) return;
         this.userStatsLoading = true;
         try {
           const msg = await HttpUtil.get('/panel/api/server/userStats');
-          if (msg && msg.success && msg.obj) this.userStats = msg.obj;
+          if (msg && msg.success && msg.obj) {
+            this.userStats = msg.obj;
+            const nowTs = Date.now();
+            const curUp = Number(msg.obj.upBytes) || 0;
+            const curDown = Number(msg.obj.downBytes) || 0;
+            const rt = this.resellerTraffic;
+            if (rt.lastTs > 0 && rt.lastUp !== null && rt.lastDown !== null) {
+              const dt = (nowTs - rt.lastTs) / 1000;
+              if (dt > 0) {
+                rt.upRate = curUp >= rt.lastUp ? (curUp - rt.lastUp) / dt : 0;
+                rt.downRate = curDown >= rt.lastDown ? (curDown - rt.lastDown) / dt : 0;
+                rt.historyUp.push(rt.upRate);
+                rt.historyDown.push(rt.downRate);
+                const maxPts = this.HISTORY_POINTS || 60;
+                if (rt.historyUp.length > maxPts) rt.historyUp.splice(0, rt.historyUp.length - maxPts);
+                if (rt.historyDown.length > maxPts) rt.historyDown.splice(0, rt.historyDown.length - maxPts);
+              }
+            }
+            rt.lastUp = curUp;
+            rt.lastDown = curDown;
+            rt.lastTs = nowTs;
+          }
         } catch (e) { /* retry on the next tick */ }
         finally { this.userStatsLoading = false; }
       },
@@ -2501,7 +2990,7 @@
           this.panelUpdate.phase = 'restarting';
           this.panelUpdate.percent = 100;
           this.panelUpdate.speed = 0;
-          setTimeout(() => location.reload(), 9000);
+          this.waitForPanelAndReload(window.location.href, 4000);
         } catch (e) {
           clearInterval(poll);
           this.panelUpdate.updating = false;
@@ -2594,7 +3083,7 @@
             this.panelUpdate.speed = 0;
             if (!this.panelUpdateReloadArmed) {
               this.panelUpdateReloadArmed = true;
-              setTimeout(() => location.reload(), 9000);
+              this.waitForPanelAndReload(window.location.href, 4000);
             }
             return;
           }
@@ -2853,7 +3342,7 @@
           }
           this.panelUpdate.phase = 'restarting';
           this.panelUpdate.percent = 100;
-          setTimeout(() => location.reload(), 9000);
+          this.waitForPanelAndReload(window.location.href, 4000);
         } catch (e) {
           this.resetPanelUpdate();
           this.panelUpdate.error = '' + e;
@@ -2911,7 +3400,7 @@
       // derived here from its status rather than fetched, which is also why the
       // Core Settings page does not grow start/stop cards for them.
       vpnCoreStatuses() {
-        const order = ['xray', 'l2tp', 'ipsec', 'pptp', 'openvpn', 'openconnect', 'sstp', 'ikev2', 'wgc', 'awg', 'gre', 'mtproto', 'ssh', 'radius'];
+        const order = ['xray', 'l2tp', 'ipsec', 'softether', 'pptp', 'openvpn', 'openconnect', 'sstp', 'ikev2', 'wgc', 'awg', 'gre', 'mtproto', 'ssh', 'radius'];
         const byName = {};
         (this.coreStatuses || []).forEach(c => { byName[c.name] = c; });
         const rows = order.map(n => byName[n] || { name: n, state: 'unknown' });
@@ -2931,7 +3420,7 @@
         return rows;
       },
       coreLabel(name) {
-        return { xray: 'Xray', anytls: 'AnyTLS', tuic: 'TUIC', naive: 'NaiveProxy', l2tp: 'L2TP', ipsec: 'IPsec', pptp: 'PPTP', openvpn: 'OpenVPN', openconnect: 'OpenConnect (cisco)', sstp: 'SSTP', ikev2: 'IKEv2', wgc: 'WireGuard (C)', awg: 'AmneziaWG', gre: 'GRE', mtproto: 'MTProto Proxy', ssh: 'SSH', radius: 'RADIUS' }[name] || name;
+        return { xray: 'Xray', anytls: 'AnyTLS', tuic: 'TUIC', naive: 'NaiveProxy', l2tp: 'L2TP', ipsec: 'IPsec', softether: 'SoftEther VPN', pptp: 'PPTP', openvpn: 'OpenVPN', openconnect: 'OpenConnect (cisco)', sstp: 'SSTP', ikev2: 'IKEv2', wgc: 'WireGuard (C)', awg: 'AmneziaWG', gre: 'GRE', mtproto: 'MTProto Proxy', ssh: 'SSH', radius: 'RADIUS' }[name] || name;
       },
       coreStateColor(state) {
         return { running: '#52c41a', idle: '#1890ff', stopped: '#faad14', not_installed: '#8c8c8c', error: '#f5222d' }[state] || '#8c8c8c';
@@ -3402,14 +3891,30 @@
               if (!uploadMsg || !uploadMsg.success) return;
               // Restart is scheduled by the restore request itself. Credentials
               // from the backup may already have invalidated this login.
-              await PromiseUtil.sleep(5000);
-              location.reload();
+              await this.waitForPanelAndReload(window.location.href, 4000);
             } finally {
               this.loading(false);
             }
           }
         });
         fileInput.click();
+      },
+      async waitForPanelAndReload(targetUrl, initialDelayMs = 4000) {
+        const url = targetUrl || window.location.href;
+        await PromiseUtil.sleep(initialDelayMs);
+        const deadline = Date.now() + 60000;
+        while (Date.now() < deadline) {
+          try {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 2500);
+            await fetch(url, { method: 'GET', cache: 'no-store', mode: 'no-cors', signal: ctrl.signal });
+            clearTimeout(timer);
+            break;
+          } catch (e) {
+            await PromiseUtil.sleep(1000);
+          }
+        }
+        window.location.replace(url);
       },
       // Import a stock 3x-ui (or vpn-ui) backup over the current data, keeping this
       // panel's own address/cert/secret. Distinct from importDatabase (a like-for-like
@@ -3442,8 +3947,7 @@
               this.$message.success('{{ i18n "pages.index.importDatabaseSuccess" }} (' +
                 (r.inbounds || 0) + ' / ' + (r.clients || 0) + ' / ' + (r.admins || 0) + ')');
               this.loading(true);
-              await PromiseUtil.sleep(5000);
-              location.reload();
+              await this.waitForPanelAndReload(window.location.href, 4000);
             });
             fileInput.click();
           },
@@ -3477,8 +3981,14 @@
       this.stopPolling();
       clearInterval(this.userStatsTimer);
       clearInterval(this.coreStatusesTimer);
+      clearInterval(this.walletRefreshTimer);
     },
     async mounted() {
+      {{ if not .perms.panelOwner }}
+      this.walletRefreshTimer = setInterval(() => {
+        if (!document.hidden) this.fetchWalletSummary();
+      }, 5000);
+      {{ end }}
       if (window.location.protocol !== "https:" && !SecAlertDismissal.isDismissed()) {
         this.showAlert = true;
       }

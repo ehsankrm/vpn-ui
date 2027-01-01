@@ -26,6 +26,8 @@ func (s *SettingService) SubscriptionApps() ([]SubscriptionApp, error) {
 		return []SubscriptionApp{
 			{"android", "v2rayNG", "https://github.com/2dust/v2rayNG/releases"},
 			{"ios", "Shadowrocket", "https://apps.apple.com/app/shadowrocket/id932747118"},
+			{"windows", "v2rayN", "https://github.com/2dust/v2rayN/releases"},
+			{"macos", "Hiddify", "https://github.com/hiddify/hiddify-app/releases"},
 		}, nil
 	}
 	if err != nil {
@@ -39,7 +41,7 @@ func (s *SettingService) SubscriptionApps() ([]SubscriptionApp, error) {
 }
 
 func (s *SettingService) SetSubscriptionApps(apps []SubscriptionApp) error {
-	if apps == nil || len(apps) > 60 {
+	if apps == nil || len(apps) > 120 {
 		return ErrInvalidSubscriptionApps
 	}
 	for i := range apps {
@@ -47,7 +49,8 @@ func (s *SettingService) SetSubscriptionApps(apps []SubscriptionApp) error {
 		app.Name = strings.TrimSpace(app.Name)
 		app.URL = strings.TrimSpace(app.URL)
 		target, err := url.Parse(app.URL)
-		if (app.Platform != "android" && app.Platform != "ios") || app.Name == "" || utf8.RuneCountInString(app.Name) > 100 ||
+		validPlatform := app.Platform == "android" || app.Platform == "ios" || app.Platform == "windows" || app.Platform == "macos"
+		if !validPlatform || app.Name == "" || utf8.RuneCountInString(app.Name) > 100 ||
 			err != nil || target.Scheme != "https" || target.Hostname() == "" || target.User != nil || len(app.URL) > 2048 {
 			return ErrInvalidSubscriptionApps
 		}

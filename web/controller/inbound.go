@@ -1083,6 +1083,9 @@ func (a *InboundController) addInboundClient(c *gin.Context) {
 	if !readActivityPreference(c) {
 		return
 	}
+	if !readUnpaidCutoffPreference(c) {
+		return
+	}
 	if _, present := c.Get(clientActivityPreferenceKey); present && postedClientEmail(data) == "" {
 		pureJsonMsg(c, http.StatusBadRequest, false, I18nWeb(c, "somethingWentWrong"))
 		return
@@ -1239,6 +1242,9 @@ func (a *InboundController) saveAccountClient(c *gin.Context) {
 	if !readActivityPreference(c) {
 		return
 	}
+	if !readUnpaidCutoffPreference(c) {
+		return
+	}
 
 	entry, err := singlePostedClientEntry(data.Settings)
 	if err != nil {
@@ -1279,7 +1285,17 @@ func (a *InboundController) saveAccountClient(c *gin.Context) {
 		if !checkActivityTarget(c, email) {
 			return
 		}
+		if err := checkUnallocatedMigratedClientEnable(email, entry); err != nil {
+			jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+			return
+		}
 	} else if len(membershipIds) > 0 {
+		if actor := session.GetLoginUser(c); actor != nil && !actor.IsPanelOwner && !actor.IsSuperAdmin && actor.IsReseller {
+			if rawTotal, has := entry["totalGB"].(float64); !has || rawTotal <= 0 {
+				jsonMsg(c, I18nWeb(c, "somethingWentWrong"), fmt.Errorf("ساخت کلاینت حجم نامحدود مجاز نیست (Unlimited quota clients are not allowed)"))
+				return
+			}
+		}
 		if err := service.ValidateGroupClientCredentials(membershipIds, 0, data.Settings); err != nil {
 			jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 			return
@@ -1565,6 +1581,9 @@ func (a *InboundController) updateInboundClient(c *gin.Context) {
 	if !readActivityPreference(c) {
 		return
 	}
+	if !readUnpaidCutoffPreference(c) {
+		return
+	}
 
 	// The target inbound arrives in the BODY, so requireInboundOwner has no path
 	// param to check and the assertion has to happen here.
@@ -1594,13 +1613,15 @@ func (a *InboundController) updateInboundClient(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
+	var stored *model.Inbound
 	if _, present := c.Get(clientActivityPreferenceKey); present {
-		current, err := a.inboundService.GetInbound(inbound.Id)
+		var err error
+		stored, err = a.inboundService.GetInbound(inbound.Id)
 		if err != nil {
 			jsonObj(c, nil, err)
 			return
 		}
-		if !checkActivityTarget(c, a.clientEmailOnInbound(current, clientId)) {
+		if !checkActivityTarget(c, a.clientEmailOnInbound(stored, clientId)) {
 			return
 		}
 	}
@@ -1613,6 +1634,13 @@ func (a *InboundController) updateInboundClient(c *gin.Context) {
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
+	}
+	if entry, entryErr := singlePostedClientEntry(inbound.Settings); entryErr == nil {
+		email, _ := entry["email"].(string)
+		if err := checkUnallocatedMigratedClientEnable(email, entry); err != nil {
+			jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+			return
+		}
 	}
 	// A bot selling a specific number of days must not silently grant a different
 	// duration when a representative's days-per-GB policy rewrites the edit. This
@@ -1642,8 +1670,17 @@ func (a *InboundController) updateInboundClient(c *gin.Context) {
 	// same thing but only for a reseller, and a rename by an admin splits the account
 	// exactly as badly.
 	previousEmail := ""
-	if stored, gerr := a.inboundService.GetInbound(inbound.Id); gerr == nil {
+	if stored == nil {
+		if fetched, gerr := a.inboundService.GetInbound(inbound.Id); gerr == nil {
+			stored = fetched
+		}
+	}
+	if stored != nil {
 		previousEmail = a.clientEmailOnInbound(stored, clientId)
+	}
+	var existingAccount *model.Account
+	if previousEmail != "" {
+		existingAccount, _ = accountService.GetAccountByEmail(previousEmail)
 	}
 
 	needRestart, err := a.inboundService.UpdateInboundClient(inbound, clientId, clientAuditOperation(c))
@@ -1669,9 +1706,7 @@ func (a *InboundController) updateInboundClient(c *gin.Context) {
 	// onto its inbounds and removes it from any it was unticked from.
 	email := postedClientEmail(inbound)
 	if email == "" {
-		if dbInbound, gerr := a.inboundService.GetInbound(inbound.Id); gerr == nil {
-			email = a.clientEmailOnInbound(dbInbound, clientId)
-		}
+		email = previousEmail
 	}
 	// Carry the ACCOUNT onto the new email, the same way the ledger was carried just
 	// above, and before anything applies memberships under the new key.
@@ -1710,7 +1745,13 @@ func (a *InboundController) updateInboundClient(c *gin.Context) {
 	// a new per-account routing rule on every inbound the old email was written into,
 	// and those inbounds are not otherwise in any of the three lists.
 	reconcile := unionInboundIds(unionInboundIds(membershipIds, previous), projected)
-	a.reconcileForInbounds(unionInboundIds(reconcile, renamed), needRestart || len(projected) > 0 || len(renamed) > 0)
+	targetIDs := unionInboundIds(reconcile, renamed)
+	restart := needRestart || len(projected) > 0 || len(renamed) > 0
+	var updatedAccount *model.Account
+	if existingAccount != nil && len(renamed) == 0 && email != "" {
+		updatedAccount, _ = accountService.GetAccountByEmail(email)
+	}
+	a.reconcileClientEdit(targetIDs, restart, existingAccount, updatedAccount, previous, perr == nil && len(renamed) == 0)
 }
 
 // unionInboundIds merges two id lists, preserving order and dropping duplicates.
@@ -3493,7 +3534,10 @@ func (a *InboundController) applyClientMemberships(c *gin.Context, email string,
 	if err != nil {
 		return changed, err
 	}
-	return changed, applyActivityPreference(c, email)
+	if err := applyActivityPreference(c, email); err != nil {
+		return changed, err
+	}
+	return changed, applyUnpaidCutoffPreference(c, email)
 }
 
 // reconcileForInbounds fires each protocol's reconcile hook once for the set of
@@ -3822,3 +3866,55 @@ func (a *InboundController) renameUnservedAccount(c *gin.Context) {
 func ReconcileClientMemberships(ids []int) {
 	(&InboundController{}).reconcileForInbounds(ids, len(ids) > 0)
 }
+
+// checkUnallocatedMigratedClientEnable rejects enabling a disabled migrated
+// account whose Stage G quota_allocations row has AssignedBytes <= 0 unless
+// the caller allocates a positive totalGB in the same request.
+func checkUnallocatedMigratedClientEnable(email string, entry map[string]any) error {
+	en, ok := entry["enable"].(bool)
+	if !ok || !en {
+		return nil
+	}
+	if rawTotal, has := entry["totalGB"].(float64); has && rawTotal > 0 {
+		return nil
+	}
+	key := strings.ToLower(strings.TrimSpace(email))
+	if key == "" {
+		return nil
+	}
+	db := database.GetDB()
+	if db == nil || !db.Migrator().HasTable(&model.Account{}) || !db.Migrator().HasTable(&model.QuotaAllocation{}) {
+		return nil
+	}
+	var acc model.Account
+	if err := db.Select("id, enable, owner_admin_id").Where("LOWER(TRIM(email)) = ?", key).First(&acc).Error; err != nil {
+		return nil
+	}
+	if acc.Enable {
+		return nil
+	}
+	// Clients owned by the main admin (panel owner / super admin) never require reseller quota allocation.
+	if acc.OwnerAdminID == 0 {
+		return nil
+	}
+	var owner model.User
+	if err := db.Select("id, is_super_admin, is_panel_owner").Where("id = ?", acc.OwnerAdminID).First(&owner).Error; err == nil {
+		if owner.IsSuperAdmin || owner.IsPanelOwner {
+			return nil
+		}
+	}
+	var allocCount int64
+	if err := db.Model(&model.QuotaAllocation{}).
+		Where("account_id = ? AND assigned_bytes <= 0", acc.Id).
+		Count(&allocCount).Error; err != nil || allocCount == 0 {
+		return nil
+	}
+	var posCount int64
+	if err := db.Model(&model.QuotaAllocation{}).
+		Where("account_id = ? AND assigned_bytes > 0", acc.Id).
+		Count(&posCount).Error; err == nil && posCount > 0 {
+		return nil
+	}
+	return fmt.Errorf("برای فعال‌سازی این کلاینت ابتدا باید اعتبار/سهمیه تخصیص دهید (Credit/quota allocation is required before enabling this client)")
+}
+

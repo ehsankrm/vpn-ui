@@ -334,7 +334,25 @@ func (s *ResellerService) profileForDB(db *gorm.DB, userId int) (*model.Reseller
 	err := db.Model(&model.ResellerProfile{}).
 		Where("user_id = ?", userId).First(p).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, ErrNotAReseller
+		var u model.User
+		if uErr := db.Select("id, is_reseller, is_super_admin, is_panel_owner").Where("id = ?", userId).First(&u).Error; uErr == nil && u.IsReseller && !u.IsSuperAdmin && !u.IsPanelOwner {
+			var owCount int64
+			if db.Migrator().HasTable(&model.OwnerWallet{}) {
+				_ = db.Model(&model.OwnerWallet{}).Where("owner_user_id = ?", userId).Count(&owCount).Error
+			}
+			if owCount > 0 {
+				auto := &model.ResellerProfile{UserId: userId, Unlimited: true}
+				if cErr := db.Create(auto).Error; cErr == nil {
+					p = auto
+					err = nil
+				} else if fErr := db.Model(&model.ResellerProfile{}).Where("user_id = ?", userId).First(p).Error; fErr == nil {
+					err = nil
+				}
+			}
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotAReseller
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -1102,8 +1120,13 @@ type ResellerView struct {
 	MinAddGB            int  `json:"minAddGb"`
 	AllowOverview       bool `json:"allowOverview"`
 	AllowOverviewManage bool `json:"allowOverviewManage"`
-	AllowFreezeClient   bool `json:"allowFreezeClient"`
-	AllowClientActivity bool `json:"allowClientActivity"`
+	AllowFreezeClient    bool `json:"allowFreezeClient"`
+	AllowActivity         bool `json:"allowActivity"`
+	AllowResellerActivity bool `json:"allowResellerActivity"`
+	AllowResellerMenu     bool `json:"allowResellerMenu"`
+	AllowClientActivity   bool `json:"allowClientActivity"`
+	AllowTrustedDevice   bool `json:"allowTrustedDevice"`
+	AllowServerResources bool `json:"allowServerResources"`
 
 	InboundIds  []int `json:"inboundIds"`
 	GroupIDs    []int `json:"groupIds"`
@@ -1136,7 +1159,8 @@ type ResellerSpec struct {
 	AllowOverview       bool
 	AllowOverviewManage bool
 	AllowFreezeClient   *bool
-	AllowClientActivity *bool
+	AllowClientActivity  *bool
+	AllowServerResources *bool
 
 	// InboundIds is the exact set this reseller may sell on. Replaces whatever
 	// they had; empty means none, which is a legitimate state.
@@ -1249,7 +1273,12 @@ func (s *ResellerService) GetResellers(caller *model.User) ([]ResellerView, erro
 			AllowOverview:        p.AllowOverview,
 			AllowOverviewManage:  p.AllowOverviewManage,
 			AllowFreezeClient:    u.AllowFreezeClient,
-			AllowClientActivity:  u.AllowClientActivity,
+			AllowActivity:         u.AllowActivity,
+			AllowResellerActivity: u.AllowResellerActivity,
+			AllowResellerMenu:     u.AllowResellerMenu,
+			AllowClientActivity:   u.AllowClientActivity,
+			AllowTrustedDevice:   u.AllowTrustedDevice,
+			AllowServerResources: u.AllowServerResources,
 			InboundIds:           gs,
 			GroupIDs:             groupIDs,
 			ClientCount:          countBy[u.Id],
@@ -1317,7 +1346,7 @@ func (s *ResellerService) AssignableInbounds(caller *model.User) ([]InboundBrief
 
 // AddReseller creates a reseller and its profile.
 func (s *ResellerService) AddReseller(caller *model.User, spec ResellerSpec) (*model.User, error) {
-	if (spec.AllowFreezeClient != nil || spec.AllowClientActivity != nil) && (caller == nil || !caller.IsPanelOwner) {
+	if (spec.AllowFreezeClient != nil || spec.AllowClientActivity != nil || spec.AllowServerResources != nil) && (caller == nil || !caller.IsPanelOwner) {
 		return nil, ErrResellerFreezeOwnerOnly
 	}
 	if err := s.validateGroupSpec(caller, nil, &spec); err != nil {
@@ -1328,20 +1357,23 @@ func (s *ResellerService) AddReseller(caller *model.User, spec ResellerSpec) (*m
 			spec.Unlimited = true
 		}
 		if spec.RepresentativeRoleID <= 0 {
-			return nil, errors.New("choose a representative role")
-		}
-		var role model.RepresentativeRole
-		if err := database.GetDB().First(&role, spec.RepresentativeRoleID).Error; err != nil || role.IsOwner {
-			return nil, errors.New("invalid representative role")
-		}
-		if spec.GroupIDs == nil {
-			if err := enforceRoleInboundAccess(&role, spec.InboundIds); err != nil {
-				return nil, err
+			if spec.GroupIDs == nil {
+				return nil, errors.New("choose a representative role")
 			}
-		}
-		// Owner-only assignment prevents delegating privileges an admin does not own.
-		if caller == nil || !caller.IsSuperAdmin {
-			return nil, errors.New("only the owner can assign representative roles")
+		} else {
+			var role model.RepresentativeRole
+			if err := database.GetDB().First(&role, spec.RepresentativeRoleID).Error; err != nil || role.IsOwner {
+				return nil, errors.New("invalid representative role")
+			}
+			if spec.GroupIDs == nil {
+				if err := enforceRoleInboundAccess(&role, spec.InboundIds); err != nil {
+					return nil, err
+				}
+			}
+			// Owner-only assignment prevents delegating privileges an admin does not own.
+			if caller == nil || !caller.IsSuperAdmin {
+				return nil, errors.New("only the owner can assign representative roles")
+			}
 		}
 		spec.DaysPerGB = 0
 		spec.MinCreateGB = 0
@@ -1379,6 +1411,7 @@ func (s *ResellerService) AddReseller(caller *model.User, spec ResellerSpec) (*m
 		Permissions:          0,
 		AllowFreezeClient:    spec.AllowFreezeClient != nil && *spec.AllowFreezeClient,
 		AllowClientActivity:  spec.AllowClientActivity != nil && *spec.AllowClientActivity,
+		AllowServerResources: spec.AllowServerResources != nil && *spec.AllowServerResources,
 	}
 	if spec.TwoFactorRequired != nil {
 		user.TwoFactorRequired = *spec.TwoFactorRequired
@@ -1464,7 +1497,7 @@ func (s *ResellerService) manageable(caller *model.User, id int) (*model.User, *
 // UpdateReseller edits a reseller. An empty password leaves the existing one
 // alone. AllowanceGB is ignored here; see Recharge.
 func (s *ResellerService) UpdateReseller(caller *model.User, id int, spec ResellerSpec) error {
-	if (spec.AllowFreezeClient != nil || spec.AllowClientActivity != nil) && (caller == nil || !caller.IsPanelOwner) {
+	if (spec.AllowFreezeClient != nil || spec.AllowClientActivity != nil || spec.AllowServerResources != nil) && (caller == nil || !caller.IsPanelOwner) {
 		return ErrResellerFreezeOwnerOnly
 	}
 	user, profile, err := s.manageable(caller, id)
@@ -1554,6 +1587,9 @@ func (s *ResellerService) UpdateReseller(caller *model.User, id int, spec Resell
 	if spec.AllowClientActivity != nil {
 		updates["allow_client_activity"] = *spec.AllowClientActivity
 	}
+	if spec.AllowServerResources != nil {
+		updates["allow_server_resources"] = *spec.AllowServerResources
+	}
 	if !spec.Enable {
 		updates["session_version"] = gorm.Expr("session_version + 1")
 	}
@@ -1564,10 +1600,8 @@ func (s *ResellerService) UpdateReseller(caller *model.User, id int, spec Resell
 		}
 		updates["password"] = hash
 		updates["session_version"] = gorm.Expr("session_version + 1")
-		if caller.IsPanelOwner {
-			updates["two_factor_enable"] = false
-			updates["two_factor_token"] = ""
-		}
+		updates["two_factor_enable"] = false
+		updates["two_factor_token"] = ""
 	}
 	err = db.Transaction(func(tx *gorm.DB) error {
 		taken, err := adminService.usernameTaken(tx, spec.Username, id)
@@ -1816,6 +1850,10 @@ type DeleteResult struct {
 //
 // The reseller and the chosen account changes are committed with their archive.
 func (s *ResellerService) DeleteReseller(caller *model.User, id int, mode string) (DeleteResult, error) {
+	return s.DeleteResellerWithTransfer(caller, id, mode, 0)
+}
+
+func (s *ResellerService) DeleteResellerWithTransfer(caller *model.User, id int, mode string, transferToUserID int) (DeleteResult, error) {
 	user, _, err := s.manageable(caller, id)
 	if err != nil {
 		return DeleteResult{}, err
@@ -1828,7 +1866,7 @@ func (s *ResellerService) DeleteReseller(caller *model.User, id int, mode string
 	if len(rows) > 0 && mode != DeleteModeKeep && mode != DeleteModeCascade {
 		return DeleteResult{}, fmt.Errorf("%w (%d)", ErrResellerHasClients, len(rows))
 	}
-	touched, deleted, err := (TrashService{}).DeleteManager(caller, user.Id, true, mode)
+	touched, deleted, err := (TrashService{}).DeleteManagerWithTransfer(caller, user.Id, true, mode, transferToUserID)
 	if err != nil {
 		return DeleteResult{}, err
 	}

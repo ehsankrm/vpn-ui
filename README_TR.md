@@ -1,8 +1,8 @@
-# VPN-UI v1.1.2 — İlk kararlı sürüm
+# ALPHA PANEL v1.1.2 — İlk kararlı sürüm
 
 [English](README.md) | [فارسی](README_FA.md) | [العربية](README_AR.md) | [Español](README_ES.md) | [Bahasa Indonesia](README_ID.md) | [日本語](README_JA.md) | [Português (Brasil)](README_PT_BR.md) | [Русский](README_RU.md) | [Türkçe](README_TR.md) | [Українська](README_UK.md) | [Tiếng Việt](README_VI.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH_TW.md)
 
-VPN-UI, çok protokollü bir VPN yönetim panelidir. **v1.1.2, bu çatalın ilk kararlı sürümüdür.** Kaynak, yükleyiciler ve güncellemeler, [Sir-MmD/vpn-ui](https://github.com/ehsankrm/vpn-ui) ve [3X-UI](https://github.com/Sir-MmD/vpn-ui) temel alınarak [ehsankrm/vpn-ui](https://github.com/MHSanaei/3x-ui) adresinden gelir.
+ALPHA PANEL, çok protokollü bir VPN yönetim panelidir. **v1.1.2, bu çatalın ilk kararlı sürümüdür.** Kaynak, yükleyiciler ve güncellemeler, [Sir-MmD/vpn-ui](https://github.com/ehsankrm/vpn-ui) ve [3X-UI](https://github.com/Sir-MmD/vpn-ui) temel alınarak [ehsankrm/vpn-ui](https://github.com/MHSanaei/3x-ui) adresinden gelir.
 
 ## On üç dil
 
@@ -152,7 +152,7 @@ Sürüm iş akışı, desteklenen dillerdeki yerel mimarileri, odaklanmış muha
 
 ## Telegram satış botu
 
-VPN-UI için cüzdanlı isteğe bağlı Telegram satış ve servis yönetimi botu Ubuntu veya Debian üzerine kurulabilir. Yeni kurulum yerel veritabanı oluşturur; Cloudflare verilerini aktarmaz. [Bot kılavuzu](telegram-bot/README-SALES-BOT.md).
+ALPHA PANEL için cüzdanlı isteğe bağlı Telegram satış ve servis yönetimi botu Ubuntu veya Debian üzerine kurulabilir. Yeni kurulum yerel veritabanı oluşturur; Cloudflare verilerini aktarmaz. [Bot kılavuzu](telegram-bot/README-SALES-BOT.md).
 
 Bağımsız satış botu Farsça kullanır; birden çok panel, kategori, kalan hakkı koruyan yenileme ve isteğe bağlı taşıma sunar. [API](docs/REPRESENTATIVE-BOT-API.fa.md) ve [taşıma](docs/BOT-LOCATION-MIGRATION.fa.md).
 

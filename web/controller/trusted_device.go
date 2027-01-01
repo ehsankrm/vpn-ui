@@ -86,6 +86,9 @@ func trustedDeviceStatus(c *gin.Context) {
 		c.AbortWithStatus(http.StatusServiceUnavailable)
 		return
 	}
+	if !u.IsPanelOwner {
+		policy.Enabled = u.AllowTrustedDevice
+	}
 	pref, err := session.TrustedPreference(db, u.Id)
 	if err != nil {
 		c.AbortWithStatus(http.StatusServiceUnavailable)
@@ -212,7 +215,11 @@ func updateTrustedDevice(c *gin.Context, u *model.User, f trustedDeviceForm) err
 	if err != nil {
 		return err
 	}
-	if !policy.Enabled && f.Action != "policy" && f.Action != "revoke" && f.Action != "revokeAll" {
+	effectiveEnabled := policy.Enabled
+	if !u.IsPanelOwner {
+		effectiveEnabled = u.AllowTrustedDevice
+	}
+	if !effectiveEnabled && f.Action != "policy" && f.Action != "revoke" && f.Action != "revokeAll" {
 		return deviceInputError("Trusted Devices is disabled")
 	}
 	active := db.Model(&model.TrustedDevice{}).Where("id = ? AND user_id = ? AND NOT revoked AND expires_at > ?", id, u.Id, now)
@@ -265,7 +272,13 @@ func updateTrustedDevice(c *gin.Context, u *model.User, f trustedDeviceForm) err
 		}
 		err = db.Transaction(func(tx *gorm.DB) error {
 			currentPolicy, err := session.TrustedPolicy(tx)
-			if err != nil || !currentPolicy.Enabled {
+			if err != nil {
+				return errors.New("Trusted Devices is unavailable")
+			}
+			if u.IsPanelOwner && !currentPolicy.Enabled {
+				return errors.New("Trusted Devices is unavailable")
+			}
+			if !u.IsPanelOwner && !u.AllowTrustedDevice {
 				return errors.New("Trusted Devices is unavailable")
 			}
 			registered := time.Now().Unix()

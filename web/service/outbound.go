@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,8 +27,18 @@ import (
 // It handles outbound traffic monitoring and statistics.
 type OutboundService struct{}
 
-// testSemaphore limits concurrent outbound tests to prevent resource exhaustion.
-var testSemaphore sync.Mutex
+// testSemaphore limits concurrent outbound tests to prevent resource exhaustion
+// while still allowing several individual pings to run at once.
+var testSemaphore = make(chan struct{}, 4)
+
+func acquireTestSlot() (func(), bool) {
+	select {
+	case testSemaphore <- struct{}{}:
+		return func() { <-testSemaphore }, true
+	default:
+		return nil, false
+	}
+}
 
 func (s *OutboundService) AddTraffic(traffics []*xray.Traffic, clientTraffics []*xray.ClientTraffic) (error, bool) {
 	var err error
@@ -156,14 +167,15 @@ func (s *OutboundService) TestOutbound(outboundJSON string, testURL string, allO
 		testURL = defaultOutboundTestURL
 	}
 
-	// Limit to one concurrent test at a time
-	if !testSemaphore.TryLock() {
+	// Allow up to 4 concurrent individual outbound tests without failing each other.
+	release, ok := acquireTestSlot()
+	if !ok {
 		return &TestOutboundResult{
 			Success: false,
-			Error:   "Another outbound test is already running, please wait",
+			Error:   "Too many outbound tests are already running, please wait",
 		}, nil
 	}
-	defer testSemaphore.Unlock()
+	defer release()
 
 	// Parse the outbound being tested to get its tag
 	var testOutbound map[string]any
@@ -299,6 +311,166 @@ func (s *OutboundService) TestOutbound(outboundJSON string, testURL string, allO
 	}, nil
 }
 
+// TestAllOutbounds tests multiple outbounds simultaneously using a single shared
+// temporary Xray instance with one loopback SOCKS inbound and routing rule per tag.
+// It applies the same VPN and SSH tunnel synthesis as TestOutbound so every
+// tunnel is measured exactly as the live config runs it.
+func (s *OutboundService) TestAllOutbounds(tags []string, testURL string, allOutboundsJSON string) (map[string]*TestOutboundResult, error) {
+	if testURL == "" {
+		testURL = defaultOutboundTestURL
+	}
+	results := make(map[string]*TestOutboundResult, len(tags))
+	release, ok := acquireTestSlot()
+	if !ok {
+		return nil, common.NewError("Too many outbound tests are already running, please wait")
+	}
+	defer release()
+
+	var allOutbounds []any
+	if allOutboundsJSON != "" {
+		if err := json.Unmarshal([]byte(allOutboundsJSON), &allOutbounds); err != nil {
+			return nil, common.NewErrorf("Invalid allOutbounds JSON: %v", err)
+		}
+	}
+	if len(allOutbounds) == 0 {
+		return results, nil
+	}
+
+	protoByTag := make(map[string]string, len(allOutbounds))
+	for _, ob := range allOutbounds {
+		if m, ok := ob.(map[string]any); ok {
+			tag, _ := m["tag"].(string)
+			proto, _ := m["protocol"].(string)
+			if tag != "" {
+				protoByTag[tag] = proto
+			}
+		}
+	}
+	if len(tags) == 0 {
+		for tag := range protoByTag {
+			tags = append(tags, tag)
+		}
+	}
+
+	tunnels := (&VpnOutboundService{}).List()
+	sshTunnels := (&SshOutboundService{}).List()
+
+	type target struct {
+		tag        string
+		inboundTag string
+		port       int
+	}
+	var targets []target
+	seen := make(map[string]bool, len(tags))
+	usedPorts := make(map[int]bool, len(tags))
+	for _, tag := range tags {
+		tag = strings.TrimSpace(tag)
+		if tag == "" || seen[tag] {
+			continue
+		}
+		seen[tag] = true
+		if protoByTag[tag] == "blackhole" || tag == "blocked" {
+			results[tag] = &TestOutboundResult{Success: false, Error: "Blocked/blackhole outbound cannot be tested"}
+			continue
+		}
+		if t, ok := findVpnTunnel(tunnels, tag); ok {
+			if why := vpnOutNotTestable(t); why != "" {
+				results[tag] = &TestOutboundResult{Success: false, Error: why}
+				continue
+			}
+		}
+		port := 0
+		for attempt := 0; attempt < 8; attempt++ {
+			p, err := findAvailablePort()
+			if err != nil {
+				results[tag] = &TestOutboundResult{Success: false, Error: fmt.Sprintf("Failed to find available port: %v", err)}
+				break
+			}
+			if !usedPorts[p] {
+				usedPorts[p] = true
+				port = p
+				break
+			}
+		}
+		if port == 0 {
+			continue
+		}
+		targets = append(targets, target{
+			tag:        tag,
+			inboundTag: fmt.Sprintf("test-in-%d", len(targets)),
+			port:       port,
+		})
+	}
+	if len(targets) == 0 {
+		return results, nil
+	}
+
+	inbounds := make([]xray.InboundConfig, len(targets))
+	rules := make([]map[string]any, len(targets))
+	for i, tgt := range targets {
+		inbounds[i] = xray.InboundConfig{
+			Tag:      tgt.inboundTag,
+			Listen:   json_util.RawMessage(`"127.0.0.1"`),
+			Port:     tgt.port,
+			Protocol: "socks",
+			Settings: json_util.RawMessage(`{"auth":"noauth","udp":true}`),
+		}
+		rules[i] = map[string]any{
+			"type":        "field",
+			"inboundTag":  []string{tgt.inboundTag},
+			"outboundTag": tgt.tag,
+			"network":     "tcp,udp",
+		}
+	}
+
+	testConfig := s.createMultiTestConfig(inbounds, rules, allOutbounds, tunnels, sshTunnels)
+	testConfigPath, err := createTestConfigPath()
+	if err != nil {
+		return nil, common.NewErrorf("Failed to create test config path: %v", err)
+	}
+	defer os.Remove(testConfigPath)
+
+	testProcess := xray.NewTestProcess(testConfig, testConfigPath)
+	defer func() {
+		if testProcess.IsRunning() {
+			testProcess.Stop()
+		}
+	}()
+	if err := testProcess.Start(); err != nil {
+		return nil, common.NewErrorf("Failed to start test xray instance: %v", err)
+	}
+	if err := waitForPort(targets[0].port, 1500*time.Millisecond); err != nil {
+		if !testProcess.IsRunning() {
+			return nil, common.NewErrorf("Xray process exited: %s", testProcess.GetResult())
+		}
+		return nil, common.NewErrorf("Xray failed to start listening: %v", err)
+	}
+
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 32)
+	for _, tgt := range targets {
+		wg.Add(1)
+		go func(t target) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			delay, statusCode, err := s.testConnectionFast(t.port, testURL)
+			var res *TestOutboundResult
+			if err != nil {
+				res = &TestOutboundResult{Success: false, Error: err.Error()}
+			} else {
+				res = &TestOutboundResult{Success: true, Delay: delay, StatusCode: statusCode}
+			}
+			mu.Lock()
+			results[t.tag] = res
+			mu.Unlock()
+		}(tgt)
+	}
+	wg.Wait()
+	return results, nil
+}
+
 // exitOrNil drops an exit probe that learned nothing, so the field is absent
 // from the response rather than present and blank.
 func exitOrNil(e ExitInfo) *ExitInfo {
@@ -318,14 +490,13 @@ func (s *OutboundService) probeExit(proxyPort int) ExitInfo {
 		return ExitInfo{}
 	}
 	client := &http.Client{
-		// Deliberately tighter than the reachability test's 10s: this is
-		// decoration, and the operator is watching a spinner while it runs.
-		Timeout: 6 * time.Second,
+		// Tight timeout so exit geo decoration never makes single ping feel sluggish.
+		Timeout: 1500 * time.Millisecond,
 		Transport: &http.Transport{
 			Proxy:              http.ProxyURL(proxyURL),
-			DialContext:        (&net.Dialer{Timeout: 4 * time.Second}).DialContext,
+			DialContext:        (&net.Dialer{Timeout: 1000 * time.Millisecond}).DialContext,
 			MaxIdleConns:       1,
-			IdleConnTimeout:    5 * time.Second,
+			IdleConnTimeout:    3 * time.Second,
 			DisableCompression: true,
 		},
 	}
@@ -363,7 +534,6 @@ func (s *OutboundService) probeExit(proxyPort int) ExitInfo {
 // what it is given and the tests can pin its behaviour without a database.
 func (s *OutboundService) createTestConfig(outboundTag string, allOutbounds []any, testPort int,
 	tunnels []VpnOutboundConfig, sshTunnels []SshOutboundConfig) *xray.Config {
-	// Test inbound (SOCKS proxy) - only addition to inbounds
 	testInbound := xray.InboundConfig{
 		Tag:      "test-inbound",
 		Listen:   json_util.RawMessage(`"127.0.0.1"`),
@@ -371,7 +541,18 @@ func (s *OutboundService) createTestConfig(outboundTag string, allOutbounds []an
 		Protocol: "socks",
 		Settings: json_util.RawMessage(`{"auth":"noauth","udp":true}`),
 	}
+	routingRules := []map[string]any{
+		{
+			"type":        "field",
+			"outboundTag": outboundTag,
+			"network":     "tcp,udp",
+		},
+	}
+	return s.createMultiTestConfig([]xray.InboundConfig{testInbound}, routingRules, allOutbounds, tunnels, sshTunnels)
+}
 
+func (s *OutboundService) createMultiTestConfig(inbounds []xray.InboundConfig, routingRules []map[string]any, allOutbounds []any,
+	tunnels []VpnOutboundConfig, sshTunnels []SshOutboundConfig) *xray.Config {
 	// Outbounds: copy all, but set noKernelTun=true for WireGuard outbounds
 	processedOutbounds := make([]any, len(allOutbounds))
 	for i, ob := range allOutbounds {
@@ -395,15 +576,6 @@ func (s *OutboundService) createTestConfig(outboundTag string, allOutbounds []an
 	}
 	outboundsJSON, _ := json.Marshal(processedOutbounds)
 
-	// Create routing rule to route all traffic through test outbound
-	routingRules := []map[string]any{
-		{
-			"type":        "field",
-			"outboundTag": outboundTag,
-			"network":     "tcp,udp",
-		},
-	}
-
 	routingJSON, _ := json.Marshal(map[string]any{
 		"domainStrategy": "AsIs",
 		"rules":          routingRules,
@@ -420,10 +592,8 @@ func (s *OutboundService) createTestConfig(outboundTag string, allOutbounds []an
 
 	// Create minimal config
 	cfg := &xray.Config{
-		LogConfig: json_util.RawMessage(logJSON),
-		InboundConfigs: []xray.InboundConfig{
-			testInbound,
-		},
+		LogConfig:       json_util.RawMessage(logJSON),
+		InboundConfigs:  inbounds,
 		OutboundConfigs: json_util.RawMessage(string(outboundsJSON)),
 		RouterConfig:    json_util.RawMessage(string(routingJSON)),
 		Policy:          json_util.RawMessage(`{}`),
@@ -490,15 +660,15 @@ func (s *OutboundService) testConnection(proxyPort int, testURL string) (int64, 
 
 	// Create HTTP client with proxy and keep-alive for connection reuse
 	client := &http.Client{
-		Timeout: 10 * time.Second,
+		Timeout: 2500 * time.Millisecond,
 		Transport: &http.Transport{
 			Proxy: http.ProxyURL(proxyURLParsed),
 			DialContext: (&net.Dialer{
-				Timeout:   5 * time.Second,
+				Timeout:   1500 * time.Millisecond,
 				KeepAlive: 30 * time.Second,
 			}).DialContext,
 			MaxIdleConns:       1,
-			IdleConnTimeout:    10 * time.Second,
+			IdleConnTimeout:    5 * time.Second,
 			DisableCompression: true,
 		},
 	}
@@ -526,16 +696,47 @@ func (s *OutboundService) testConnection(proxyPort int, testURL string) (int64, 
 	return delay, resp.StatusCode, nil
 }
 
+// testConnectionFast measures reachability and latency in a single HTTP request
+// with ultra-tight timeouts so parallel batch tests complete quickly.
+func (s *OutboundService) testConnectionFast(proxyPort int, testURL string) (int64, int, error) {
+	proxyURLParsed, err := url.Parse(fmt.Sprintf("socks5://127.0.0.1:%d", proxyPort))
+	if err != nil {
+		return 0, 0, common.NewErrorf("Invalid proxy URL: %v", err)
+	}
+	client := &http.Client{
+		Timeout: 1800 * time.Millisecond,
+		Transport: &http.Transport{
+			Proxy: http.ProxyURL(proxyURLParsed),
+			DialContext: (&net.Dialer{
+				Timeout: 1000 * time.Millisecond,
+			}).DialContext,
+			MaxIdleConns:       1,
+			IdleConnTimeout:    3 * time.Second,
+			DisableCompression: true,
+		},
+	}
+	defer client.CloseIdleConnections()
+	startTime := time.Now()
+	resp, err := client.Get(testURL)
+	delay := time.Since(startTime).Milliseconds()
+	if err != nil {
+		return 0, 0, common.NewErrorf("Request failed: %v", err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	return delay, resp.StatusCode, nil
+}
+
 // waitForPort polls until the given TCP port is accepting connections or the timeout expires.
 func waitForPort(port int, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 100*time.Millisecond)
+		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 25*time.Millisecond)
 		if err == nil {
 			conn.Close()
 			return nil
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 	}
 	return fmt.Errorf("port %d not ready after %v", port, timeout)
 }

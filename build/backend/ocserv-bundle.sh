@@ -89,8 +89,18 @@ fi
 # apk archives. Point pkg-config at our static GnuTLS in /usr/local and force
 # --static so gnutls.pc emits its whole transitive static graph (nettle/gmp/…).
 cd /tmp
-wget -q "https://www.infradead.org/ocserv/download/ocserv-${OCSERV_VER}.tar.xz" \
-  || wget -q "https://ftp.infradead.org/pub/ocserv/ocserv-${OCSERV_VER}.tar.xz"
+for attempt in 1 2 3 4 5; do
+    if wget -q -T 60 "https://www.infradead.org/ocserv/download/ocserv-${OCSERV_VER}.tar.xz" -O "ocserv-${OCSERV_VER}.tar.xz" \
+      || wget -q -T 60 "https://ftp.infradead.org/pub/ocserv/ocserv-${OCSERV_VER}.tar.xz" -O "ocserv-${OCSERV_VER}.tar.xz"; then
+        break
+    fi
+    if [ "$attempt" -eq 5 ]; then
+        echo "FATAL: failed to download ocserv-${OCSERV_VER}.tar.xz after 5 attempts" >&2
+        exit 5
+    fi
+    echo "WARN: ocserv download attempt $attempt failed, retrying in 5s..." >&2
+    sleep 5
+done
 tar xf "ocserv-${OCSERV_VER}.tar.xz"
 cd "ocserv-${OCSERV_VER}"
 
@@ -153,7 +163,17 @@ ls -lh /out/ocserv
 # while musl's resolver is self-contained, so looking up the remote gateway keeps
 # working on a host whose libc we know nothing about.
 cd /tmp
-wget -q "https://www.infradead.org/openconnect/download/openconnect-${OPENCONNECT_VER}.tar.gz"
+for attempt in 1 2 3 4 5; do
+    if wget -q -T 60 "https://www.infradead.org/openconnect/download/openconnect-${OPENCONNECT_VER}.tar.gz" -O "openconnect-${OPENCONNECT_VER}.tar.gz"; then
+        break
+    fi
+    if [ "$attempt" -eq 5 ]; then
+        echo "FATAL: failed to download openconnect-${OPENCONNECT_VER}.tar.gz after 5 attempts" >&2
+        exit 4
+    fi
+    echo "WARN: openconnect download attempt $attempt failed, retrying in 5s..." >&2
+    sleep 5
+done
 tar xf "openconnect-${OPENCONNECT_VER}.tar.gz"
 cd "openconnect-${OPENCONNECT_VER}"
 

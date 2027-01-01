@@ -1,8 +1,8 @@
-# VPN-UI v1.1.2 — перший стабільний випуск
+# ALPHA PANEL v1.1.2 — перший стабільний випуск
 
 [English](README.md) | [فارسی](README_FA.md) | [العربية](README_AR.md) | [Español](README_ES.md) | [Bahasa Indonesia](README_ID.md) | [日本語](README_JA.md) | [Português (Brasil)](README_PT_BR.md) | [Русский](README_RU.md) | [Türkçe](README_TR.md) | [Українська](README_UK.md) | [Tiếng Việt](README_VI.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH_TW.md)
 
-VPN-UI — це багатопротокольна панель керування VPN. **v1.1.2 є першим стабільним випуском цього форка.** Джерело, інсталятори та оновлення надходять з [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui), на основі [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) та [3X-UI](https://github.com/MHSanaei/3x-ui).
+ALPHA PANEL — це багатопротокольна панель керування VPN. **v1.1.2 є першим стабільним випуском цього форка.** Джерело, інсталятори та оновлення надходять з [ehsankrm/vpn-ui](https://github.com/ehsankrm/vpn-ui), на основі [Sir-MmD/vpn-ui](https://github.com/Sir-MmD/vpn-ui) та [3X-UI](https://github.com/MHSanaei/3x-ui).
 
 ## Тринадцять мов
 
@@ -152,7 +152,7 @@ cd vpn-ui
 
 ## Telegram-бот для продажу
 
-Для Ubuntu та Debian доступний необов’язковий Telegram-бот для продажу й керування послугами VPN-UI з гаманцем. Нове встановлення створює локальну базу та не переносить дані Cloudflare. [Інструкція](telegram-bot/README-SALES-BOT.md).
+Для Ubuntu та Debian доступний необов’язковий Telegram-бот для продажу й керування послугами ALPHA PANEL з гаманцем. Нове встановлення створює локальну базу та не переносить дані Cloudflare. [Інструкція](telegram-bot/README-SALES-BOT.md).
 
 Окремий бот продажів використовує перську мову та підтримує кілька панелей, категорії, продовження зі збереженням залишку й перенесення. [API](docs/REPRESENTATIVE-BOT-API.fa.md), [перенесення](docs/BOT-LOCATION-MIGRATION.fa.md).
 

@@ -19,10 +19,19 @@ import (
 const groupsMigrationKey = "clientGroupsMigrationV1"
 
 type GroupService struct{}
+type GroupTierBadge struct {
+	ID       int    `json:"id"`
+	Name     string `json:"name"`
+	BadgeKey string `json:"badgeKey"`
+	ColorHex string `json:"colorHex"`
+}
+
 type GroupView struct {
 	model.ClientGroup
-	InboundIDs []int `json:"inboundIds"`
-	Members    int64 `json:"members"`
+	InboundIDs     []int            `json:"inboundIds"`
+	Members        int64            `json:"members"`
+	Tiers          []GroupTierBadge `json:"tiers,omitempty"`
+	WalletEnforced bool             `json:"walletEnforced,omitempty"`
 }
 
 func GroupsMigrated(tx *gorm.DB) bool {
@@ -402,6 +411,14 @@ func refundRemovedGroupQuotaMembershipsTx(tx *gorm.DB, account *model.Account, r
 			return err
 		}
 	}
+	remaining, err := accountGroupIDsTx(tx, account.Id)
+	if err != nil {
+		return err
+	}
+	walletKey := fmt.Sprintf("wallet-group-remove:%d:%d", account.Id, time.Now().UnixNano())
+	if _, err := database.ReleaseOrShrinkAccountGroupsTx(tx, account.Id, remaining, 0, walletKey, reason, time.Now().UTC()); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -418,6 +435,61 @@ func enforceAccountGroupQuotaCoverageTx(tx *gorm.DB, account *model.Account, gro
 	// Never bill the actor merely because they can see an unowned legacy account.
 	if ownerID <= 0 {
 		return nil, nil
+	}
+	sortedForKey := uniqueGroupIDs(groupIDs)
+	sort.Ints(sortedForKey)
+
+	// New rule: if a non-owner reseller/sub-reseller/admin selects a group that has NO tier/plan
+	// assigned to it (neither globally on client_groups.tier_id nor in ResellerTierPrice.GroupIDsJSON),
+	// deny client creation with a clear localized error.
+	if tx.Migrator().HasTable(&model.User{}) && tx.Migrator().HasTable(&model.ClientGroup{}) && tx.Migrator().HasTable(&model.OwnerWallet{}) {
+		var ownerUser model.User
+		if err := tx.Select("id, is_panel_owner, is_reseller").Where("id = ?", ownerID).First(&ownerUser).Error; err == nil && !ownerUser.IsPanelOwner {
+			var walletCount int64
+			_ = tx.Model(&model.OwnerWallet{}).Where("owner_user_id = ?", ownerID).Count(&walletCount).Error
+			if walletCount > 0 {
+				var globalTiered int64
+				_ = tx.Model(&model.ClientGroup{}).
+					Where("id IN ? AND tier_id IS NOT NULL AND tier_id > 0", sortedForKey).
+					Count(&globalTiered).Error
+				if globalTiered == 0 && len(database.GroupTierIDsFromResellerPricesTx(tx, ownerID, sortedForKey)) == 0 {
+					return nil, database.ErrWalletGroupAccessDenied
+				}
+			}
+		}
+	}
+
+	// v1.1.6 Tiered Credit Wallet wiring: fail-closed Max-Tier Hold / delta update
+	// when owner has a wallet and any assigned group is linked to a GroupTier.
+	// Strictly a no-op for legacy owners without a wallet or untiered groups.
+	var holdGen int64
+	if tx.Migrator().HasTable(&model.WalletLedger{}) {
+		_ = tx.Model(&model.WalletLedger{}).Where("account_id = ? AND event_type = ?", account.Id, model.WalletLedgerHoldRelease).Count(&holdGen).Error
+	}
+	walletKey := fmt.Sprintf("wallet-group-assign:%d:g%d:%v:%d", account.Id, holdGen, sortedForKey, account.TotalGB)
+	if hold, err := database.HoldOrUpdateAccountGroupsTx(tx, account.Id, ownerID, sortedForKey, account.TotalGB, ownerID, walletKey, "account group wallet hold", time.Now().UTC()); err != nil {
+		return nil, err
+	} else if hold != nil {
+		speedUpdates := map[string]any{}
+		if hold.MaxDownloadKbps > 0 {
+			limitKBs := float64(hold.MaxDownloadKbps) / 8.0
+			if account.SpeedLimitDown == nil || *account.SpeedLimitDown == 0 || limitKBs < *account.SpeedLimitDown {
+				account.SpeedLimitDown = &limitKBs
+				speedUpdates["speed_limit_down"] = limitKBs
+			}
+		}
+		if hold.MaxUploadKbps > 0 {
+			limitKBs := float64(hold.MaxUploadKbps) / 8.0
+			if account.SpeedLimitUp == nil || *account.SpeedLimitUp == 0 || limitKBs < *account.SpeedLimitUp {
+				account.SpeedLimitUp = &limitKBs
+				speedUpdates["speed_limit_up"] = limitKBs
+			}
+		}
+		if len(speedUpdates) > 0 {
+			if err := tx.Model(&model.Account{}).Where("id = ?", account.Id).Updates(speedUpdates).Error; err != nil {
+				return nil, err
+			}
+		}
 	}
 	var quotaCount int64
 	if err := tx.Model(&model.Quota{}).Where("owner_user_id = ?", ownerID).Count(&quotaCount).Error; err != nil {

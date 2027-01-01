@@ -269,10 +269,27 @@ func exerciseGatewayTraffic(t *testing.T, binary string, cfg *xray.Config, addre
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	process := exec.CommandContext(ctx, binary, "-c", filename)
-	if err := process.Start(); err != nil {
+	logPath := filepath.Join(t.TempDir(), "xray.log")
+	logFile, err := os.Create(logPath)
+	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { cancel(); _ = process.Wait() }()
+	process.Stdout = logFile
+	process.Stderr = logFile
+	if err := process.Start(); err != nil {
+		_ = logFile.Close()
+		t.Fatal(err)
+	}
+	defer func() {
+		cancel()
+		_ = process.Wait()
+		_ = logFile.Close()
+		if t.Failed() {
+			if out, err := os.ReadFile(logPath); err == nil {
+				t.Logf("xray output:\n%s", out)
+			}
+		}
+	}()
 	client := &http.Client{Timeout: 500 * time.Millisecond, Transport: &http.Transport{
 		DisableKeepAlives: true, Proxy: http.ProxyURL(&url.URL{Scheme: "socks5", Host: address}),
 	}}

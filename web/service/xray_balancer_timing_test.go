@@ -34,8 +34,8 @@ func TestCompileFailoverDefaultsToFastProbeInterval(t *testing.T) {
 	if err := json.Unmarshal(cfg.Observatory, &obs); err != nil {
 		t.Fatal(err)
 	}
-	if obs.ProbeInterval != "5s" {
-		t.Fatalf("default failover probeInterval = %q, want 5s", obs.ProbeInterval)
+	if obs.ProbeInterval != "15s" {
+		t.Fatalf("default failover probeInterval = %q, want 15s", obs.ProbeInterval)
 	}
 
 	// Explicit per-balancer probeInterval overrides observatory default.

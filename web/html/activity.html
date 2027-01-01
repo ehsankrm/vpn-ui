@@ -3,6 +3,20 @@
 {{ template "page/body_start" . }}
 {{ template "page/shell_start" . }}
   <a-card class="panel-activity-card">
+    <div class="panel-activity-controls" v-if="showResellerPicker" style="flex-wrap:wrap;gap:8px;padding-bottom:10px;margin-bottom:10px;border-bottom:1px solid var(--border,#2c3950);">
+      <label class="panel-activity-inline" style="gap:8px;">
+        <span style="font-weight:600;color:var(--text-2,#9db0ca);">{{ i18n "pages.wallet.resellerLabel" }}</span>
+        <a-select v-model="selectedResellerName" allow-clear show-search option-filter-prop="title"
+          placeholder='{{ i18n "all" }}' style="min-width:220px;" @change="onSelectReseller">
+          <a-select-option value="" title="All">{{ i18n "all" }}</a-select-option>
+          <a-select-option v-for="r in resellerList" :key="'ar-res-' + r.ownerUserId" :value="r.ownerUsername" :title="r.ownerUsername + ' ' + (r.ownerNickname || '')">
+            <bdi v-text="r.ownerUsername"></bdi>
+            <span v-if="r.ownerNickname" style="opacity:.65;font-size:11.5px;"> ([[ r.ownerNickname ]])</span>
+          </a-select-option>
+        </a-select>
+      </label>
+      <a-button v-if="selectedResellerName" size="small" @click="selectedResellerName = ''; onSelectReseller('');">{{ i18n "all" }}</a-button>
+    </div>
     <div class="panel-activity-controls" v-if="historyFilters">
       <a-select v-if="mode === 'logins'" v-model="scope" @change="selectHistoryScope" style="min-width: 160px" aria-label='{{ i18n "username" }}'>
         <a-select-option value="all">{{ i18n "all" }}</a-select-option>
@@ -102,21 +116,29 @@
       </label>
     </div>
     <template v-if="mode === 'apps'">
-      <div class="panel-activity-controls">
-        <a-button icon="plus" @click="apps.push({ platform: 'android', name: '', url: '' })" :disabled="apps.length >= 60 || busy">{{ i18n "create" }}</a-button>
+      <div class="panel-activity-controls" style="flex-wrap:wrap;gap:8px;">
+        <a-button icon="plus" @click="apps.push({ platform: 'android', name: '', url: '' })" :disabled="apps.length >= 120 || busy">Android</a-button>
+        <a-button icon="plus" @click="apps.push({ platform: 'ios', name: '', url: '' })" :disabled="apps.length >= 120 || busy">iOS</a-button>
+        <a-button icon="plus" @click="apps.push({ platform: 'windows', name: '', url: '' })" :disabled="apps.length >= 120 || busy">Windows</a-button>
+        <a-button icon="plus" @click="apps.push({ platform: 'macos', name: '', url: '' })" :disabled="apps.length >= 120 || busy">macOS</a-button>
         <a-button icon="save" type="primary" @click="saveApps" :loading="busy">{{ i18n "save" }}</a-button>
       </div>
-      <div class="panel-activity-app" v-for="(item, index) in apps" :key="index">
-        <label>{{ i18n "pages.activity.platform" }}
-          <select class="ant-input" v-model="item.platform"><option value="android">Android</option><option value="ios">iOS</option></select>
-        </label>
-        <label>{{ i18n "pages.activity.appName" }}
-          <input class="ant-input" v-model.trim="item.name" maxlength="100" required />
-        </label>
-        <label>{{ i18n "pages.activity.downloadURL" }}
-          <input class="ant-input" v-model.trim="item.url" type="url" maxlength="2048" dir="ltr" required />
-        </label>
-        <a-button icon="delete" @click="apps.splice(index, 1)">{{ i18n "delete" }}</a-button>
+      <div v-for="plat in [{k:'android',l:'Android'},{k:'ios',l:'iOS'},{k:'windows',l:'Windows'},{k:'macos',l:'macOS'}]" :key="'grp-' + plat.k"
+        style="margin-top:10px;border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:rgba(15,23,42,0.22);">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+          <strong style="font-size:13.5px;">[[ plat.l ]] <span style="opacity:.6;font-size:11.5px;">([[ apps.filter(x => x.platform === plat.k).length ]])</span></strong>
+          <a-button size="small" icon="plus" @click="apps.push({ platform: plat.k, name: '', url: '' })" :disabled="apps.length >= 120 || busy">{{ i18n "create" }}</a-button>
+        </div>
+        <div class="panel-activity-app" v-for="(item, index) in apps" v-if="item.platform === plat.k" :key="plat.k + '-' + index">
+          <label>{{ i18n "pages.activity.appName" }}
+            <input class="ant-input" v-model.trim="item.name" maxlength="100" required />
+          </label>
+          <label>{{ i18n "pages.activity.downloadURL" }}
+            <input class="ant-input" v-model.trim="item.url" type="url" maxlength="2048" dir="ltr" placeholder="https://..." required />
+          </label>
+          <a-button icon="delete" @click="apps.splice(index, 1)">{{ i18n "delete" }}</a-button>
+        </div>
+        <div v-if="!apps.some(x => x.platform === plat.k)" style="font-size:11.5px;opacity:.6;padding:4px 0;">—</div>
       </div>
     </template>
     <template v-else-if="mode === 'balancers'">
@@ -203,23 +225,26 @@
     </template>
     <a-spin v-else-if="mode !== 'payments' || paymentsEnabled" :spinning="busy">
       <div class="panel-activity-table" :class="{ 'panel-trash-table': mode === 'trash' }" tabindex="0">
-        <table v-if="rows.length">
+        <table v-if="filteredRows.length">
           <thead><tr>
-            <th v-if="mode === 'logins' || (mode === 'trash' && scope === 'manager')">{{ i18n "username" }}</th>
+            <th v-if="mode === 'logins' || mode === 'topups' || mode === 'topup-requests' || mode === 'reseller-changes' || (mode === 'trash' && scope === 'manager')">{{ i18n "username" }}</th>
             <th v-else>{{ i18n "pages.clients.email" }}</th>
             <th v-if="mode === 'logins'">IP</th>
             <th v-if="mode === 'logins'">{{ i18n "pages.activity.os" }}</th>
             <th v-if="['changes', 'renewals', 'payments'].includes(mode)">{{ i18n "pages.activity.clientOwner" }}</th>
-            <th v-if="['changes', 'renewals', 'payments'].includes(mode)">{{ i18n "pages.activity.changedBy" }}</th>
+            <th v-if="['changes', 'reseller-changes', 'renewals', 'payments', 'topups', 'topup-requests'].includes(mode)">{{ i18n "pages.activity.changedBy" }}</th>
             <th v-if="mode === 'lowQuota'">{{ i18n "pages.activity.remainingQuota" }}</th>
             <th v-else-if="mode === 'lowValidity'">{{ i18n "pages.clients.expiry" }}</th>
             <th v-else-if="mode !== 'trash'">{{ i18n "pages.activity.event" }}</th>
-            <th v-if="mode === 'changes' || mode === 'renewals'">{{ i18n "pages.activity.fields" }}</th>
+            <th v-if="mode === 'topups' || mode === 'topup-requests'">{{ i18n "pages.activity.topupAmount" }}</th>
+            <th v-if="mode === 'topups'">{{ i18n "pages.activity.topupBalanceAfter" }}</th>
+            <th v-if="mode === 'changes' || mode === 'reseller-changes' || mode === 'renewals'">{{ i18n "pages.activity.fields" }}</th>
             <th v-if="mode === 'trash' && scope === 'manager'">{{ i18n "pages.clients.title" }}</th>
             <th v-if="!clientThreshold">{{ i18n "pages.activity.date" }}</th>
             <th v-if="mode === 'changes' && owner">{{ i18n "pages.activity.restoreHiddenChange" }}</th>
             <th v-if="mode === 'changes' && !owner">{{ i18n "pages.activity.hideEvent" }}</th>
             <th v-if="mode === 'payments'">{{ i18n "pages.activity.confirmPayment" }}</th>
+            <th v-if="mode === 'topup-requests'">{{ i18n "pages.wallet.pendingRequests" }}</th>
             <th v-if="mode === 'trash'"></th>
             {{ if .perms.editClient }}
             <th v-if="clientThreshold">{{ i18n "edit" }}</th>
@@ -227,18 +252,24 @@
             {{ end }}
           </tr></thead>
           <tbody>
-            <tr v-for="row in rows" :key="row.id">
+            <tr v-for="row in filteredRows" :key="row.id">
               <td dir="auto">
-                <span v-text="mode === 'trash' ? row.name : (mode === 'logins' ? row.username : row.email)"></span>
+                <span v-text="mode === 'trash' ? row.name : (mode === 'logins' ? row.username : (mode === 'topups' || mode === 'topup-requests' || mode === 'reseller-changes' ? row.owner : row.email))"></span>
                 <small v-if="row.comment" class="panel-activity-client-comment" v-text="row.comment"></small>
               </td>
               <td v-if="mode === 'logins'" dir="ltr" v-text="row.ip || '—'"></td>
               <td v-if="mode === 'logins'" v-text="row.os || '—'"></td>
               <td v-if="['changes', 'renewals', 'payments'].includes(mode)" dir="auto" v-text="row.owner || unknownClientOwner"></td>
-              <td v-if="['changes', 'renewals', 'payments'].includes(mode)" dir="auto" v-text="row.actor || '—'"></td>
+              <td v-if="['changes', 'reseller-changes', 'renewals', 'payments', 'topups', 'topup-requests'].includes(mode)" dir="auto" v-text="row.actor || '—'"></td>
               <td v-if="mode === 'lowQuota'" v-text="quotaValue(row.remaining)"></td>
               <td v-else-if="mode === 'lowValidity'" :title="formatTime(row.expiryTime)" v-text="expiryRelative(row.expiryTime)"></td>
               <td v-else-if="mode !== 'trash'" v-text="mode === 'payments' && row.kind === 'updated' ? paymentExtension : (kinds[row.kind] || row.kind)"></td>
+              <td v-if="mode === 'topups'" dir="ltr" :style="{ fontWeight: '700', color: Number(row.amount) >= 0 ? '#3ad3ba' : '#ff5f56' }" v-text="(Number(row.amount) > 0 ? '+' : '') + formatTopupAmount(row.amount, row.currency)"></td>
+              <td v-if="mode === 'topup-requests'" dir="ltr" style="font-weight:700;color:#c084fc;">
+                [[ formatTopupAmount(row.amount, row.currency) ]] <span v-if="row.durationDays" style="opacity:.7;font-weight:400;">([[ row.durationDays ]]d)</span>
+              </td>
+              <td v-if="mode === 'topups'" dir="ltr" v-text="formatTopupAmount(row.balanceAfter, row.currency)"></td>
+              <td v-if="mode === 'reseller-changes'" dir="ltr" style="font-size:12px;max-width:340px;white-space:pre-wrap;word-break:break-word;" v-text="row.details || '—'"></td>
               <td v-if="mode === 'changes' || mode === 'renewals'">
                 <details v-if="changeLines(row).length" class="panel-activity-detail-box">
                   <summary v-text="summary(row)"></summary>
@@ -263,10 +294,28 @@
                 <a-button size="small" :disabled="busy" @click="hideEvent(row.id)">{{ i18n "pages.activity.hideEvent" }}</a-button>
               </td>
               <td v-if="mode === 'payments'">
-                <a-popconfirm @confirm="confirmPayment(row.id)" title='{{ i18n "pages.activity.confirmPaymentPrompt" }}'
-                  ok-text='{{ i18n "pages.activity.confirmPayment" }}' cancel-text='{{ i18n "cancel" }}'>
-                  <a-button size="small" type="primary" :disabled="busy">{{ i18n "pages.activity.confirmPayment" }}</a-button>
-                </a-popconfirm>
+                <a-space :size="6" wrap>
+                  <a-popconfirm @confirm="confirmPayment(row.id)" title='{{ i18n "pages.activity.confirmPaymentPrompt" }}'
+                    ok-text='{{ i18n "pages.activity.confirmPayment" }}' cancel-text='{{ i18n "cancel" }}'>
+                    <a-button size="small" type="primary" :disabled="busy">{{ i18n "pages.activity.confirmPayment" }}</a-button>
+                  </a-popconfirm>
+                  <a-popconfirm @confirm="markPaymentFree(row.id)" title='{{ i18n "pages.activity.markAsFreePrompt" }}'
+                    ok-text='{{ i18n "pages.activity.markAsFree" }}' cancel-text='{{ i18n "cancel" }}'>
+                    <a-button size="small" :disabled="busy">{{ i18n "pages.activity.markAsFree" }}</a-button>
+                  </a-popconfirm>
+                </a-space>
+              </td>
+              <td v-if="mode === 'topup-requests'">
+                <div style="display:flex;flex-direction:column;gap:4px;">
+                  <div v-if="row.trackingCode" style="font-size:11.5px;opacity:.85;"># [[ row.trackingCode ]]</div>
+                  <div v-if="row.note" style="font-size:11.5px;color:#cbd5e1;white-space:pre-wrap;">[[ row.note ]]</div>
+                  <a v-if="row.receiptData" :href="row.receiptData" :download="row.receiptName || ('receipt-' + row.id)" style="color:#3ad3ba;font-size:11.5px;font-weight:600;">📎 [[ row.receiptName || 'Receipt' ]]</a>
+                  <div v-if="row.kind === 'pending' && row.isIncoming" style="display:flex;gap:4px;flex-wrap:wrap;margin-top:2px;">
+                    <a-button size="small" type="primary" :disabled="busy" @click="approveTopupReq(row.id, 'active')">{{ i18n "pages.wallet.approveActive" }}</a-button>
+                    <a-button size="small" :disabled="busy" @click="approveTopupReq(row.id, 'queued')">{{ i18n "pages.wallet.approveQueued" }}</a-button>
+                    <a-button size="small" type="danger" :disabled="busy" @click="rejectTopupReq(row.id)">{{ i18n "pages.wallet.reject" }}</a-button>
+                  </div>
+                </div>
               </td>
               {{ if .perms.editClient }}
               <td v-if="clientThreshold">
@@ -281,7 +330,7 @@
                 <div class="panel-trash-actions">
                   <a-button v-if="scope === 'manager' || canRestoreClient" size="small" icon="rollback" :disabled="busy"
                     @click="openTrashRestore(row)">{{ i18n "pages.activity.trashRestore" }}</a-button>
-                  <a-popconfirm @confirm="writeTrash('delete', row.id)" title='{{ i18n "pages.activity.trashDeletePrompt" }}'
+                  <a-popconfirm @confirm="writeTrash('delete', row.id, { _trashKind: row._trashKind || '' })" title='{{ i18n "pages.activity.trashDeletePrompt" }}'
                     ok-text='{{ i18n "delete" }}' cancel-text='{{ i18n "cancel" }}'>
                     <a-button size="small" type="danger" :disabled="busy">{{ i18n "pages.activity.trashDelete" }}</a-button>
                   </a-popconfirm>
@@ -353,7 +402,7 @@
         roundrobin: '{{ i18n "pages.interface.roundRobin" }}',
         random: '{{ i18n "pages.interface.random" }}',
       },
-      scope: {{ if eq .activityMode "trash" }}'client'{{ else }}'all'{{ end }},
+      scope: {{ if eq .activityMode "trash" }}(new URLSearchParams(window.location.search).get('scope') === 'manager' ? 'manager' : 'client'){{ else }}'all'{{ end }},
       canRestoreClient: {{ .perms.createClient }}, enabled: true, renewalNotices: true, paymentsEnabled: false,
       trashDaysPerGB: {{ .trashDaysPerGB }},
       trashRestore: { visible: false, id: 0, name: '', quota: '', unit: 'GB', days: '' },
@@ -361,6 +410,8 @@
       paymentExtension: '{{ i18n "pages.activity.paymentExtension" }}',
       noPendingPayments: '{{ i18n "pages.activity.noPendingPayments" }}',
       autoPurge: false, retentionDays: 90, month: '', months: [], clientOwner: '', owners: [], date: '', rows: [], apps: [], cursors: [0], more: false,
+      resellerScope: (new URLSearchParams(window.location.search)).get('scope') === 'reseller',
+      resellerList: [], selectedResellerName: '',
       kinds: {
         login: '{{ i18n "login" }}', logout: '{{ i18n "logout" }}', created: '{{ i18n "create" }}',
         updated: '{{ i18n "update" }}', deleted: '{{ i18n "delete" }}',
@@ -369,6 +420,30 @@
 
     },
     computed: {
+      showResellerPicker() {
+        return this.resellerScope || ['reseller-changes', 'topups', 'topup-requests'].includes(this.mode);
+      },
+      filteredRows() {
+        const list = this.rows || [];
+        if (!this.showResellerPicker) return list;
+        const name = String(this.selectedResellerName || '').trim().toLowerCase();
+        if (name) {
+          return list.filter(r => {
+            const vals = [r.owner, r.actor, r.username, r.parentUsername, r.name];
+            return vals.some(v => v && String(v).trim().toLowerCase() === name);
+          });
+        }
+        if (this.resellerScope && (this.mode === 'expired' || this.mode === 'payments')) {
+          const resellerSet = new Set(
+            (this.resellerList || []).map(x => String(x.ownerUsername || '').trim().toLowerCase()).filter(Boolean)
+          );
+          return list.filter(r => {
+            const vals = [r.owner, r.actor, r.username, r.parentUsername];
+            return vals.some(v => v && resellerSet.has(String(v).trim().toLowerCase()));
+          });
+        }
+        return list;
+      },
       clientThreshold() { return this.mode === 'lowQuota' || this.mode === 'lowValidity'; },
       thresholdLabel() {
         return this.mode === 'lowValidity' ? '{{ i18n "pages.activity.lowValidityNotices" }}' : '{{ i18n "pages.activity.lowQuotaNotices" }}';
@@ -432,6 +507,47 @@
           }
         } finally { this.balancerPolling = false; }
       },
+      formatTopupAmount(minor, cur) {
+        const c = String(cur || 'IRT').toUpperCase();
+        const label = c === 'IRT' ? '{{ i18n "pages.wallet.currencyToman" }}' : c;
+        const isDec = (c === 'USD' || c === 'EUR' || c === 'GBP');
+        const n = Number(minor || 0);
+        if (isDec) {
+          const sign = n < 0 ? '-' : '';
+          const trimmed = (Math.abs(n) / 100).toFixed(2).replace(/\.?0+$/, '');
+          return sign + (trimmed || '0') + ' ' + label;
+        }
+        const sign = Math.trunc(n) < 0 ? '-' : '';
+        return sign + String(Math.abs(Math.trunc(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ' ' + label;
+      },
+      async approveTopupReq(id, mode) {
+        this.busy = true;
+        try {
+          const res = await HttpUtil.post('/panel/api/wallet/topup-requests/' + id + '/approve', { mode });
+          if (res && res.success) {
+            this.$message.success('OK');
+            await this.load();
+          } else {
+            this.$message.error((res && res.msg) || 'Failed');
+          }
+        } finally {
+          this.busy = false;
+        }
+      },
+      async rejectTopupReq(id) {
+        this.busy = true;
+        try {
+          const res = await HttpUtil.post('/panel/api/wallet/topup-requests/' + id + '/reject', {});
+          if (res && res.success) {
+            this.$message.success('OK');
+            await this.load();
+          } else {
+            this.$message.error((res && res.msg) || 'Failed');
+          }
+        } finally {
+          this.busy = false;
+        }
+      },
       summary(row) { return clientAudit.summary(row); },
       changeLines(row) { return clientAudit.changeLines(row); },
       async get(path, params) {
@@ -467,6 +583,22 @@
             this.more = false;
             return;
           }
+          if (this.mode === 'trash' && this.scope === 'manager' && !this.owner) {
+            const res = await HttpUtil.get('/panel/api/wallet/sub-resellers/trash');
+            const list = (res && res.success && Array.isArray(res.obj)) ? res.obj : [];
+            this.rows = list.map(item => {
+              const uname = item.ownerUsername || item.childUsername || item.name || ('#' + (item.ownerUserId || item.childUserId || item.id));
+              const display = (item.ownerNickname && item.ownerNickname !== uname) ? (uname + ' (' + item.ownerNickname + ')') : uname;
+              return {
+                id: item.id,
+                name: display,
+                clientCount: item.clientCount || 0,
+                deletedAt: item.deletedAt ? (item.deletedAt < 1e12 ? item.deletedAt * 1000 : item.deletedAt) : 0,
+              };
+            });
+            this.more = false;
+            return;
+          }
           const path = this.mode === 'trash' ? 'trash/' + this.scope : this.mode;
           const before = this.cursors[this.cursors.length - 1];
           const latestHistory = this.mode === 'changes' && this.owner && this.month === this.months[0] && !this.clientOwner;
@@ -475,9 +607,28 @@
             ...(this.historyFilters ? { userId: this.historyUserID, date: this.date } : {}),
           });
           if (!result) return;
-          this.rows = (result.rows || []).map(row => result.hiddenBy
+          let rows = (result.rows || []).map(row => result.hiddenBy
             ? { ...row, hiddenBy: result.hiddenBy[row.id] || [] }
             : row);
+          if (this.mode === 'trash' && this.scope === 'manager' && this.owner && !before) {
+            const subRes = await HttpUtil.get('/panel/api/wallet/sub-resellers/trash');
+            const subList = (subRes && subRes.success && Array.isArray(subRes.obj)) ? subRes.obj : [];
+            const subRows = subList.map(item => {
+              const uname = item.ownerUsername || item.childUsername || item.name || ('#' + (item.ownerUserId || item.childUserId || item.id));
+              const display = (item.ownerNickname && item.ownerNickname !== uname) ? (uname + ' (' + item.ownerNickname + ')') : uname;
+              return {
+                id: item.id,
+                name: display,
+                clientCount: item.clientCount || 0,
+                deletedAt: item.deletedAt ? (item.deletedAt < 1e12 ? item.deletedAt * 1000 : item.deletedAt) : 0,
+                _trashKind: 'sub_reseller',
+              };
+            });
+            if (subRows.length) {
+              rows = [...subRows, ...rows].sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0));
+            }
+          }
+          this.rows = rows;
           this.more = result.more;
           if (this.mode === 'payments') this.paymentsEnabled = result.enabled;
           if (this.mode === 'renewals') this.renewalNotices = result.enabled;
@@ -608,7 +759,17 @@
         await this.resetPage();
       },
       openTrashRestore(row) {
-        if (this.scope === 'manager') return this.writeTrash('restore', row.id);
+        if (this.scope === 'manager') {
+          this.$confirm({
+            title: '{{ i18n "pages.activity.trashRestore" }}' + ': ' + row.name,
+            content: 'Are you sure you want to restore ' + row.name + '?',
+            class: themeSwitcher.currentTheme,
+            okText: '{{ i18n "pages.activity.trashRestore" }}',
+            cancelText: '{{ i18n "cancel" }}',
+            onOk: () => this.writeTrash('restore', row.id, { _trashKind: row._trashKind || '' }),
+          });
+          return;
+        }
         this.trashRestore = { visible: true, id: row.id, name: row.name, quota: '', unit: 'GB', days: '' };
       },
       async submitTrashRestore() {
@@ -622,6 +783,27 @@
         if (this.busy) return;
         this.busy = true;
         try {
+          if (this.scope === 'manager' && (action === 'restore' || action === 'delete') && id && (!this.owner || plan._trashKind === 'sub_reseller')) {
+            const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/trash/' + Number(id) + '/' + action, {});
+            const saved = !!(res && res.success);
+            if (saved) await this.resetPage();
+            return saved;
+          }
+          if (this.scope === 'manager' && action === 'empty') {
+            if (!this.owner) {
+              const res = await HttpUtil.post('/panel/api/wallet/sub-resellers/trash/empty', {});
+              const saved = !!(res && res.success);
+              if (saved) await this.resetPage();
+              return saved;
+            }
+            const [resSub, savedMgr] = await Promise.all([
+              HttpUtil.post('/panel/api/wallet/sub-resellers/trash/empty', {}),
+              panelActivityWrite('trash/manager/empty', { confirm: true }),
+            ]);
+            const saved = !!(savedMgr || (resSub && resSub.success));
+            if (saved) await this.resetPage();
+            return saved;
+          }
           const saved = await panelActivityWrite('trash/' + this.scope + '/' + action, id ? { id, ...plan } : { confirm: true });
           if (saved) await this.resetPage();
           return saved;
@@ -634,6 +816,18 @@
         this.busy = true;
         try {
           await panelActivityWrite('payments/confirm', { id });
+          await this.load();
+          if (!this.rows.length && this.cursors.length > 1) await this.move(false);
+          window.dispatchEvent(new Event('panel-activity-refresh'));
+        } finally {
+          this.busy = false;
+        }
+      },
+      async markPaymentFree(id) {
+        if (this.busy) return;
+        this.busy = true;
+        try {
+          await panelActivityWrite('payments/free', { id });
           await this.load();
           if (!this.rows.length && this.cursors.length > 1) await this.move(false);
           window.dispatchEvent(new Event('panel-activity-refresh'));
@@ -686,6 +880,21 @@
           }
         } finally { this.busy = false; }
       },
+      async loadResellerList() {
+        try {
+          const res = await HttpUtil.get('/panel/api/wallet/sub-resellers');
+          if (res && res.success && Array.isArray(res.obj)) {
+            this.resellerList = res.obj;
+          }
+        } catch (e) {}
+      },
+      async onSelectReseller(val) {
+        this.selectedResellerName = val || '';
+        if (this.mode === 'changes') {
+          this.clientOwner = this.selectedResellerName;
+          await this.resetPage();
+        }
+      },
       async saveApps() {
         this.busy = true;
         if (await panelActivityWrite('apps', { apps: this.apps })) {
@@ -696,6 +905,7 @@
       },
     },
     async mounted() {
+      if (this.showResellerPicker) await this.loadResellerList();
       if (this.mode === 'changes') await this.loadSettings();
       await this.load();
       if (this.mode === 'balancers') {

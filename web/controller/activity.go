@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/mhsanaei/3x-ui/v2/database"
 	"github.com/mhsanaei/3x-ui/v2/database/model"
 	"github.com/mhsanaei/3x-ui/v2/logger"
 	"github.com/mhsanaei/3x-ui/v2/web/service"
@@ -47,8 +48,28 @@ func activityPage(mode string) gin.HandlerFunc {
 				data["trashDaysPerGB"] = profile.DaysPerGB
 			}
 		}
-		html(c, "activity.html", "pages.activity."+mode, data)
+		titleKey := "pages.activity." + mode
+		if mode == "topup-requests" {
+			titleKey = "pages.activity.topupRequests"
+		} else if mode == "reseller-changes" {
+			titleKey = "pages.activity.resellerChanges"
+		} else if c.Query("scope") == "reseller" && mode == "expired" {
+			titleKey = "pages.activity.resellerExpired"
+		} else if c.Query("scope") == "reseller" && mode == "payments" {
+			titleKey = "pages.activity.resellerPayments"
+		}
+		html(c, "activity.html", titleKey, data)
 	}
+}
+
+func requireResellerActivity(c *gin.Context) {
+	user := session.GetLoginUser(c)
+	allowed := user != nil && user.Enable && (canReviewAllTopupRequests(user) || (user.IsReseller && user.AllowResellerActivity))
+	if !allowed {
+		deny(c, http.StatusForbidden, "pages.admins.forbidden", landingPath(c))
+		return
+	}
+	c.Next()
 }
 
 func activityRows[T any](c *gin.Context, rows []T, err error) {
@@ -186,6 +207,43 @@ func registerActivityRoutes(api *gin.RouterGroup) {
 		}
 		jsonMsg(c, "", activityService.DismissNotice(user, input.Kind, input.Through))
 	})
+	g.GET("/thresholds", func(c *gin.Context) {
+		user := session.GetLoginUser(c)
+		targetID := user.Id
+		if raw := strings.TrimSpace(c.Query("userId")); raw != "" && user.IsPanelOwner {
+			if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+				targetID = n
+			}
+		}
+		gb, days := service.GetActivityThresholds(targetID)
+		jsonObj(c, gin.H{"userId": targetID, "lowQuotaGB": gb, "lowValidityDays": days}, nil)
+	})
+	g.POST("/thresholds", func(c *gin.Context) {
+		user := session.GetLoginUser(c)
+		var input struct {
+			UserID          *int    `json:"userId" form:"userId"`
+			LowQuotaGB      float64 `json:"lowQuotaGB" form:"lowQuotaGB"`
+			LowValidityDays int     `json:"lowValidityDays" form:"lowValidityDays"`
+		}
+		if err := c.ShouldBind(&input); err != nil {
+			jsonMsg(c, I18nWeb(c, "somethingWentWrong"), errors.New("invalid activity request"))
+			return
+		}
+		targetID := user.Id
+		if input.UserID != nil && *input.UserID != user.Id {
+			if !user.IsPanelOwner {
+				deny(c, http.StatusForbidden, "pages.admins.ownerOnly", landingPath(c))
+				return
+			}
+			targetID = *input.UserID
+		}
+		if err := service.SetActivityThresholds(targetID, input.LowQuotaGB, input.LowValidityDays); err != nil {
+			jsonMsg(c, err.Error(), err)
+			return
+		}
+		gb, days := service.GetActivityThresholds(targetID)
+		jsonObj(c, gin.H{"userId": targetID, "lowQuotaGB": gb, "lowValidityDays": days}, nil)
+	})
 	registerClientThreshold(g.Group("/lowQuota", requirePerm(model.PermAccessInbounds)), false)
 	registerClientThreshold(g.Group("/lowValidity", requirePerm(model.PermAccessInbounds)), true)
 	registerPaymentReminderRoutes(g.Group("/payments", requirePerm(model.PermAccessInbounds)))
@@ -300,6 +358,7 @@ func registerActivityRoutes(api *gin.RouterGroup) {
 		jsonMsg(c, "", activityService.PurgeChangeEvents(month))
 	})
 	registerSubscriptionAppRoutes(owner)
+	registerTopupActivityRoutes(g)
 }
 
 func parseActivityHistoryFilter(userID int, date string) (service.ActivityHistoryFilter, error) {
@@ -423,6 +482,22 @@ func registerPaymentReminderRoutes(g *gin.RouterGroup) {
 		}
 		pureJsonMsg(c, http.StatusOK, true, I18nWeb(c, "pages.activity.paymentRecorded"))
 	})
+	g.POST("/free", func(c *gin.Context) {
+		var input struct{ ID int64 }
+		if !bindActivity(c, &input) {
+			return
+		}
+		err := activityService.MarkPaymentFree(session.GetLoginUser(c), input.ID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			pureJsonMsg(c, http.StatusOK, false, I18nWeb(c, "pages.activity.paymentUnavailable"))
+			return
+		}
+		if err != nil {
+			jsonMsg(c, "", err)
+			return
+		}
+		pureJsonMsg(c, http.StatusOK, true, I18nWeb(c, "pages.activity.paymentRecorded"))
+	})
 }
 
 func registerTrashRoutes(g *gin.RouterGroup) {
@@ -520,3 +595,317 @@ func registerSubscriptionAppRoutes(g *gin.RouterGroup) {
 		jsonMsg(c, "", err)
 	})
 }
+
+func registerTopupActivityRoutes(g *gin.RouterGroup) {
+	topupEvents := []string{
+		model.WalletLedgerTopup,
+		model.WalletLedgerBatchQueued,
+		model.WalletLedgerBatchActivated,
+		model.WalletLedgerTransferIn,
+		model.WalletLedgerTransferOut,
+		model.WalletLedgerAdjustment,
+	}
+	g.GET("/topups", func(c *gin.Context) {
+		db := database.GetDB()
+		if db == nil {
+			activityRows[struct{}](c, nil, errors.New("database unavailable"))
+			return
+		}
+		if !db.Migrator().HasTable(&model.WalletLedger{}) {
+			jsonObj(c, gin.H{"rows": []any{}, "more": false}, nil)
+			return
+		}
+		user := session.GetLoginUser(c)
+		q := db.Model(&model.WalletLedger{}).Where("event_type IN ?", topupEvents)
+		if !canReviewAllTopupRequests(user) {
+			q = q.Where("owner_user_id = ? OR actor_user_id = ?", user.Id, user.Id)
+		}
+		if before := activityBefore(c); before > 0 {
+			q = q.Where("id < ?", before)
+		}
+		const pageSize = 100
+		var entries []model.WalletLedger
+		if err := q.Order("id DESC").Limit(pageSize + 1).Find(&entries).Error; err != nil {
+			jsonObj(c, nil, err)
+			return
+		}
+		more := len(entries) > pageSize
+		if more {
+			entries = entries[:pageSize]
+		}
+		names := loadUsernamesMap(db)
+		defaultCur := defaultCurrencyForLang(c.GetString("lang"))
+		var curSetting model.Setting
+		if err := db.Where("key = ?", "panelWalletCurrency").First(&curSetting).Error; err == nil {
+			cand := strings.ToUpper(strings.TrimSpace(curSetting.Value))
+			if isSupportedCurrency(cand) {
+				defaultCur = cand
+			}
+		}
+		walletCurrencies := make(map[int]string)
+		if db.Migrator().HasTable(&model.OwnerWallet{}) {
+			var wallets []model.OwnerWallet
+			if err := db.Select("owner_user_id", "currency").Find(&wallets).Error; err == nil {
+				for _, w := range wallets {
+					cur := strings.ToUpper(strings.TrimSpace(w.Currency))
+					if cur != "" {
+						walletCurrencies[w.OwnerUserID] = cur
+					}
+				}
+			}
+		}
+		type topupActivityRow struct {
+			ID           int64  `json:"id"`
+			Owner        string `json:"owner"`
+			Actor        string `json:"actor"`
+			Kind         string `json:"kind"`
+			Amount       int64  `json:"amount"`
+			BalanceAfter int64  `json:"balanceAfter"`
+			Currency     string `json:"currency"`
+			Note         string `json:"note"`
+			At           int64  `json:"at"`
+		}
+		rows := make([]topupActivityRow, 0, len(entries))
+		for _, e := range entries {
+			cur := walletCurrencies[e.OwnerUserID]
+			if cur == "" {
+				cur = defaultCur
+			}
+			actor := names[e.ActorUserID]
+			if actor == "" && e.ActorUserID > 0 {
+				actor = "—"
+			}
+			ownerName := names[e.OwnerUserID]
+			if ownerName == "" {
+				ownerName = "—"
+			}
+			rows = append(rows, topupActivityRow{
+				ID:           e.ID,
+				Owner:        ownerName,
+				Actor:        actor,
+				Kind:         e.EventType,
+				Amount:       e.Amount,
+				BalanceAfter: e.BalanceAfter,
+				Currency:     cur,
+				Note:         e.Note,
+				At:           e.CreatedAt.UnixMilli(),
+			})
+		}
+		jsonObj(c, gin.H{"rows": rows, "more": more}, nil)
+	})
+
+	g.GET("/topup-requests", func(c *gin.Context) {
+		db := database.GetDB()
+		if db == nil {
+			activityRows[struct{}](c, nil, errors.New("database unavailable"))
+			return
+		}
+		if !db.Migrator().HasTable(&model.WalletTopupRequest{}) {
+			jsonObj(c, gin.H{"rows": []any{}, "more": false}, nil)
+			return
+		}
+		user := session.GetLoginUser(c)
+		canReviewAll := canReviewAllTopupRequests(user)
+		q := db.Model(&model.WalletTopupRequest{})
+		if !canReviewAll {
+			if user == nil || !user.IsReseller || !db.Migrator().HasTable(&model.OwnerWallet{}) {
+				jsonObj(c, gin.H{"rows": []any{}, "more": false}, nil)
+				return
+			}
+			var childIDs []int
+			if err := db.Model(&model.OwnerWallet{}).Where("parent_user_id = ?", user.Id).Pluck("owner_user_id", &childIDs).Error; err != nil || len(childIDs) == 0 {
+				jsonObj(c, gin.H{"rows": []any{}, "more": false}, nil)
+				return
+			}
+			q = q.Where("owner_user_id IN ?", childIDs)
+		}
+		if before := activityBefore(c); before > 0 {
+			q = q.Where("id < ?", before)
+		}
+		const pageSize = 100
+		var reqs []model.WalletTopupRequest
+		if err := q.Order("id DESC").Limit(pageSize + 1).Find(&reqs).Error; err != nil {
+			jsonObj(c, nil, err)
+			return
+		}
+		more := len(reqs) > pageSize
+		if more {
+			reqs = reqs[:pageSize]
+		}
+		names := loadUsernamesMap(db)
+		defaultCur := defaultCurrencyForLang(c.GetString("lang"))
+		var curSetting model.Setting
+		if err := db.Where("key = ?", "panelWalletCurrency").First(&curSetting).Error; err == nil {
+			cand := strings.ToUpper(strings.TrimSpace(curSetting.Value))
+			if isSupportedCurrency(cand) {
+				defaultCur = cand
+			}
+		}
+		walletCurrencies := make(map[int]string)
+		if db.Migrator().HasTable(&model.OwnerWallet{}) {
+			var wallets []model.OwnerWallet
+			if err := db.Select("owner_user_id", "currency").Find(&wallets).Error; err == nil {
+				for _, w := range wallets {
+					cur := strings.ToUpper(strings.TrimSpace(w.Currency))
+					if cur != "" {
+						walletCurrencies[w.OwnerUserID] = cur
+					}
+				}
+			}
+		}
+		type topupReqActivityRow struct {
+			ID           int    `json:"id"`
+			Owner        string `json:"owner"`
+			Actor        string `json:"actor"`
+			Kind         string `json:"kind"`
+			Amount       int64  `json:"amount"`
+			DurationDays int    `json:"durationDays"`
+			Currency     string `json:"currency"`
+			TrackingCode string `json:"trackingCode"`
+			Note         string `json:"note"`
+			ReceiptName  string `json:"receiptName"`
+			ReceiptData  string `json:"receiptData"`
+			ApprovedMode string `json:"approvedMode"`
+			IsIncoming   bool   `json:"isIncoming"`
+			At           int64  `json:"at"`
+		}
+		rows := make([]topupReqActivityRow, 0, len(reqs))
+		for _, r := range reqs {
+			cur := walletCurrencies[r.OwnerUserID]
+			if cur == "" {
+				cur = defaultCur
+			}
+			ownerName := names[r.OwnerUserID]
+			if ownerName == "" {
+				ownerName = "—"
+			}
+			actor := names[r.ReviewedBy]
+			if actor == "" && r.ReviewedBy > 0 {
+				actor = "—"
+			}
+			rows = append(rows, topupReqActivityRow{
+				ID:           r.ID,
+				Owner:        ownerName,
+				Actor:        actor,
+				Kind:         r.State,
+				Amount:       r.Amount,
+				DurationDays: r.DurationDays,
+				Currency:     cur,
+				TrackingCode: r.TrackingCode,
+				Note:         r.Note,
+				ReceiptName:  r.ReceiptName,
+				ReceiptData:  r.ReceiptData,
+				ApprovedMode: r.ApprovedMode,
+				IsIncoming:   canReviewAll || r.OwnerUserID != user.Id,
+				At:           r.CreatedAt.UnixMilli(),
+			})
+		}
+		jsonObj(c, gin.H{"rows": rows, "more": more}, nil)
+	})
+
+	g.GET("/reseller-changes", requireResellerActivity, func(c *gin.Context) {
+		db := database.GetDB()
+		if db == nil {
+			activityRows[struct{}](c, nil, errors.New("database unavailable"))
+			return
+		}
+		if !db.Migrator().HasTable(&model.ResellerAuditEvent{}) {
+			jsonObj(c, gin.H{"rows": []any{}, "more": false}, nil)
+			return
+		}
+		user := session.GetLoginUser(c)
+		canViewAll := canReviewAllTopupRequests(user)
+		q := db.Model(&model.ResellerAuditEvent{})
+		if !canViewAll {
+			q = q.Where("actor_user_id = ? OR parent_user_id = ? OR target_user_id = ?", user.Id, user.Id, user.Id)
+		}
+		if before := activityBefore(c); before > 0 {
+			q = q.Where("id < ?", before)
+		}
+		const pageSize = 100
+		var events []model.ResellerAuditEvent
+		if err := q.Order("id DESC").Limit(pageSize + 1).Find(&events).Error; err != nil {
+			jsonObj(c, nil, err)
+			return
+		}
+		more := len(events) > pageSize
+		if more {
+			events = events[:pageSize]
+		}
+		names := loadUsernamesMap(db)
+		type resellerChangeRow struct {
+			ID      int64  `json:"id"`
+			Owner   string `json:"owner"`
+			Actor   string `json:"actor"`
+			Kind    string `json:"kind"`
+			Details string `json:"details"`
+			At      int64  `json:"at"`
+		}
+		rows := make([]resellerChangeRow, 0, len(events))
+		for _, ev := range events {
+			targetName := names[ev.TargetUserID]
+			if targetName == "" {
+				targetName = "—"
+			}
+			actorName := names[ev.ActorUserID]
+			if actorName == "" {
+				actorName = "—"
+			}
+			details := strings.TrimSpace(ev.DetailsJSON)
+			if details == "{}" {
+				details = ""
+			}
+			rows = append(rows, resellerChangeRow{
+				ID:      ev.ID,
+				Owner:   targetName,
+				Actor:   actorName,
+				Kind:    ev.EventType,
+				Details: details,
+				At:      ev.CreatedAt.UnixMilli(),
+			})
+		}
+		jsonObj(c, gin.H{"rows": rows, "more": more}, nil)
+	})
+}
+
+func pendingTopupRequestsNotice(user *model.User) service.ActivityNotice {
+	db := database.GetDB()
+	if db == nil || user == nil || !db.Migrator().HasTable(&model.WalletTopupRequest{}) {
+		return service.ActivityNotice{}
+	}
+	canReviewAll := canReviewAllTopupRequests(user)
+	q := db.Model(&model.WalletTopupRequest{}).Where("state = ?", model.WalletTopupStatePending)
+	if !canReviewAll {
+		if !user.IsReseller || !db.Migrator().HasTable(&model.OwnerWallet{}) {
+			return service.ActivityNotice{}
+		}
+		var childIDs []int
+		if err := db.Model(&model.OwnerWallet{}).Where("parent_user_id = ?", user.Id).Pluck("owner_user_id", &childIDs).Error; err != nil || len(childIDs) == 0 {
+			return service.ActivityNotice{}
+		}
+		q = q.Where("owner_user_id IN ?", childIDs)
+	}
+	var reqs []model.WalletTopupRequest
+	if err := q.Order("id DESC").Limit(50).Find(&reqs).Error; err != nil || len(reqs) == 0 {
+		return service.ActivityNotice{}
+	}
+	var total int64
+	_ = q.Count(&total).Error
+	namesMap := loadUsernamesMap(db)
+	names := make([]string, 0, len(reqs))
+	var through int64
+	for _, r := range reqs {
+		if ms := r.CreatedAt.UnixMilli(); ms > through {
+			through = ms
+		}
+		if n := namesMap[r.OwnerUserID]; n != "" {
+			names = append(names, n)
+		}
+	}
+	return service.ActivityNotice{
+		Count:   total,
+		Names:   names,
+		Through: through,
+	}
+}
+

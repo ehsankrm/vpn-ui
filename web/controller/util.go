@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"net"
 	"net/http"
 	"strings"
@@ -45,8 +46,24 @@ func jsonMsgObj(c *gin.Context, msg string, obj any, err error) {
 	} else {
 		m.Success = false
 		errStr := err.Error()
+		if errors.Is(err, database.ErrInsufficientWalletFunds) {
+			errStr = I18nWeb(c, "pages.wallet.insufficientWalletBalance")
+		} else if errors.Is(err, database.ErrWalletGroupAccessDenied) {
+			errStr = I18nWeb(c, "pages.wallet.groupNotAssignedToPlan")
+		} else if errors.Is(err, service.ErrInsufficientBalance) {
+			localized := I18nWeb(c, "pages.wallet.insufficientTrafficBalance")
+			if idx := strings.Index(errStr, ":"); idx >= 0 {
+				errStr = localized + errStr[idx:]
+			} else {
+				errStr = localized
+			}
+		}
 		if errStr != "" {
-			m.Msg = msg + " (" + errStr + ")"
+			if msg != "" {
+				m.Msg = msg + " (" + errStr + ")"
+			} else {
+				m.Msg = errStr
+			}
 			logger.Warning(msg+" "+I18nWeb(c, "fail")+": ", err)
 		} else if msg != "" {
 			m.Msg = msg
@@ -131,13 +148,46 @@ func html(c *gin.Context, name string, title string, data gin.H) {
 	data["account_telegram_link"] = false
 	data["account_telegram_brand"] = false
 	if user := session.GetLoginUser(c); user != nil {
-		data["two_factor_required"] = isRepresentative(user) && user.TwoFactorRequired
+		data["two_factor_required"] = !user.IsPanelOwner && user.TwoFactorRequired
 		data["account_username"] = user.Username
 		data["account_is_panel_owner"] = user.IsPanelOwner
 		data["account_can_edit_clients"] = user.Can(model.PermEditClient)
 		features := service.TelegramManagerFeatures(database.GetDB(), user)
 		data["account_telegram_link"] = features&service.TelegramFeatureLink != 0
 		data["account_telegram_brand"] = features&(service.TelegramFeatureBrand|service.TelegramFeatureSupport|service.TelegramFeatureIntroduction) != 0
+		if _, hasMgr := data["manager_name"]; !hasMgr {
+			managerName := ""
+			managerIsOwner := false
+			if !user.IsPanelOwner || user.IsReseller {
+				if db := database.GetDB(); db != nil {
+					parentID := 0
+					if db.Migrator().HasTable(&model.OwnerWallet{}) {
+						var w model.OwnerWallet
+						if err := db.Select("parent_user_id").Where("owner_user_id = ?", user.Id).First(&w).Error; err == nil {
+							parentID = w.ParentUserID
+						}
+					}
+					var mgr model.User
+					found := false
+					if parentID > 0 {
+						if err := db.Select("username, is_panel_owner").Where("id = ?", parentID).First(&mgr).Error; err == nil {
+							found = true
+						}
+					}
+					if !found {
+						if err := db.Select("username, is_panel_owner").Where("is_panel_owner = ?", true).Order("id ASC").First(&mgr).Error; err == nil {
+							found = true
+						}
+					}
+					if found {
+						managerName = mgr.Username
+						managerIsOwner = mgr.IsPanelOwner
+					}
+				}
+			}
+			data["manager_name"] = managerName
+			data["manager_is_owner"] = managerIsOwner
+		}
 	}
 	c.HTML(http.StatusOK, name, getContext(data))
 }
@@ -171,7 +221,8 @@ func templatePerms(c *gin.Context) map[string]bool {
 		perms[d.Slug] = user.Can(d.Bit)
 	}
 	perms["accessInboundManagement"] = user.Can(model.PermAccessInbounds) && !isRepresentative(user)
-	perms["checkUpdates"] = !isRepresentative(user)
+	perms["checkUpdates"] = user.IsPanelOwner
+	perms["viewServerResources"] = service.CanViewServerResources(user)
 	perms["superAdmin"] = user.IsSuperAdmin
 	perms["panelOwner"] = user.IsPanelOwner
 	perms["manageAdmins"] = user.CanManageAdmins()
@@ -193,7 +244,41 @@ func templatePerms(c *gin.Context) map[string]bool {
 	perms["freezeClient"] = canFreezeClients(user)
 	perms["clientConnections"] = service.CanUseClientActivity(user)
 	perms["autoRenewClient"] = user.Can(model.PermEditClient) && canResetDuringRenewal(user)
+	perms["accessWallet"] = canAccessWallet(user)
+	perms["manageResellers"] = canAccessResellers(user)
+	perms["adminManageResellers"] = user.Can(model.PermManageResellers)
 	return perms
+}
+
+func canAccessResellers(user *model.User) bool {
+	if user == nil || !user.Enable {
+		return false
+	}
+	if user.Can(model.PermManageResellers) {
+		return true
+	}
+	if user.AllowResellerMenu {
+		return true
+	}
+	db := database.GetDB()
+	if db == nil || !db.Migrator().HasTable(&model.OwnerWallet{}) {
+		return false
+	}
+	var w model.OwnerWallet
+	if err := db.Select("can_create_resellers").Where("owner_user_id = ?", user.Id).First(&w).Error; err != nil {
+		return false
+	}
+	return w.CanCreateResellers
+}
+
+func requireResellersAccess() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !canAccessResellers(session.GetLoginUser(c)) {
+			deny(c, http.StatusForbidden, "pages.admins.forbidden", landingPath(c))
+			return
+		}
+		c.Next()
+	}
 }
 
 // resellerOverviewGrants reports whether this reseller's profile opens the overview
@@ -237,6 +322,20 @@ func templateRepresentativeProfile(c *gin.Context, user *model.User) *model.Rese
 func templateReseller(c *gin.Context) map[string]any {
 	out := map[string]any{"isReseller": false}
 	user := session.GetLoginUser(c)
+	if user == nil {
+		return out
+	}
+	out["allowActivity"] = user.AllowActivity
+	out["allowResellerActivity"] = user.AllowResellerActivity
+	out["allowResellerMenu"] = user.AllowResellerMenu
+	canCreate := false
+	if db := database.GetDB(); db != nil && db.Migrator().HasTable(&model.OwnerWallet{}) {
+		var w model.OwnerWallet
+		if err := db.Select("can_create_resellers").Where("owner_user_id = ?", user.Id).First(&w).Error; err == nil {
+			canCreate = w.CanCreateResellers
+		}
+	}
+	out["canCreateResellers"] = canCreate
 	if !isRepresentative(user) {
 		return out
 	}

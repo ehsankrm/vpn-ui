@@ -117,8 +117,12 @@ type User struct {
 	LowQuotaNoticesDisabled      bool  `json:"-" gorm:"not null;default:false"`
 	LowValidityNoticesDisabled   bool  `json:"-" gorm:"not null;default:false"`
 	RenewalNoticesDisabled       bool  `json:"-" gorm:"not null;default:false"`
+	AllowActivity                bool  `json:"-" gorm:"not null;default:false"`
+	AllowResellerActivity        bool  `json:"-" gorm:"not null;default:false"`
+	AllowResellerMenu            bool  `json:"-" gorm:"column:allow_reseller_menu;not null;default:false"`
 	AllowClientActivity          bool  `json:"-" gorm:"not null;default:false"`
 	AllowFreezeClient            bool  `json:"-" gorm:"not null;default:false"`
+	AllowServerResources         bool  `json:"-" gorm:"not null;default:false"`
 
 	// Per-account TOTP. Replaces the panel-global twoFactorEnable/twoFactorToken
 	// settings pair, which leaked the shared secret to every logged-in user
@@ -127,12 +131,15 @@ type User struct {
 	TwoFactorToken  string `json:"-"`
 	// Set by the representative's manager; enrollment remains personal.
 	TwoFactorRequired bool `json:"twoFactorRequired" gorm:"default:0"`
+	// AllowTrustedDevice lets the panel owner or parent reseller explicitly grant
+	// Trusted Devices access to a reseller or sub-reseller account.
+	AllowTrustedDevice bool `json:"allowTrustedDevice" gorm:"not null;default:0"`
 }
 
-// NeedsTwoFactorEnrollment restricts a representative to account security until
-// they prove possession of their authenticator. Administrator access is unchanged.
+// NeedsTwoFactorEnrollment restricts non-owner accounts with 2FA required to
+// account security until they prove possession of their authenticator.
 func (u *User) NeedsTwoFactorEnrollment() bool {
-	return u != nil && u.IsRepresentativeAccount() && u.TwoFactorRequired && !u.TwoFactorEnable
+	return u != nil && !u.IsPanelOwner && u.TwoFactorRequired && !u.TwoFactorEnable
 }
 
 // InboundAccess grants one admin access to one inbound.
@@ -712,8 +719,11 @@ type Account struct {
 	AutoRenewLimit       int    `json:"autoRenewLimit" gorm:"->;not null;default:0"`
 	AutoRenewCount       int    `json:"autoRenewCount" gorm:"->;not null;default:0"`
 	AutoRenewReservedAt  int64  `json:"autoRenewReservedAt" gorm:"->;not null;default:0"`
-	AutoRenewQuota       *int64 `json:"autoRenewQuota" gorm:"->"`
-	AutoRenewDuration    *int64 `json:"autoRenewDuration" gorm:"->"`
+	AutoRenewQuota        *int64  `json:"autoRenewQuota" gorm:"->"`
+	AutoRenewDuration     *int64  `json:"autoRenewDuration" gorm:"->"`
+	UnpaidCutoffEnabled   bool    `json:"unpaidCutoffEnabled" gorm:"column:unpaid_cutoff_enabled;not null;default:false"`
+	UnpaidCutoffGB        float64 `json:"unpaidCutoffGB" gorm:"column:unpaid_cutoff_gb;not null;default:1"`
+	UnpaidCutoffBaseBytes int64   `json:"-" gorm:"column:unpaid_cutoff_base_bytes;not null;default:0"`
 	// NO gorm default, deliberately. `default:1` makes GORM treat Go's false as
 	// "unset" and write 1 instead, so a DISABLED client migrated to an ENABLED
 	// account. The projection then rendered enable:true over the stored false, the
@@ -802,6 +812,7 @@ type AccountEvent struct {
 	AuditOperation string               `json:"-" gorm:"not null;default:''"`
 	ActorID        int                  `json:"-" gorm:"not null;default:0"`
 	Actor          string               `json:"actor,omitempty" gorm:"-"`
+	PaymentStatus  string               `json:"paymentStatus,omitempty" gorm:"not null;default:''"`
 	Details        *ClientChangeDetails `json:"details,omitempty" gorm:"serializer:json;type:text"`
 }
 

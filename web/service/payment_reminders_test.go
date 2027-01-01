@@ -250,3 +250,78 @@ func TestOnlyTheBillableChangeActorCanSeeAndConfirmPayment(t *testing.T) {
 	}
 	pending(&delegated, 0)
 }
+
+func TestEnforceUnpaidPaymentCutoffs(t *testing.T) {
+	accounts := newAccountsDB(t)
+	db := database.GetDB()
+	activity := ActivityService{}
+	var owner model.User
+	if err := db.Where("is_panel_owner").First(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	owner.PaymentReminders = true
+	if err := activity.SetPaymentReminders(&owner, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.SaveAccountWithoutInbound(map[string]any{"email": "cutoff-client", "enable": true}, owner.Id); err != nil {
+		t.Fatal(err)
+	}
+	// Passing <= 0 should default to 1 GB.
+	if err := ApplyUnpaidCutoff("cutoff-client", true, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	var acct model.Account
+	if err := db.Where("email = ?", "cutoff-client").First(&acct).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !acct.UnpaidCutoffEnabled || acct.UnpaidCutoffGB != DefaultUnpaidCutoffGB {
+		t.Fatalf("unexpected cutoff settings: enabled=%v gb=%v", acct.UnpaidCutoffEnabled, acct.UnpaidCutoffGB)
+	}
+	// Below 1 GB: stays enabled.
+	if err := db.Exec("UPDATE client_traffics SET up=?, down=?, enable=1 WHERE LOWER(TRIM(email))=?", int64(500*1024*1024), 0, "cutoff-client").Error; err != nil {
+		t.Fatal(err)
+	}
+	needRestart, err := EnforceUnpaidPaymentCutoffs()
+	if err != nil || needRestart {
+		t.Fatalf("below threshold should not disable: restart=%v err=%v", needRestart, err)
+	}
+	// At 1 GB with unconfirmed pending payment: disables account and traffic.
+	if err := db.Exec("UPDATE client_traffics SET up=?, down=?, enable=1 WHERE LOWER(TRIM(email))=?", int64(1073741824), 0, "cutoff-client").Error; err != nil {
+		t.Fatal(err)
+	}
+	needRestart, err = EnforceUnpaidPaymentCutoffs()
+	if err != nil || !needRestart {
+		t.Fatalf("at threshold should disable: restart=%v err=%v", needRestart, err)
+	}
+	if err := db.Where("email = ?", "cutoff-client").First(&acct).Error; err != nil {
+		t.Fatal(err)
+	}
+	if acct.Enable {
+		t.Fatal("expected account to be disabled after exceeding unpaid cutoff")
+	}
+	var trafficEnabled bool
+	if err := db.Table("client_traffics").Select("enable").Where("LOWER(TRIM(email))=?", "cutoff-client").Scan(&trafficEnabled).Error; err != nil {
+		t.Fatal(err)
+	}
+	if trafficEnabled {
+		t.Fatal("expected client_traffics to be disabled after exceeding unpaid cutoff")
+	}
+	// Once confirmed paid, re-enabling and crossing usage again should NOT disable.
+	rows, err := activity.PendingPayments(&owner, 0)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("expected 1 pending payment, got %d: %v", len(rows), err)
+	}
+	if err := activity.ConfirmPayment(&owner, rows[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Table("accounts").Where("id = ?", acct.Id).Update("enable", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Table("client_traffics").Where("LOWER(TRIM(email))=?", "cutoff-client").Update("enable", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	needRestart, err = EnforceUnpaidPaymentCutoffs()
+	if err != nil || needRestart {
+		t.Fatalf("confirmed payment should not disable: restart=%v err=%v", needRestart, err)
+	}
+}

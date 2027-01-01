@@ -9,7 +9,7 @@ import (
 func TestBrandingSettingsRoundTripAndDefault(t *testing.T) {
 	newAccountsDB(t)
 	s := &SettingService{}
-	if s.GetBrandName() != "VPN-UI" {
+	if s.GetBrandName() != "ALPHA PANEL" {
 		t.Fatal("a panel without branding must retain the default name")
 	}
 	settings, err := s.GetAllSetting()
@@ -27,7 +27,7 @@ func TestBrandingSettingsRoundTripAndDefault(t *testing.T) {
 		}
 		want := strings.TrimSpace(name)
 		if want == "" {
-			want = "VPN-UI"
+			want = "ALPHA PANEL"
 		}
 		if s.GetBrandName() != want {
 			t.Fatal("displayed brand disagrees with saved setting")
@@ -76,7 +76,7 @@ func TestSettingsSaveRollsBackOnWriteFailure(t *testing.T) {
 	if err := s.UpdateAllSetting(all); err == nil {
 		t.Fatal("expected a database write failure")
 	}
-	if got := s.GetBrandName(); got != "VPN-UI" {
+	if got := s.GetBrandName(); got != "ALPHA PANEL" {
 		t.Fatalf("failed save changed the brand to %q", got)
 	}
 }

@@ -77,8 +77,8 @@ func (a *ServerController) initRouter(g *gin.RouterGroup) {
 	// The in-flight geofile download, so an overview that was reopened mid-transfer
 	// can re-attach instead of looking idle. Read-only, like geofileStatus beside it.
 	g.GET("/geofileProgress", requireOverviewAccess(), a.geofileProgress)
-	g.GET("/checkUpdate", requireNotRepresentative(), a.checkUpdate)
-	g.GET("/updateProgress", requireNotRepresentative(), a.updateProgress)
+	g.GET("/checkUpdate", requirePanelOwner(), a.checkUpdate)
+	g.GET("/updateProgress", requirePanelOwner(), a.updateProgress)
 	// Reports (once) that the panel came back from a self-update. Gated to match
 	// updatePanel: reading it CLEARS it, so an admin without the bit loading the
 	// dashboard first would otherwise consume the notice meant for whoever ran the

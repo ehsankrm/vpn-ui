@@ -7,6 +7,7 @@ type ClientGroup struct {
 	Name         string `json:"name"`
 	PasarGuardID *int   `gorm:"uniqueIndex" json:"pasarGuardId,omitempty"`
 	Disabled     bool   `gorm:"not null;default:0" json:"disabled"`
+	TierID       *int   `gorm:"index" json:"tierId,omitempty"`
 }
 
 type GroupInbound struct {

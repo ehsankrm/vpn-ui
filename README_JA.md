@@ -1,8 +1,8 @@
-# VPN-UI v1.1.2 — 最初の安定版リリース
+# ALPHA PANEL v1.1.2 — 最初の安定版リリース
 
 [English](README.md) | [فارسی](README_FA.md) | [العربية](README_AR.md) | [Español](README_ES.md) | [Bahasa Indonesia](README_ID.md) | [日本語](README_JA.md) | [Português (Brasil)](README_PT_BR.md) | [Русский](README_RU.md) | [Türkçe](README_TR.md) | [Українська](README_UK.md) | [Tiếng Việt](README_VI.md) | [简体中文](README_ZH.md) | [繁體中文](README_ZH_TW.md)
 
-VPN-UI は、マルチプロトコル VPN 管理パネルです。 **v1.1.2 は、このフォークの最初の安定リリースです。** ソース、インストーラー、およびアップデートは、[Sir-MmD/vpn-ui](https://github.com/ehsankrm/vpn-ui) および [3X-UI](https://github.com/Sir-MmD/vpn-ui) に基づいて、[ehsankrm/vpn-ui](https://github.com/MHSanaei/3x-ui) から提供されます。
+ALPHA PANEL は、マルチプロトコル VPN 管理パネルです。 **v1.1.2 は、このフォークの最初の安定リリースです。** ソース、インストーラー、およびアップデートは、[Sir-MmD/vpn-ui](https://github.com/ehsankrm/vpn-ui) および [3X-UI](https://github.com/Sir-MmD/vpn-ui) に基づいて、[ehsankrm/vpn-ui](https://github.com/MHSanaei/3x-ui) から提供されます。
 
 ## 13の言語
 
@@ -152,7 +152,7 @@ cd vpn-ui
 
 ## Telegram 販売ボット
 
-Ubuntu または Debian 向けに、ウォレット付きの VPN-UI 販売・サービス管理用 Telegram ボットを用意しています。新規インストールはローカルデータベースを作成し、Cloudflare のデータは移行しません。[ボットの手順](telegram-bot/README-SALES-BOT.md)。
+Ubuntu または Debian 向けに、ウォレット付きの ALPHA PANEL 販売・サービス管理用 Telegram ボットを用意しています。新規インストールはローカルデータベースを作成し、Cloudflare のデータは移行しません。[ボットの手順](telegram-bot/README-SALES-BOT.md)。
 
 独立した販売ボットの表示言語はペルシア語です。複数パネル、カテゴリ、残量を引き継ぐ更新、任意の移行をサポートします。[API](docs/REPRESENTATIVE-BOT-API.fa.md)・[移行ガイド](docs/BOT-LOCATION-MIGRATION.fa.md)。
 

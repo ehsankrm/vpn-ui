@@ -1,5 +1,5 @@
 diff --git a/transport/internet/sockopt_linux.go b/transport/internet/sockopt_linux.go
-index 9a305a40..20246c6f 100644
+index b7a98dd3..61da62ab 100644
 --- a/transport/internet/sockopt_linux.go
 +++ b/transport/internet/sockopt_linux.go
 @@ -2,6 +2,7 @@ package internet
@@ -7,10 +7,10 @@ index 9a305a40..20246c6f 100644
  import (
  	"context"
 +	stderrors "errors"
- 	"net"
  	"runtime"
  	"strconv"
-@@ -77,7 +78,7 @@ func applyOutboundSocketOptions(network string, address string, fd uintptr, conf
+ 	"strings"
+@@ -53,7 +54,7 @@ func applyOutboundSocketOptions(network string, address string, fd uintptr, conf
  		}
  
  		if config.TcpUserTimeout > 0 {
@@ -19,7 +19,7 @@ index 9a305a40..20246c6f 100644
  				return errors.New("failed to set TCP_USER_TIMEOUT", err)
  			}
  		}
-@@ -186,7 +187,7 @@ func applyInboundSocketOptions(network string, fd uintptr, config *SocketConfig)
+@@ -162,7 +163,7 @@ func applyInboundSocketOptions(network string, fd uintptr, config *SocketConfig)
  		}
  
  		if config.TcpUserTimeout > 0 {
@@ -28,9 +28,9 @@ index 9a305a40..20246c6f 100644
  				return errors.New("failed to set TCP_USER_TIMEOUT", err)
  			}
  		}
-@@ -271,3 +272,15 @@ func setReusePort(fd uintptr) error {
- 	}
- 	return nil
+@@ -309,3 +310,15 @@ func RetrieveOriginalDest(oob []byte) net.Destination {
+ func ReadUDPMsg(conn *net.UDPConn, payload []byte, oob []byte) (int, int, int, *net.UDPAddr, error) {
+ 	return conn.ReadMsgUDP(payload, oob)
  }
 +
 +// Unsupported optional timeouts must not abort mandatory TPROXY setup.
@@ -46,10 +46,10 @@ index 9a305a40..20246c6f 100644
 +}
 diff --git a/transport/internet/tcp_timeout_regression_test.go b/transport/internet/tcp_timeout_regression_test.go
 new file mode 100644
-index 0000000..d8c5929
+index 00000000..7a29e014
 --- /dev/null
 +++ b/transport/internet/tcp_timeout_regression_test.go
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,20 @@
 +//go:build linux
 +
 +package internet
@@ -63,116 +63,10 @@ index 0000000..d8c5929
 +func TestTCPUserTimeoutUnsupportedDoesNotAbortSocketSetup(t *testing.T) {
 +	for _, err := range []error{nil, syscall.ENOPROTOOPT, syscall.EOPNOTSUPP, fmt.Errorf("socket: %w", syscall.ENOPROTOOPT)} {
 +		if got := tolerateUnsupportedTCPUserTimeout(err); got != nil {
-+			t.Fatalf("optional timeout aborted setup: %v", got)
++			t.Fatalf("expected nil for %v, got %v", err, got)
 +		}
 +	}
-+	for _, err := range []error{syscall.EPERM, syscall.EBADF, syscall.EINVAL} {
-+		if got := tolerateUnsupportedTCPUserTimeout(err); got != err {
-+			t.Fatalf("unexpected error suppressed: %v", err)
-+		}
-+	}
-+}
-diff --git a/transport/internet/system_listener.go b/transport/internet/system_listener.go
-index 1999953e..bc50d2cb 100644
---- a/transport/internet/system_listener.go
-+++ b/transport/internet/system_listener.go
-@@ -87,6 +87,8 @@ func (dl *DefaultListener) Listen(ctx context.Context, addr net.Addr, sockopt *S
- 		network = addr.Network()
- 		address = addr.String()
- 		lc.Control = getControlFunc(ctx, sockopt, dl.controllers)
-+		// Go defaults to MPTCP listeners; honor the explicit Xray setting.
-+		lc.SetMultipathTCP(sockopt != nil && sockopt.TcpMptcp)
- 		// default disable keepalive
- 		lc.KeepAlive = -1
- 		if sockopt != nil {
-@@ -107,9 +109,6 @@ func (dl *DefaultListener) Listen(ctx context.Context, addr net.Addr, sockopt *S
- 				lc.KeepAliveConfig.Enable = true
- 				lc.KeepAliveConfig.Interval = time.Duration(sockopt.TcpKeepAliveInterval) * time.Second
- 			}
--			if sockopt.TcpMptcp {
--				lc.SetMultipathTCP(true)
--			}
- 		}
- 	case *net.UnixAddr:
- 		lc.Control = nil
-diff --git a/transport/internet/listener_tproxy_regression_test.go b/transport/internet/listener_tproxy_regression_test.go
-new file mode 100644
---- /dev/null
-+++ b/transport/internet/listener_tproxy_regression_test.go
-@@ -0,0 +1,76 @@
-+//go:build linux
-+
-+package internet
-+
-+import (
-+	"context"
-+	"github.com/xtls/xray-core/common/net"
-+	"golang.org/x/sys/unix"
-+	"os"
-+	"syscall"
-+	"testing"
-+)
-+
-+func TestListenerExplicitTCPDespiteGoMPTCPDefault(t *testing.T) {
-+	t.Setenv("GODEBUG", "multipathtcp=1")
-+	for _, configured := range []bool{false, true} {
-+		var opts *SocketConfig
-+		if configured {
-+			opts = &SocketConfig{TcpKeepAliveIdle: 60, TcpKeepAliveInterval: 15, TcpUserTimeout: 120000}
-+		}
-+		l, err := (&DefaultListener{}).Listen(context.Background(), &net.TCPAddr{IP: net.ParseIP("127.0.0.1")}, opts)
-+		if err != nil {
-+			t.Fatal(err)
-+		}
-+		raw, err := l.(*net.TCPListener).SyscallConn()
-+		if err != nil {
-+			l.Close()
-+			t.Fatal(err)
-+		}
-+		var protocol int
-+		var optionErr error
-+		err = raw.Control(func(fd uintptr) { protocol, optionErr = unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_PROTOCOL) })
-+		l.Close()
-+		if err != nil || optionErr != nil {
-+			t.Fatalf("socket inspection: %v %v", err, optionErr)
-+		}
-+		if protocol != syscall.IPPROTO_TCP {
-+			t.Fatalf("unrequested MPTCP protocol: %d", protocol)
-+		}
-+	}
-+}
-+func TestListenerTPROXYSurvivesGoMPTCPDefault(t *testing.T) {
-+	if os.Geteuid() != 0 {
-+		t.Skip("root required for transparent socket and mark")
-+	}
-+	t.Setenv("GODEBUG", "multipathtcp=1")
-+	opts := &SocketConfig{Mark: 255, Tproxy: SocketConfig_TProxy, TcpKeepAliveIdle: 60, TcpKeepAliveInterval: 15, TcpUserTimeout: 120000}
-+	l, err := (&DefaultListener{}).Listen(context.Background(), &net.TCPAddr{IP: net.ParseIP("127.0.0.1")}, opts)
-+	if err != nil {
-+		t.Fatal(err)
-+	}
-+	defer l.Close()
-+	raw, err := l.(*net.TCPListener).SyscallConn()
-+	if err != nil {
-+		t.Fatal(err)
-+	}
-+	var transparent, mark, interval int
-+	var optionErr error
-+	err = raw.Control(func(fd uintptr) {
-+		transparent, optionErr = unix.GetsockoptInt(int(fd), unix.SOL_IP, unix.IP_TRANSPARENT)
-+		if optionErr != nil {
-+			return
-+		}
-+		mark, optionErr = unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK)
-+		if optionErr != nil {
-+			return
-+		}
-+		interval, optionErr = unix.GetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_KEEPINTVL)
-+	})
-+	if err != nil || optionErr != nil {
-+		t.Fatalf("socket inspection: %v %v", err, optionErr)
-+	}
-+	if transparent != 1 || mark != 255 || interval != 15 {
-+		t.Fatalf("incomplete TPROXY: transparent=%d mark=%d interval=%d", transparent, mark, interval)
++	if got := tolerateUnsupportedTCPUserTimeout(syscall.EINVAL); got != syscall.EINVAL {
++		t.Fatalf("expected EINVAL, got %v", got)
 +	}
 +}

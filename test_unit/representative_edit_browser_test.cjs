@@ -11,7 +11,7 @@ const {chromium}=require('playwright');
   await page.waitForFunction(()=>typeof app!=='undefined'&&Array.isArray(app.resellers)&&app.resellers.length===1);
   await page.evaluate(()=>app.openEdit(app.resellers[0]));
   await page.locator('#reseller-modal .ant-modal').waitFor();
-  if(panelOwner) await page.getByTestId('allow-client-freeze').locator('input').check();
+  assert.equal(await page.getByTestId('allow-client-freeze').count(),0,'obsolete allow-client-freeze checkbox should be removed');
   if(process.env.REPRESENTATIVE_EDIT_KIND==='owner'){
    await page.waitForFunction(()=>resellerModal.availableGroups.length===2);
    await page.locator('#reseller-modal .ant-checkbox-wrapper').filter({hasText:'Additional group'}).locator('input[type=checkbox]').check();
@@ -33,52 +33,19 @@ const {chromium}=require('playwright');
   await page.locator('#reseller-modal .ant-modal-footer button.ant-btn-primary').click();
   const savedResponse=await response;
   const payload=new URLSearchParams(savedResponse.request().postData());
-  assert.equal(payload.get('allowFreezeClient'),panelOwner?'true':null);
   assert.equal(payload.has('inboundIds'),false);assert.equal(payload.has('groupIds'),true);
   const result=await savedResponse.json();
   assert.equal(result.success,true,JSON.stringify({result,errors}));
   await page.waitForFunction(()=>!resellerModal.visible&&app.resellers[0].nickname==='Edited in browser'&&app.resellers[0].twoFactorRequired);
   await page.reload({waitUntil:'networkidle'});
   await page.waitForFunction(()=>Array.isArray(app.resellers)&&app.resellers[0]&&app.resellers[0].nickname==='Edited in browser'&&app.resellers[0].twoFactorRequired);
-  assert.equal(await page.evaluate(()=>app.resellers[0].allowFreezeClient),panelOwner);
   if(process.env.REPRESENTATIVE_EDIT_KIND==='owner'){
    const groups=await page.evaluate(()=>app.allGroups);
    assert.equal(groups.length,2);
-   const originalRole=await page.evaluate(()=>resellerModal.roles[0]);
    await page.evaluate(()=>app.openAdd());
-   await page.waitForFunction(()=>resellerModal.visible&&!resellerModal.rolesLoading);
-   assert.deepEqual(await page.evaluate(()=>resellerModal.reseller.groupIds),groups.map(g=>g.id),'the sole default role must select its groups');
-   await page.evaluate(()=>resellerModal.close());
-   const roles=await page.evaluate(async ids=>{
-    const result=[];
-    for(const [name,allowed] of [['Restricted A',[ids[0]]],['Restricted B',[ids[1]]],['No groups',[]]]){
-     const msg=await HttpUtil.post('/panel/resellers/roles/add',{
-      name,permissions:JSON.stringify({users:{read:{scope:1},create:true,update:{scope:1}}}),
-      limits:'{}',features:'{}',access:JSON.stringify({allowed_group_ids:allowed}),
-     });
-     if(!msg.success)throw Error(JSON.stringify(msg));
-     result.push(msg.obj);
-    }
-    return result;
-   },groups.map(g=>g.id));
-   await page.evaluate(()=>app.openAdd());
-   await page.waitForFunction(()=>resellerModal.visible&&!resellerModal.rolesLoading&&resellerModal.roles.length===4);
-   const choose=async name=>{
-    await page.locator('#reseller-modal .ant-select').click();
-    await page.locator('.ant-select-dropdown:visible .ant-select-dropdown-menu-item').filter({hasText:name}).click();
-   };
-   await choose(roles[0].name);
-   assert.deepEqual(await page.evaluate(()=>resellerModal.reseller.groupIds),[groups[0].id]);
-   assert.equal(await page.locator('#reseller-modal .ant-checkbox-wrapper').filter({hasText:groups[0].name}).locator('input').isChecked(),true);
-   await page.locator('#reseller-modal .ant-checkbox-wrapper').filter({hasText:groups[0].name}).locator('input').uncheck();
-   await choose(roles[1].name);
-   assert.deepEqual(await page.evaluate(()=>resellerModal.reseller.groupIds),[groups[1].id],'switching roles must replace previous defaults');
-   assert.equal(await page.locator('#reseller-modal .ant-checkbox-wrapper').filter({hasText:groups[1].name}).locator('input').isChecked(),true);
-   await choose(roles[2].name);
-   assert.deepEqual(await page.evaluate(()=>resellerModal.reseller.groupIds),[]);
-   await choose(originalRole.name);
-   assert.deepEqual(await page.evaluate(()=>resellerModal.reseller.groupIds),groups.map(g=>g.id));
-   await page.locator('#reseller-modal .ant-checkbox-wrapper').filter({hasText:groups[1].name}).locator('input').uncheck();
+   await page.waitForFunction(()=>resellerModal.visible&&!resellerModal.rolesLoading&&resellerModal.availableGroups.length===2);
+   assert.equal(await page.locator('#reseller-modal .ant-select').count(),0,'role selector must be removed from Add Reseller modal');
+   await page.locator('#reseller-modal .ant-checkbox-wrapper').filter({hasText:groups[0].name}).locator('input').check();
    await page.evaluate(()=>{resellerModal.reseller.username='role-group-defaults';resellerModal.reseller.password='role-group-password'});
    const created=page.waitForResponse(r=>r.url().endsWith('/resellers/add'));
    await page.locator('#reseller-modal .ant-modal-footer button.ant-btn-primary').click();

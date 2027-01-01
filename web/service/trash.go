@@ -66,6 +66,8 @@ type trashSnapshot struct {
 	OwnedInbounds          []trashReference
 	ManagedRepresentatives      []int
 	HandedOverClients           []trashRow
+	HandedOverAccounts          []trashRow
+	TransferTargetUserID        int
 	UnconfirmedInferredAccounts []trashRow
 }
 

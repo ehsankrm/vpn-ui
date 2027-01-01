@@ -31,12 +31,18 @@ func representativeGroupIDs(tx *gorm.DB, id int) ([]int, error) {
 	return ids, err
 }
 func setRepresentativeGroups(tx *gorm.DB, id int, ids []int) error {
+	unique := uniqueGroupIDs(ids)
 	if err := tx.Where("user_id = ?", id).Delete(&model.RepresentativeGroupAccess{}).Error; err != nil {
 		return err
 	}
-	for _, gid := range uniqueGroupIDs(ids) {
+	for _, gid := range unique {
 		if err := tx.Create(&model.RepresentativeGroupAccess{UserID: id, GroupID: gid}).Error; err != nil {
 			return err
+		}
+	}
+	if tx.Migrator().HasTable(&model.OwnerWallet{}) {
+		if raw, err := json.Marshal(unique); err == nil {
+			_ = tx.Model(&model.OwnerWallet{}).Where("owner_user_id = ?", id).Update("allowed_group_ids_json", string(raw)).Error
 		}
 	}
 	return tx.Model(&model.User{}).Where("id = ?", id).Update("group_access", true).Error

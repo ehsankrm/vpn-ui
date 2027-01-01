@@ -1,4 +1,9 @@
 {{ template "page/head_start" .}}
+<style>
+  .admins-table .ant-table-thead > tr > th {
+    text-align: center !important;
+  }
+</style>
 {{ template "page/head_end" .}}
 
 {{ template "page/body_start" .}}
@@ -17,7 +22,7 @@
               </a-card>
 
               <a-card hoverable :bodyStyle="{ padding: 0 }">
-                <a-table :columns="columns" :row-key="r => r.id" :data-source="admins"
+                <a-table class="admins-table" :columns="columns" :row-key="r => r.id" :data-source="admins"
                   :scroll="isMobile ? {} : { x: 700 }" :pagination="false" bordered
                   :locale='{ emptyText: `{{ i18n "noData" }}` }'>
 
@@ -75,6 +80,10 @@
                           <a-icon type="swap"></a-icon>
                           <span>{{ i18n "pages.admins.reassign" }}</span>
                         </a-menu-item>
+                        <a-menu-item v-if="isPanelOwner && !admin.isPanelOwner && !admin.isSuperAdmin && admin.id !== currentAdminId" @click="openConvertReseller(admin)">
+                          <a-icon type="user-switch"></a-icon>
+                          <span>{{ i18n "pages.admins.convertToReseller" }}</span>
+                        </a-menu-item>
                         <a-menu-item :disabled="admin.id === currentAdminId || admin.isPanelOwner" @click="delAdmin(admin)">
                           <span :style="{ color: admin.id === currentAdminId ? undefined : 'var(--error)' }">
                             <a-icon type="delete"></a-icon>
@@ -86,19 +95,176 @@
                   </template>
                 </a-table>
               </a-card>
-              <a-card title="{{ i18n "pages.admins.roles" }}" style="margin-top:16px">
-                <a-button type="primary" icon="plus" @click="openRole()">{{ i18n "create" }}</a-button>
-                <a-table :data-source="roles" :columns="roleColumns" :row-key="r=>r.id" :pagination="false" style="margin-top:12px">
-                  <template slot="rolePermissions" slot-scope="text,role"><a-tag v-for="slug in role.permissions" :key="slug">[[ permLabel(slug) ]]</a-tag></template>
-                  <template slot="roleActions" slot-scope="text,role">
-                    <a-button size="small" :disabled="!canEditRole(role)" @click="openRole(role)">{{ i18n "edit" }}</a-button>
-                    <a-tooltip :title="role.adminCount ? '{{ i18n "pages.admins.roleAssigned" }}' : ''"><a-button size="small" type="danger" :disabled="role.adminCount>0 || !canEditRole(role)" @click="deleteRole(role)">{{ i18n "delete" }}</a-button></a-tooltip>
-                  </template>
-                </a-table>
-              </a-card>
-              <a-modal id="admin-role-modal" v-model="roleModal.visible" title="{{ i18n "pages.admins.roles" }}" @ok="saveRole" :confirm-loading="roleModal.loading" :mask-closable="false">
-                <a-form-item label='{{ i18n "pages.admins.roleName" }}'><a-input v-model.trim="roleModal.name" :max-length="100"></a-input></a-form-item>
-                <a-form-item label='{{ i18n "pages.admins.permissions" }}'><a-checkbox-group v-model="roleModal.permissions" style="width:100%"><a-row><a-col :span="24" v-for="slug in allPermissions" :key="slug"><a-checkbox :value="slug">[[ permLabel(slug) ]]</a-checkbox></a-col></a-row></a-checkbox-group></a-form-item>
+              <a-modal id="convert-reseller-modal"
+                v-model="convertModal.visible"
+                :title="convertModal.title"
+                :width="820"
+                :confirm-loading="convertModal.loading"
+                :mask-closable="false"
+                @ok="submitConvertReseller">
+                <div class="cv-bento-wrap">
+                  <!-- Section 1: Mode, Preview & Account Toggles -->
+                  <div class="cv-bento-card">
+                    <div class="cv-bento-head">
+                      <span class="cv-bento-head-title"><a-icon type="swap" style="color:#3ad3ba;"></a-icon>{{ i18n "pages.admins.convertMode" }}</span>
+                      <a-radio-group v-model="convertModal.mode" size="small" button-style="solid">
+                        <a-radio-button value="quota">GB Quota</a-radio-button>
+                        <a-radio-button value="wallet">Wallet (IRT / USD)</a-radio-button>
+                      </a-radio-group>
+                    </div>
+                    <div v-if="convertModal.previewLoading" style="font-size:12px;opacity:.75;"><a-spin size="small"></a-spin></div>
+                    <div v-else-if="convertModal.preview" style="padding:8px 10px;border-radius:8px;background:rgba(15,23,42,0.55);border:1px solid rgba(58,211,186,0.28);font-size:12px;">
+                      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                        <span>{{ i18n "pages.clients.title" }}: <b>[[ convertModal.preview.clientCount ]]</b></span>
+                        <span>Total: <b dir="ltr" style="color:#3ad3ba;">[[ convertModal.preview.totalAllocatedGiB ]] GiB</b></span>
+                      </div>
+                      <div v-if="convertModal.preview.tierBreakdown && convertModal.preview.tierBreakdown.length" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">
+                        <span v-for="tb in convertModal.preview.tierBreakdown" :key="'cv-tb-' + tb.tierId"
+                          style="display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font-size:11px;border:1px solid rgba(148,163,184,0.3);background:rgba(10,18,34,0.6);">
+                          <span :style="{ width:'7px', height:'7px', borderRadius:'50%', background: tb.colorHex || '#3ad3ba', display:'inline-block' }"></span>
+                          <b>[[ tb.name ]]</b>: <span dir="ltr">[[ tb.gib ]] GiB</span>
+                          <span dir="ltr" style="color:#3ad3ba;">([[ formatPreviewAmount(tb.costMinor, tb.currency || convertModal.currency) ]])</span>
+                        </span>
+                      </div>
+                    </div>
+                    <div class="cv-bento-toggle-bar">
+                      <span class="cv-bento-toggle-item">
+                        <a-switch size="small" v-model="convertModal.twoFactorRequired"></a-switch>
+                        <span>{{ i18n "pages.accountSecurity.requireTwoFactor" }}</span>
+                      </span>
+                      <span class="cv-bento-toggle-item">
+                        <a-switch size="small" v-model="convertModal.allowOverview" @change="c => { if (!c) convertModal.allowOverviewManage = false; }"></a-switch>
+                        <span>{{ i18n "pages.resellers.allowOverview" }}</span>
+                      </span>
+                      <span class="cv-bento-toggle-item">
+                        <a-switch size="small" v-model="convertModal.allowOverviewManage" :disabled="!convertModal.allowOverview"></a-switch>
+                        <span>{{ i18n "pages.resellers.allowOverviewManage" }}</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  <!-- Section 2: Quota / Wallet (left) + Groups (right) -->
+                  <div class="cv-bento-grid-2">
+                    <div class="cv-bento-card" style="display:flex;flex-direction:column;gap:10px;">
+                      <div class="cv-bento-head" style="margin-bottom:2px;">
+                        <span class="cv-bento-head-title"><a-icon type="wallet" style="color:#3ad3ba;"></a-icon>{{ i18n "pages.resellers.totalTraffic" }} / {{ i18n "pages.wallet.amount" }}</span>
+                      </div>
+                      <template v-if="convertModal.mode === 'quota'">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;">
+                          <span>{{ i18n "pages.resellers.unlimited" }}</span>
+                          <a-switch size="small" v-model="convertModal.unlimited"></a-switch>
+                        </div>
+                        <div v-if="!convertModal.unlimited">
+                          <div class="cv-bento-field-label">{{ i18n "pages.resellers.totalTraffic" }} (GiB)</div>
+                          <a-input-number v-model="convertModal.creditGiB" :min="0" :step="10" style="width:100%"></a-input-number>
+                        </div>
+                        <div>
+                          <div class="cv-bento-field-label">{{ i18n "pages.wallet.maxClients" }}</div>
+                          <a-input-number v-model="convertModal.maxClients" :min="0" style="width:100%"></a-input-number>
+                        </div>
+                      </template>
+                      <template v-else>
+                        <div style="display:grid;grid-template-columns:100px 1fr;gap:8px;">
+                          <div>
+                            <div class="cv-bento-field-label">Currency</div>
+                            <a-select v-model="convertModal.currency" style="width:100%">
+                              <a-select-option v-for="cur in convertCurrencies" :key="'cv-cur-' + cur" :value="cur">[[ cur ]]</a-select-option>
+                            </a-select>
+                          </div>
+                          <div>
+                            <div class="cv-bento-field-label">{{ i18n "pages.wallet.amount" }}</div>
+                            <a-input-number v-model="convertModal.walletAmount" :min="0" style="width:100%"></a-input-number>
+                          </div>
+                        </div>
+                        <div v-if="convertModal.walletAmount > 0" style="font-size:11.5px;color:#3ad3ba;margin-top:-4px;" dir="ltr">
+                          [[ formatPreviewAmount(toConvertMinor(convertModal.walletAmount, convertModal.currency), convertModal.currency) ]]
+                        </div>
+                        <div>
+                          <div class="cv-bento-field-label">{{ i18n "pages.wallet.maxClients" }}</div>
+                          <a-input-number v-model="convertModal.maxClients" :min="0" style="width:100%"></a-input-number>
+                        </div>
+                      </template>
+                    </div>
+
+                    <div class="cv-bento-card" style="display:flex;flex-direction:column;">
+                      <div class="cv-bento-head">
+                        <span class="cv-bento-head-title"><a-icon type="folder" style="color:#3ad3ba;"></a-icon>{{ i18n "pages.groups.title" }}</span>
+                        <a-checkbox
+                          :indeterminate="convertModal.groupIds.length > 0 && convertModal.groupIds.length < allGroups.length"
+                          :checked="allGroups.length > 0 && convertModal.groupIds.length === allGroups.length"
+                          @change="e => { convertModal.groupIds = e.target.checked ? allGroups.map(g => g.id) : []; }"
+                          style="margin:0;font-size:11.5px;font-weight:500;">{{ i18n "pages.clients.selectAll" }}</a-checkbox>
+                      </div>
+                      <div class="cv-bento-groups-box">
+                        <a-checkbox-group v-model="convertModal.groupIds" class="cv-bento-groups-grid">
+                          <a-checkbox v-for="g in allGroups" :key="'cv-g-' + g.id" :value="g.id">
+                            <span>[[ g.name ]]</span>
+                          </a-checkbox>
+                        </a-checkbox-group>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Section 3: Permissions (2-column grid) -->
+                  <div class="cv-bento-card">
+                    <div class="cv-bento-head">
+                      <span class="cv-bento-head-title"><a-icon type="lock" style="color:#3ad3ba;"></a-icon>{{ i18n "pages.admins.permissions" }}</span>
+                      <a-checkbox
+                        :checked="convertAllPermsChecked"
+                        :indeterminate="convertSomePermsChecked"
+                        @change="toggleConvertAllPerms"
+                        style="margin:0;font-size:11.5px;font-weight:500;">{{ i18n "pages.clients.selectAll" }}</a-checkbox>
+                    </div>
+                    <div class="cv-bento-perms-grid">
+                      <a-checkbox v-model="convertModal.allowActivity" style="margin:0;">{{ i18n "pages.activity.title" }}</a-checkbox>
+                      <a-checkbox v-model="convertModal.allowClientActivity" style="margin:0;">{{ i18n "pages.activity.clientConnections" }}</a-checkbox>
+                      <a-checkbox v-model="convertModal.allowResellerActivity" style="margin:0;">{{ i18n "pages.activity.resellerAdminActivity" }}</a-checkbox>
+                      <a-checkbox v-model="convertModal.allowResellerMenu" style="margin:0;">{{ i18n "pages.resellers.title" }} &amp; {{ i18n "pages.subReseller.title" }}</a-checkbox>
+                      <a-checkbox v-model="convertModal.canCreateResellers" style="margin:0;">{{ i18n "pages.subReseller.canCreateResellers" }}</a-checkbox>
+                      <a-checkbox v-model="convertModal.allowTrustedDevice" style="margin:0;">{{ i18n "trustedDevice.title" }}</a-checkbox>
+                      <a-checkbox v-model="convertModal.telegramAllowed" style="margin:0;">{{ i18n "pages.settings.TGBotSettings" }}</a-checkbox>
+                      <a-checkbox v-model="convertModal.allowServerResources" style="margin:0;">{{ i18n "pages.resellers.allowServerResources" }}</a-checkbox>
+                    </div>
+                  </div>
+                </div>
+              </a-modal>
+              <a-modal id="delete-admin-modal"
+                :title="'{{ i18n "pages.admins.del" }}: ' + delAdminModal.username"
+                :visible="delAdminModal.visible"
+                :confirm-loading="delAdminModal.confirmLoading"
+                :ok-text="'{{ i18n "delete" }}'"
+                cancel-text='{{ i18n "cancel" }}'
+                :ok-button-props="{ props: { type: 'danger' } }"
+                :class="themeSwitcher.currentTheme"
+                @ok="submitAdminDelete"
+                @cancel="delAdminModal.visible = false">
+                <div v-if="delAdminModal.step === 'transfer'">
+                  <div style="margin-bottom: 10px; font-weight: 500;">
+                    Select the new owner for accounts from <b>[[ delAdminModal.username ]]</b>:
+                  </div>
+                  <a-select
+                    v-model="delAdminModal.transferToUserId"
+                    show-search
+                    option-filter-prop="children"
+                    :loading="delAdminModal.loadingTargets"
+                    placeholder="Select owner / reseller / sub-reseller"
+                    style="width: 100%;"
+                    :dropdown-class-name="themeSwitcher.currentTheme">
+                    <a-select-option v-for="t in delAdminModal.transferTargets" :key="'adel-target-' + t.id" :value="t.id">
+                      [[ t.username ]]<span v-if="t.nickname && t.nickname !== t.username"> ([[ t.nickname ]])</span> — [[ t.role ]]
+                    </a-select-option>
+                  </a-select>
+                </div>
+                <a-radio-group v-else v-model="delAdminModal.mode" :style="{ display: 'flex', flexDirection: 'column', gap: '12px' }">
+                  <a-radio value="keep" :style="{ whiteSpace: 'normal', height: 'auto', lineHeight: '1.4' }">
+                    <span :style="{ fontWeight: 600 }">{{ i18n "pages.resellers.deleteKeep" }}</span>
+                    <div class="bo-muted" :style="{ marginLeft: '24px' }">{{ i18n "pages.resellers.deleteKeepDesc" }}</div>
+                  </a-radio>
+                  <a-radio value="trash" :style="{ whiteSpace: 'normal', height: 'auto', lineHeight: '1.4' }">
+                    <span :style="{ fontWeight: 600, color: 'var(--error)' }">{{ i18n "pages.resellers.deleteCascade" }}</span>
+                    <div class="bo-muted" :style="{ marginLeft: '24px' }">{{ i18n "pages.activity.trashManagerPrompt" }}</div>
+                  </a-radio>
+                </a-radio-group>
               </a-modal>
             </a-col>
           </a-row>
@@ -113,14 +279,13 @@
 
 <script>
   const columns = [
-    { title: '{{ i18n "pages.admins.username" }}', align: 'center', width: 90, scopedSlots: { customRender: 'username' } },
-    { title: '{{ i18n "pages.admins.roleName" }}', scopedSlots:{customRender:'adminRole'}, width:100 },
-    { title: '{{ i18n "pages.admins.nickname" }}', dataIndex: 'nickname', align: 'center', width: 70 },
-    { title: '{{ i18n "status" }}', align: 'center', width: 50, scopedSlots: { customRender: 'enable' } },
-    { title: '{{ i18n "pages.admins.twoFactor" }}', align: 'center', width: 45, scopedSlots: { customRender: 'twoFactor' } },
-    { title: '{{ i18n "pages.groups.title" }}', align: 'center', width: 45, scopedSlots: { customRender: 'groupAccess' } },
-    { title: '{{ i18n "pages.admins.permissions" }}', align: 'left', width: 180, scopedSlots: { customRender: 'permissions' } },
-    { title: '', align: 'center', width: 30, scopedSlots: { customRender: 'action' } },
+    { title: '{{ i18n "pages.admins.username" }}', align: 'center', width: 100, scopedSlots: { customRender: 'username' } },
+    { title: '{{ i18n "pages.admins.nickname" }}', dataIndex: 'nickname', align: 'center', width: 90 },
+    { title: '{{ i18n "status" }}', align: 'center', width: 65, scopedSlots: { customRender: 'enable' } },
+    { title: '{{ i18n "pages.admins.twoFactor" }}', align: 'center', width: 55, scopedSlots: { customRender: 'twoFactor' } },
+    { title: '{{ i18n "pages.groups.title" }}', align: 'center', width: 55, scopedSlots: { customRender: 'groupAccess' } },
+    { title: '{{ i18n "pages.admins.permissions" }}', align: 'center', width: 220, scopedSlots: { customRender: 'permissions' } },
+    { title: '', align: 'center', width: 36, scopedSlots: { customRender: 'action' } },
   ];
 
   const app = new Vue({
@@ -128,6 +293,17 @@
     mixins: [MediaQueryMixin],
     el: '#app',
     data: {
+      delAdminModal: {
+        visible: false,
+        confirmLoading: false,
+        id: 0,
+        username: '',
+        mode: 'keep',
+        step: 'choose',
+        transferToUserId: undefined,
+        transferTargets: [],
+        loadingTargets: false,
+      },
       themeSwitcher,
       pageTitle: '{{ i18n "menu.admins"}}',
       pageClass: '',
@@ -136,11 +312,19 @@
       roles: [],
       isPanelOwner: {{ if .perms.panelOwner }}true{{ else }}false{{ end }},
       roleModal: {visible:false,loading:false,id:0,name:'',permissions:[]},
+      convertCurrencies: ['IRT', 'TRY', 'USD', 'EUR', 'GBP', 'RUB'],
+      convertModal: {
+        visible: false, loading: false, previewLoading: false, preview: null, id: 0, title: '',
+        mode: 'quota', creditGiB: 100, maxClients: 0, groupIds: [],
+        currency: 'IRT', walletAmount: 0,
+        allowOverview: false, allowOverviewManage: false,
+        allowFreezeClient: false, allowClientActivity: false,
+      },
       roleColumns:[
-        {title:'{{ i18n "pages.admins.roleName" }}',dataIndex:'name'},
-        {title:'{{ i18n "pages.admins.permissions" }}',scopedSlots:{customRender:'rolePermissions'}},
-        {title:'{{ i18n "menu.admins" }}',dataIndex:'adminCount'},
-        {title:'',scopedSlots:{customRender:'roleActions'}},
+        {title:'{{ i18n "pages.admins.roleName" }}',dataIndex:'name',align:'center'},
+        {title:'{{ i18n "pages.admins.permissions" }}',align:'center',scopedSlots:{customRender:'rolePermissions'}},
+        {title:'{{ i18n "menu.admins" }}',dataIndex:'adminCount',align:'center'},
+        {title:'',scopedSlots:{customRender:'roleActions'},align:'center'},
       ],
       // Permission slugs come from the server rather than a hard-coded copy, so the
       // UI can never offer a permission this build does not enforce.
@@ -149,7 +333,36 @@
       currentAdminId: {{ .me }},
       columns,
     },
+    computed: {
+      convertPermKeys() {
+        return [
+          'allowActivity',
+          'allowClientActivity',
+          'allowResellerActivity',
+          'allowResellerMenu',
+          'canCreateResellers',
+          'allowTrustedDevice',
+          'telegramAllowed',
+          'allowServerResources',
+        ];
+      },
+      convertAllPermsChecked() {
+        const cm = this.convertModal;
+        return this.convertPermKeys.length > 0 && this.convertPermKeys.every(k => !!cm[k]);
+      },
+      convertSomePermsChecked() {
+        const cm = this.convertModal;
+        const n = this.convertPermKeys.filter(k => !!cm[k]).length;
+        return n > 0 && n < this.convertPermKeys.length;
+      },
+    },
     methods: {
+      toggleConvertAllPerms(e) {
+        const checked = !!(e && e.target && e.target.checked);
+        this.convertPermKeys.forEach(k => {
+          this.$set(this.convertModal, k, checked);
+        });
+      },
       async loadAdmins(showSpin) {
         if (showSpin) this.spinning = true;
         const msg = await HttpUtil.get('/panel/admins/list');
@@ -169,6 +382,134 @@
           const msg=await HttpUtil.post(role.id ? '/panel/admins/roles/update/'+role.id : '/panel/admins/roles/add',{name:role.name,permissions:role.permissions.length ? role.permissions : ['']});
           if (msg && msg.success) {role.visible=false;await Promise.all([this.loadRoles(),this.loadAdmins()]);}
         } finally {role.loading=false;}
+      },
+      convertDecimals(cur) {
+        const c = String(cur || 'IRT').toUpperCase();
+        return (c === 'USD' || c === 'EUR' || c === 'GBP') ? 2 : 0;
+      },
+      toConvertMinor(val, cur) {
+        const dec = this.convertDecimals(cur);
+        const n = Number(val || 0);
+        if (!Number.isFinite(n) || n <= 0) return 0;
+        return Math.round(n * Math.pow(10, dec));
+      },
+      fromConvertMinor(minor, cur) {
+        const dec = this.convertDecimals(cur);
+        const n = Number(minor || 0);
+        if (!Number.isFinite(n)) return 0;
+        return dec > 0 ? Number((n / Math.pow(10, dec)).toFixed(dec)) : Math.trunc(n);
+      },
+      formatPreviewAmount(minor, cur) {
+        const c = String(cur || 'IRT').toUpperCase();
+        const label = c === 'IRT' ? '{{ i18n "pages.wallet.currencyToman" }}' : c;
+        const n = Number(minor || 0);
+        if (this.convertDecimals(c) > 0) {
+          const trimmed = (Math.abs(n) / 100).toFixed(2).replace(/\.?0+$/, '');
+          return (n < 0 ? '-' : '') + (trimmed || '0') + ' ' + label;
+        }
+        return (Math.trunc(n) < 0 ? '-' : '') + String(Math.abs(Math.trunc(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ' ' + label;
+      },
+      async openConvertReseller(admin) {
+        this.convertModal = {
+          visible: true,
+          loading: false,
+          previewLoading: true,
+          preview: null,
+          id: admin.id,
+          title: '{{ i18n "pages.admins.convertToReseller" }}: ' + admin.username,
+          mode: 'quota',
+          creditGiB: 0,
+          maxClients: 0,
+          groupIds: [],
+          currency: 'IRT',
+          walletAmount: 0,
+          twoFactorRequired: false,
+          allowOverview: false,
+          allowOverviewManage: false,
+          canCreateResellers: false,
+          allowTrustedDevice: false,
+          telegramAllowed: false,
+          allowActivity: false,
+          allowResellerActivity: false,
+          allowResellerMenu: false,
+          allowFreezeClient: false,
+          allowClientActivity: false,
+          allowServerResources: false,
+          unlimited: false,
+        };
+        try {
+          const res = await HttpUtil.get('/panel/admins/convert-preview/' + admin.id);
+          if (res && res.success && res.obj) {
+            const p = res.obj;
+            this.convertModal.preview = p;
+            if (Array.isArray(p.supportedCurrencies) && p.supportedCurrencies.length) {
+              this.convertCurrencies = p.supportedCurrencies;
+            }
+            if (Array.isArray(p.groupIds)) {
+              this.convertModal.groupIds = p.groupIds.map(Number);
+            }
+            const cur = p.existingCurrency || p.panelCurrency || 'IRT';
+            this.convertModal.currency = cur;
+            this.convertModal.creditGiB = Number(p.suggestedCreditGiB || 0);
+            this.convertModal.walletAmount = this.fromConvertMinor(p.estimatedWalletAmount || 0, cur);
+          }
+        } finally {
+          this.convertModal.previewLoading = false;
+        }
+      },
+      async submitConvertReseller() {
+        const cm = this.convertModal;
+        if (!cm.id || cm.loading) return;
+        cm.loading = true;
+        try {
+          const bp = (typeof basePath === 'string' && basePath) ? basePath : '/';
+          const url = (bp.endsWith('/') ? bp : bp + '/') + 'panel/admins/convert-to-reseller/' + cm.id;
+          const resp = await fetch(url, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: JSON.stringify({
+              mode: cm.mode,
+              creditGiB: Number(cm.creditGiB) || 0,
+              maxClients: Number(cm.maxClients) || 0,
+              groupIds: Array.isArray(cm.groupIds) ? cm.groupIds.map(Number) : [],
+              currency: cm.currency || 'IRT',
+              walletAmount: this.toConvertMinor(cm.walletAmount, cm.currency),
+              twoFactorRequired: !!cm.twoFactorRequired,
+              allowOverview: !!cm.allowOverview,
+              allowOverviewManage: !!cm.allowOverviewManage,
+              canCreateResellers: !!cm.canCreateResellers,
+              allowTrustedDevice: !!cm.allowTrustedDevice,
+              telegramAllowed: !!cm.telegramAllowed,
+              allowActivity: !!cm.allowActivity,
+              allowResellerActivity: !!cm.allowResellerActivity,
+              allowResellerMenu: !!cm.allowResellerMenu,
+              allowFreezeClient: !!cm.allowFreezeClient,
+              allowClientActivity: !!cm.allowClientActivity,
+              allowServerResources: !!cm.allowServerResources,
+              unlimited: !!cm.unlimited,
+            }),
+          });
+          if (resp.status === 401) {
+            window.location.reload();
+            return;
+          }
+          const msg = await resp.json();
+          if (msg && msg.success) {
+            cm.visible = false;
+            this.$message.success('Converted to reseller');
+            await this.loadAdmins(true);
+          } else if (msg && msg.msg) {
+            this.$message.error(msg.msg);
+          }
+        } catch (err) {
+          this.$message.error((err && err.message) ? err.message : 'Request failed');
+        } finally {
+          cm.loading = false;
+        }
       },
       deleteRole(role) {
         this.$confirm({title:'{{ i18n "pages.admins.roleDeleteConfirm" }}',content:role.name,okText:'{{ i18n "delete" }}',cancelText:'{{ i18n "cancel" }}',onOk:async()=>{
@@ -250,17 +591,90 @@
         });
       },
       delAdmin(admin) {
+        if (this.isPanelOwner) {
+          this.delAdminModal = {
+            visible: true,
+            confirmLoading: false,
+            id: admin.id,
+            username: admin.username,
+            mode: 'keep',
+            step: 'choose',
+            transferToUserId: undefined,
+            transferTargets: [],
+            loadingTargets: false,
+          };
+          return;
+        }
         this.$confirm({
           title: '{{ i18n "pages.admins.del" }}' + ': ' + admin.username,
-          content: this.isPanelOwner ? '{{ i18n "pages.activity.trashManagerPrompt" }}' : '{{ i18n "pages.admins.deleteConfirm" }}',
+          content: '{{ i18n "pages.admins.deleteConfirm" }}',
           class: themeSwitcher.currentTheme,
           okText: '{{ i18n "delete" }}',
           cancelText: '{{ i18n "cancel" }}',
           onOk: async () => {
-            const msg = await HttpUtil.post('/panel/admins/del/' + admin.id, this.isPanelOwner ? { mode: 'trash' } : {});
+            const msg = await HttpUtil.post('/panel/admins/del/' + admin.id, {});
             if (msg && msg.success) await this.loadAdmins();
           },
         });
+      },
+      async loadAdminTransferTargets(excludeId) {
+        this.delAdminModal.loadingTargets = true;
+        try {
+          const msg = await HttpUtil.get('/panel/resellers/transfer-targets?excludeId=' + Number(excludeId || 0));
+          const list = (msg && msg.success && Array.isArray(msg.obj)) ? msg.obj : [];
+          this.delAdminModal.transferTargets = list;
+          if (list.length > 0 && !this.delAdminModal.transferToUserId) {
+            const owner = list.find(t => t.isPanelOwner);
+            this.delAdminModal.transferToUserId = owner ? owner.id : list[0].id;
+          }
+        } finally {
+          this.delAdminModal.loadingTargets = false;
+        }
+      },
+      async submitAdminDelete() {
+        if (this.delAdminModal.mode === 'keep' && this.delAdminModal.step === 'choose') {
+          this.delAdminModal.step = 'transfer';
+          await this.loadAdminTransferTargets(this.delAdminModal.id);
+          return;
+        }
+        if (this.delAdminModal.mode === 'keep' && this.delAdminModal.step === 'transfer') {
+          const targetId = Number(this.delAdminModal.transferToUserId || 0);
+          if (!targetId) {
+            this.$message.warning('Please select a target owner.');
+            return;
+          }
+          const target = this.delAdminModal.transferTargets.find(t => Number(t.id) === targetId);
+          const targetLabel = target
+            ? (target.username + (target.nickname && target.nickname !== target.username ? ' (' + target.nickname + ')' : '') + ' — ' + target.role)
+            : ('#' + targetId);
+          this.$confirm({
+            title: 'Confirm ownership transfer',
+            content: 'Are you sure you want to transfer all accounts from ' + this.delAdminModal.username + ' to ' + targetLabel + '?',
+            class: themeSwitcher.currentTheme,
+            okText: '{{ i18n "confirm" }}',
+            cancelText: '{{ i18n "cancel" }}',
+            onOk: async () => {
+              this.delAdminModal.confirmLoading = true;
+              const msg = await HttpUtil.post('/panel/admins/del/' + this.delAdminModal.id, {
+                mode: 'keep',
+                transferToUserId: targetId,
+              });
+              this.delAdminModal.confirmLoading = false;
+              if (msg && msg.success) {
+                this.delAdminModal.visible = false;
+                await this.loadAdmins();
+              }
+            },
+          });
+          return;
+        }
+        this.delAdminModal.confirmLoading = true;
+        const msg = await HttpUtil.post('/panel/admins/del/' + this.delAdminModal.id, { mode: 'trash' });
+        this.delAdminModal.confirmLoading = false;
+        if (msg && msg.success) {
+          this.delAdminModal.visible = false;
+          await this.loadAdmins();
+        }
       },
     },
     async mounted() {

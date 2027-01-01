@@ -96,7 +96,7 @@ var landingPages = []struct {
 	{model.PermAccessInbounds, "panel/inbounds"},
 	{model.PermAccessGroups, "panel/groups"},
 	{model.PermManageResellers, "panel/resellers"},
-	{model.PermManageNodes, "panel/nodes/"},
+	{model.PermAccessWallet, "panel/wallet"},
 	{model.PermPanelSettings, "panel/settings"},
 	{model.PermXraySettings, "panel/xray"},
 	{model.PermCoreSettings, "panel/core"},
@@ -329,7 +329,7 @@ func authorizePermission(c *gin.Context, perm model.Permission) bool {
 }
 
 func canFreezeClients(user *model.User) bool {
-	return user != nil && user.Enable && (user.IsPanelOwner || user.IsSuperAdmin || user.AllowFreezeClient)
+	return user != nil && user.Enable
 }
 
 // requireSuperAdmin gates the escalation-class routes that no permission bit can

@@ -151,11 +151,19 @@ func TestDailyMonthlyYearlyLimitsAndDefaultAllocation(t *testing.T) {
 		t.Fatalf("expected unsuspended after raising DailyLimitBytes, got suspended=%v err=%v", suspended, err)
 	}
 
-	// 5. Day boundary rollover (00:01 next day in Asia/Tehran) resets daily usage to 0 while keeping monthly/yearly.
-	nextDay := time.Date(baseTime.Year(), baseTime.Month(), baseTime.Day()+1, 0, 1, 0, 0, loc).Unix()
-	dUsed, mUsed, yUsed, err := GetQuotaPeriodUsageTx(db2, qt.Id, nextDay)
-	if err != nil || dUsed != 0 || mUsed != 2*giB || yUsed != 2*giB {
-		t.Fatalf("unexpected next-day period usage: d=%d m=%d y=%d err=%v", dUsed, mUsed, yUsed, err)
+	// 5. Day boundary rollover (00:01 next day in Asia/Tehran) resets daily usage to 0 while keeping monthly/yearly unless month/year also rolled over.
+	nextDayTime := time.Date(baseTime.Year(), baseTime.Month(), baseTime.Day()+1, 0, 1, 0, 0, loc)
+	wantMonthAtNextDay := 2 * giB
+	if nextDayTime.Month() != baseTime.Month() || nextDayTime.Year() != baseTime.Year() {
+		wantMonthAtNextDay = 0
+	}
+	wantYearAtNextDay := 2 * giB
+	if nextDayTime.Year() != baseTime.Year() {
+		wantYearAtNextDay = 0
+	}
+	dUsed, mUsed, yUsed, err := GetQuotaPeriodUsageTx(db2, qt.Id, nextDayTime.Unix())
+	if err != nil || dUsed != 0 || mUsed != wantMonthAtNextDay || yUsed != wantYearAtNextDay {
+		t.Fatalf("unexpected next-day period usage: d=%d m=%d y=%d wantM=%d wantY=%d err=%v", dUsed, mUsed, yUsed, wantMonthAtNextDay, wantYearAtNextDay, err)
 	}
 
 	// 6. Month boundary rollover resets monthly usage; Year boundary resets yearly usage.

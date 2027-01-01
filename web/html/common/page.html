@@ -63,7 +63,7 @@
       }
     }
   </style>
-  <title>{{ or .brand_name "VPN-UI" }} – {{ .host }} – {{ i18n .title}}</title>
+  <title>{{ or .brand_name "ALPHA PANEL" }} – {{ .host }} – {{ i18n .title}}</title>
 {{ end }}
 
 {{ define "page/head_end" }}
@@ -74,7 +74,7 @@
 <body>
   <div id="message"></div>
   <script>
-	const PANEL_BRAND = {{ or .brand_name "VPN-UI" }};
+	const PANEL_BRAND = {{ or .brand_name "ALPHA PANEL" }};
     // The caller's own reseller limits, if they are one. Injected with the page
     // rather than fetched, because the client form has to know BEFORE first
     // paint whether to render an expiry field at all: an XHR would flash a
@@ -179,13 +179,207 @@
   <div class="bo-main">
     <header class="bo-topbar">
       <div class="bo-topbar-inner">
-        <div class="bo-topbar-left">
+        <div class="bo-topbar-left" style="display:flex;align-items:center;gap:8px;min-width:0;">
           {{ if .me }}<button hidden type="button" class="ant-btn panel-lock-button" id="panel-lock-now" title='{{ i18n "trustedDevice.lock" }}' aria-label='{{ i18n "trustedDevice.lock" }}'><a-icon type="lock" aria-hidden="true"></a-icon></button>{{ end }}
-          <h1 class="bo-topbar-title" v-text="pageTitle"></h1>
+          {{ if and .me .account_username }}
+          <span class="bo-account-pill" style="display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;background:var(--surface,rgba(255,255,255,0.06));border:1px solid var(--border,rgba(255,255,255,0.12));color:var(--text,#eef3f9);max-width:100%;overflow:hidden;white-space:nowrap;">
+            <a-icon type="user" style="color:var(--ok,#3ad3ba);font-size:12px;"></a-icon>
+            <strong style="font-weight:600;">{{ .account_username }}</strong>
+            {{ if .manager_name }}
+            <span style="opacity:0.45;">|</span>
+            <span style="color:var(--text-2,#9db0ca);overflow:hidden;text-overflow:ellipsis;">{{ if .manager_is_owner }}{{ i18n "pages.admins.owner" }}{{ else }}{{ i18n "pages.resellers.title" }}{{ end }}: <b style="color:var(--text,#eef3f9);font-weight:600;">{{ .manager_name }}</b></span>
+            {{ end }}
+          </span>
+          {{ end }}
         </div>
         {{ if .me }}<panel-activity></panel-activity>{{ end }}
       </div>
+      {{ if and .me (or .perms.panelOwner .perms.viewResellerActivity .reseller.allowResellerActivity) }}
+      <div class="bo-admin-activity-wrap">
+        <div class="bo-topbar-inner bo-admin-activity-inner">
+          <span id="admin-activity-thresholds-pill" style="font-size:11.5px;color:var(--text-2,#9db0ca);"></span>
+          <a id="admin-activity-topup-badge" class="panel-activity-badge panel-activity-badge--topup-requests" style="display:none;text-decoration:none;" href="{{ .base_path }}panel/activity/topup-requests">
+            {{ i18n "pages.activity.topupRequests" }} <b id="admin-activity-topup-count">0</b>
+          </a>
+          <a-dropdown :trigger="['click']" overlay-class-name="panel-activity-dropdown">
+            <a-button class="panel-activity-trigger" size="small" icon="audit">{{ i18n "pages.activity.resellerAdminActivity" }}</a-button>
+            <a-menu slot="overlay">
+              <a-menu-item key="ar-logins"><a href="{{ .base_path }}panel/activity/logins">{{ i18n "pages.activity.logins" }}</a></a-menu-item>
+              <a-menu-item key="ar-payments"><a href="{{ .base_path }}panel/activity/payments?scope=reseller">{{ i18n "pages.activity.resellerPayments" }}</a></a-menu-item>
+              <a-menu-item key="ar-expired"><a href="{{ .base_path }}panel/activity/expired?scope=reseller">{{ i18n "pages.activity.resellerExpired" }}</a></a-menu-item>
+              <a-menu-item key="ar-topups"><a href="{{ .base_path }}panel/activity/topups">{{ i18n "pages.activity.topups" }}</a></a-menu-item>
+              <a-menu-item key="ar-topupRequests"><a href="{{ .base_path }}panel/activity/topup-requests">{{ i18n "pages.activity.topupRequests" }}</a></a-menu-item>
+              <a-menu-item key="ar-lowQuota"><a href="{{ .base_path }}panel/activity/lowQuota?scope=reseller">{{ i18n "pages.activity.lowQuota" }}</a></a-menu-item>
+              <a-menu-item key="ar-lowValidity"><a href="{{ .base_path }}panel/activity/lowValidity?scope=reseller">{{ i18n "pages.activity.lowValidity" }}</a></a-menu-item>
+              <a-menu-item key="ar-renewals"><a href="{{ .base_path }}panel/activity/renewals?scope=reseller">{{ i18n "pages.activity.renewals" }}</a></a-menu-item>
+              <a-menu-item key="ar-clientConnections"><a href="{{ .base_path }}panel/activity/clientConnections?scope=reseller">{{ i18n "pages.activity.resellerClientConnections" }}</a></a-menu-item>
+              {{ if or .perms.panelOwner .perms.viewResellerActivity .reseller.allowResellerActivity }}
+              <a-menu-item key="ar-trash"><a href="{{ .base_path }}panel/activity/trash?scope=manager">{{ i18n "pages.activity.trash" }}</a></a-menu-item>
+              {{ end }}
+              <a-menu-item key="ar-resellerChanges"><a href="{{ .base_path }}panel/activity/reseller-changes">{{ i18n "pages.activity.resellerChanges" }}</a></a-menu-item>
+              <a-menu-item key="ar-changes"><a href="{{ .base_path }}panel/activity/changes?scope=reseller">{{ i18n "pages.activity.changes" }}</a></a-menu-item>
+              <a-menu-divider></a-menu-divider>
+              <a-menu-item key="ar-thresholds">
+                <a href="javascript:void(0)" role="button" onclick="window.promptAdminActivityThresholds && window.promptAdminActivityThresholds(); return false;">{{ i18n "pages.activity.configureThresholds" }}</a>
+              </a-menu-item>
+            </a-menu>
+          </a-dropdown>
+        </div>
+      </div>
+      <div id="admin-thresholds-modal" hidden style="position:fixed;inset:0;z-index:2100;display:none;align-items:center;justify-content:center;background:rgba(4,10,22,0.68);backdrop-filter:blur(2px);padding:16px;">
+        <div role="dialog" aria-modal="true" aria-labelledby="admin-thresholds-title" style="width:100%;max-width:360px;background:var(--surface,#151f31);border:1px solid var(--border,#2c3950);border-radius:14px;padding:18px;box-shadow:0 18px 48px rgba(0,0,0,0.45);color:var(--text,#eef3f9);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--border,#2c3950);">
+            <strong id="admin-thresholds-title" style="font-size:14.5px;">{{ i18n "pages.activity.configureThresholds" }}</strong>
+            <button type="button" id="admin-thresholds-close" aria-label="Close" style="background:transparent;border:none;color:var(--text-2,#9db0ca);font-size:18px;line-height:1;cursor:pointer;padding:2px 6px;">×</button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--text-2,#9db0ca);">
+              <span>{{ i18n "pages.activity.lowQuotaThresholdGb" }}</span>
+              <input id="admin-thresholds-gb" type="number" min="0.1" max="10000" step="0.1" style="width:100%;height:34px;padding:0 10px;border-radius:8px;border:1px solid var(--border,#2c3950);background:var(--surface-2,#0d1526);color:var(--text,#eef3f9);font-size:13px;">
+            </label>
+            <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--text-2,#9db0ca);">
+              <span>{{ i18n "pages.activity.expiringWithinDays" }}</span>
+              <input id="admin-thresholds-days" type="number" min="1" max="365" step="1" style="width:100%;height:34px;padding:0 10px;border-radius:8px;border:1px solid var(--border,#2c3950);background:var(--surface-2,#0d1526);color:var(--text,#eef3f9);font-size:13px;">
+            </label>
+            <div id="admin-thresholds-err" hidden style="font-size:12px;color:#fb7185;background:rgba(244,63,94,0.12);border:1px solid rgba(244,63,94,0.35);border-radius:8px;padding:6px 9px;"></div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+              <button type="button" id="admin-thresholds-cancel" class="ant-btn" style="border-radius:8px;">{{ i18n "close" }}</button>
+              <button type="button" id="admin-thresholds-save" class="ant-btn ant-btn-primary" style="border-radius:8px;">{{ i18n "save" }}</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <script>
+        (function() {
+          const modal = document.getElementById('admin-thresholds-modal');
+          const gbInput = document.getElementById('admin-thresholds-gb');
+          const daysInput = document.getElementById('admin-thresholds-days');
+          const errBox = document.getElementById('admin-thresholds-err');
+          const saveBtn = document.getElementById('admin-thresholds-save');
+          const closeBtn = document.getElementById('admin-thresholds-close');
+          const cancelBtn = document.getElementById('admin-thresholds-cancel');
+          const closeModal = () => {
+            if (!modal) return;
+            modal.hidden = true;
+            modal.style.display = 'none';
+            if (errBox) { errBox.hidden = true; errBox.textContent = ''; }
+          };
+          const showErr = (msg) => {
+            if (errBox) { errBox.textContent = msg; errBox.hidden = false; }
+          };
+          if (modal) {
+            modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+          }
+          if (closeBtn) closeBtn.addEventListener('click', closeModal);
+          if (cancelBtn) cancelBtn.addEventListener('click', closeModal);
+          document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && modal && !modal.hidden) closeModal(); });
+          const thresholdUserId = {{ if .perms.panelOwner }}0{{ else }}null{{ end }};
+          const thresholdQuery = thresholdUserId === 0 ? '?userId=0' : '';
+          const updateMenuLabelNumbers = (gb, d) => {
+            const quotaLinks = document.querySelectorAll('a[href*="/panel/activity/lowQuota?scope=reseller"]');
+            quotaLinks.forEach((el) => {
+              const tpl = el.dataset.origLabel || (el.dataset.origLabel = el.textContent || '');
+              let txt = tpl.replace(/\b1(?:\.0+)?\b/, String(gb)).replace('۱', String(gb));
+              el.textContent = txt;
+            });
+            const validLinks = document.querySelectorAll('a[href*="/panel/activity/lowValidity?scope=reseller"]');
+            validLinks.forEach((el) => {
+              const tpl = el.dataset.origLabel || (el.dataset.origLabel = el.textContent || '');
+              let txt = tpl.replace(/\b1\s+days?\b/i, d + (Number(d) === 1 ? ' day' : ' days'));
+              if (txt === tpl) {
+                txt = tpl.replace(/\b1\b/, String(d)).replace('۱', String(d));
+              }
+              el.textContent = txt;
+            });
+          };
+          let lastThresholdGB = 1;
+          let lastThresholdDays = 1;
+          const applyThresholds = (gb, d) => {
+            lastThresholdGB = gb;
+            lastThresholdDays = d;
+            const pill = document.getElementById('admin-activity-thresholds-pill');
+            if (pill) pill.textContent = '< ' + gb + ' GB · ≤ ' + d + 'd';
+            updateMenuLabelNumbers(gb, d);
+          };
+          document.addEventListener('click', (e) => {
+            if (e.target && e.target.closest && e.target.closest('.bo-admin-activity-inner .panel-activity-trigger')) {
+              setTimeout(() => updateMenuLabelNumbers(lastThresholdGB, lastThresholdDays), 0);
+              setTimeout(() => updateMenuLabelNumbers(lastThresholdGB, lastThresholdDays), 60);
+            }
+          });
+          if (saveBtn) {
+            saveBtn.addEventListener('click', async () => {
+              if (errBox) { errBox.hidden = true; errBox.textContent = ''; }
+              const lowQuotaGB = parseFloat(gbInput ? gbInput.value : '');
+              const lowValidityDays = parseInt(daysInput ? daysInput.value : '', 10);
+              if (!Number.isFinite(lowQuotaGB) || lowQuotaGB < 0.1 || lowQuotaGB > 10000 || !Number.isFinite(lowValidityDays) || lowValidityDays < 1 || lowValidityDays > 365) {
+                showErr('{{ i18n "pages.activity.thresholdsInvalidValues" }}');
+                return;
+              }
+              saveBtn.disabled = true;
+              try {
+                const payload = thresholdUserId === 0 ? { userId: 0, lowQuotaGB, lowValidityDays } : { lowQuotaGB, lowValidityDays };
+                const resp = await fetch('{{ .base_path }}panel/api/activity/thresholds', {
+                  method: 'POST',
+                  credentials: 'same-origin',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(payload),
+                });
+                const data = await resp.json().catch(() => null);
+                if (!resp.ok || !data || !data.success) {
+                  showErr((data && data.msg) || '{{ i18n "pages.activity.thresholdsSaveFailed" }}');
+                  return;
+                }
+                applyThresholds(lowQuotaGB, lowValidityDays);
+                window.dispatchEvent(new Event('panel-activity-refresh'));
+                if (window.antd && antd.message) antd.message.success('{{ i18n "pages.activity.thresholdsSaved" }}');
+                closeModal();
+              } catch (e) {
+                showErr('{{ i18n "pages.activity.thresholdsNetworkError" }}');
+              } finally {
+                saveBtn.disabled = false;
+              }
+            });
+          }
+          const refreshPill = async () => {
+            try {
+              const resp = await fetch('{{ .base_path }}panel/api/activity/thresholds' + thresholdQuery, { credentials: 'same-origin' });
+              const data = await resp.json().catch(() => null);
+              if (data && data.success && data.obj) {
+                const gb = data.obj.lowQuotaGB || 1;
+                const d = data.obj.lowValidityDays || 1;
+                applyThresholds(gb, d);
+              }
+            } catch (e) {}
+          };
+          if (document.getElementById('admin-activity-thresholds-pill')) refreshPill();
+          window.promptAdminActivityThresholds = async function() {
+            if (!modal) return;
+            if (modal.parentNode !== document.body) {
+              document.body.appendChild(modal);
+            }
+            if (errBox) { errBox.hidden = true; errBox.textContent = ''; }
+            modal.hidden = false;
+            modal.style.display = 'flex';
+            try {
+              const resp = await fetch('{{ .base_path }}panel/api/activity/thresholds' + thresholdQuery, { credentials: 'same-origin' });
+              const cur = await resp.json().catch(() => null);
+              if (gbInput) gbInput.value = String((cur && cur.obj && cur.obj.lowQuotaGB) || 1);
+              if (daysInput) daysInput.value = String((cur && cur.obj && cur.obj.lowValidityDays) || 1);
+            } catch (e) {
+              if (gbInput && !gbInput.value) gbInput.value = '1';
+              if (daysInput && !daysInput.value) daysInput.value = '1';
+            }
+          };
+        })();
+      </script>
+      {{ end }}
     </header>
+    <div class="bo-page-title-row" v-if="pageTitle">
+      <div class="bo-topbar-inner bo-page-title-inner">
+        <h1 class="bo-topbar-title" v-text="pageTitle"></h1>
+      </div>
+    </div>
     <main class="bo-content">
 {{ end }}
 
