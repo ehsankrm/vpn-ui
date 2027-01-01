@@ -513,6 +513,56 @@ func resolveTiersFromGroupIDsTx(tx *gorm.DB, groupIDs []int) (tiers []model.Grou
 	return resolveTiersFromGroupIDsForOwnerTx(tx, 0, groupIDs)
 }
 
+func groupTierIDsFromResellerPricesTx(tx *gorm.DB, ownerUserID int, groupIDs []int) []int {
+	if tx == nil || ownerUserID <= 0 || len(groupIDs) == 0 || !tx.Migrator().HasTable(&model.ResellerTierPrice{}) {
+		return nil
+	}
+	wantGroup := make(map[int]bool, len(groupIDs))
+	for _, gid := range groupIDs {
+		if gid > 0 {
+			wantGroup[gid] = true
+		}
+	}
+	// Prefer parent reseller's mapping first (for sub-resellers), then the owner's own mapping.
+	candidateResellers := []int{}
+	if tx.Migrator().HasTable(&model.OwnerWallet{}) {
+		var ow model.OwnerWallet
+		if err := tx.Select("parent_user_id").Where("owner_user_id = ?", ownerUserID).First(&ow).Error; err == nil && ow.ParentUserID > 0 {
+			candidateResellers = append(candidateResellers, ow.ParentUserID)
+		}
+	}
+	candidateResellers = append(candidateResellers, ownerUserID)
+	seen := map[int]bool{}
+	var out []int
+	for _, rid := range candidateResellers {
+		var rows []model.ResellerTierPrice
+		if err := tx.Select("tier_id, group_ids_json").Where("reseller_user_id = ?", rid).Find(&rows).Error; err != nil {
+			continue
+		}
+		for _, r := range rows {
+			if r.TierID <= 0 || seen[r.TierID] {
+				continue
+			}
+			raw := strings.TrimSpace(r.GroupIDsJSON)
+			if raw == "" || raw == "[]" {
+				continue
+			}
+			var gids []int
+			if json.Unmarshal([]byte(raw), &gids) != nil {
+				continue
+			}
+			for _, gid := range gids {
+				if wantGroup[gid] {
+					seen[r.TierID] = true
+					out = append(out, r.TierID)
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
 func resolveTiersFromGroupIDsForOwnerTx(tx *gorm.DB, ownerUserID int, groupIDs []int) (tiers []model.GroupTier, priceMap map[int]int64, maxPrice int64, primaryTierID int, effDown int64, effUp int64, err error) {
 	if len(groupIDs) == 0 {
 		return nil, map[int]int64{}, 0, 0, 0, 0, ErrWalletInvalidInput
@@ -527,6 +577,14 @@ func resolveTiersFromGroupIDsForOwnerTx(tx *gorm.DB, ownerUserID int, groupIDs [
 		if g.TierID != nil && *g.TierID > 0 && !tierIDSet[*g.TierID] {
 			tierIDSet[*g.TierID] = true
 			tierIDs = append(tierIDs, *g.TierID)
+		}
+	}
+	if len(tierIDs) == 0 && ownerUserID > 0 {
+		for _, tid := range groupTierIDsFromResellerPricesTx(tx, ownerUserID, groupIDs) {
+			if !tierIDSet[tid] {
+				tierIDSet[tid] = true
+				tierIDs = append(tierIDs, tid)
+			}
 		}
 	}
 	priceMap = map[int]int64{}

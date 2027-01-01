@@ -82,6 +82,9 @@ func HoldOrUpdateAccountGroupsTx(
 	if err != nil {
 		return nil, err
 	}
+	if !tiered && len(groupTierIDsFromResellerPricesTx(tx, ownerUserID, groupIDs)) > 0 {
+		tiered = true
+	}
 	if !tiered {
 		// If account previously had an active hold and moved entirely off tiered groups, release it.
 		var existing model.WalletAccountHold
