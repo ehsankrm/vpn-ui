@@ -198,7 +198,7 @@ func enrichClientGroupTiers(user *model.User, rows []service.GroupView) {
 			return ids
 		}
 		var ownRows []model.ResellerTierPrice
-		if err := db.Select("tier_id, group_ids_json").Where("reseller_user_id = ?", user.Id).Find(&ownRows).Error; err == nil {
+		if err := db.Select("tier_id, group_ids_json").Where("reseller_user_id = ?", user.Id).Order("updated_at DESC, id DESC").Find(&ownRows).Error; err == nil {
 			for _, sr := range ownRows {
 				for _, gid := range parseIDs(sr.GroupIDsJSON) {
 					if gid > 0 {
@@ -209,7 +209,7 @@ func enrichClientGroupTiers(user *model.User, rows []service.GroupView) {
 		}
 		if parentUserID > 0 {
 			var pRows []model.ResellerTierPrice
-			if err := db.Select("tier_id, group_ids_json").Where("reseller_user_id = ?", parentUserID).Find(&pRows).Error; err == nil {
+			if err := db.Select("tier_id, group_ids_json").Where("reseller_user_id = ?", parentUserID).Order("updated_at DESC, id DESC").Find(&pRows).Error; err == nil {
 				for _, pr := range pRows {
 					for _, gid := range parseIDs(pr.GroupIDsJSON) {
 						if gid > 0 {
@@ -223,32 +223,38 @@ func enrichClientGroupTiers(user *model.User, rows []service.GroupView) {
 
 	for i := range rows {
 		rows[i].WalletEnforced = walletEnforced
-		seen := map[int]bool{}
-		addBadge := func(tid int) {
-			if seen[tid] {
-				return
-			}
+		addSingleBadge := func(tid int) bool {
 			if b, ok := tierByID[tid]; ok {
-				seen[tid] = true
-				rows[i].Tiers = append(rows[i].Tiers, b)
+				rows[i].Tiers = []service.GroupTierBadge{b}
+				return true
 			}
+			return false
 		}
 		if isPanelOwner {
 			if rows[i].TierID != nil && *rows[i].TierID > 0 {
-				addBadge(*rows[i].TierID)
+				addSingleBadge(*rows[i].TierID)
 			}
 			continue
 		}
-		if tids := ownGroupTiers[rows[i].ID]; len(tids) > 0 {
-			for _, tid := range tids {
-				addBadge(tid)
+		// Strictly show a single tier per group: owner override (most recent first),
+		// then parent override (most recent first), then global ClientGroup.TierID.
+		matched := false
+		for _, tid := range ownGroupTiers[rows[i].ID] {
+			if addSingleBadge(tid) {
+				matched = true
+				break
 			}
-		} else if tids := parentGroupTiers[rows[i].ID]; len(tids) > 0 {
-			for _, tid := range tids {
-				addBadge(tid)
+		}
+		if !matched {
+			for _, tid := range parentGroupTiers[rows[i].ID] {
+				if addSingleBadge(tid) {
+					matched = true
+					break
+				}
 			}
-		} else if rows[i].TierID != nil && *rows[i].TierID > 0 {
-			addBadge(*rows[i].TierID)
+		}
+		if !matched && rows[i].TierID != nil && *rows[i].TierID > 0 {
+			addSingleBadge(*rows[i].TierID)
 		}
 	}
 }

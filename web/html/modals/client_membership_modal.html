@@ -316,10 +316,10 @@
         <a-checkbox-group v-model="clientMembershipModal.selectedGroups" @change="() => clientMembershipModal.changeGroups()" :style="{ width: '100%' }">
           <div class="bo-cf-ib" v-for="group in clientMembershipModal.groups" :key="group.id"
             :class="{ on: clientMembershipModal.selectedGroups.includes(group.id) }"
-            :style="Object.assign({ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }, clientMembershipModal.isGroupDisabled(group) ? { opacity: 0.45, cursor: 'not-allowed' } : {})"
+            :style="Object.assign({ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }, clientMembershipModal.isGroupDisabled(group) ? { cursor: 'not-allowed', borderColor: 'rgba(148,163,184,0.2)' } : {})"
             :title="clientMembershipModal.isGroupDisabled(group) ? '{{ i18n "pages.wallet.groupNotAssignedToPlan" }}' : ''">
             <a-checkbox :value="group.id" :disabled="clientMembershipModal.isGroupDisabled(group)">
-              [[ group.name ]] <a-tag>[[ group.inboundIds.length ]] {{ i18n "pages.clients.inbounds" }}</a-tag>
+              <span :style="clientMembershipModal.isGroupDisabled(group) ? { color: '#94a3b8' } : {}">[[ group.name ]]</span> <a-tag :style="clientMembershipModal.isGroupDisabled(group) ? { color: '#cbd5e1', background: 'rgba(148,163,184,0.16)', borderColor: 'rgba(148,163,184,0.28)' } : {}">[[ group.inboundIds.length ]] {{ i18n "pages.clients.inbounds" }}</a-tag>
             </a-checkbox>
             <span v-if="group.tiers && group.tiers.length" style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;">
               <span v-for="tier in group.tiers" :key="'gt-' + group.id + '-' + tier.id"
