@@ -420,6 +420,7 @@ func RejectTopupRequest(db *gorm.DB, reqID, reviewerID int, note string, now tim
 type WalletTierSummary struct {
 	model.GroupTier
 	Groups              []model.ClientGroup `json:"groups"`
+	UpstreamGroupIDs    []int               `json:"upstreamGroupIds"`
 	ActiveClients       int                 `json:"activeClients"`
 	MaxPurchasableGiB   int64               `json:"maxPurchasableGib"`
 	ConsumedBytesTotal  int64               `json:"consumedBytesTotal"`
@@ -618,15 +619,35 @@ func GetWalletDashboard(db *gorm.DB, ownerUserID int, now time.Time) (*WalletDas
 				groupsByTier[tid] = append(groupsByTier[tid], g)
 			}
 		}
+		upstreamGroupIDsByTier := map[int][]int{}
+		seenUpstreamTierGroup := map[int]map[int]bool{}
+		addUpstreamTierGroup := func(tid int, gid int) {
+			if seenUpstreamTierGroup[tid] == nil {
+				seenUpstreamTierGroup[tid] = map[int]bool{}
+			}
+			if !seenUpstreamTierGroup[tid][gid] {
+				seenUpstreamTierGroup[tid][gid] = true
+				upstreamGroupIDsByTier[tid] = append(upstreamGroupIDsByTier[tid], gid)
+			}
+		}
 		for _, g := range groups {
 			if isPanelOwner {
 				if g.TierID != nil {
 					addTierGroup(*g.TierID, g)
+					addUpstreamTierGroup(*g.TierID, g.ID)
 				}
 				continue
 			}
 			if !allowedGroupSet[g.ID] {
 				continue
+			}
+			// Upstream mapping ignores the reseller's own overrides so Create Tier can inherit the parent manager's assignment.
+			if tids := parentGroupTiers[g.ID]; len(tids) > 0 {
+				for _, tid := range tids {
+					addUpstreamTierGroup(tid, g.ID)
+				}
+			} else if g.TierID != nil {
+				addUpstreamTierGroup(*g.TierID, g.ID)
 			}
 			if tids := ownGroupTiers[g.ID]; len(tids) > 0 {
 				for _, tid := range tids {
@@ -699,9 +720,16 @@ func GetWalletDashboard(db *gorm.DB, ownerUserID int, now time.Time) (*WalletDas
 			if totalBytes > 0 {
 				share = float64(used*1000/totalBytes) / 10.0
 			}
+			upstreamGroupIDs := upstreamGroupIDsByTier[t.ID]
+			if upstreamGroupIDs == nil {
+				upstreamGroupIDs = []int{}
+			} else {
+				sort.Ints(upstreamGroupIDs)
+			}
 			dto.Tiers = append(dto.Tiers, WalletTierSummary{
 				GroupTier:           t,
 				Groups:              groupsByTier[t.ID],
+				UpstreamGroupIDs:    upstreamGroupIDs,
 				ActiveClients:       clientsByTier[t.ID],
 				MaxPurchasableGiB:   maxGiB,
 				ConsumedBytesTotal:  used,

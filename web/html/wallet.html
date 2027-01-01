@@ -2678,11 +2678,18 @@
           try {
             const parsed = JSON.parse(saved.groupIdsJson);
             if (Array.isArray(parsed)) {
-              return parsed.map(Number).filter(gid => gid > 0 && allowed.has(gid));
+              const cleaned = parsed.map(Number).filter(gid => gid > 0 && allowed.has(gid));
+              if (cleaned.length > 0) return cleaned;
             }
           } catch (_) {}
         }
-        return (tier.groups || []).map(g => Number(g.id)).filter(gid => allowed.has(gid));
+        if (Array.isArray(tier.upstreamGroupIds)) {
+          return tier.upstreamGroupIds.map(Number).filter(gid => gid > 0 && allowed.has(gid));
+        }
+        return (this.walletGroups || [])
+          .filter(g => Number(g.tierId) === Number(tier.id))
+          .map(g => Number(g.id))
+          .filter(gid => gid > 0 && allowed.has(gid));
       },
       onResellerTierSelectChange(tierId) {
         const tiers = (this.dashboard && Array.isArray(this.dashboard.tiers)) ? this.dashboard.tiers : [];
