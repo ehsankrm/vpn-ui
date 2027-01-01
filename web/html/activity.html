@@ -586,12 +586,16 @@
           if (this.mode === 'trash' && this.scope === 'manager' && !this.owner) {
             const res = await HttpUtil.get('/panel/api/wallet/sub-resellers/trash');
             const list = (res && res.success && Array.isArray(res.obj)) ? res.obj : [];
-            this.rows = list.map(item => ({
-              id: item.id,
-              name: item.childUsername || item.name || ('#' + (item.childUserId || item.id)),
-              clientCount: item.clientCount || 0,
-              deletedAt: item.deletedAt ? (item.deletedAt < 1e12 ? item.deletedAt * 1000 : item.deletedAt) : 0,
-            }));
+            this.rows = list.map(item => {
+              const uname = item.ownerUsername || item.childUsername || item.name || ('#' + (item.ownerUserId || item.childUserId || item.id));
+              const display = (item.ownerNickname && item.ownerNickname !== uname) ? (uname + ' (' + item.ownerNickname + ')') : uname;
+              return {
+                id: item.id,
+                name: display,
+                clientCount: item.clientCount || 0,
+                deletedAt: item.deletedAt ? (item.deletedAt < 1e12 ? item.deletedAt * 1000 : item.deletedAt) : 0,
+              };
+            });
             this.more = false;
             return;
           }
@@ -609,13 +613,17 @@
           if (this.mode === 'trash' && this.scope === 'manager' && this.owner && !before) {
             const subRes = await HttpUtil.get('/panel/api/wallet/sub-resellers/trash');
             const subList = (subRes && subRes.success && Array.isArray(subRes.obj)) ? subRes.obj : [];
-            const subRows = subList.map(item => ({
-              id: item.id,
-              name: item.childUsername || item.name || ('#' + (item.childUserId || item.id)),
-              clientCount: item.clientCount || 0,
-              deletedAt: item.deletedAt ? (item.deletedAt < 1e12 ? item.deletedAt * 1000 : item.deletedAt) : 0,
-              _trashKind: 'sub_reseller',
-            }));
+            const subRows = subList.map(item => {
+              const uname = item.ownerUsername || item.childUsername || item.name || ('#' + (item.ownerUserId || item.childUserId || item.id));
+              const display = (item.ownerNickname && item.ownerNickname !== uname) ? (uname + ' (' + item.ownerNickname + ')') : uname;
+              return {
+                id: item.id,
+                name: display,
+                clientCount: item.clientCount || 0,
+                deletedAt: item.deletedAt ? (item.deletedAt < 1e12 ? item.deletedAt * 1000 : item.deletedAt) : 0,
+                _trashKind: 'sub_reseller',
+              };
+            });
             if (subRows.length) {
               rows = [...subRows, ...rows].sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0));
             }
