@@ -85,7 +85,15 @@
             </a-form-item>
         </template>
         <a-form-item v-if="balancerModal.balancer.strategy === 'failover'" label='{{ i18n "pages.xray.balancer.probeInterval" }}'>
-            <a-input-number v-model="balancerModal.failoverIntervalSeconds" :min="1" :max="300" @change="balancerModal.check()"></a-input-number>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <a-input-number v-model="balancerModal.failoverIntervalSeconds" :min="1" :max="300" @change="balancerModal.check()"></a-input-number>
+                <a-button v-for="sec in [10, 15, 30, 60]" :key="'fi-' + sec" size="small"
+                    :type="Number(balancerModal.failoverIntervalSeconds) === sec ? 'primary' : 'default'"
+                    @click="balancerModal.failoverIntervalSeconds = sec; balancerModal.check()">
+                    [[ sec ]]s
+                </a-button>
+            </div>
+            <template slot="extra">Recommended: 15s–30s to prevent video lag/flapping on Instagram &amp; YouTube.</template>
         </a-form-item>
         <a-form-item v-if="!balancerModal.exactStrategy" label="{{ i18n "pages.interface.fallback" }}">
             <a-select v-model="balancerModal.balancer.fallbackTag" clearable
@@ -115,7 +123,7 @@
         },
         outboundTags: [],
         failoverTags: [],
-        failoverIntervalSeconds: 5,
+        failoverIntervalSeconds: 15,
         gateway: {},
         get isGateway() { return this.balancer.strategy === 'gateway'; },
         get exactStrategy() { return this.isGateway || this.balancer.strategy === 'failover'; },
@@ -139,7 +147,7 @@
             };
             const payload = { ...balancerModal.balancer, gatewaySettings };
             if (balancerModal.balancer.strategy === 'failover') {
-                const sec = Math.max(1, Math.min(300, Math.trunc(Number(balancerModal.failoverIntervalSeconds) || 5)));
+                const sec = Math.max(1, Math.min(300, Math.trunc(Number(balancerModal.failoverIntervalSeconds) || 15)));
                 payload.probeInterval = sec + 's';
             }
             ObjectUtil.execute(balancerModal.confirm, payload);
@@ -157,7 +165,7 @@
             this.failoverIntervalSeconds = (() => {
                 const raw = String(balancer.probeInterval || '').trim();
                 const m = raw.match(/^(\d+)s$/);
-                return m ? Number(m[1]) : 5;
+                return m ? Number(m[1]) : 15;
             })();
             this.gateway = {
                 latencyMs: saved.latencyMs ?? 500, attempts: saved.attempts ?? 2,
