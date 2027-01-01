@@ -539,7 +539,15 @@
               <label class="wl-label">{{ i18n "pages.wallet.linkedGroups" }}</label>
               <div style="max-height:110px;overflow-y:auto;border:1px solid #2c3950;border-radius:8px;padding:6px 8px;">
                 <a-checkbox-group v-model="newTier.groupIds" style="display:flex;flex-direction:column;gap:6px;width:100%;">
-                  <a-checkbox v-for="g in walletGroups" :key="'nt-g-' + g.id" :value="g.id" style="margin:0;width:100%;">[[ g.name ]]</a-checkbox>
+                  <a-checkbox
+                    v-for="g in walletGroups"
+                    :key="'nt-g-' + g.id"
+                    :value="g.id"
+                    :disabled="isGroupDisabledForTier(g.id, 0, false)"
+                    :style="{ margin: 0, width: '100%', opacity: isGroupDisabledForTier(g.id, 0, false) ? 0.45 : 1 }">
+                    [[ g.name ]]
+                    <span v-if="groupAssignedTierInfo(g.id, 0, false)" style="font-size:11px;opacity:.85;margin-inline-start:6px;">([[ groupAssignedTierInfo(g.id, 0, false).tierName ]])</span>
+                  </a-checkbox>
                 </a-checkbox-group>
               </div>
             </div>
@@ -851,7 +859,15 @@
               <label class="wl-label">{{ i18n "pages.wallet.linkedGroups" }}</label>
               <div style="max-height:110px;overflow-y:auto;border:1px solid #2c3950;border-radius:8px;padding:6px 8px;">
                 <a-checkbox-group v-model="resellerTierForm.groupIds" style="display:flex;flex-direction:column;gap:6px;width:100%;">
-                  <a-checkbox v-for="g in walletGroups" :key="'rt-g-' + g.id" :value="g.id" style="margin:0;width:100%;">[[ g.name ]]</a-checkbox>
+                  <a-checkbox
+                    v-for="g in walletGroups"
+                    :key="'rt-g-' + g.id"
+                    :value="g.id"
+                    :disabled="isGroupDisabledForTier(g.id, resellerTierForm.tierId, true)"
+                    :style="{ margin: 0, width: '100%', opacity: isGroupDisabledForTier(g.id, resellerTierForm.tierId, true) ? 0.45 : 1 }">
+                    [[ g.name ]]
+                    <span v-if="groupAssignedTierInfo(g.id, resellerTierForm.tierId, true)" style="font-size:11px;opacity:.85;margin-inline-start:6px;">([[ groupAssignedTierInfo(g.id, resellerTierForm.tierId, true).tierName ]])</span>
+                  </a-checkbox>
                 </a-checkbox-group>
                 <div v-if="!walletGroups.length" style="font-size:11.5px;color:#9db0ca;text-align:center;">—</div>
               </div>
@@ -1468,7 +1484,15 @@
           <a-form-item label='{{ i18n "pages.wallet.linkedGroups" }}'>
             <div style="max-height:150px;overflow-y:auto;border:1px solid #2c3950;border-radius:8px;padding:8px;">
               <a-checkbox-group v-model="editTier.groupIds" style="display:flex;flex-direction:column;gap:6px;width:100%;">
-                <a-checkbox v-for="g in walletGroups" :key="'et-g-' + g.id" :value="g.id" style="margin:0;width:100%;">[[ g.name ]]</a-checkbox>
+                <a-checkbox
+                  v-for="g in walletGroups"
+                  :key="'et-g-' + g.id"
+                  :value="g.id"
+                  :disabled="isGroupDisabledForTier(g.id, editTier.id, false)"
+                  :style="{ margin: 0, width: '100%', opacity: isGroupDisabledForTier(g.id, editTier.id, false) ? 0.45 : 1 }">
+                  [[ g.name ]]
+                  <span v-if="groupAssignedTierInfo(g.id, editTier.id, false)" style="font-size:11px;opacity:.85;margin-inline-start:6px;">([[ groupAssignedTierInfo(g.id, editTier.id, false).tierName ]])</span>
+                </a-checkbox>
               </a-checkbox-group>
             </div>
           </a-form-item>
@@ -2670,6 +2694,43 @@
         if (tier.sellingPricePerGib != null) return Number(tier.sellingPricePerGib);
         return Number(tier.upstreamPricePerGib != null ? tier.upstreamPricePerGib : (tier.pricePerGib || 0));
       },
+      groupAssignedTierInfo(gid, currentTierId, isResellerForm) {
+        const targetGid = Number(gid);
+        const curTid = Number(currentTierId || 0);
+        if (!targetGid) return null;
+        if (isResellerForm) {
+          const rows = Array.isArray(this.resellerTierPrices) ? this.resellerTierPrices : [];
+          for (const row of rows) {
+            const rid = Number(row.tierId || 0);
+            if (!rid || rid === curTid) continue;
+            if (typeof row.groupIdsJson !== 'string' || !row.groupIdsJson.trim()) continue;
+            try {
+              const parsed = JSON.parse(row.groupIdsJson);
+              if (Array.isArray(parsed) && parsed.map(Number).includes(targetGid)) {
+                return { tierId: rid, tierName: this.tierNameById(rid) };
+              }
+            } catch (_) {}
+          }
+          return null;
+        }
+        const g = (this.walletGroups || []).find(x => Number(x.id) === targetGid);
+        if (g && Number(g.tierId || 0) > 0 && Number(g.tierId) !== curTid) {
+          const tid = Number(g.tierId);
+          return { tierId: tid, tierName: this.tierNameById(tid) };
+        }
+        const tiers = (this.dashboard && Array.isArray(this.dashboard.tiers)) ? this.dashboard.tiers : [];
+        for (const t of tiers) {
+          const tid = Number(t.id || 0);
+          if (!tid || tid === curTid) continue;
+          if (Array.isArray(t.groups) && t.groups.some(x => Number(x.id) === targetGid)) {
+            return { tierId: tid, tierName: t.name || this.tierNameById(tid) };
+          }
+        }
+        return null;
+      },
+      isGroupDisabledForTier(gid, currentTierId, isResellerForm) {
+        return !!this.groupAssignedTierInfo(gid, currentTierId, isResellerForm);
+      },
       savedResellerGroupIds(tier) {
         if (!tier) return [];
         const allowed = new Set((this.walletGroups || []).map(g => Number(g.id)));
@@ -2683,13 +2744,16 @@
             }
           } catch (_) {}
         }
+        const notClaimedElsewhere = gid => !this.isGroupDisabledForTier(gid, tier.id, true);
         if (Array.isArray(tier.upstreamGroupIds)) {
-          return tier.upstreamGroupIds.map(Number).filter(gid => gid > 0 && allowed.has(gid));
+          return tier.upstreamGroupIds
+            .map(Number)
+            .filter(gid => gid > 0 && allowed.has(gid) && notClaimedElsewhere(gid));
         }
         return (this.walletGroups || [])
           .filter(g => Number(g.tierId) === Number(tier.id))
           .map(g => Number(g.id))
-          .filter(gid => gid > 0 && allowed.has(gid));
+          .filter(gid => gid > 0 && allowed.has(gid) && notClaimedElsewhere(gid));
       },
       onResellerTierSelectChange(tierId) {
         const tiers = (this.dashboard && Array.isArray(this.dashboard.tiers)) ? this.dashboard.tiers : [];

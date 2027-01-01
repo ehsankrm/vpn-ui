@@ -247,9 +247,43 @@ type walletTierForm struct {
 	SyncGroups      bool   `json:"syncGroups" form:"syncGroups"`
 }
 
+func checkTierGroupConflicts(db *gorm.DB, tierID int, groupIDs []int) error {
+	if len(groupIDs) == 0 {
+		return nil
+	}
+	want := make([]int, 0, len(groupIDs))
+	seen := make(map[int]bool, len(groupIDs))
+	for _, gid := range groupIDs {
+		if gid > 0 && !seen[gid] {
+			seen[gid] = true
+			want = append(want, gid)
+		}
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	var conflicts []model.ClientGroup
+	if err := db.Select("id, name, tier_id").Where("id IN ? AND tier_id IS NOT NULL AND tier_id <> ?", want, tierID).Find(&conflicts).Error; err != nil {
+		return err
+	}
+	if len(conflicts) == 0 {
+		return nil
+	}
+	g := conflicts[0]
+	tierName := fmt.Sprintf("#%d", *g.TierID)
+	var otherTier model.GroupTier
+	if err := db.Select("name").Where("id = ?", *g.TierID).First(&otherTier).Error; err == nil && strings.TrimSpace(otherTier.Name) != "" {
+		tierName = otherTier.Name
+	}
+	return fmt.Errorf("group %q is already assigned to tier %q", g.Name, tierName)
+}
+
 func syncTierGroups(db *gorm.DB, tierID int, groupIDs []int) error {
 	if tierID <= 0 {
 		return nil
+	}
+	if err := checkTierGroupConflicts(db, tierID, groupIDs); err != nil {
+		return err
 	}
 	want := make(map[int]bool, len(groupIDs))
 	for _, gid := range groupIDs {
@@ -287,6 +321,12 @@ func createWalletTierHandler(c *gin.Context) {
 	if err := c.ShouldBind(&f); err != nil {
 		jsonObj(c, nil, err)
 		return
+	}
+	if len(f.GroupIDs) > 0 {
+		if err := checkTierGroupConflicts(db, 0, f.GroupIDs); err != nil {
+			c.JSON(http.StatusBadRequest, entity.Msg{Success: false, Msg: err.Error()})
+			return
+		}
 	}
 	enabled := true
 	if f.Enabled != nil {
@@ -326,6 +366,12 @@ func updateWalletTierHandler(c *gin.Context) {
 	if err := c.ShouldBind(&f); err != nil {
 		jsonObj(c, nil, err)
 		return
+	}
+	if len(f.GroupIDs) > 0 || f.SyncGroups {
+		if err := checkTierGroupConflicts(db, id, f.GroupIDs); err != nil {
+			c.JSON(http.StatusBadRequest, entity.Msg{Success: false, Msg: err.Error()})
+			return
+		}
 	}
 	patch := map[string]any{
 		"name":              f.Name,
@@ -1188,6 +1234,49 @@ func setResellerTierPriceHandler(c *gin.Context) {
 			}
 			seen[gid] = true
 			cleanGroups = append(cleanGroups, gid)
+		}
+	}
+	// Ensure no group is linked to more than one tier for this owner/reseller/sub-reseller.
+	if len(cleanGroups) > 0 && db.Migrator().HasTable(&model.ResellerTierPrice{}) {
+		wantSet := make(map[int]bool, len(cleanGroups))
+		for _, gid := range cleanGroups {
+			wantSet[gid] = true
+		}
+		var otherRows []model.ResellerTierPrice
+		if err := db.Select("tier_id, group_ids_json").
+			Where("reseller_user_id = ? AND tier_id <> ?", targetID, req.TierID).
+			Find(&otherRows).Error; err != nil {
+			jsonObj(c, nil, err)
+			return
+		}
+		for _, other := range otherRows {
+			raw := strings.TrimSpace(other.GroupIDsJSON)
+			if raw == "" || raw == "[]" {
+				continue
+			}
+			var otherGroups []int
+			if json.Unmarshal([]byte(raw), &otherGroups) != nil {
+				continue
+			}
+			for _, gid := range otherGroups {
+				if wantSet[gid] {
+					groupName := fmt.Sprintf("#%d", gid)
+					var cg model.ClientGroup
+					if err := db.Select("name").Where("id = ?", gid).First(&cg).Error; err == nil && strings.TrimSpace(cg.Name) != "" {
+						groupName = cg.Name
+					}
+					otherTierName := fmt.Sprintf("#%d", other.TierID)
+					var ot model.GroupTier
+					if err := db.Select("name").Where("id = ?", other.TierID).First(&ot).Error; err == nil && strings.TrimSpace(ot.Name) != "" {
+						otherTierName = ot.Name
+					}
+					c.JSON(http.StatusBadRequest, entity.Msg{
+						Success: false,
+						Msg:     fmt.Sprintf("group %q is already assigned to tier %q", groupName, otherTierName),
+					})
+					return
+				}
+			}
 		}
 	}
 	groupsJSON, _ := json.Marshal(cleanGroups)
