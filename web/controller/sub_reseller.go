@@ -930,8 +930,10 @@ func listTrashedSubResellersHandler(c *gin.Context) {
 		}
 	}
 	type trashSnap struct {
-		ChildUserID  int `json:"childUserId"`
-		ParentUserID int `json:"parentUserId"`
+		ChildUserID   int    `json:"childUserId"`
+		ChildUsername string `json:"childUsername"`
+		ChildNickname string `json:"childNickname"`
+		ParentUserID  int    `json:"parentUserId"`
 	}
 	type trashRow struct {
 		model.PanelTrash
@@ -946,7 +948,14 @@ func listTrashedSubResellersHandler(c *gin.Context) {
 		_ = json.Unmarshal([]byte(r.Payload), &snap)
 		uname := strings.TrimSpace(names[snap.ChildUserID])
 		if uname == "" {
+			uname = strings.TrimSpace(snap.ChildUsername)
+		}
+		if uname == "" {
 			uname = r.Name
+		}
+		nick := strings.TrimSpace(nicknames[snap.ChildUserID])
+		if nick == "" {
+			nick = strings.TrimSpace(snap.ChildNickname)
 		}
 		pname := strings.TrimSpace(names[snap.ParentUserID])
 		if ownerIDs[snap.ParentUserID] {
@@ -962,7 +971,7 @@ func listTrashedSubResellersHandler(c *gin.Context) {
 			PanelTrash:     r,
 			OwnerUserID:    snap.ChildUserID,
 			OwnerUsername:  uname,
-			OwnerNickname:  nicknames[snap.ChildUserID],
+			OwnerNickname:  nick,
 			ParentUsername: pname,
 		})
 	}

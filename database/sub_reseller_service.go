@@ -486,6 +486,8 @@ type subResellerAccountOwnerRef struct {
 
 type subResellerTrashSnapshot struct {
 	ChildUserID          int                           `json:"childUserId"`
+	ChildUsername        string                        `json:"childUsername,omitempty"`
+	ChildNickname        string                        `json:"childNickname,omitempty"`
 	ParentUserID         int                           `json:"parentUserId"`
 	Wallet               model.OwnerWallet             `json:"wallet"`
 	RefundedToParent     int64                         `json:"refundedToParent"`
@@ -656,8 +658,19 @@ func TrashSubReseller(db *gorm.DB, in TrashSubResellerInput) (*model.PanelTrash,
 			_ = tx.Model(&model.Account{}).Where("owner_admin_id = ? AND owner_confirmed = ?", in.ChildUserID, false).Count(&unconfirmed).Error
 		}
 
+		var childUsername, childNickname string
+		if tx.Migrator().HasTable(&model.User{}) {
+			var cu model.User
+			if err := tx.Select("username, nickname").Where("id = ?", in.ChildUserID).First(&cu).Error; err == nil {
+				childUsername = cu.Username
+				childNickname = cu.Nickname
+			}
+		}
+
 		snap := subResellerTrashSnapshot{
 			ChildUserID:          in.ChildUserID,
+			ChildUsername:        childUsername,
+			ChildNickname:        childNickname,
 			ParentUserID:         parentID,
 			Wallet:               *child,
 			RefundedToParent:     refunded,
