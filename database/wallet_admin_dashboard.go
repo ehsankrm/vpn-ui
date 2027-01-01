@@ -444,6 +444,31 @@ type WalletDashboardDTO struct {
 	PendingRequests    []model.WalletTopupRequest `json:"pendingRequests,omitempty"`
 }
 
+// ResolveWalletAllowedGroupIDs returns the explicit allowed group IDs for a non-owner
+// wallet account. It prefers owner_wallets.allowed_group_ids_json and falls back to
+// representative_group_accesses / admin_group_accesses so accounts created or updated
+// outside the wallet API always see their assigned groups.
+func ResolveWalletAllowedGroupIDs(tx *gorm.DB, ownerUserID int, walletAllowedJSON string) []int {
+	ids := parseGroupIDsJSON(walletAllowedJSON)
+	if len(ids) > 0 || tx == nil || ownerUserID <= 0 {
+		return ids
+	}
+	var out []int
+	if tx.Migrator().HasTable(&model.RepresentativeGroupAccess{}) {
+		_ = tx.Model(&model.RepresentativeGroupAccess{}).
+			Where("user_id = ?", ownerUserID).
+			Order("group_id ASC").
+			Pluck("group_id", &out).Error
+	}
+	if len(out) == 0 && tx.Migrator().HasTable(&model.AdminGroupAccess{}) {
+		_ = tx.Model(&model.AdminGroupAccess{}).
+			Where("user_id = ?", ownerUserID).
+			Order("group_id ASC").
+			Pluck("group_id", &out).Error
+	}
+	return out
+}
+
 // GetWalletDashboard computes the live dashboard snapshot for a given owner.
 func GetWalletDashboard(db *gorm.DB, ownerUserID int, now time.Time) (*WalletDashboardDTO, error) {
 	if ownerUserID <= 0 {
@@ -529,7 +554,7 @@ func GetWalletDashboard(db *gorm.DB, ownerUserID int, now time.Time) (*WalletDas
 		}
 		allowedGroupSet := map[int]bool{}
 		if !isPanelOwner {
-			for _, gid := range parseGroupIDsJSON(w.AllowedGroupIDsJSON) {
+			for _, gid := range ResolveWalletAllowedGroupIDs(tx, ownerUserID, w.AllowedGroupIDsJSON) {
 				if gid > 0 {
 					allowedGroupSet[gid] = true
 				}

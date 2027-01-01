@@ -358,20 +358,16 @@ func listWalletGroupsHandler(c *gin.Context) {
 	var groups []model.ClientGroup
 	q := db.Select("id, name, tier_id").Order("id ASC")
 	if !isWalletSuperAdmin(caller) {
+		rawAllowed := ""
 		var w model.OwnerWallet
-		if err := db.Where("owner_user_id = ?", caller.Id).First(&w).Error; err == nil {
-			var allowed []int
-			if strings.TrimSpace(w.AllowedGroupIDsJSON) != "" {
-				_ = json.Unmarshal([]byte(w.AllowedGroupIDsJSON), &allowed)
-			}
-			if len(allowed) > 0 {
-				q = q.Where("id IN ?", allowed)
-			} else {
-				// Reseller with no explicitly allowed groups sees none.
-				jsonObj(c, []model.ClientGroup{}, nil)
-				return
-			}
+		if err := db.Select("allowed_group_ids_json").Where("owner_user_id = ?", caller.Id).First(&w).Error; err == nil {
+			rawAllowed = w.AllowedGroupIDsJSON
+		}
+		allowed := database.ResolveWalletAllowedGroupIDs(db, caller.Id, rawAllowed)
+		if len(allowed) > 0 {
+			q = q.Where("id IN ?", allowed)
 		} else {
+			// Reseller with no explicitly allowed groups sees none.
 			jsonObj(c, []model.ClientGroup{}, nil)
 			return
 		}
@@ -1173,13 +1169,13 @@ func setResellerTierPriceHandler(c *gin.Context) {
 	if len(req.GroupIDs) > 0 {
 		allowedSet := map[int]bool{}
 		if !isWalletSuperAdmin(caller) {
+			rawAllowed := ""
 			var w model.OwnerWallet
 			if err := db.Select("allowed_group_ids_json").Where("owner_user_id = ?", targetID).First(&w).Error; err == nil {
-				var allowed []int
-				_ = json.Unmarshal([]byte(w.AllowedGroupIDsJSON), &allowed)
-				for _, gid := range allowed {
-					allowedSet[gid] = true
-				}
+				rawAllowed = w.AllowedGroupIDsJSON
+			}
+			for _, gid := range database.ResolveWalletAllowedGroupIDs(db, targetID, rawAllowed) {
+				allowedSet[gid] = true
 			}
 		}
 		seen := map[int]bool{}
