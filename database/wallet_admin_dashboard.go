@@ -518,14 +518,101 @@ func GetWalletDashboard(db *gorm.DB, ownerUserID int, now time.Time) (*WalletDas
 			return err
 		}
 		SortGroupTiersCanonical(tiers)
+		// Determine whether this dashboard belongs to a Panel Owner (super admin)
+		// or a scoped Admin / Reseller / Sub-Reseller.
+		isPanelOwner := false
+		if tx.Migrator().HasTable(&model.User{}) {
+			var u model.User
+			if err := tx.Select("id, is_reseller, is_panel_owner").Where("id = ?", ownerUserID).First(&u).Error; err == nil {
+				isPanelOwner = !u.IsReseller && u.IsPanelOwner
+			}
+		}
+		allowedGroupSet := map[int]bool{}
+		if !isPanelOwner {
+			for _, gid := range parseGroupIDsJSON(w.AllowedGroupIDsJSON) {
+				if gid > 0 {
+					allowedGroupSet[gid] = true
+				}
+			}
+		}
+
+		// Load reseller tier prices & optional per-reseller group mappings first so
+		// Purchasing Power by Tier shows each owner's own assigned groups.
+		ownerOverrides := map[int]int64{}
+		if tx.Migrator().HasTable(&model.OwnerTierPrice{}) {
+			var ovs []model.OwnerTierPrice
+			if err := tx.Where("owner_user_id = ?", ownerUserID).Find(&ovs).Error; err == nil {
+				for _, ov := range ovs {
+					ownerOverrides[ov.TierID] = ov.PricePerGiB
+				}
+			}
+		}
+		parentSelling := map[int]int64{}
+		ownSelling := map[int]int64{}
+		parentGroupTiers := map[int][]int{}
+		ownGroupTiers := map[int][]int{}
+		if tx.Migrator().HasTable(&model.ResellerTierPrice{}) {
+			if w.ParentUserID > 0 {
+				var pRows []model.ResellerTierPrice
+				if err := tx.Where("reseller_user_id = ?", w.ParentUserID).Find(&pRows).Error; err == nil {
+					for _, pr := range pRows {
+						parentSelling[pr.TierID] = pr.PricePerGiB
+						for _, gid := range parseGroupIDsJSON(pr.GroupIDsJSON) {
+							if gid > 0 {
+								parentGroupTiers[gid] = append(parentGroupTiers[gid], pr.TierID)
+							}
+						}
+					}
+				}
+			}
+			var sRows []model.ResellerTierPrice
+			if err := tx.Where("reseller_user_id = ?", ownerUserID).Find(&sRows).Error; err == nil {
+				for _, sr := range sRows {
+					ownSelling[sr.TierID] = sr.PricePerGiB
+					for _, gid := range parseGroupIDsJSON(sr.GroupIDsJSON) {
+						if gid > 0 {
+							ownGroupTiers[gid] = append(ownGroupTiers[gid], sr.TierID)
+						}
+					}
+				}
+			}
+		}
+
 		var groups []model.ClientGroup
 		if err := tx.Find(&groups).Error; err != nil {
 			return err
 		}
 		groupsByTier := map[int][]model.ClientGroup{}
+		seenTierGroup := map[int]map[int]bool{}
+		addTierGroup := func(tid int, g model.ClientGroup) {
+			if seenTierGroup[tid] == nil {
+				seenTierGroup[tid] = map[int]bool{}
+			}
+			if !seenTierGroup[tid][g.ID] {
+				seenTierGroup[tid][g.ID] = true
+				groupsByTier[tid] = append(groupsByTier[tid], g)
+			}
+		}
 		for _, g := range groups {
-			if g.TierID != nil {
-				groupsByTier[*g.TierID] = append(groupsByTier[*g.TierID], g)
+			if isPanelOwner {
+				if g.TierID != nil {
+					addTierGroup(*g.TierID, g)
+				}
+				continue
+			}
+			if !allowedGroupSet[g.ID] {
+				continue
+			}
+			if tids := ownGroupTiers[g.ID]; len(tids) > 0 {
+				for _, tid := range tids {
+					addTierGroup(tid, g)
+				}
+			} else if tids := parentGroupTiers[g.ID]; len(tids) > 0 {
+				for _, tid := range tids {
+					addTierGroup(tid, g)
+				}
+			} else if g.TierID != nil {
+				addTierGroup(*g.TierID, g)
 			}
 		}
 
@@ -561,34 +648,6 @@ func GetWalletDashboard(db *gorm.DB, ownerUserID int, now time.Time) (*WalletDas
 		for _, r := range usageRows {
 			usageByTier[r.TierID] = r.Bytes
 			totalBytes += r.Bytes
-		}
-
-		ownerOverrides := map[int]int64{}
-		if tx.Migrator().HasTable(&model.OwnerTierPrice{}) {
-			var ovs []model.OwnerTierPrice
-			if err := tx.Where("owner_user_id = ?", ownerUserID).Find(&ovs).Error; err == nil {
-				for _, ov := range ovs {
-					ownerOverrides[ov.TierID] = ov.PricePerGiB
-				}
-			}
-		}
-		parentSelling := map[int]int64{}
-		ownSelling := map[int]int64{}
-		if tx.Migrator().HasTable(&model.ResellerTierPrice{}) {
-			if w.ParentUserID > 0 {
-				var pRows []model.ResellerTierPrice
-				if err := tx.Where("reseller_user_id = ?", w.ParentUserID).Find(&pRows).Error; err == nil {
-					for _, pr := range pRows {
-						parentSelling[pr.TierID] = pr.PricePerGiB
-					}
-				}
-			}
-			var sRows []model.ResellerTierPrice
-			if err := tx.Where("reseller_user_id = ?", ownerUserID).Find(&sRows).Error; err == nil {
-				for _, sr := range sRows {
-					ownSelling[sr.TierID] = sr.PricePerGiB
-				}
-			}
 		}
 
 		dto.Tiers = make([]WalletTierSummary, 0, len(tiers))
