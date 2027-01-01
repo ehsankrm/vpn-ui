@@ -19,6 +19,7 @@ var (
 	ErrWalletTierNotFound       = errors.New("group tier not found")
 	ErrWalletTierDisabled       = errors.New("group tier is disabled")
 	ErrInsufficientWalletFunds  = errors.New("insufficient wallet available balance")
+	ErrWalletGroupAccessDenied  = errors.New("group is not assigned to any plan/tier for this account")
 	ErrWalletBatchNotFound      = errors.New("wallet credit batch not found")
 	ErrWalletBatchInvalidState  = errors.New("wallet credit batch state does not allow this operation")
 	ErrWalletMaxClientsReached  = errors.New("owner max clients limit reached")
@@ -511,6 +512,12 @@ func checkSpendCapsTx(tx *gorm.DB, w *model.OwnerWallet, additionalHold int64, n
 
 func resolveTiersFromGroupIDsTx(tx *gorm.DB, groupIDs []int) (tiers []model.GroupTier, priceMap map[int]int64, maxPrice int64, primaryTierID int, effDown int64, effUp int64, err error) {
 	return resolveTiersFromGroupIDsForOwnerTx(tx, 0, groupIDs)
+}
+
+// GroupTierIDsFromResellerPricesTx returns tier IDs linked to groupIDs via the parent
+// reseller's or owner's ResellerTierPrice.GroupIDsJSON mappings.
+func GroupTierIDsFromResellerPricesTx(tx *gorm.DB, ownerUserID int, groupIDs []int) []int {
+	return groupTierIDsFromResellerPricesTx(tx, ownerUserID, groupIDs)
 }
 
 func groupTierIDsFromResellerPricesTx(tx *gorm.DB, ownerUserID int, groupIDs []int) []int {

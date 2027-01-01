@@ -427,11 +427,32 @@ func enforceAccountGroupQuotaCoverageTx(tx *gorm.DB, account *model.Account, gro
 	if ownerID <= 0 {
 		return nil, nil
 	}
+	sortedForKey := uniqueGroupIDs(groupIDs)
+	sort.Ints(sortedForKey)
+
+	// New rule: if a non-owner reseller/sub-reseller/admin selects a group that has NO tier/plan
+	// assigned to it (neither globally on client_groups.tier_id nor in ResellerTierPrice.GroupIDsJSON),
+	// deny client creation with a clear localized error.
+	if tx.Migrator().HasTable(&model.User{}) && tx.Migrator().HasTable(&model.ClientGroup{}) && tx.Migrator().HasTable(&model.OwnerWallet{}) {
+		var ownerUser model.User
+		if err := tx.Select("id, is_panel_owner, is_reseller").Where("id = ?", ownerID).First(&ownerUser).Error; err == nil && !ownerUser.IsPanelOwner {
+			var walletCount int64
+			_ = tx.Model(&model.OwnerWallet{}).Where("owner_user_id = ?", ownerID).Count(&walletCount).Error
+			if walletCount > 0 || ownerUser.IsReseller {
+				var globalTiered int64
+				_ = tx.Model(&model.ClientGroup{}).
+					Where("id IN ? AND tier_id IS NOT NULL AND tier_id > 0", sortedForKey).
+					Count(&globalTiered).Error
+				if globalTiered == 0 && len(database.GroupTierIDsFromResellerPricesTx(tx, ownerID, sortedForKey)) == 0 {
+					return nil, database.ErrWalletGroupAccessDenied
+				}
+			}
+		}
+	}
+
 	// v1.1.6 Tiered Credit Wallet wiring: fail-closed Max-Tier Hold / delta update
 	// when owner has a wallet and any assigned group is linked to a GroupTier.
 	// Strictly a no-op for legacy owners without a wallet or untiered groups.
-	sortedForKey := uniqueGroupIDs(groupIDs)
-	sort.Ints(sortedForKey)
 	var holdGen int64
 	if tx.Migrator().HasTable(&model.WalletLedger{}) {
 		_ = tx.Model(&model.WalletLedger{}).Where("account_id = ? AND event_type = ?", account.Id, model.WalletLedgerHoldRelease).Count(&holdGen).Error

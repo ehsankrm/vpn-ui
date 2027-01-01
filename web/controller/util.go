@@ -48,6 +48,8 @@ func jsonMsgObj(c *gin.Context, msg string, obj any, err error) {
 		errStr := err.Error()
 		if errors.Is(err, database.ErrInsufficientWalletFunds) {
 			errStr = I18nWeb(c, "pages.wallet.insufficientWalletBalance")
+		} else if errors.Is(err, database.ErrWalletGroupAccessDenied) {
+			errStr = I18nWeb(c, "pages.wallet.groupNotAssignedToPlan")
 		} else if errors.Is(err, service.ErrInsufficientBalance) {
 			localized := I18nWeb(c, "pages.wallet.insufficientTrafficBalance")
 			if idx := strings.Index(errStr, ":"); idx >= 0 {
