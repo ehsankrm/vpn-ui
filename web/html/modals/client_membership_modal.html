@@ -314,8 +314,57 @@
         </div>
         <a-alert v-if="!clientMembershipModal.groups.length" type="warning" show-icon message='{{ i18n "pages.groups.noGroups" }}'></a-alert>
         <a-checkbox-group v-model="clientMembershipModal.selectedGroups" @change="() => clientMembershipModal.changeGroups()" :style="{ width: '100%' }">
-          <div class="bo-cf-ib" v-for="group in clientMembershipModal.groups" :key="group.id" :class="{ on: clientMembershipModal.selectedGroups.includes(group.id) }">
-            <a-checkbox :value="group.id">[[ group.name ]] <a-tag>[[ group.inboundIds.length ]] {{ i18n "pages.clients.inbounds" }}</a-tag></a-checkbox>
+          <div class="bo-cf-ib" v-for="group in clientMembershipModal.groups" :key="group.id"
+            :class="{ on: clientMembershipModal.selectedGroups.includes(group.id) }"
+            :style="Object.assign({ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }, clientMembershipModal.isGroupDisabled(group) ? { opacity: 0.45, cursor: 'not-allowed' } : {})"
+            :title="clientMembershipModal.isGroupDisabled(group) ? '{{ i18n "pages.wallet.groupNotAssignedToPlan" }}' : ''">
+            <a-checkbox :value="group.id" :disabled="clientMembershipModal.isGroupDisabled(group)">
+              [[ group.name ]] <a-tag>[[ group.inboundIds.length ]] {{ i18n "pages.clients.inbounds" }}</a-tag>
+            </a-checkbox>
+            <span v-if="group.tiers && group.tiers.length" style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;">
+              <span v-for="tier in group.tiers" :key="'gt-' + group.id + '-' + tier.id"
+                style="display:inline-flex;align-items:center;gap:5px;padding:2px 8px 2px 3px;border-radius:999px;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.55);font-size:11.5px;font-weight:600;color:#eef3f9;line-height:1;"
+                :style="{ borderColor: tier.colorHex || '#3ad3ba' }"
+                :title="tier.name">
+                <svg v-if="tier.badgeKey === 'diamond'" width="20" height="20" viewBox="0 0 36 36" aria-hidden="true">
+                  <defs><linearGradient :id="'cmDiamond-' + group.id + '-' + tier.id" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#9beeff"/><stop offset="50%" stop-color="#22d3ee"/><stop offset="100%" stop-color="#0284c7"/></linearGradient></defs>
+                  <circle cx="18" cy="18" r="17" :fill="'url(#cmDiamond-' + group.id + '-' + tier.id + ')'" stroke="#e0f9ff" stroke-width="1"/>
+                  <polygon points="18,26 9,15 13,10 23,10 27,15" fill="#e0f9ff" opacity="0.95"/>
+                  <polygon points="18,26 13.5,15 22.5,15" fill="#0369a1" opacity="0.35"/>
+                  <line x1="9" y1="15" x2="27" y2="15" stroke="#0369a1" stroke-width="1.1"/>
+                  <polyline points="13,10 13.5,15 18,10 22.5,15 23,10" fill="none" stroke="#0369a1" stroke-width="0.9" opacity="0.7"/>
+                </svg>
+                <svg v-else-if="tier.badgeKey === 'gold'" width="20" height="20" viewBox="0 0 36 36" aria-hidden="true">
+                  <defs><linearGradient :id="'cmGold-' + group.id + '-' + tier.id" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ffd76a"/><stop offset="100%" stop-color="#d48806"/></linearGradient></defs>
+                  <circle cx="18" cy="18" r="17" :fill="'url(#cmGold-' + group.id + '-' + tier.id + ')'" stroke="#fff3c4" stroke-width="1"/>
+                  <path d="M10 23l1.5-9 4.5 4 2-5 2 5 4.5-4L26 23H10z" fill="#3b2600"/>
+                </svg>
+                <svg v-else-if="tier.badgeKey === 'silver'" width="20" height="20" viewBox="0 0 36 36" aria-hidden="true">
+                  <defs><linearGradient :id="'cmSilver-' + group.id + '-' + tier.id" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#e2e8f0"/><stop offset="100%" stop-color="#64748b"/></linearGradient></defs>
+                  <circle cx="18" cy="18" r="17" :fill="'url(#cmSilver-' + group.id + '-' + tier.id + ')'" stroke="#f8fafc" stroke-width="1"/>
+                  <polygon points="18,9 26,13.5 26,22.5 18,27 10,22.5 10,13.5" fill="none" stroke="#1e293b" stroke-width="2"/>
+                </svg>
+                <svg v-else-if="tier.badgeKey === 'bronze'" width="20" height="20" viewBox="0 0 36 36" aria-hidden="true">
+                  <defs><linearGradient :id="'cmBronze-' + group.id + '-' + tier.id" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f0a875"/><stop offset="100%" stop-color="#9a5023"/></linearGradient></defs>
+                  <circle cx="18" cy="18" r="17" :fill="'url(#cmBronze-' + group.id + '-' + tier.id + ')'" stroke="#ffd8bc" stroke-width="1"/>
+                  <path d="M18 9l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9v-6l7-3z" fill="#3e1d08"/>
+                </svg>
+                <svg v-else-if="tier.badgeKey === 'eco_plus'" width="20" height="20" viewBox="0 0 36 36" aria-hidden="true">
+                  <defs><linearGradient :id="'cmEcoPlus-' + group.id + '-' + tier.id" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#a3e635"/><stop offset="100%" stop-color="#15803d"/></linearGradient></defs>
+                  <circle cx="18" cy="18" r="17" :fill="'url(#cmEcoPlus-' + group.id + '-' + tier.id + ')'" stroke="#dcfce7" stroke-width="1"/>
+                  <path d="M10.5 24c0-6.5 4.5-11 11.5-11 0 7-4.5 11.5-11 11.5l-.5-.5z" fill="#052e16"/>
+                  <circle cx="24.5" cy="12" r="5" fill="#ecfccb"/>
+                  <path d="M24.5 9.4v5.2M21.9 12h5.2" stroke="#15803d" stroke-width="1.8" stroke-linecap="round"/>
+                </svg>
+                <svg v-else width="20" height="20" viewBox="0 0 36 36" aria-hidden="true">
+                  <defs><linearGradient :id="'cmEco-' + group.id + '-' + tier.id" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3ad3ba"/><stop offset="100%" stop-color="#008771"/></linearGradient></defs>
+                  <circle cx="18" cy="18" r="17" :fill="'url(#cmEco-' + group.id + '-' + tier.id + ')'" stroke="#b5f5ec" stroke-width="1"/>
+                  <path d="M12 24c0-7 5-12 13-12 0 8-5 13-12 13l-1-1z" fill="#062c25"/>
+                </svg>
+                <span>[[ tier.name ]]</span>
+              </span>
+            </span>
+            <a-tag v-else-if="group.walletEnforced" style="margin:0;flex-shrink:0;opacity:.75;font-size:10.5px;">{{ i18n "pages.wallet.noGroupsLinked" }}</a-tag>
           </div>
         </a-checkbox-group>
         <div class="bo-dim" style="margin-top:12px">{{ i18n "pages.groups.hint" }}</div>
@@ -652,6 +701,7 @@
     okText: '',
     groups: [],
     selectedGroups: [],
+    savedGroupIds: [],
     assignable: [],
     selected: [],
     totalGb: 0,
@@ -816,11 +866,23 @@
 
     get deviceLimitSupported() { return this.assignable.some(m => this.selected.includes(m.inboundId) && m.deviceLimitSupported); },
     get ipLimitSupported() { return this.assignable.some(m => this.selected.includes(m.inboundId) && m.ipLimitSupported); },
+    isGroupDisabled(group) {
+      if (!group || !group.walletEnforced) return false;
+      if (group.tiers && group.tiers.length > 0) return false;
+      if (this.isEdit && this.savedGroupIds.includes(group.id)) return false;
+      return true;
+    },
+    get selectableGroups() {
+      return this.groups.filter(g => !this.isGroupDisabled(g));
+    },
     get allChecked() {
-      return this.groups.length > 0 && this.selectedGroups.length === this.groups.length;
+      const sel = this.selectableGroups;
+      return sel.length > 0 && sel.every(g => this.selectedGroups.includes(g.id));
     },
     get someChecked() {
-      return this.selectedGroups.length > 0 && this.selectedGroups.length < this.groups.length;
+      const sel = this.selectableGroups;
+      const n = sel.filter(g => this.selectedGroups.includes(g.id)).length;
+      return n > 0 && n < sel.length;
     },
     get protocolClash() {
       const seen = {};
@@ -836,7 +898,14 @@
       this.selected = [...new Set(this.groups.filter(g => this.selectedGroups.includes(g.id)).flatMap(g => g.inboundIds))];
     },
     toggleAll(e) {
-      this.selectedGroups = e.target.checked ? this.groups.map(g => g.id) : [];
+      if (e.target.checked) {
+        const next = new Set(this.selectedGroups);
+        this.selectableGroups.forEach(g => next.add(g.id));
+        this.selectedGroups = [...next];
+      } else {
+        const disabledIds = new Set(this.groups.filter(g => this.isGroupDisabled(g)).map(g => g.id));
+        this.selectedGroups = this.selectedGroups.filter(id => disabledIds.has(id));
+      }
       this.changeGroups();
     },
 
@@ -883,6 +952,7 @@
       if (!groupResponse || !groupResponse.success) return;
       this.groups = groupResponse.obj || [];
       this.selectedGroups = [];
+      this.savedGroupIds = [];
       this.assignable = assignable;
       this.onDone = onDone;
       this.isEdit = !!row;
@@ -930,6 +1000,7 @@
           ? Math.max(0, Math.ceil((row.expiryTime - Date.now()) / 86400000))
           : (row.expiryTime < 0 ? Math.round(Math.abs(row.expiryTime) / 86400000) : 0);
         this.selectedGroups = (row.groupIds || []).filter(id => this.groups.some(g => g.id === id));
+        this.savedGroupIds = this.selectedGroups.slice();
         this.changeGroups();
         // null on the wire is what "inherits the inbound" looks like, and it has to
         // come back as an EMPTY box rather than as a 0: 0 is a real value in two of

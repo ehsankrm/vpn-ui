@@ -1,10 +1,12 @@
 package controller
 
 import (
-	"github.com/mhsanaei/3x-ui/v2/database/model"
-	"github.com/mhsanaei/3x-ui/v2/web/service"
+	"encoding/json"
 	"strconv"
 
+	"github.com/mhsanaei/3x-ui/v2/database"
+	"github.com/mhsanaei/3x-ui/v2/database/model"
+	"github.com/mhsanaei/3x-ui/v2/web/service"
 	"github.com/mhsanaei/3x-ui/v2/web/session"
 
 	"github.com/gin-gonic/gin"
@@ -48,7 +50,11 @@ func (a *ClientsController) initRouter(g *gin.RouterGroup) {
 	g.GET("/history/:email", a.history)
 	g.GET("/assignable", a.assignable)
 	g.GET("/groups", func(c *gin.Context) {
-		rows, err := (&service.GroupService{}).List(session.GetLoginUser(c), false)
+		user := session.GetLoginUser(c)
+		rows, err := (&service.GroupService{}).List(user, false)
+		if err == nil {
+			enrichClientGroupTiers(user, rows)
+		}
 		jsonObj(c, rows, err)
 	})
 	g.GET("/inbounds", a.inbounds)
@@ -143,3 +149,107 @@ func (a *ClientsController) history(c *gin.Context) {
 	result, err := accountService.AccountHistory(session.GetLoginUser(c), c.Param("email"), before)
 	jsonObj(c, result, err)
 }
+
+// enrichClientGroupTiers attaches each group's resolved plan badge(s) and walletEnforced
+// flag strictly read-only (never creating an owner_wallets row for legacy non-wallet accounts).
+func enrichClientGroupTiers(user *model.User, rows []service.GroupView) {
+	if user == nil || len(rows) == 0 {
+		return
+	}
+	db := database.GetDB()
+	if db == nil || !db.Migrator().HasTable(&model.GroupTier{}) {
+		return
+	}
+
+	var allTiers []model.GroupTier
+	if err := db.Order("sort_order ASC, id ASC").Find(&allTiers).Error; err != nil {
+		return
+	}
+	database.SortGroupTiersCanonical(allTiers)
+	tierByID := make(map[int]service.GroupTierBadge, len(allTiers))
+	for _, t := range allTiers {
+		tierByID[t.ID] = service.GroupTierBadge{
+			ID:       t.ID,
+			Name:     t.Name,
+			BadgeKey: t.BadgeKey,
+			ColorHex: t.ColorHex,
+		}
+	}
+
+	isPanelOwner := !user.IsReseller && user.IsPanelOwner
+	walletEnforced := false
+	parentUserID := 0
+	if !isPanelOwner && db.Migrator().HasTable(&model.OwnerWallet{}) {
+		var w model.OwnerWallet
+		if err := db.Select("id, parent_user_id").Where("owner_user_id = ?", user.Id).First(&w).Error; err == nil && w.ID > 0 {
+			walletEnforced = true
+			parentUserID = w.ParentUserID
+		}
+	}
+
+	ownGroupTiers := map[int][]int{}
+	parentGroupTiers := map[int][]int{}
+	if !isPanelOwner && db.Migrator().HasTable(&model.ResellerTierPrice{}) {
+		parseIDs := func(raw string) []int {
+			var ids []int
+			if raw != "" {
+				_ = json.Unmarshal([]byte(raw), &ids)
+			}
+			return ids
+		}
+		var ownRows []model.ResellerTierPrice
+		if err := db.Select("tier_id, group_ids_json").Where("reseller_user_id = ?", user.Id).Find(&ownRows).Error; err == nil {
+			for _, sr := range ownRows {
+				for _, gid := range parseIDs(sr.GroupIDsJSON) {
+					if gid > 0 {
+						ownGroupTiers[gid] = append(ownGroupTiers[gid], sr.TierID)
+					}
+				}
+			}
+		}
+		if parentUserID > 0 {
+			var pRows []model.ResellerTierPrice
+			if err := db.Select("tier_id, group_ids_json").Where("reseller_user_id = ?", parentUserID).Find(&pRows).Error; err == nil {
+				for _, pr := range pRows {
+					for _, gid := range parseIDs(pr.GroupIDsJSON) {
+						if gid > 0 {
+							parentGroupTiers[gid] = append(parentGroupTiers[gid], pr.TierID)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	for i := range rows {
+		rows[i].WalletEnforced = walletEnforced
+		seen := map[int]bool{}
+		addBadge := func(tid int) {
+			if seen[tid] {
+				return
+			}
+			if b, ok := tierByID[tid]; ok {
+				seen[tid] = true
+				rows[i].Tiers = append(rows[i].Tiers, b)
+			}
+		}
+		if isPanelOwner {
+			if rows[i].TierID != nil && *rows[i].TierID > 0 {
+				addBadge(*rows[i].TierID)
+			}
+			continue
+		}
+		if tids := ownGroupTiers[rows[i].ID]; len(tids) > 0 {
+			for _, tid := range tids {
+				addBadge(tid)
+			}
+		} else if tids := parentGroupTiers[rows[i].ID]; len(tids) > 0 {
+			for _, tid := range tids {
+				addBadge(tid)
+			}
+		} else if rows[i].TierID != nil && *rows[i].TierID > 0 {
+			addBadge(*rows[i].TierID)
+		}
+	}
+}
+

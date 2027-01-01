@@ -19,10 +19,19 @@ import (
 const groupsMigrationKey = "clientGroupsMigrationV1"
 
 type GroupService struct{}
+type GroupTierBadge struct {
+	ID       int    `json:"id"`
+	Name     string `json:"name"`
+	BadgeKey string `json:"badgeKey"`
+	ColorHex string `json:"colorHex"`
+}
+
 type GroupView struct {
 	model.ClientGroup
-	InboundIDs []int `json:"inboundIds"`
-	Members    int64 `json:"members"`
+	InboundIDs     []int            `json:"inboundIds"`
+	Members        int64            `json:"members"`
+	Tiers          []GroupTierBadge `json:"tiers,omitempty"`
+	WalletEnforced bool             `json:"walletEnforced,omitempty"`
 }
 
 func GroupsMigrated(tx *gorm.DB) bool {
